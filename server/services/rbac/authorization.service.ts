@@ -24,62 +24,85 @@ export class AuthorizationService {
     userId: string,
     _untrustedBaseRole?: string | null
   ): Promise<Set<string>> {
-    // Resolve role and version from PostgreSQL. A caller-supplied role is never
-    // authoritative for another user's permission calculation.
-    const target = await prisma.user.findFirst({
-      where: {
-        id: userId,
-        isActive: true,
-        tenantUsers: { some: { tenantId } },
-      },
-      select: { role: true, version: true },
-    });
-    if (!target) {
-      throw new Error("RBAC_TARGET_USER_NOT_ACTIVE_OR_NOT_IN_TENANT");
-    }
-
-    const baseRole = String(target.role);
-    const version = target.version;
-    const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version);
-    if (cached) return new Set(cached.permissions);
-
-    const effectivePermissions = new Set<string>();
-    const rolesCollected: string[] = [baseRole];
-    for (const permission of PermissionService.getSystemRolePermissions(baseRole)) {
-      effectivePermissions.add(permission);
-    }
-
-    // Do not turn database failures into partial permission sets. In particular,
-    // a failed role/override lookup must never cache an incomplete or permissive result.
+    // TenantUser.role is the authoritative role inside this tenant.
+    // User.role is a global account attribute and must not cross tenant boundaries.
     try {
-      const userRoles = await RoleService.getUserRoles(tenantId, userId);
-      for (const userRole of userRoles) {
-        if (userRole.roleName) rolesCollected.push(userRole.roleName);
-        const role = await RoleService.getRoleById(userRole.roleId, tenantId);
-        if (!role) throw new Error("RBAC_ASSIGNED_ROLE_NOT_FOUND");
-        for (const permission of role.permissions || []) effectivePermissions.add(permission);
+      const membership = await prisma.tenantUser.findFirst({
+        where: {
+          tenantId,
+          userId,
+          user: { isActive: true },
+        },
+        select: {
+          role: true,
+          updatedAt: true,
+          user: { select: { version: true } },
+        },
+      });
+      if (!membership || !membership.role?.trim()) {
+        throw new Error("RBAC_TARGET_MEMBERSHIP_MISSING_OR_INACTIVE");
       }
 
-      const overrides = await RoleService.getUserPermissionOverrides(tenantId, userId);
-      for (const override of overrides) {
-        if (override.effect === "ALLOW") effectivePermissions.add(override.permissionKey);
-        else if (override.effect === "DENY") effectivePermissions.delete(override.permissionKey);
+      const baseRole = membership.role.toUpperCase().trim();
+      const version = `${membership.user.version}:${membership.updatedAt.getTime()}`;
+      const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version);
+      if (cached) return new Set(cached.permissions);
+
+      const effectivePermissions = new Set<string>();
+      const rolesCollected: string[] = [baseRole];
+      for (const permission of PermissionService.getSystemRolePermissions(baseRole)) {
+        effectivePermissions.add(permission);
       }
+
+      // Read all permission inputs directly from PostgreSQL. RoleService has
+      // legacy in-memory fallbacks; those are intentionally bypassed here.
+      const userRoles = await prisma.userRole.findMany({
+        where: { tenantId, userId },
+        include: {
+          role: {
+            include: { permissions: { include: { permission: true } } },
+          },
+        },
+      });
+      for (const userRole of userRoles) {
+        if (!userRole.role || userRole.role.tenantId !== tenantId) {
+          throw new Error("RBAC_ASSIGNED_ROLE_MISSING_OR_CROSS_TENANT");
+        }
+        rolesCollected.push(userRole.role.name);
+        for (const rolePermission of userRole.role.permissions) {
+          if (!rolePermission.permission?.key) {
+            throw new Error("RBAC_ROLE_PERMISSION_DATA_INVALID");
+          }
+          effectivePermissions.add(rolePermission.permission.key);
+        }
+      }
+
+      const overrides = await prisma.userPermissionOverride.findMany({
+        where: { tenantId, userId },
+        include: { permission: true },
+      });
+      for (const override of overrides) {
+        const permissionKey = override.permission?.key;
+        if (!permissionKey) throw new Error("RBAC_OVERRIDE_PERMISSION_DATA_INVALID");
+        if (override.effect === "ALLOW") effectivePermissions.add(permissionKey);
+        else if (override.effect === "DENY") effectivePermissions.delete(permissionKey);
+      }
+
+      PermissionService.setCachedPermissions(
+        tenantId,
+        userId,
+        effectivePermissions,
+        rolesCollected,
+        [],
+        baseRole,
+        version,
+      );
+      return new Set(effectivePermissions);
     } catch (error) {
+      // Never return partial permissions or use an in-memory fallback.
       console.error("[AuthService] Effective permission resolution failed closed:", error);
       throw new Error("RBAC_PERMISSION_DATA_UNAVAILABLE");
     }
-
-    PermissionService.setCachedPermissions(
-      tenantId,
-      userId,
-      effectivePermissions,
-      rolesCollected,
-      [],
-      baseRole,
-      version,
-    );
-    return new Set(effectivePermissions);
   }
 
   /**
