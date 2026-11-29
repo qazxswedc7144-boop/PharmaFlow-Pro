@@ -263,6 +263,8 @@ jobs:
           }
           const before=audit('audit-reports/npm/audit-production-before.json');
           const after=audit('audit-reports/npm/audit-production-after.json');
+          const buildBefore=fs.readFileSync('audit-reports/npm/build-baseline.exit','utf8').trim();
+          const buildAfter=fs.readFileSync('audit-reports/npm/build-candidate.exit','utf8').trim();
           const body=[
             '# npm isolated candidate report','',
             '- Installation baseline: npm ci --legacy-peer-deps from baseline package-lock.json.',
@@ -270,7 +272,8 @@ jobs:
             '- Candidate verification: removed node_modules, then npm ci --legacy-peer-deps from candidate package-lock.json.',
             '- All npm ls, audit, Prisma, typecheck, build and curated tests run in this isolated npm job.',
             '- Baseline and candidate build exit codes/logs are included. Candidate build failure remains a hard gate after curated tests finish.',
-            '- If both builds fail with the same missing react-is import, the baseline log establishes that this predates the four approved dependency updates; package.json remains untouched.'
+            '- npm run build exit codes: baseline='+buildBefore+', candidate='+buildAfter+'.',
+            '- If both builds fail with the same missing react-is import, the baseline log establishes that this predates the four approved dependency updates; package.json remains untouched.',
             '- Deferred: Prisma/Prisma Client/@prisma/config remain 6.19.3; effect remains 3.21.0.',
             '- Deferred: Firebase manifest remains ^12.13.0; firebase and @grpc/grpc-js lock versions are asserted unchanged.',
             '',
