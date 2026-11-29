@@ -349,11 +349,33 @@ jobs:
           rm -rf node_modules
           bun install --frozen-lockfile
           bun pm ls > audit-reports/bun/bun-pm-ls.txt 2>&1
-          grep -F 'body-parser@1.20.9' audit-reports/bun/bun-pm-ls.txt
-          grep -F 'ip-address@10.7.7' audit-reports/bun/bun-pm-ls.txt
-          grep -F 'qs@6.16.2' audit-reports/bun/bun-pm-ls.txt
-          grep -F 'source-map-js@1.2.4' audit-reports/bun/bun-pm-ls.txt
-          grep -F 'prisma@6.19.3' audit-reports/bun/bun-pm-ls.txt
+          node <<'NODE'
+          const fs=require('node:fs'), path=require('node:path');
+          const wanted={'body-parser':'1.20.9','ip-address':'10.7.7','qs':'6.16.2','source-map-js':'1.2.4','prisma':'6.19.3'};
+          const found={};
+          function walk(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const ent of fs.readdirSync(dir,{withFileTypes:true})) {
+              const full=path.join(dir,ent.name);
+              if (ent.isDirectory() && ent.name !== '.cache') {
+                if (ent.name[0] === '@') walk(full);
+                else {
+                  const p=path.join(full,'package.json');
+                  if (fs.existsSync(p)) {
+                    try { const pkg=JSON.parse(fs.readFileSync(p,'utf8')); if (wanted[pkg.name]) (found[pkg.name]??=new Set()).add(pkg.version); } catch {}
+                  }
+                  walk(path.join(full,'node_modules'));
+                }
+              }
+            }
+          }
+          walk('node_modules');
+          for (const [name,version] of Object.entries(wanted)) {
+            const versions=[...(found[name]??[])];
+            if (!versions.includes(version)) throw new Error(name+' expected installed '+version+', found '+versions.join(', '));
+          }
+          fs.writeFileSync('audit-reports/bun/installed-target-versions.json',JSON.stringify(Object.fromEntries(Object.entries(found).map(([k,v])=>[k,[...v]])),null,2));
+          NODE
 
       - name: Write Bun audit summary
         if: always()
