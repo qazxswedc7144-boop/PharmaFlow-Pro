@@ -57,6 +57,8 @@ jobs:
         run: npx prisma validate
       - name: Generate Prisma Client
         run: npx prisma generate
+      - name: TypeScript type check
+        run: npx tsc --noEmit
       - name: Apply migrations to isolated CI PostgreSQL only
         run: npx prisma migrate deploy
       - name: Run IAM Wave 0, IAM-001 and IAM-002 PostgreSQL suites
