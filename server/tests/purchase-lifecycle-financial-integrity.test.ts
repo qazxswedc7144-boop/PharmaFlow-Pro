@@ -6,6 +6,29 @@ import { PurchaseRepository } from '../../src/database/repositories/PurchaseRepo
 import { useAuthStore } from '@/store/authStore';
 import { IdempotencyRegistry } from '../../src/core/integrity/idempotencyRegistry';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+import { AccountingEngine } from '../../src/features/accounting/services/AccountingEngine';
+
+const putRawTenantRecord = async (tableName: string, record: Record<string, any>) => {
+  const nativeDb = (db as any).backendDB();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = nativeDb.transaction(tableName, 'readwrite');
+    transaction.objectStore(tableName).put(record);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+};
+
+const deleteRawTenantRecord = async (tableName: string, id: string) => {
+  const nativeDb = (db as any).backendDB();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = nativeDb.transaction(tableName, 'readwrite');
+    transaction.objectStore(tableName).delete(id);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+};
 
 describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
   const tenantId = 'TENANT-PUR-PROD-01';
@@ -161,6 +184,43 @@ describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
       expect(inv?.remainingAmount).toBe(0);
       expect(inv?.paymentStatus).toBe('Cash');
       expect(inv?.financialStatus).toBe('Paid');
+
+      // Cash settlement must not create a supplier payable balance.
+      expect((await db.suppliers.get(supplierId))?.balance).toBe(0);
+
+      const entry = await db.journalEntries.where('sourceId').equals(res.refId).first();
+      expect(entry).toBeDefined();
+      const lines = await db.journalLines.where('entryId').equals(entry!.id).toArray();
+      expect(lines.find(line => line.credit > 0)?.accountId).toBe('ACC-101');
+    });
+
+    it('does not reverse supplier balance when editing a cash purchase', async () => {
+      const purchaseId = 'PUR-CASH-EDIT-001';
+      const create = await UnifiedBusinessWorkflowOrchestrator.processPurchase(
+        {
+          id: purchaseId,
+          supplierId,
+          items: [{ productId, quantity: 10, unitCost: 10, unitPrice: 10 } as any],
+          total: 100
+        },
+        { isCash: true }
+      );
+
+      expect(create.success).toBe(true);
+      expect((await db.suppliers.get(supplierId))?.balance).toBe(0);
+
+      const edit = await UnifiedBusinessWorkflowOrchestrator.processPurchase(
+        {
+          id: purchaseId,
+          supplierId,
+          items: [{ productId, quantity: 12, unitCost: 10, unitPrice: 10 } as any],
+          total: 120
+        },
+        { isCash: true, isEdit: true }
+      );
+
+      expect(edit.success).toBe(true);
+      expect((await db.suppliers.get(supplierId))?.balance).toBe(0);
     });
   });
 
@@ -485,25 +545,29 @@ describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
 
     it('rejects purchase using supplier from another tenant', async () => {
       const foreignSupplierId = 'SUP-FOREIGN-99';
-      await db.suppliers.put({
+      await putRawTenantRecord('suppliers', {
         id: foreignSupplierId,
         Supplier_Name: 'Foreign Supplier',
         balance: 0,
         tenantId: foreignTenantId
-      } as any);
+      });
 
-      await expect(
-        UnifiedBusinessWorkflowOrchestrator.processPurchase({
-          supplierId: foreignSupplierId,
-          items: [{ productId, quantity: 10, unitCost: 10, unitPrice: 10 } as any],
-          total: 100
-        })
-      ).rejects.toThrow(/CROSS_TENANT_SUPPLIER_FORBIDDEN|تابع لمؤسسة أخرى/i);
+      try {
+        await expect(
+          UnifiedBusinessWorkflowOrchestrator.processPurchase({
+            supplierId: foreignSupplierId,
+            items: [{ productId, quantity: 10, unitCost: 10, unitPrice: 10 } as any],
+            total: 100
+          })
+        ).rejects.toThrow(/CROSS_TENANT_SUPPLIER_FORBIDDEN|FAIL_CLOSED: Unauthorized direct read on 'suppliers'|تابع لمؤسسة أخرى/i);
+      } finally {
+        await deleteRawTenantRecord('suppliers', foreignSupplierId);
+      }
     });
 
     it('rejects purchase using product from another tenant', async () => {
       const foreignProductId = 'PROD-FOREIGN-99';
-      await db.products.put({
+      await putRawTenantRecord('products', {
         id: foreignProductId,
         name: 'Foreign Drug',
         stock: 5,
@@ -511,36 +575,50 @@ describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
         price: 20,
         costPrice: 15,
         tenantId: foreignTenantId
-      } as any);
+      });
 
-      await expect(
-        UnifiedBusinessWorkflowOrchestrator.processPurchase({
-          supplierId,
-          items: [{ productId: foreignProductId, quantity: 10, unitCost: 10, unitPrice: 10 } as any],
-          total: 100
-        })
-      ).rejects.toThrow(/CROSS_TENANT_PRODUCT_FORBIDDEN|تابع لمؤسسة أخرى/i);
+      try {
+        await expect(
+          UnifiedBusinessWorkflowOrchestrator.processPurchase({
+            supplierId,
+            items: [{ productId: foreignProductId, quantity: 10, unitCost: 10, unitPrice: 10 } as any],
+            total: 100
+          })
+        ).rejects.toThrow(/CROSS_TENANT_PRODUCT_FORBIDDEN|FAIL_CLOSED: Unauthorized direct read on 'products'|تابع لمؤسسة أخرى/i);
+      } finally {
+        await deleteRawTenantRecord('products', foreignProductId);
+      }
     });
 
     it('prevents modifying or allocating a purchase invoice belonging to another tenant', async () => {
       const foreignInvId = 'PUR-FOREIGN-INV-99';
-      await db.invoices.put({
+      await putRawTenantRecord('invoices', {
         id: foreignInvId,
         tenantId: foreignTenantId,
         partnerId: supplierId,
         totalAmount: 1000,
         paidAmount: 0,
         type: 'PURCHASE'
-      } as any);
+      });
 
-      // Attempt payment allocation to foreign invoice
-      await expect(
-        UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({
-          partnerId: supplierId,
-          amount: 200,
-          allocations: { [foreignInvId]: 200 }
-        })
-      ).rejects.toThrow(/CROSS_TENANT_INVOICE_FORBIDDEN|مؤسسة أخرى/i);
+      // Simulate a legacy/cross-tenant row beneath the Dexie tenant write hook.
+      // The application must reject it before any voucher or accounting mutation.
+      try {
+        await expect(
+          UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({
+            partnerId: supplierId,
+            amount: 200,
+            allocations: { [foreignInvId]: 200 }
+          })
+        ).rejects.toThrow(/CROSS_TENANT_INVOICE_FORBIDDEN|FAIL_CLOSED: Unauthorized direct read on 'invoices'|مؤسسة أخرى/i);
+
+        expect(await db.vouchers.count()).toBe(0);
+        expect(await db.financialTransactions.count()).toBe(0);
+        expect(await db.journalEntries.count()).toBe(0);
+        expect((await db.suppliers.get(supplierId))?.balance).toBe(0);
+      } finally {
+        await deleteRawTenantRecord('invoices', foreignInvId);
+      }
     });
   });
 
@@ -571,4 +649,64 @@ describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
       lines.forEach(line => expect(line.branchId).toBe(branchId));
     });
   });
+  it('keeps transactionUuid journal identities consistent across purchase, retry, and accounting reversal', async () => {
+    const purchaseId = 'PUR-JOURNAL-IDENTITY-001';
+    const transactionUuid = 'TX-JOURNAL-IDENTITY-001';
+    const payload = {
+      id: purchaseId,
+      transactionUuid,
+      supplierId,
+      items: [{ productId, quantity: 10, unitCost: 20, unitPrice: 20 } as any],
+      total: 200
+    };
+
+    const created = await UnifiedBusinessWorkflowOrchestrator.processPurchase(payload);
+    expect(created.success).toBe(true);
+
+    const originalEntry = await db.journalEntries.where('sourceId').equals(created.refId).first();
+    expect(originalEntry).toBeDefined();
+    expect(originalEntry!.id).toBe(`JE-${created.refId}-${transactionUuid}`);
+
+    const originalLines = await db.journalLines.where('entryId').equals(originalEntry!.id).toArray();
+    expect(originalLines).toHaveLength(2);
+    expect(originalLines.every(line =>
+      line.entryId === originalEntry!.id && line.entry_id === originalEntry!.id
+    )).toBe(true);
+
+    // Retry with the same transactionUuid must not duplicate the journal entry or its lines.
+    const replay = await UnifiedBusinessWorkflowOrchestrator.processPurchase(payload);
+    expect(replay.success).toBe(true);
+    expect(replay.refId).toBe(created.refId);
+    expect(await db.journalEntries.where('sourceId').equals(created.refId).count()).toBe(1);
+    expect(await db.journalLines.where('entryId').equals(originalEntry!.id).count()).toBe(2);
+
+    // Exercise the compensating-entry path used when a posted purchase is unposted.
+    await db.safeTransaction('rw', ['journalEntries', 'journalLines', 'accounts'], async (tx: any) => {
+      await AccountingEngine.postInvoice({
+        id: created.refId,
+        type: 'PURCHASE',
+        isReversal: true,
+        transactionUuid: `UNPOST-${transactionUuid}`,
+        tenantId,
+        branchId
+      } as any, undefined, tx);
+    });
+
+    const reversedOriginal = await db.journalEntries.get(originalEntry!.id);
+    expect((reversedOriginal as any)?.reversedBy).toBeDefined();
+
+    const reversalEntry = await db.journalEntries.get((reversedOriginal as any).reversedBy);
+    expect(reversalEntry?.sourceType).toBe('AUTO_REVERSAL');
+    expect((reversalEntry as any)?.reversalOf).toBe(originalEntry!.id);
+
+    const reversalLines = await db.journalLines.where('entryId').equals(reversalEntry!.id).toArray();
+    expect(reversalLines).toHaveLength(2);
+    expect(reversalLines.every(line =>
+      line.entryId === reversalEntry!.id && line.entry_id === reversalEntry!.id
+    )).toBe(true);
+
+    expect(reversalLines.reduce((sum, line) => sum + line.debit, 0)).toBe(200);
+    expect(reversalLines.reduce((sum, line) => sum + line.credit, 0)).toBe(200);
+  });
+
 });

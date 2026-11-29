@@ -275,6 +275,7 @@ model JournalEntry {
   description String?
   debitTotal  Decimal       @default(0.00) @db.Decimal(18, 4)
   creditTotal Decimal       @default(0.00) @db.Decimal(18, 4)
+  reversalOfId String?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   lines       JournalLine[]
@@ -284,6 +285,7 @@ model JournalEntry {
 
   @@unique([id, tenantId])
   @@index([sourceId, sourceType])
+  @@index([tenantId, reversalOfId])
   @@index([date])
   @@index([branchId])
   @@index([tenantId])
@@ -325,6 +327,8 @@ model Product {
   updatedAt           DateTime             @updatedAt
   inventoryBatches    InventoryBatch[]
   inventoryMovements  InventoryMovement[]
+  inventoryLayers     InventoryLayer[]
+  fifoConsumptions    FifoConsumption[]
   reservations        Reservation[]
   invoiceItems        InvoiceItem[]        @relation("ProductInvoiceItems")
   branchInventories   BranchInventory[]    @relation("ProductBranchInventories")
@@ -388,6 +392,7 @@ model Invoice {
   taxAmount       Decimal        @default(0.00) @db.Decimal(18, 4)
   taxMode         SalesTaxMode   @default(NONE)
   totalAmount     Decimal        @default(0.00) @db.Decimal(18, 4)
+  paidAmount      Decimal?       @db.Decimal(18, 4)
   status         InvoiceStatus  @default(DRAFT)
   paymentStatus  PaymentStatus  @default(UNPAID)
   documentStatus DocumentStatus @default(ACTIVE)
@@ -395,6 +400,7 @@ model Invoice {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
   items          InvoiceItem[]
+  paymentAllocations InvoicePaymentAllocation[]
   branchId       String?
   tenantId       String
   tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -445,6 +451,7 @@ model InventoryBatch {
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   inventoryMovements InventoryMovement[]
+  fifoLayers         InventoryLayer[]
   reservations       Reservation[]
   tenantId           String
   tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -457,6 +464,61 @@ model InventoryBatch {
   @@index([tenantId])
   @@index([productId])
   @@map("inventory_batches")
+}
+
+model InventoryLayer {
+  id                   String            @id @default(uuid())
+  batchId              String
+  batch                InventoryBatch    @relation(fields: [batchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  productId            String
+  product              Product           @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  batchNumber          String
+  sourceReferenceId    String
+  sourceReferenceType  String
+  sourceLineId         String?
+  sourceKey            String
+  quantityInitial      Int
+  quantityRemaining    Int
+  unitCost             Decimal           @db.Decimal(18, 4)
+  expiryDate           DateTime?
+  createdAt            DateTime          @default(now())
+  isLegacyBaseline     Boolean           @default(false)
+  tenantId             String
+  tenant               Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId             String?
+  consumptions         FifoConsumption[]
+
+  @@unique([id, tenantId])
+  @@unique([tenantId, sourceKey])
+  @@index([tenantId, productId, expiryDate, createdAt])
+  @@index([batchId, tenantId])
+  @@map("inventory_layers")
+}
+
+model FifoConsumption {
+  id             String         @id @default(uuid())
+  layerId        String
+  layer          InventoryLayer @relation(fields: [layerId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  productId      String
+  product        Product        @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  referenceId    String
+  referenceType  String
+  referenceLineId String?
+  quantity       Int
+  unitCost       Decimal        @db.Decimal(18, 4)
+  totalCost      Decimal        @db.Decimal(18, 4)
+  idempotencyKey String
+  createdAt      DateTime       @default(now())
+  tenantId       String
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId       String?
+
+  @@unique([id, tenantId])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, referenceId, referenceType])
+  @@index([tenantId, layerId])
+  @@index([tenantId, productId])
+  @@map("fifo_consumption_log")
 }
 
 model InventoryMovement {
@@ -737,25 +799,53 @@ model BranchUser {
 }
 
 model Payment {
-  id            String   @id @default(uuid())
-  paymentNumber String?
-  date          DateTime @default(now())
-  amount        Decimal  @default(0.00) @db.Decimal(18, 4)
-  partnerId     String?
-  partnerType   String? // "CUSTOMER" or "SUPPLIER"
-  paymentMethod String   @default("CASH")
-  referenceId   String?
-  notes         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  tenantId      String
-  tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branchId      String?
+  id                String   @id @default(uuid())
+  paymentNumber     String?
+  date              DateTime @default(now())
+  amount            Decimal  @default(0.00) @db.Decimal(18, 4)
+  partnerId         String?
+  partnerType       String? // "CUSTOMER" or "SUPPLIER"
+  paymentMethod     String   @default("CASH")
+  referenceId       String?
+  notes             String?
+  status            String   @default("LEGACY_UNVERIFIED") // POSTED, CANCELLED, LEGACY_UNVERIFIED
+  cancelledAt       DateTime?
+  cancellationReason String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId          String?
+  allocations       InvoicePaymentAllocation[]
 
+  @@unique([id, tenantId])
   @@index([tenantId])
+  @@index([tenantId, status])
   @@index([branchId])
   @@index([date])
   @@map("payments")
+}
+
+model InvoicePaymentAllocation {
+  id          String   @id @default(uuid())
+  paymentId   String
+  payment     Payment  @relation(fields: [paymentId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  amount      Decimal  @db.Decimal(18, 4)
+  note        String?
+  status      String   @default("ACTIVE") // ACTIVE, REVERSED
+  reversedAt  DateTime?
+  createdAt   DateTime @default(now())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId    String?
+
+  @@unique([id, tenantId])
+  @@unique([tenantId, paymentId, invoiceId])
+  @@index([tenantId, invoiceId, status])
+  @@index([tenantId, paymentId])
+  @@map("invoice_payment_allocations")
 }
 
 model Expense {
@@ -794,12 +884,16 @@ model Tenant {
   customers           Customer[]
   suppliers           Supplier[]
   invoices            Invoice[]
+  accountingPeriods   AccountingPeriod[]
   accounts            Account[]
   journalEntries      JournalEntry[]
   branchTransfers     BranchTransfer[]
   inventoryMovements  InventoryMovement[]
   inventoryBatches    InventoryBatch[]
+  inventoryLayers     InventoryLayer[]
+  fifoConsumptions    FifoConsumption[]
   payments            Payment[]
+  invoicePaymentAllocations InvoicePaymentAllocation[]
   expenses            Expense[]
   roles               CustomRole[]
   userRoles           UserRole[]
@@ -815,6 +909,25 @@ model Tenant {
   salesPolicy         TenantSalesPolicy?
 
   @@map("tenants")
+}
+
+model AccountingPeriod {
+  id        String   @id @default(uuid())
+  clientId  String
+  startDate DateTime
+  endDate   DateTime
+  isLocked  Boolean  @default(false)
+  lockedBy  String?
+  lockedAt  DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, clientId])
+  @@index([tenantId, startDate, endDate])
+  @@index([tenantId, isLocked])
+  @@map("accounting_periods")
 }
 
 model TenantSalesPolicy {

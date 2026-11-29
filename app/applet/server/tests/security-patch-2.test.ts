@@ -1,64 +1,51 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getTenantScopedPrisma } from '../database/tenantPrisma.js';
-import { ReplicationPublisher } from '../modules/replication/replication.publisher.js';
-import { runWithTenantContext } from '../context/tenantContext.js';
+import { describe, it, expect, afterEach } from "vitest";
+import { getTenantScopedPrisma } from "../../../../server/database/tenantPrisma.js";
+import { tenantStorage } from "../../../../server/context/tenantContext.js";
+import { ReplicationPublisher } from "../../../../server/modules/replication/replication.publisher.js";
 
-vi.mock('../database/prisma.js', () => {
-  const mockPrisma: any = {
-    product: {
-      findMany: vi.fn(async () => []),
-      create: vi.fn(async (args) => args),
-    },
-    syncEvent: {
-      create: vi.fn(async () => ({})),
-    },
-    auditLog: {
-      create: vi.fn(async () => ({})),
-    },
-    branch: {
-      findFirst: vi.fn(async () => null),
-    }
-  };
-  return { prisma: mockPrisma };
-});
+describe("Security Closure Patch 2 Regression Tests", () => {
+  const originalNodeEnv = process.env.NODE_ENV;
 
-describe('Security Closure Patch 2 Regression Tests', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv;
   });
 
-  it('1. Rejects explicitTenantId override when it conflicts with active trusted tenant context', async () => {
+  it("1. Rejects explicitTenantId override when it conflicts with active trusted tenant context", async () => {
+    const scopedPrisma = getTenantScopedPrisma("tenant-attacker");
+
     await expect(
-      runWithTenantContext({ tenantId: 'tenant-A' }, async () => {
-        const invalidScoped = getTenantScopedPrisma('tenant-B');
-        return (invalidScoped as any).product.findMany();
+      tenantStorage.run({ tenantId: "tenant-trusted" }, async () => {
+        await scopedPrisma.product.findMany({});
       })
-    ).rejects.toThrow(/SECURITY_VIOLATION/);
+    ).rejects.toThrow(/SECURITY_VIOLATION/i);
   });
 
-  it('2. ReplicationPublisher rejects publishing with conflicting tenantId', async () => {
+  it("2. ReplicationPublisher rejects publishing with conflicting tenantId", async () => {
     await expect(
-      runWithTenantContext({ tenantId: 'tenant-A' }, async () => {
-        return ReplicationPublisher.publish({
-          type: 'InventoryUpdated',
-          branchId: 'BRH-01',
-          tenantId: 'tenant-B', // conflict with trusted context
-          payload: { productId: 'P-1', qty: 10 }
+      tenantStorage.run({ tenantId: "tenant-trusted" }, async () => {
+        await ReplicationPublisher.publish({
+          type: "INVENTORY_UPDATED" as any,
+          branchId: "branch-1",
+          tenantId: "tenant-attacker",
+          payload: { id: "evt-1" },
         });
       })
-    ).rejects.toThrow(/SECURITY_VIOLATION/);
+    ).rejects.toThrow(/SECURITY_VIOLATION/i);
   });
 
-  it('3. Rejects missing tenant context in production mode', async () => {
-    const originalEnv = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'production';
-    try {
-      const scoped = getTenantScopedPrisma();
-      await expect(
-        (scoped as any).product.findMany()
-      ).rejects.toThrow(/SECURITY_VIOLATION/);
-    } finally {
-      process.env.NODE_ENV = originalEnv;
-    }
+  it("3. Rejects missing tenant context in production mode", async () => {
+    process.env.NODE_ENV = "production";
+    const scopedPrisma = getTenantScopedPrisma("tenant-untrusted");
+
+    await expect(scopedPrisma.product.findMany({})).rejects.toThrow(/SECURITY_VIOLATION/i);
+
+    await expect(
+      ReplicationPublisher.publish({
+        type: "INVENTORY_UPDATED" as any,
+        branchId: "branch-1",
+        tenantId: "tenant-untrusted",
+        payload: { id: "evt-prod-1" },
+      })
+    ).rejects.toThrow(/SECURITY_VIOLATION/i);
   });
 });

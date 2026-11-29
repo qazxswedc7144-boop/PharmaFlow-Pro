@@ -9,6 +9,7 @@ import { db } from '@/core/db';
 import { PurchaseRepository } from '@/database/repositories/PurchaseRepository';
 import { FinancialTransactionRepository } from '@/database/repositories/FinancialTransactionRepository';
 import { AccountingRepository } from '@/database/repositories/AccountingRepository';
+import { TokenProvider } from '@/services/auth/tokenProvider';
 
 describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite', () => {
   const tenantId = 'TENANT-FIN-PROD-01';
@@ -18,19 +19,27 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
     vi.clearAllMocks();
 
     // 🚨 SECURITY SETUP: Must set session BEFORE clearing tables to satisfy Dexie guards
+    const userObj = {
+      id: 'usr-accountant',
+      user_id: 'usr-accountant',
+      User_Name: 'Supplier Payment Auditor',
+      User_Email: 'supplier-auditor@pharmaflow.test',
+      Role: 'accountant',
+      User_Role: 'accountant',
+      tenantId,
+      tenant_id: tenantId,
+      branchId,
+      branch_id: branchId,
+      permissions: ['accounting.voucher.create', 'vouchers.create', 'vouchers.manage', 'vouchers.delete']
+    };
+    TokenProvider.setSession(userObj as any, 'mock-jwt-fin-audit', 'mock-refresh-fin-audit');
     useAuthStore.setState({
-      user: {
-        id: 'usr-accountant',
-        tenantId,
-        branchId,
-        role: 'accountant',
-        roles: ['accountant'],
-        permissions: ['accounting.voucher.create', 'vouchers.create', 'vouchers.manage', 'vouchers.delete']
-      } as any,
+      user: userObj as any,
+      token: 'mock-jwt-fin-audit',
       tenantId,
       branchId,
       roles: ['accountant'],
-      permissions: ['accounting.voucher.create', 'vouchers.create', 'vouchers.manage', 'vouchers.delete'],
+      permissions: userObj.permissions,
       isAuthenticated: true
     });
 
@@ -50,6 +59,39 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
     await db.auditLogs.clear();
 
     // Ensure core chart of accounts exist for the tenant
+    await db.accounts.put({
+      id: 'ACC-101',
+      code: '101',
+      name: 'الصندوق',
+      type: 'Asset',
+      balanceType: 'Debit',
+      balance: 100000,
+      tenantId,
+      branchId
+    } as any);
+
+    await db.accounts.put({
+      id: 'ACC-201',
+      code: '201',
+      name: 'الموردين',
+      type: 'Liability',
+      balanceType: 'Credit',
+      balance: 50000,
+      tenantId,
+      branchId
+    } as any);
+
+    await db.accounts.put({
+      id: 'ACC-103',
+      code: '103',
+      name: 'العملاء',
+      type: 'Asset',
+      balanceType: 'Debit',
+      balance: 50000,
+      tenantId,
+      branchId
+    } as any);
+
     await db.accounts.put({
       id: 'ACC-CASH-01',
       code: '1010',
@@ -698,6 +740,18 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       const restoredInv = await db.invoices.get('INV-CANCEL-01');
       expect(restoredInv?.paidAmount).toBe(0);
       expect(restoredInv?.paymentStatus).toBe('UNPAID');
+
+      // FinancialTransaction history preserved with compensating Credit reversal and zero active originals
+      const ftsAfterCancel = await db.financialTransactions.where('Reference_ID').equals(paymentRes.payment.id).toArray();
+      expect(ftsAfterCancel).toHaveLength(2);
+      const originalFt = ftsAfterCancel.find((f: any) => !f.isReversal);
+      const reversalFt = ftsAfterCancel.find((f: any) => f.isReversal === true);
+      expect(originalFt?.isDeleted).toBe(true);
+      expect(originalFt?.reversedBy).toBe(reversalFt?.id);
+      expect(reversalFt?.reversalOf).toBe(originalFt?.id);
+      expect(reversalFt?.Direction).toBe('Credit');
+      expect(reversalFt?.Amount).toBe(500);
+      expect(reversalFt?.isDeleted).toBe(false);
     });
   });
 });

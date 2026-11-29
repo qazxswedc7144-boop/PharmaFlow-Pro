@@ -2,7 +2,7 @@ name: Run Tests
 
 on:
   push:
-    branches: [ main, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1 ]
+    branches: [ main, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
   pull_request:
     branches: [ main, fix/sync-outbox-ownership-phase3 ]
   workflow_dispatch:
@@ -44,14 +44,27 @@ jobs:
         run: >-
           npx vitest run --reporter=verbose
           server/tests/fifo-tenant-boundary.test.ts
+          server/tests/p0-02-tenant-autolink.test.ts
+          server/tests/p0-02-test-database-safety.unit.test.ts
+          server/tests/fifo-cost-chain.test.ts
           server/tests/manual-journal-tenant-isolation.test.ts
+          server/tests/manual-journal-persistence-integrity.test.ts
           server/tests/payment-financial-integrity-atomicity.test.ts
+          server/tests/voucher-cancellation-hardening.test.ts
+          server/tests/voucher-sync-dispatch.test.ts
           server/tests/tenant-isolation-phase2.test.ts
+          server/tests/integrity-sweep-journal-autofix.test.ts
+          server/tests/safe-mode-panel-permissions.test.tsx
+          server/tests/projection-event-bus-transaction-context.test.ts
+          server/tests/tenant-isolation-hardening.test.ts
+          server/tests/organization-users-tenant-isolation.test.ts
           server/tests/password-hash-compatibility.test.ts
           server/tests/sync-security-hardening.test.ts
           server/tests/sync-branch-security-hardening.test.ts
           server/tests/legacy-local-sync-cleanup.test.ts
           server/tests/sync-engine-phase6-e2e.test.ts
+          server/tests/sync-queue-outbox-atomicity.phase1-1.test.ts
+          server/tests/idempotency-lock-recovery.phase1-1.test.ts
           server/tests/jwt-secrets.test.ts
           server/tests/login-attempt-guard.test.ts
           server/tests/middleware-fail-closed.test.ts
@@ -64,9 +77,14 @@ jobs:
           src/features/purchases/utils/recoverablePurchaseDraft.test.ts
           src/features/sales/components/productRegistrationError.test.ts
           src/features/sales/components/productLookup.test.ts
+          src/features/sales/hooks/useSales.save-failure.test.ts
           src/features/sales/utils/saleStockAvailability.test.ts
           src/database/repositories/invoice.repository.p2.test.ts
+          src/database/repositories/SupplierRepository.payment-history.test.ts
           src/services/reports/reportEngine.refresh.test.ts
+          src/services/integrity/periodService.test.ts
+          src/features/accounting/services/AccountingPeriodSyncService.test.ts
+          src/services/transactions/PeriodLockEngine.test.ts
           src/features/catalog/workflows/ProductApplicationWorkflow.test.ts
           src/features/purchases/workflows/PurchaseWorkflow.sync.test.ts
           src/features/purchases/workflows/PurchaseWorkflow.numbering.test.ts
@@ -81,12 +99,18 @@ jobs:
           src/core/integrity/idempotencyRegistry.persistence.test.ts
           src/services/system/DraftService.test.ts
           src/services/system/diagnosticLogger.test.ts
+          src/services/system/ProductionCleanupService.test.ts
+          src/core/db.inventoryTransactions.schema.test.ts
           src/features/purchases/utils/purchaseFailureDisposition.test.ts
           src/features/purchases/utils/purchaseSaveFailure.test.ts
           src/features/inventory/utils/newPurchaseProduct.test.ts
           server/tests/purchase-integrity-phase2.test.ts
           server/tests/atomic-post-sale-price-policy.test.ts
+          server/tests/post-sale-tenant-isolation.test.ts
+          server/tests/sales-lifecycle-financial-integrity.test.ts
+          server/tests/payment-idempotency-tenant-isolation.test.ts
           server/tests/financial-transaction-sales-price-policy.test.ts
+          src/features/sales/utils/archiveDateFilters.test.ts
           src/features/inventory/utils/localSyncQueueForensics.test.ts
           src/features/sales/components/itemEntryModalLifecycle.test.ts
           src/features/sync/saleSyncDto.test.ts
@@ -96,6 +120,17 @@ jobs:
           src/features/inventory/services/phase0a-fifo-expiry-safety.test.ts
           src/features/inventory/workflows/__tests__/InventoryAdjustmentWorkflow.failure-injection.test.ts
           server/tests/inventory-move-expiry-safety.test.ts
+        env:
+          NODE_ENV: test
+
+      - name: Run Purchase and Supplier Financial Integrity Suites with Phase C HTTP Harness
+        run: >-
+          npx vitest run
+          --config vitest.phase-c.config.ts
+          --reporter=verbose
+          --maxWorkers=1
+          server/tests/purchase-lifecycle-financial-integrity.test.ts
+          server/tests/supplier-payment-financial-integrity.test.ts
         env:
           NODE_ENV: test
 
@@ -195,6 +230,11 @@ jobs:
           }
           NODE
 
+      - name: Run PostgreSQL HTTP P0-02 tenant Auto-Link regression tests
+        run: npx vitest run server/tests/p0-02-tenant-autolink.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: "--max-old-space-size=5120"
+
       - name: Run PostgreSQL HTTP Authentication integration tests
         run: npx vitest run server/tests/auth.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
@@ -214,5 +254,24 @@ jobs:
       - name: Run PostgreSQL HTTP Tenant Isolation + Invoice integration tests
         if: always()
         run: npx vitest run server/tests/invoice-isolation.integration.test.ts --reporter=verbose --maxWorkers=1
+
+      # Phase 3 reconciliation suite — isolated PostgreSQL test database only.
+      - name: Run PostgreSQL Phase 3 Financial Reconciliation tests
+        if: always()
+        run: npx vitest run server/tests/financial-reconciliation.phase3.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: "--max-old-space-size=5120"
+
+      # Phase 4A FIFO provenance suite — isolated PostgreSQL test database only.
+      - name: Run PostgreSQL Phase 4A FIFO Layer Cost Provenance tests
+        if: always()
+        run: npx vitest run server/tests/fifo-layer-cost-provenance.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: "--max-old-space-size=5120"
+
+      # Phase 4B payment allocation and voucher reversal suite — isolated PostgreSQL only.
+      - name: Run PostgreSQL Phase 4B Voucher Allocation Posting tests
+        if: always()
+        run: npx vitest run server/tests/voucher-allocation-posting.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"

@@ -144,13 +144,28 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
           throw error;
         }
 
+        const isPurchase = data.type === "PURCHASE";
+        let costValue: Prisma.Decimal;
+        if (isPurchase) {
+          if (!item.price || Number(item.price) <= 0) {
+            const error: any = new Error("INVALID_PURCHASE_COST");
+            error.code = "INVALID_PURCHASE_COST";
+            throw error;
+          }
+          // In a purchase invoice, price is the supplier's actual unit cost.
+          costValue = new Prisma.Decimal(item.price);
+        } else {
+          // SALE: placeholder is replaced by FIFO-derived cost during posting.
+          costValue = new Prisma.Decimal(0);
+        }
+
         const lineTotal = price.mul(item.qty);
         calculatedTotal = calculatedTotal.plus(lineTotal);
         return {
           product: { connect: { id_tenantId: { id: item.productId, tenantId } } },
           qty: item.qty,
           price,
-          cost: new Prisma.Decimal(0),
+          cost: costValue,
           total: lineTotal,
           expiryDate: item.expiryDate,
           note: item.note
@@ -259,6 +274,12 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
     if (err.code === "P2002") {
       return res.status(409).json({ error: "INVOICE_EXISTS", message: "رقم الفاتورة مستخدم مسبقاً داخل المؤسسة." });
     }
+    if (err.code === "INVALID_PURCHASE_COST") {
+      return res.status(422).json({
+        error: "INVALID_PURCHASE_COST",
+        message: "تكلفة الشراء مفقودة أو غير صالحة. يجب أن تكون أكبر من صفر."
+      });
+    }
     if (err.code === "INVALID_SERVER_PRODUCT_PRICE") {
       return res.status(422).json({ error: "INVALID_SERVER_PRODUCT_PRICE", message: "سعر المنتج المحفوظ غير صالح." });
     }
@@ -359,6 +380,15 @@ invoiceRouter.post("/post", authenticateToken, requireRoles([Role.PLATFORM_OWNER
       await LockingService.releaseLock(key, lock.id, branchId, userId);
     }
   } catch (err: any) {
+    if (err.code === "ACCOUNTING_PERIOD_LOCKED") {
+      return res.status(423).json({ error: "ACCOUNTING_PERIOD_LOCKED", message: "الفترة المحاسبية لتاريخ الفاتورة مغلقة، ولا يمكن ترحيلها." });
+    }
+    if (err.code === "ACCOUNTING_PERIOD_NOT_CONFIGURED") {
+      return res.status(409).json({ error: "ACCOUNTING_PERIOD_NOT_CONFIGURED", message: "لا توجد فترة محاسبية معتمدة تغطي تاريخ الفاتورة. قم بمزامنة أو إنشاء الفترة أولاً." });
+    }
+    if (err.code === "ACCOUNTING_PERIOD_AMBIGUOUS") {
+      return res.status(409).json({ error: "ACCOUNTING_PERIOD_AMBIGUOUS", message: "تتداخل أكثر من فترة محاسبية مع تاريخ الفاتورة. يلزم تصحيح الفترات قبل الترحيل." });
+    }
     if (err.code === "PRICE_OVERRIDE_FORBIDDEN") return res.status(403).json({ error: "PRICE_OVERRIDE_FORBIDDEN", message: "لا تملك صلاحية تعديل سعر البيع." });
     if (err.message === "DISCOUNT_LIMIT_EXCEEDED") return res.status(422).json({ error: "DISCOUNT_LIMIT_EXCEEDED", message: "نسبة الخصم تتجاوز الحد المسموح للمؤسسة." });
     if (err.code === "SALES_PRICE_POLICY_MISMATCH") return res.status(422).json({ error: "SALES_PRICE_POLICY_MISMATCH", message: "إجمالي الفاتورة لا يطابق سياسة التسعير المعتمدة." });
