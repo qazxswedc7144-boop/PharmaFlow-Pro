@@ -280,6 +280,19 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
       return;
     }
 
+    const actorMembership = await prisma.tenantUser.findFirst({
+      where: {
+        tenantId,
+        userId: actor.userId,
+        user: { isActive: true },
+      },
+      select: { userId: true },
+    });
+    if (!actorMembership) {
+      res.status(403).json({ success: false, error: "ACTOR_NOT_IN_TENANT" });
+      return;
+    }
+
     const isSelfRead = actor.userId === targetUserId;
     if (!isSelfRead) {
       const canViewUsers = await AuthorizationService.can(
