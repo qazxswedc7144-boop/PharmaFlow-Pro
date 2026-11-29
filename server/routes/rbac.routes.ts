@@ -6,6 +6,7 @@ import { requirePermission } from "../middleware/permission.middleware.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { prisma } from "../database/prisma.js";
 
 const router = Router();
 
@@ -264,26 +265,72 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
  * Get user computed effective permissions
  */
 router.get("/users/:id/effective-permissions", async (req, res: Response) => {
+  const authReq = req as AuthenticatedRequest;
+  const actor = authReq.user;
+  if (!actor) {
+    res.status(401).json({ success: false, error: "UNAUTHORIZED" });
+    return;
+  }
+
   try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
-    const { id } = req.params;
+    const tenantId = actor.tenantId;
+    const targetUserId = req.params.id;
+    if (!tenantId || !targetUserId) {
+      res.status(403).json({ success: false, error: "TENANT_CONTEXT_REQUIRED" });
+      return;
+    }
+
+    const isSelfRead = actor.userId === targetUserId;
+    if (!isSelfRead) {
+      const canViewUsers = await AuthorizationService.can(
+        {
+          userId: actor.userId,
+          username: actor.username,
+          role: actor.role,
+          tenantId,
+          branchId: actor.branchId,
+        },
+        "users.view",
+        { tenantId },
+      );
+      if (!canViewUsers) {
+        res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+        return;
+      }
+    }
+
+    // Resolve the target only inside the caller's tenant. No role or status
+    // from the caller's token is ever used to compute the target's permissions.
+    const targetUser = await prisma.user.findFirst({
+      where: {
+        id: targetUserId,
+        isActive: true,
+        tenantUsers: { some: { tenantId } },
+      },
+      select: { id: true, role: true, isActive: true },
+    });
+
+    if (!targetUser) {
+      res.status(404).json({ success: false, error: "USER_NOT_FOUND_IN_TENANT" });
+      return;
+    }
 
     const permissions = await AuthorizationService.getUserEffectivePermissions(
       tenantId,
-      id,
-      authReq.user?.role
+      targetUser.id,
+      targetUser.role,
     );
 
     res.json({
       success: true,
       data: {
-        userId: id,
-        effectivePermissions: Array.from(permissions)
-      }
+        userId: targetUser.id,
+        effectivePermissions: Array.from(permissions),
+      },
     });
-  } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+  } catch (error) {
+    console.error("[RBAC] Failed to resolve effective permissions:", error);
+    res.status(503).json({ success: false, error: "PERMISSIONS_UNAVAILABLE" });
   }
 });
 
