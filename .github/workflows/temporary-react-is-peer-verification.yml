@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   verify-lockfiles:
-    if: !contains(github.event.head_commit.message, 'lock react-is peer')
+    if: ${{ !contains(github.event.head_commit.message, 'lock react-is peer') }}
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
