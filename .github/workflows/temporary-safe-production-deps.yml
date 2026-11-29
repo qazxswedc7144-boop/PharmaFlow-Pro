@@ -426,3 +426,69 @@ jobs:
             bun.lock
           if-no-files-found: warn
           retention-days: 14
+
+  commit-verified-lockfiles:
+    name: Commit verified npm and Bun lockfiles
+    needs: [npm-candidate, bun-candidate]
+    if: success()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout dependency branch
+        uses: actions/checkout@v4
+        with:
+          ref: security/fix-safe-production-deps
+          persist-credentials: true
+
+      - name: Download verified npm candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: safe-production-deps-npm-candidate
+          path: candidate/npm
+
+      - name: Download verified Bun candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: safe-production-deps-bun-candidate
+          path: candidate/bun
+
+      - name: Apply only the two verified lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s candidate/npm/package-lock.json
+          test -s candidate/bun/bun.lock
+          cp candidate/npm/package-lock.json package-lock.json
+          cp candidate/bun/bun.lock bun.lock
+          git diff --exit-code -- package.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const p = require('./package.json');
+          const lock = require('./package-lock.json');
+          const expected = {
+            'body-parser':'1.20.9',
+            'ip-address':'10.7.7',
+            'qs':'6.16.2',
+            'source-map-js':'1.2.4',
+            'prisma':'6.19.3',
+            '@prisma/client':'6.19.3',
+            '@prisma/config':'6.19.3',
+            'effect':'3.21.0',
+            'react-is':'18.3.1'
+          };
+          for (const [name, version] of Object.entries(expected)) {
+            const actual = lock.packages?.['node_modules/' + name]?.version;
+            if (actual !== version) throw new Error(name + ': expected ' + version + ', got ' + actual);
+          }
+          if (p.dependencies?.firebase !== '^12.13.0') throw new Error('Firebase manifest range changed');
+          NODE
+          git add package-lock.json bun.lock
+          if git diff --cached --quiet; then
+            echo "No lockfile changes to commit."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore(deps): commit verified production dependency lockfiles"
+            git push origin HEAD:security/fix-safe-production-deps
+          fi
