@@ -205,6 +205,9 @@ jobs:
       - name: Apply repository migrations to isolated PostgreSQL
         run: npx prisma migrate deploy
 
+      - name: Verify current RLS behavior with a restricted PostgreSQL role
+        run: node scripts/diagnostics/verify-rls-restricted-role.mjs
+
       - name: Verify migrated schema
         run: |
           node --input-type=module <<'NODE'
