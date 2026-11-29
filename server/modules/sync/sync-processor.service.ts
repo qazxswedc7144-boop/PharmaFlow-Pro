@@ -505,7 +505,41 @@ export class SyncProcessorService {
         };
       }
 
-      await model.delete({ where: { id: entityId, tenantId } });
+      if (upperEntity === "INVENTORY_BATCH") {
+        const [movementCount, reservationCount, layerCount] = await Promise.all([
+          tx.inventoryMovement.count({ where: { batchId: entityId, tenantId } }),
+          tx.reservation.count({ where: { batchId: entityId, tenantId } }),
+          tx.inventoryLayer.count({ where: { batchId: entityId, tenantId } })
+        ]);
+        if (movementCount + reservationCount + layerCount > 0) {
+          return {
+            id: mutationId,
+            mutationId,
+            status: "REJECTED",
+            success: false,
+            errorCode: "INVENTORY_BATCH_IN_USE",
+            message: "لا يمكن حذف الدفعة لأنها مرتبطة بحركات مخزون أو حجوزات أو طبقات FIFO."
+          };
+        }
+      }
+
+      try {
+        await model.delete({ where: { id: entityId, tenantId } });
+      } catch (err: any) {
+        // A concurrent reference may be inserted after the preflight counts.
+        // Convert the FK restriction into a stable domain result, not a raw DB error.
+        if (upperEntity === "INVENTORY_BATCH" && err?.code === "P2003") {
+          return {
+            id: mutationId,
+            mutationId,
+            status: "REJECTED",
+            success: false,
+            errorCode: "INVENTORY_BATCH_IN_USE",
+            message: "لا يمكن حذف الدفعة لأنها أصبحت مرتبطة بسجل مخزون أو FIFO."
+          };
+        }
+        throw err;
+      }
       return { id: mutationId, mutationId, status: "SUCCESS", success: true, serverVersion: version + 1, processedAt: new Date().toISOString() };
     }
 
