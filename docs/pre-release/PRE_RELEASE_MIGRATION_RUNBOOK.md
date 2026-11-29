@@ -5,7 +5,7 @@
 
 ## 1. Purpose and non-goals
 
-Provide a controlled, auditable process to review four pending Prisma migrations, create and verify an external logical backup, restore it to an isolated PostgreSQL instance, rehearse the migrations there, and collect evidence before a separate owner decision.
+Provide a controlled, auditable record of the read-only production migration review and the completed logical-backup/isolated-restore rehearsal, then list remaining pre-release verification gates. This document records evidence; it is not execution authorization.
 
 This runbook does **not** authorize:
 - Running diagnostics against production.
@@ -17,7 +17,7 @@ This runbook does **not** authorize:
 ## 2. Verified repository and migration evidence
 
 Repository: [qazxswedc7144-boop/PharmaFlow-Pro](https://github.com/qazxswedc7144-boop/PharmaFlow-Pro)  
-Reviewed source ref: `main` at `efe3c4acce66a6e14b36a8b2b0df2af3a724abfe`.
+Reviewed source ref: `main` at `4731d57fbefa90599c7f24b4ffdc67b9eeb507f6` (2026-11-29).
 
 Relevant source evidence:
 - `prisma/schema.prisma` blob SHA: `db8adf49eba2af78bbfc57377061c2021dd9d644`.
@@ -26,13 +26,7 @@ Relevant source evidence:
 - `20261123100000_fifo_layer_cost_provenance/migration.sql` blob SHA: `db3b0113ad648a750d2f6b64e5dd07f0142bb32d`.
 - `20261123120000_invoice_payment_allocations/migration.sql` blob SHA: `0927c4480846dfc0f6e04344172d13963f0ccb40`.
 
-The preceding read-only production-ledger review recorded three applied migrations and these four pending migrations:
-1. `20261108184500_add_lock_and_replication_audit_actions`
-2. `20261122150000_accounting_periods_authoritative`
-3. `20261123100000_fifo_layer_cost_provenance`
-4. `20261123120000_invoice_payment_allocations`
-
-Treat that ledger snapshot as time-bound evidence, not a live assertion. Reconfirm only on an isolated restored copy before rehearsal. The precise applied migration names/checksums must be exported from that copy; do not infer them from this document.
+Read-only production-ledger verification on **2026-11-29** recorded **7 of 7 expected migrations completed**, with no missing, incomplete, mismatched, or extra migration entries. This is a dated observation, not an instruction to run migrations. The logical backup was restored successfully in the isolated `restore_test` database; its migration check also reported 7 completed. Recheck the migration ledger only as a read-only pre-release verification if the source state changes. Do not run migrations merely to reconfirm this evidence.
 
 ### 2.1 SQL review and dependencies
 
@@ -45,7 +39,7 @@ Treat that ledger snapshot as time-bound evidence, not a live assertion. Reconfi
 
 ### 2.2 Ordering and CASH findings
 
-Prisma applies pending migrations in lexicographic directory-name order. The lock/replication migration is dated **2026-11-08 18:45**, earlier than two migrations already reported applied in the production ledger (timestamps 20:20 and 21:00 on that date). This is unusual history ordering, not by itself proof that deployment will fail. Rehearse the exact repository migration set against a fresh isolated restore and retain the complete output. Never change timestamps or migration history to make the sequence appear consistent.
+Historical note: earlier reviews identified non-chronological migration timestamps. The 2026-11-29 read-only production ledger check reported all seven migrations complete. No migration rehearsal or deployment is currently called for. Never change timestamps or migration history to make the sequence appear consistent.
 
 The invoice-allocation migration contains:
 ```sql
@@ -60,7 +54,7 @@ File: `scripts/diagnostics/check_migration_readiness.sql`.
 - Run only against a disposable local database or isolated restored clone, after verifying the target host/database.
 - The SQL file contains a heuristic Fail-Closed guard that refuses database names containing `prod`, `production`, `pharmaflow`, `live`, `master`, or `primary`, unless the name also contains `restore`, `test`, or `ci`. This naming guard is not proof of environment identity; independently verify the host and target before use.
 - The script starts a read-only transaction and contains SELECT/catalog inspection plus PL/pgSQL diagnostic blocks that only emit NOTICE messages. It does not create tables, update rows, or modify migration history.
-- The `payments.status` check is conditional because the column is introduced by the fourth pending migration.
+- The `payments.status` diagnostic applies to the column present in the current schema.
 - Review every non-zero conflict count. A missing object before its migration is expected; rerun the same diagnostics after the isolated rehearsal to verify the final state.
 - The diagnostics cover 9 migration-defined indexes, 5 added columns, the 5 release-scope `AuditActionType` values, foreign keys (including tenant-scoped references), accounting-period overlap by calendar date, and FIFO layer `unitCost` versus source batch `cost`.
 - `AuditActionType` in this release must contain exactly these five expected values: `LOCK_ACQUIRED`, `LOCK_RELEASED`, `LOCK_EXTENDED`, `LOCK_RECOVERY`, `REPLICATION_PUBLISHED`. `BACKUP_UPLOAD` and `SESSION_CLEANED` are not required in this release and are deferred for a future decision.
@@ -77,92 +71,60 @@ File: `scripts/diagnostics/check_migration_readiness.sql`.
 | Accounting periods | Date-based overlap check | Detect inclusive calendar-date overlaps within a tenant. |
 | FIFO cost provenance | `inventory_layers.unitCost` versus `inventory_batches.cost` | Identify layer/batch cost differences above the diagnostic tolerance. |
 
-## 4. Backup preparation — logical database export
+## 4. Completed logical backup evidence
 
-### 4.1 Preconditions
+The owner reported completing the logical backup on **2026-11-29** from production PostgreSQL 17.11 through the Supabase Session Pooler (port 5432), using `pg_dump` 18.7 in Termux.
 
-1. Choose an encrypted storage destination outside the application repository and outside the production Supabase project. Restrict access to the release operators.
-2. Record the backup timestamp, source project reference, PostgreSQL major version, Supabase CLI version, and operator.
-3. Obtain connection strings through the approved secret manager. Do not commit them, paste them into tickets/chat, print them, or enable shell tracing (`set -x`).
-4. Confirm sufficient storage, network access, and a maintenance/consistency window. A logical dump is not a full Supabase project snapshot.
-5. Use the CLI version validated by the team. Confirm `supabase db dump --help` before use; command options can vary by CLI version. **يتطلب Supabase CLI v3 أو أحدث. تأكد من الإصدار قبل التشغيل.**
+Backup directory: `20261129-183819`.
 
-### 4.2 Export commands (template — do not execute against production as part of this PR)
+Reported artifacts and verification:
+- `schema.sql` (92 KB), `data.sql` (127 KB), and `full.sql` (179 KB): each passed `sha256sum -c`.
+- `full.sql` was produced after `pg_dump` warned about a circular foreign-key relationship involving `accounts`, to support a clean restore.
+- `backup.tar.gz.enc` (57 KB) was encrypted using AES-256-CBC with PBKDF2, stored outside GitHub and Supabase, then decrypted for the isolated restore test. Unencrypted files were deleted after verification.
+- The decrypted archive's `SHA256SUMS` check passed for all listed files.
 
-```bash
-set +x
-umask 077
-BACKUP_DIR="/secure/external/path/pharmaflow-pre-release-YYYYMMDD-HHMM"
-mkdir -p "$BACKUP_DIR"
+This is owner-reported evidence recorded in this runbook; the backup bytes and secret material are not stored in the repository. Do not upload the archive, SQL dumps, credentials, or encryption passphrase to GitHub or chat.
 
-# SOURCE_DB_URL must be injected from a secret manager, never hard-coded.
-: "${SOURCE_DB_URL:?Set SOURCE_DB_URL through the approved secret manager}"
+**Logical-backup scope limitations:** this backup does not include Supabase Storage object bytes or Supabase project configuration for Auth, Realtime, or Edge Functions. Those require separate recovery procedures and evidence. Do not describe this as a full Supabase project backup.
 
-supabase db dump --remote="$SOURCE_DB_URL" --role-only -f "$BACKUP_DIR/roles.sql"
-supabase db dump --remote="$SOURCE_DB_URL" -f "$BACKUP_DIR/schema.sql"
-supabase db dump --remote="$SOURCE_DB_URL" --use-copy --data-only \
-  -x "storage.buckets_vectors" -x "storage.vector_indexes" \
-  -f "$BACKUP_DIR/data.sql"
+## 5. Restore and migration verification — isolated PostgreSQL only
 
-sha256sum "$BACKUP_DIR/roles.sql" "$BACKUP_DIR/schema.sql" "$BACKUP_DIR/data.sql" \
-  > "$BACKUP_DIR/SHA256SUMS"
-```
+### 5.1 Completed isolated restore evidence
 
-**Backup acceptance:** all three files exist and are non-empty; `sha256sum -c SHA256SUMS` passes; file sizes and export logs are retained; the backup is encrypted and stored separately; source/target identity and tool versions are recorded. A successful command alone is not proof of recoverability.
+The owner reported decrypting the archive, verifying `SHA256SUMS`, and restoring `full.sql` into the isolated PostgreSQL database `restore_test` with `ON_ERROR_STOP=1`. The restore completed with `RESTORE_OK` and zero reported errors.
 
-**Important scope limitations:** Supabase CLI database dumps normally exclude managed schemas such as `auth` and `storage` by default. Database dumps do not include Storage object bytes. Auth configuration, provider settings, API keys, project settings, Edge Functions, secrets, Realtime configuration, extensions/integrations, and other project-level settings may require separate export/recreation. Inventory these explicitly and document what is included, excluded, or **not proven**. Do not claim a full project backup from these three SQL files.
+Reported post-restore checks:
+- `migrations_ok=7`
+- `tables_count=46` (45 application tables plus `_prisma_migrations`)
+- `fifo_bad_qty=0`
+- `bad_alloc=0`
+- `tenants_count=1`
+- `invoices_count=0`, confirmed by the owner as expected because production is pre-operational and no real sales invoices have been issued.
 
-## 5. Restore and migration rehearsal — isolated PostgreSQL only
+These results establish the reported backup/restore rehearsal for the stated scope. They do not prove all accounting balances, tenant-isolation behavior, or Supabase-managed/project-level recovery.
 
-### 5.1 Isolated target gate
+### 5.2 Remaining isolated verification
 
-Provision a fresh, disposable PostgreSQL instance that is not production and has no production application traffic. Use a distinct hostname and database name (for example, `pharmaflow_restore_rehearsal`). Restrict network access. Do not reuse a production connection string.
+- [ ] Compare critical table counts and financial totals between source evidence and restored database; document expected zero invoices.
+- [ ] Re-run the FIFO and payment/allocation diagnostics on the restored database and retain outputs.
+- [ ] Verify application-role RLS behavior on an isolated target using the actual application database role. The production read-only inspection as `postgres` does not establish runtime tenant isolation.
+- [ ] Verify the seven migration records/checksums read-only; investigate any discrepancy without editing migration history.
+- [ ] Inventory and separately test recovery for Storage object bytes and required Auth/Realtime/Edge Functions configuration.
 
-Before restoring, verify the target using a non-secret identity query and operator-reviewed host/database metadata. If the hostname, database name, or environment cannot be positively identified as the isolated target, **STOP**. Never echo connection URLs.
+Do not connect the restored database to production services or allow restored jobs/webhooks to create production side effects.
 
-```bash
-set +x
-: "${RESTORE_DATABASE_URL:?Set isolated restore URL from secret manager}"
-psql -X "$RESTORE_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
-  "SELECT current_database(), current_user, inet_server_addr(), inet_server_port();"
-```
+### 5.3 Prisma migration status — read-only only
 
-Acceptance: returned database, server address, and port match the approved isolated target record. Save the output (excluding secrets). A mismatch or ambiguous identity is an automatic stop.
-
-### 5.2 Restore
-
-Run only after the backup checksum gate passes and the target identity is confirmed:
-
-```bash
-psql -X --single-transaction --set ON_ERROR_STOP=1 \
-  --file "$BACKUP_DIR/roles.sql" \
-  --file "$BACKUP_DIR/schema.sql" \
-  --command 'SET session_replication_role = replica' \
-  --file "$BACKUP_DIR/data.sql" \
-  --dbname "$RESTORE_DATABASE_URL"
-```
-
-This restore template assumes the isolated target permits role/ownership restoration and that the backup files are compatible with its PostgreSQL version. Resolve any role/extension/ownership prerequisite on the isolated target only. Do not disable constraints or triggers outside this documented restore session. If restore fails, discard and recreate the isolated target from scratch; do not patch production or edit migration history.
-
-**Restore acceptance:** command exits zero; all expected application schemas/tables are present; representative row counts reconcile with the export manifest; key constraints are present; application roles/ownership are understood; backup checksums still pass. Record any excluded Supabase-managed/project data separately.
-
-### 5.3 Prisma status and deployment on the clone only
-
-Set both Prisma URLs to the isolated restored database using the approved secret manager. Ensure no inherited CI/Vercel environment can override them. Do not print values.
+The production read-only ledger check dated 2026-11-29 and the isolated restore both reported seven completed migrations. If a fresh status check is needed, point Prisma exclusively at the isolated restored database and verify the target identity first:
 
 ```bash
 set +x
 export DATABASE_URL="$RESTORE_DATABASE_URL"
 export DIRECT_URL="$RESTORE_DATABASE_URL"
-
-npx prisma migrate status
-npx prisma migrate deploy
 npx prisma migrate status
 ```
 
-**Hard gate:** the shell environment and target identity must be rechecked immediately before each Prisma command. These commands are for the isolated restored clone only. Do not run `db:release`; it invokes application bootstrap behavior beyond migration deployment. Do not run `migrate resolve`, do not edit `_prisma_migrations`, and do not manually mark any migration applied or rolled back.
-
-**Migration acceptance:** all four expected migrations complete in the Prisma-reported order; final `migrate status` reports no pending migrations; no failed/incomplete migration rows exist; the command logs and resulting migration ledger are saved. Any checksum mismatch, unexpected applied migration, drift suspicion, or SQL failure is a STOP requiring investigation on a disposable clone.
+Do **not** run `prisma migrate deploy`, `db:release`, `migrate resolve`, or any migration command that changes state as part of this runbook. Do not edit `_prisma_migrations` or manually mark migrations applied/rolled back. Any newly reported pending, failed, or checksum-mismatched migration is a stop-and-investigate condition; obtain owner review before proposing a separate migration plan.
 
 ## 6. Post-migration verification checklist
 
@@ -201,7 +163,7 @@ Never use this rollback procedure against production. Never delete, rewrite, or 
 
 | Risk | Evidence / impact | Required resolution |
 |---|---|---|
-| Non-chronological migration history | The 2026-11-08 18:45 migration is pending while later 20:20 and 21:00 migrations were reported applied. | Rehearse exact current main migration history on restored clone; inspect all checksums and status; explain any mismatch before release. |
+| Migration history ordering | Earlier reviews noted non-chronological migration timestamps; the 2026-11-29 read-only ledger check reported 7/7 complete. | Recheck read-only if repository or production state changes; investigate discrepancies without modifying migration history. |
 | `CASH` not in `PaymentStatus` enum | Schema enum has PAID, UNPAID, PARTIALLY_PAID; migration's CASH branch is unreachable for a valid enum value. | Capture actual counts; clarify business meaning; decide whether a forward-only correction is needed and test it on clone. |
 | Backup scope gaps | Managed `auth`/`storage` schemas and Storage objects/project configuration may not be included in DB dumps. | Produce a separate coverage inventory and recovery procedure for auth, Storage bytes, project settings, Edge Functions, secrets, Realtime and integrations. |
 | Overlapping accounting periods | Migration checks date range but has no exclusion constraint preventing tenant period overlap. | Prove application enforcement with tests or approve a separate database-level control before release. |
@@ -217,9 +179,9 @@ Production release remains **NO-GO** until all are true:
 3. Independent, encrypted backup is produced, checksummed, retained outside the project, and successfully restored in isolation.
 4. Storage/auth/project recovery scope is explicitly documented and accepted.
 5. Exact production migration ledger is reconciled with repository migration checksums on the isolated clone.
-6. All four migrations pass isolated rehearsal in order, with post-migration SQL diagnostics and targeted application tests.
+6. The seven-migration ledger and checksum state are reconciled read-only; no migration deployment is pending or authorized by this runbook.
 7. Risks above are resolved or explicitly accepted in writing by the owner.
 8. A separate change window, operator, monitoring plan, and recovery decision are approved.
 9. Owner provides explicit execution authorization for production. Only then may a separately reviewed procedure consider `prisma migrate deploy`; never `db:release`.
 
-**Current state:** preparation only. Production migration execution is not authorized.
+**Recorded state (2026-11-29):** seven migrations reported complete; encrypted logical backup and isolated restore reported successful. Production migration execution remains **not authorized**. Production invoice count was zero and was confirmed by the owner as expected because the system is pre-operational. Application-role RLS behavior remains a pre-launch verification gate.
