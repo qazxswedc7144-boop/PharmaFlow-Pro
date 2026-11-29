@@ -1,0 +1,58 @@
+name: IAM Wave 0 Reproduction Tests
+
+on:
+  push:
+    branches:
+      - test/iam-wave0-reproduction-tests
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'server/tests/iam-wave0-reproduction.integration.test.ts'
+      - 'docs/security/IAM_P0_REMEDIATION_SPEC.md'
+      - '.github/workflows/iam-wave0.yml'
+  workflow_dispatch:
+
+jobs:
+  iam-wave0-postgres:
+    name: PostgreSQL IAM reproduction tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: pharmaflow_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pharmaflow_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/pharmaflow_test?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/pharmaflow_test?schema=public
+      JWT_SECRET: ci-only-access-secret-32-characters-minimum
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-32-characters-minimum
+      ENCRYPTION_KEY: ci-only-encryption-key-32-characters-minimum
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund --legacy-peer-deps
+      - name: Validate Prisma schema
+        run: npx prisma validate
+      - name: Generate Prisma Client
+        run: npx prisma generate
+      - name: Apply migrations to isolated CI PostgreSQL only
+        run: npx prisma migrate deploy
+      - name: Run IAM Wave 0 reproduction suite
+        run: npx vitest run server/tests/iam-wave0-reproduction.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
