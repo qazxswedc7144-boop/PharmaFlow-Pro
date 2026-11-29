@@ -52,7 +52,7 @@ jobs:
         run: |
           git diff --exit-code -- package.json
           bun install --frozen-lockfile --lockfile-only
-          bun --eval <<'BUN'
+          bun -e "$(cat <<'BUN'
           import fs from "node:fs";
 
           const npmLock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
@@ -151,6 +151,7 @@ jobs:
 
           console.log("All dependency lockfile acceptance gates passed.");
           BUN
+          )"
 
       - name: Upload generated lockfiles
         uses: actions/upload-artifact@v4
