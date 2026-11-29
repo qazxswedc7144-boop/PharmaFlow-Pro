@@ -298,8 +298,14 @@ jobs:
           grep -F '"prisma": ["prisma@6.19.3"' bun.lock > audit-reports/bun/prisma-baseline.txt
           grep -F '"effect": ["effect@3.21.0"' bun.lock > audit-reports/bun/effect-baseline.txt
 
-      - name: Update Bun lockfile without installing dependencies
-        run: bun install --lockfile-only
+      - name: Update only approved Bun package resolutions and write lockfile only
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun update body-parser ip-address qs source-map-js
+          cmp package.json audit-reports/bun/package.json.baseline
+          bun install --lockfile-only
+          cmp package.json audit-reports/bun/package.json.baseline
 
       - name: Assert Bun candidate lock versions and deferred paths
         shell: bash
