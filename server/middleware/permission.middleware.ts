@@ -129,14 +129,19 @@ async function resolveBranchContext(
   };
 }
 
-function requestedBranchId(req: Request): string | undefined {
-  const header = req.headers["x-branch-id"];
-  if (typeof header === "string" && header.trim()) return header.trim();
+function requestedBranchId(req: Request): string | undefined | null {
+  const candidates = [
+    req.headers["x-branch-id"],
+    req.params?.branchId,
+    req.body && typeof req.body.branchId === "string" ? req.body.branchId : undefined,
+  ]
+    .filter((value): value is string => typeof value === "string" && Boolean(value.trim()))
+    .map((value) => value.trim());
 
-  const bodyBranch = req.body && typeof req.body.branchId === "string"
-    ? req.body.branchId.trim()
-    : "";
-  return bodyBranch || undefined;
+  // If the same request names two different branches, do not let middleware
+  // authorize one while the route handler consumes the other.
+  if (new Set(candidates).size > 1) return null;
+  return candidates[0];
 }
 
 function denyPermission(res: Response, permission?: string, permissions?: string[]): void {
@@ -161,6 +166,10 @@ export function requirePermission(permission: string) {
 
     try {
       const targetBranchId = requestedBranchId(req);
+      if (targetBranchId === null) {
+        denyPermission(res, permission);
+        return;
+      }
       const resolved = await resolveBranchContext(authReq, req, targetBranchId);
       if (!resolved) {
         denyPermission(res, permission);
@@ -199,6 +208,10 @@ export function requireAnyPermission(permissions: string[]) {
 
     try {
       const targetBranchId = requestedBranchId(req);
+      if (targetBranchId === null) {
+        denyPermission(res, undefined, permissions);
+        return;
+      }
       const resolved = await resolveBranchContext(authReq, req, targetBranchId);
       if (!resolved) {
         denyPermission(res, undefined, permissions);
@@ -235,9 +248,16 @@ export function requireBranchAccess(branchIdExtractor?: (req: Request) => string
     }
 
     try {
-      const targetBranchId = branchIdExtractor
-        ? branchIdExtractor(req)
-        : requestedBranchId(req) || (req.params && req.params.branchId);
+      const requested = requestedBranchId(req);
+      const extracted = branchIdExtractor ? branchIdExtractor(req) : undefined;
+      if (requested === null || (extracted && requested && extracted !== requested)) {
+        res.status(403).json({
+          error: "BRANCH_ACCESS_DENIED",
+          message: "تعارضت معرفات الفروع في الطلب.",
+        });
+        return;
+      }
+      const targetBranchId = extracted || requested || undefined;
 
       if (!targetBranchId) {
         res.status(403).json({
