@@ -152,7 +152,7 @@ export class AuthorizationService {
     }
 
     // 7. Compute effective permissions from roles
-    const effective = await this.getUserEffectivePermissions(tenantId, user.userId, user.role);
+    const effective = await this.getUserEffectivePermissions(tenantId, user.userId);
     if (effective.has('*') || effective.has(permissionKey)) {
       return { allowed: true, reason: `Permission granted via role matrix for ${permissionKey}` };
     }
