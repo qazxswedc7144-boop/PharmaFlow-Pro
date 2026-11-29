@@ -735,5 +735,108 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect(await prisma.journalEntry.count({ where: { sourceId: purchaseInvoiceId, tenantId: ctx.tenantAId } })).toBe(1);
   });
 
+
+  it("restricts InventoryBatch deletion for every historical reference and rejects cross-tenant sync deletes", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const { SyncProcessorService } = await import("../modules/sync/sync-processor.service.js");
+    const { DeviceService } = await import("../modules/sync/device.service.js");
+
+    const makeBatch = async (suffix: string, tenantId = ctx.tenantAId, productId = ctx.productAId) =>
+      prisma.inventoryBatch.create({
+        data: {
+          tenantId, productId, batchNumber: `DELETE-CHECK-${suffix}-${ctx.suffix}`,
+          initialQty: 2, stockQuantity: 2, cost: 1
+        }
+      });
+    const expectRestricted = async (batchId: string) => {
+      await expect(prisma.inventoryBatch.delete({ where: { id: batchId } }))
+        .rejects.toMatchObject({ code: "P2003" });
+    };
+
+    const unused = await makeBatch("unused");
+    await expect(prisma.inventoryBatch.delete({ where: { id: unused.id } })).resolves.toMatchObject({ id: unused.id });
+
+    const movementBatch = await makeBatch("movement");
+    await prisma.inventoryMovement.create({
+      data: {
+        tenantId: ctx.tenantAId, productId: ctx.productAId, batchId: movementBatch.id,
+        qty: 1, type: "STOCK_IN", previousStock: 0, currentStock: 1
+      }
+    });
+    await expectRestricted(movementBatch.id);
+
+    for (const status of ["ACTIVE", "COMPLETED", "EXPIRED", "CANCELLED"] as const) {
+      const batch = await makeBatch(`reservation-${status}`);
+      const reservation = await prisma.reservation.create({
+        data: {
+          tenantId: ctx.tenantAId, productId: ctx.productAId, batchId: batch.id,
+          quantity: 1, status, expiresAt: new Date(Date.now() + 60000)
+        }
+      });
+      await expectRestricted(batch.id);
+      await prisma.reservation.delete({ where: { id: reservation.id } });
+      await prisma.inventoryBatch.delete({ where: { id: batch.id } });
+    }
+
+    const layerBatch = await makeBatch("layer");
+    await prisma.inventoryLayer.create({
+      data: {
+        tenantId: ctx.tenantAId, productId: ctx.productAId, batchId: layerBatch.id,
+        batchNumber: layerBatch.batchNumber, sourceReferenceId: `CI-LAYER-${ctx.suffix}`,
+        sourceReferenceType: "TEST", sourceKey: `ci-delete-layer:${ctx.suffix}`,
+        quantityInitial: 2, quantityRemaining: 2, unitCost: 1
+      }
+    });
+    await expectRestricted(layerBatch.id);
+
+    const tenantBProduct = await prisma.product.create({
+      data: { tenantId: ctx.tenantBId, name: `CI Tenant B Batch Product ${ctx.suffix}`, price: 1, cost: 1, stockQuantity: 0 }
+    });
+    const tenantBBatch = await makeBatch("tenant-b", ctx.tenantBId, tenantBProduct.id);
+    const deviceId = `ci-batch-delete-device-${ctx.suffix}`;
+    await DeviceService.registerDevice({
+      deviceId, deviceName: "CI Batch Delete Device", tenantId: ctx.tenantAId,
+      branchId: ctx.branchAId, userId: ctx.userAId, appVersion: "ci", schemaVersion: 1
+    });
+    const referencedBatchSync = await SyncProcessorService.processBatch({
+      envelope: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, deviceId,
+        timestamp: Date.now(), schemaVersion: 1, clientVersion: "ci",
+        mutations: [{
+          id: randomUUID(), entity: "INVENTORY_BATCH", entityId: movementBatch.id,
+          operation: "DELETE", payload: {}, idempotencyKey: randomUUID(),
+          timestamp: Date.now(), version: 1
+        }]
+      },
+      authenticatedTenantId: ctx.tenantAId,
+      authenticatedUserId: ctx.userAId,
+      authenticatedUserRole: "ADMIN"
+    });
+    expect(referencedBatchSync.results[0]).toMatchObject({
+      status: "REJECTED", success: false, errorCode: "INVENTORY_BATCH_IN_USE",
+      message: "لا يمكن حذف الدفعة لأنها مرتبطة بحركات مخزون أو حجوزات أو طبقات FIFO."
+    });
+
+    const syncResult = await SyncProcessorService.processBatch({
+      envelope: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, deviceId,
+        timestamp: Date.now(), schemaVersion: 1, clientVersion: "ci",
+        mutations: [{
+          id: randomUUID(), entity: "INVENTORY_BATCH", entityId: tenantBBatch.id,
+          operation: "DELETE", payload: {}, idempotencyKey: randomUUID(),
+          timestamp: Date.now(), version: 1
+        }]
+      },
+      authenticatedTenantId: ctx.tenantAId,
+      authenticatedUserId: ctx.userAId,
+      authenticatedUserRole: "ADMIN"
+    });
+    expect(syncResult.results[0]).toMatchObject({
+      status: "UNAUTHORIZED", success: false, errorCode: "CROSS_TENANT_VIOLATION"
+    });
+    expect(await prisma.inventoryBatch.count({ where: { id: tenantBBatch.id, tenantId: ctx.tenantBId } })).toBe(1);
+  });
+
 }, { includeSyncRoutes: true, includeAccountingRoutes: true });
 
