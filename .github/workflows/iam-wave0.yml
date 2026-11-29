@@ -11,6 +11,10 @@ on:
     paths:
       - 'server/tests/iam-wave0-reproduction.integration.test.ts'
       - 'server/tests/iam-001-branch-isolation.integration.test.ts'
+      - 'server/tests/iam-002-effective-permissions.integration.test.ts'
+      - 'server/routes/rbac.routes.ts'
+      - 'server/services/rbac/authorization.service.ts'
+      - 'server/services/rbac/permission.service.ts'
       - 'server/middleware/permission.middleware.ts'
       - 'docs/security/IAM_P0_REMEDIATION_SPEC.md'
       - '.github/workflows/iam-wave0.yml'
@@ -55,7 +59,7 @@ jobs:
         run: npx prisma generate
       - name: Apply migrations to isolated CI PostgreSQL only
         run: npx prisma migrate deploy
-      - name: Run IAM Wave 0 characterization and IAM-001 security suites
-        run: npx vitest run server/tests/iam-wave0-reproduction.integration.test.ts server/tests/iam-001-branch-isolation.integration.test.ts --reporter=verbose --maxWorkers=1
+      - name: Run IAM Wave 0, IAM-001 and IAM-002 PostgreSQL suites
+        run: npx vitest run server/tests/iam-wave0-reproduction.integration.test.ts server/tests/iam-001-branch-isolation.integration.test.ts server/tests/iam-002-effective-permissions.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
