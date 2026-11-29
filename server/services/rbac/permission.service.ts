@@ -203,12 +203,13 @@ export class PermissionService {
     return SYSTEM_ROLE_PERMISSIONS[normalized] || [];
   }
 
-  static getCacheKey(tenantId: string, userId: string): string {
-    return `${tenantId}:${userId}`;
+  static getCacheKey(tenantId: string, userId: string, baseRole?: string | null, version = 0): string {
+    const normalizedRole = (baseRole || "NO_ROLE").toUpperCase().trim();
+    return `${tenantId}:${userId}:${normalizedRole}:v${version}`;
   }
 
-  static getCachedPermissions(tenantId: string, userId: string): PermissionCacheEntry | null {
-    const key = this.getCacheKey(tenantId, userId);
+  static getCachedPermissions(tenantId: string, userId: string, baseRole?: string | null, version = 0): PermissionCacheEntry | null {
+    const key = this.getCacheKey(tenantId, userId, baseRole, version);
     const entry = this.cache.get(key);
     if (!entry) return null;
     if (Date.now() > entry.expiresAt) {
@@ -223,9 +224,11 @@ export class PermissionService {
     userId: string,
     permissions: Set<string>,
     roles: string[],
-    branchAssignments: string[]
+    branchAssignments: string[],
+    baseRole?: string | null,
+    version = 0
   ): void {
-    const key = this.getCacheKey(tenantId, userId);
+    const key = this.getCacheKey(tenantId, userId, baseRole, version);
     this.cache.set(key, {
       permissions,
       roles,
@@ -237,15 +240,16 @@ export class PermissionService {
 
   static invalidateUser(userId: string): void {
     for (const key of this.cache.keys()) {
-      if (key.endsWith(`:${userId}`)) {
+      if (key.split(":")[1] === userId) {
         this.cache.delete(key);
       }
     }
   }
 
   static invalidateUserCache(tenantId: string, userId: string): void {
-    const key = this.getCacheKey(tenantId, userId);
-    this.cache.delete(key);
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(`${tenantId}:${userId}:`)) this.cache.delete(key);
+    }
     console.log(`[RBAC CACHE] Invalidated cache for user ${userId} in tenant ${tenantId}`);
   }
 
