@@ -526,7 +526,7 @@ model InventoryMovement {
   productId     String
   product       Product         @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
   batchId       String?
-  batch         InventoryBatch? @relation(fields: [batchId, tenantId], references: [id, tenantId], onDelete: SetNull)
+  batch         InventoryBatch? @relation(fields: [batchId, tenantId], references: [id, tenantId], onDelete: Restrict)
   qty           Int // Positive for additions, negative for reductions
   type          MovementType
   referenceId   String? // Document ID triggering this
@@ -652,7 +652,7 @@ model Reservation {
   productId     String
   product       Product           @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
   batchId       String?
-  batch         InventoryBatch?   @relation(fields: [batchId, tenantId], references: [id, tenantId], onDelete: SetNull)
+  batch         InventoryBatch?   @relation(fields: [batchId, tenantId], references: [id, tenantId], onDelete: Restrict)
   quantity      Int
   status        ReservationStatus @default(ACTIVE)
   userId        String?
