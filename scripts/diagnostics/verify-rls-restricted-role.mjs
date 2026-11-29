@@ -70,7 +70,7 @@ try {
   await admin.query("GRANT USAGE ON SCHEMA public TO " + role);
   await admin.query("GRANT SELECT,INSERT,UPDATE,DELETE ON public.tenant_sales_policies TO " + role);
 
-  await admin.query('INSERT INTO public.tenants ("id","name") VALUES ($1,$2)', [tenantId, "RLS fixture " + tenantId]);
+  await admin.query('INSERT INTO public.tenants ("id","name","createdAt","updatedAt") VALUES ($1,$2,NOW(),NOW())', [tenantId, "RLS fixture " + tenantId]);
   tenantCreated = true;
   await admin.query(
     'INSERT INTO public.tenant_sales_policies ' +
