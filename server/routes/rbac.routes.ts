@@ -320,7 +320,7 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
         isActive: true,
         tenantUsers: { some: { tenantId } },
       },
-      select: { id: true, role: true, isActive: true },
+      select: { id: true },
     });
 
     if (!targetUser) {
@@ -331,7 +331,6 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
     const permissions = await AuthorizationService.getUserEffectivePermissions(
       tenantId,
       targetUser.id,
-      targetUser.role,
     );
 
     res.json({
