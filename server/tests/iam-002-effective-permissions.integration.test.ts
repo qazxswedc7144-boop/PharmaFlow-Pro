@@ -110,5 +110,49 @@ definePostgresHttpSuite(
       const result = await getPermissions(ctx.userBId, ctx.tokenA);
       expect([403, 404]).toContain(result.status);
     });
+
+    it("uses TenantUser.role per tenant and refreshes cached permissions after role change", async () => {
+      const scopedUsername = `ci_iam002_multi_tenant_${ctx.suffix}`;
+      const scopedUser = await prisma.user.create({
+        data: { username: scopedUsername, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      try {
+        await prisma.tenantUser.createMany({
+          data: [
+            { tenantId: ctx.tenantAId, userId: scopedUser.id, role: "CASHIER" },
+            { tenantId: ctx.tenantBId, userId: scopedUser.id, role: "TENANT_ADMIN" },
+          ],
+        });
+
+        const tenantAToken = tokenFor(scopedUser.id, scopedUsername, "CASHIER", ctx.tenantAId);
+        const tenantBToken = tokenFor(scopedUser.id, scopedUsername, "CASHIER", ctx.tenantBId);
+        const tenantAResult = await getPermissions(scopedUser.id, tenantAToken);
+        const tenantBResult = await getPermissions(scopedUser.id, tenantBToken);
+        expect(tenantAResult.status, JSON.stringify(tenantAResult.body)).toBe(200);
+        expect(tenantBResult.status, JSON.stringify(tenantBResult.body)).toBe(200);
+        expect(tenantAResult.body.data.effectivePermissions).not.toContain("users.create");
+        expect(tenantBResult.body.data.effectivePermissions).toContain("users.create");
+
+        await prisma.tenantUser.update({
+          where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: scopedUser.id } },
+          data: { role: "TENANT_ADMIN", updatedAt: new Date(Date.now() + 2000) },
+        });
+        const changedRoleResult = await getPermissions(scopedUser.id, tenantAToken);
+        expect(changedRoleResult.status, JSON.stringify(changedRoleResult.body)).toBe(200);
+        expect(changedRoleResult.body.data.effectivePermissions).toContain("users.create");
+
+        await prisma.tenantUser.delete({
+          where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: scopedUser.id } },
+        });
+        const removedMembershipResult = await getPermissions(scopedUser.id, tenantAToken);
+        expect(removedMembershipResult.status).toBe(403);
+      } finally {
+        PermissionService.invalidateUser(scopedUser.id);
+        await prisma.userRole.deleteMany({ where: { userId: scopedUser.id } });
+        await prisma.userPermissionOverride.deleteMany({ where: { userId: scopedUser.id } });
+        await prisma.tenantUser.deleteMany({ where: { userId: scopedUser.id } });
+        await prisma.user.delete({ where: { id: scopedUser.id } });
+      }
+    });
   },
 );
