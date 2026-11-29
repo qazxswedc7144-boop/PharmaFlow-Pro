@@ -53,37 +53,52 @@ jobs:
       - name: Install exact baseline
         run: npm ci --legacy-peer-deps
 
-      - name: Apply compatible npm audit fixes (no force)
+      - name: Update only approved direct dependency trees
         shell: bash
         run: |
-          set +e
-          npm audit fix --omit=dev --json > audit-reports/audit-fix-result.json 2>&1
-          FIX_EXIT=$?
-          echo "$FIX_EXIT" > audit-reports/audit-fix.exit
-          set -e
-          # Never permit direct dependency manifest edits or Firebase range changes.
-          if ! cmp -s package.json audit-reports/package.before.json; then
-            echo "package.json changed; refusing to continue."
-            diff -u audit-reports/package.before.json package.json || true
-            exit 1
-          fi
-          # Preserve evidence even if npm reports remaining vulnerabilities.
-          echo "npm audit fix exit code: $FIX_EXIT"
+          npm update body-parser ip-address qs source-map-js --legacy-peer-deps
+          git diff --exit-code -- package.json
+          node <<'NODE'
+          const lock = require('./package-lock.json');
+          const expected = ['6.19.3'];
+          for (const name of ['prisma', '@prisma/client']) {
+            const version = lock.packages?.['node_modules/' + name]?.version;
+            if (!expected.includes(version)) {
+              throw new Error(`${name} must remain exactly 6.19.3; found ${version}`);
+            }
+          }
+          const manifest = require('./package.json');
+          if (manifest.dependencies?.firebase !== '^12.13.0') {
+            throw new Error('Firebase range changed');
+          }
+          NODE
 
-      - name: Refresh Bun lockfile
-        run: bun install --lockfile-only
+      - name: Refresh and verify Bun lockfile
+        shell: bash
+        run: |
+          bun install --lockfile-only
+          bun install --frozen-lockfile
 
       - name: Verify manifest and dependency constraints
         shell: bash
         run: |
+          git diff --exit-code -- package.json
           cmp package.json audit-reports/package.before.json
-          node -e "const p=require('./package.json'); if(p.dependencies.firebase!=='^12.13.0') throw new Error('Firebase range changed');"
+          node <<'NODE'
+          const lock = require('./package-lock.json');
+          for (const name of ['prisma', '@prisma/client']) {
+            const version = lock.packages?.['node_modules/' + name]?.version;
+            if (version !== '6.19.3') throw new Error(`${name} changed: ${version}`);
+          }
+          const p = require('./package.json');
+          if (p.dependencies.firebase !== '^12.13.0') throw new Error('Firebase range changed');
+          NODE
           git diff --check
           git diff -- package.json > audit-reports/package-json.diff
-          git diff --stat > audit-reports/lockfile-diff-stat.txt
+          git diff --stat -- package-lock.json bun.lock > audit-reports/lockfile-diff-stat.txt
           git diff -- package-lock.json bun.lock > audit-reports/lockfiles.diff
 
-      - name: Post-fix audit and dependency tree
+      - name: Post-update audit and dependency tree
         shell: bash
         run: |
           set +e
@@ -96,6 +111,9 @@ jobs:
           set -e
 
       - name: Prisma validation and generation
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          DIRECT_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
         run: |
           npx prisma validate
           npx prisma generate
