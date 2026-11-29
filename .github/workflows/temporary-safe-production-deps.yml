@@ -50,6 +50,14 @@ jobs:
       - name: Install npm baseline strictly from package-lock
         run: npm ci --legacy-peer-deps
 
+      - name: Baseline npm build diagnostic (before dependency updates)
+        shell: bash
+        run: |
+          set +e
+          npm run build > audit-reports/npm/build-baseline.log 2>&1
+          echo $? > audit-reports/npm/build-baseline.exit
+          set -e
+
       - name: Capture valid npm baseline tree and audit
         shell: bash
         run: |
@@ -140,8 +148,13 @@ jobs:
       - name: Typecheck on clean npm tree
         run: npm run typecheck
 
-      - name: Build on clean npm tree
-        run: npm run build
+      - name: Build on clean npm tree (capture result and continue diagnostics)
+        shell: bash
+        run: |
+          set +e
+          npm run build > audit-reports/npm/build-candidate.log 2>&1
+          echo $? > audit-reports/npm/build-candidate.exit
+          set -e
 
       - name: Tests on clean npm tree (543 core + 38 Phase C)
         shell: bash
@@ -149,6 +162,7 @@ jobs:
           NODE_ENV: test
         run: |
           mkdir -p audit-reports/npm
+          set -o pipefail
           npx vitest run --reporter=verbose \
             server/tests/fifo-tenant-boundary.test.ts \
             server/tests/p0-02-tenant-autolink.test.ts \
@@ -226,11 +240,16 @@ jobs:
             src/core/workflow/workflowExecution.post-commit.test.ts \
             src/features/inventory/services/phase0a-fifo-expiry-safety.test.ts \
             src/features/inventory/workflows/__tests__/InventoryAdjustmentWorkflow.failure-injection.test.ts \
-            server/tests/inventory-move-expiry-safety.test.ts
+            server/tests/inventory-move-expiry-safety.test.ts 2>&1 | tee audit-reports/npm/core-tests.log
           npx vitest run --config vitest.phase-c.config.ts --reporter=verbose --maxWorkers=1 \
             server/tests/purchase-lifecycle-financial-integrity.test.ts \
-            server/tests/supplier-payment-financial-integrity.test.ts
+            server/tests/supplier-payment-financial-integrity.test.ts 2>&1 | tee audit-reports/npm/phase-c-tests.log
           
+
+      - name: Enforce candidate build result
+        shell: bash
+        run: |
+          test "$(cat audit-reports/npm/build-candidate.exit)" = "0"
 
       - name: Write npm audit summary
         if: always()
@@ -250,6 +269,8 @@ jobs:
             '- Candidate generation: npm update of body-parser, ip-address, qs, source-map-js only.',
             '- Candidate verification: removed node_modules, then npm ci --legacy-peer-deps from candidate package-lock.json.',
             '- All npm ls, audit, Prisma, typecheck, build and curated tests run in this isolated npm job.',
+            '- Baseline and candidate build exit codes/logs are included. Candidate build failure remains a hard gate after curated tests finish.',
+            '- If both builds fail with the same missing react-is import, the baseline log establishes that this predates the four approved dependency updates; package.json remains untouched.'
             '- Deferred: Prisma/Prisma Client/@prisma/config remain 6.19.3; effect remains 3.21.0.',
             '- Deferred: Firebase manifest remains ^12.13.0; firebase and @grpc/grpc-js lock versions are asserted unchanged.',
             '',
