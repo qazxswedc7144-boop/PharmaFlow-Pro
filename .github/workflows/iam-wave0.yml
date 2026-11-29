@@ -1,14 +1,17 @@
-name: IAM Wave 0 Reproduction Tests
+name: IAM Wave 0 + Wave 1A Branch Isolation Tests
 
 on:
   push:
     branches:
       - test/iam-wave0-reproduction-tests
+      - fix/iam-001-branch-isolation
   pull_request:
     branches:
       - main
     paths:
       - 'server/tests/iam-wave0-reproduction.integration.test.ts'
+      - 'server/tests/iam-001-branch-isolation.integration.test.ts'
+      - 'server/middleware/permission.middleware.ts'
       - 'docs/security/IAM_P0_REMEDIATION_SPEC.md'
       - '.github/workflows/iam-wave0.yml'
   workflow_dispatch:
@@ -52,7 +55,7 @@ jobs:
         run: npx prisma generate
       - name: Apply migrations to isolated CI PostgreSQL only
         run: npx prisma migrate deploy
-      - name: Run IAM Wave 0 reproduction suite
-        run: npx vitest run server/tests/iam-wave0-reproduction.integration.test.ts --reporter=verbose --maxWorkers=1
+      - name: Run IAM Wave 0 characterization and IAM-001 security suites
+        run: npx vitest run server/tests/iam-wave0-reproduction.integration.test.ts server/tests/iam-001-branch-isolation.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
