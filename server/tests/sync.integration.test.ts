@@ -799,6 +799,25 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
       deviceId, deviceName: "CI Batch Delete Device", tenantId: ctx.tenantAId,
       branchId: ctx.branchAId, userId: ctx.userAId, appVersion: "ci", schemaVersion: 1
     });
+    const referencedBatchSync = await SyncProcessorService.processBatch({
+      envelope: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, deviceId,
+        timestamp: Date.now(), schemaVersion: 1, clientVersion: "ci",
+        mutations: [{
+          id: randomUUID(), entity: "INVENTORY_BATCH", entityId: movementBatch.id,
+          operation: "DELETE", payload: {}, idempotencyKey: randomUUID(),
+          timestamp: Date.now(), version: 1
+        }]
+      },
+      authenticatedTenantId: ctx.tenantAId,
+      authenticatedUserId: ctx.userAId,
+      authenticatedUserRole: "ADMIN"
+    });
+    expect(referencedBatchSync.results[0]).toMatchObject({
+      status: "REJECTED", success: false, errorCode: "INVENTORY_BATCH_IN_USE",
+      message: "لا يمكن حذف الدفعة لأنها مرتبطة بحركات مخزون أو حجوزات أو طبقات FIFO."
+    });
+
     const syncResult = await SyncProcessorService.processBatch({
       envelope: {
         tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, deviceId,
