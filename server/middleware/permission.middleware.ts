@@ -3,6 +3,150 @@ import { Request, Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { UserIdentityContext } from "../services/rbac/types.js";
+import { PolicyEngine } from "../services/rbac/policy.engine.js";
+import { prisma } from "../database/prisma.js";
+
+interface ResolvedBranchContext {
+  userContext: UserIdentityContext;
+  tenantId: string;
+  targetBranchId?: string;
+}
+
+/**
+ * Resolve the selected branch as a resource, never as the caller's identity.
+ * The caller's branch is sourced only from a signed claim corroborated by
+ * BranchUser, or from an authoritative BranchUser membership in PostgreSQL.
+ */
+async function resolveBranchContext(
+  authReq: AuthenticatedRequest,
+  req: Request,
+  targetBranchId?: string | null,
+): Promise<ResolvedBranchContext | null> {
+  const actor = authReq.user;
+  if (!actor) return null;
+
+  const role = String(actor.role || "").toUpperCase();
+  const isPlatformOwner = role === "PLATFORM_OWNER" || role === "SUPER_ADMIN";
+  const headerTenant =
+    typeof req.headers["x-tenant-id"] === "string"
+      ? req.headers["x-tenant-id"].trim()
+      : undefined;
+  const tenantId = actor.tenantId || (isPlatformOwner ? headerTenant : undefined);
+  if (!tenantId || (tenantId === "default-tenant" && process.env.NODE_ENV === "production")) {
+    return null;
+  }
+
+  // A tenant membership is required for tenant-scoped actors. Platform owners
+  // may enter a tenant explicitly, but are still constrained to that tenant
+  // for this branch operation.
+  const tenantMembership = await prisma.tenantUser.findFirst({
+    where: { tenantId, userId: actor.userId },
+    select: { role: true },
+  });
+  if (!tenantMembership && !isPlatformOwner) return null;
+
+  const claimedBranchId = actor.branchId || undefined;
+  let trustedBranchId: string | undefined;
+
+  if (claimedBranchId) {
+    const claimedMembership = await prisma.branchUser.findFirst({
+      where: {
+        tenantId,
+        userId: actor.userId,
+        branchId: claimedBranchId,
+        branch: { isActive: true },
+      },
+      select: { branchId: true },
+    });
+    if (claimedMembership) trustedBranchId = claimedMembership.branchId;
+  }
+
+  if (!trustedBranchId) {
+    const defaultMembership = await prisma.branchUser.findFirst({
+      where: {
+        tenantId,
+        userId: actor.userId,
+        branch: { isActive: true },
+      },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      select: { branchId: true },
+    });
+    trustedBranchId = defaultMembership?.branchId;
+  }
+
+  const userContext: UserIdentityContext = {
+    userId: actor.userId,
+    username: actor.username,
+    role: actor.role,
+    tenantId,
+    // Never populate this field from request headers, params, or body.
+    branchId: trustedBranchId,
+  };
+
+  if (!targetBranchId) {
+    return { userContext, tenantId };
+  }
+
+  // Query with the actor's tenant in the WHERE clause. A foreign-tenant
+  // branch therefore fails closed before the policy engine is consulted.
+  const targetBranch = await prisma.branch.findFirst({
+    where: { id: targetBranchId, tenantId, isActive: true },
+    select: { id: true, tenantId: true },
+  });
+  if (!targetBranch) return null;
+
+  const targetMembership = await prisma.branchUser.findFirst({
+    where: { tenantId, userId: actor.userId, branchId: targetBranch.id },
+    select: { branchId: true },
+  });
+
+  const tenantRole = String(tenantMembership?.role || "").toUpperCase();
+  const isTenantWideAdmin =
+    role === "TENANT_ADMIN" ||
+    role === "PLATFORM_OWNER" ||
+    tenantRole === "TENANT_ADMIN";
+
+  // ADMIN is deliberately not a tenant-wide bypass. Ordinary users must
+  // possess an actual BranchUser row for the selected branch.
+  if (!isTenantWideAdmin && !targetMembership) return null;
+
+  // For a multi-branch user, the target is placed in the policy context only
+  // after the matching BranchUser membership has been verified in PostgreSQL.
+  const policyContext: UserIdentityContext = {
+    ...userContext,
+    role: isTenantWideAdmin ? "TENANT_ADMIN" : actor.role,
+    branchId: isTenantWideAdmin ? trustedBranchId : targetMembership!.branchId,
+  };
+
+  if (!PolicyEngine.canAccessBranchInTenant(policyContext, targetBranch.id, targetBranch.tenantId)) {
+    return null;
+  }
+
+  return {
+    userContext: { ...userContext, branchId: targetBranch.id },
+    tenantId,
+    targetBranchId: targetBranch.id,
+  };
+}
+
+function requestedBranchId(req: Request): string | undefined {
+  const header = req.headers["x-branch-id"];
+  if (typeof header === "string" && header.trim()) return header.trim();
+
+  const bodyBranch = req.body && typeof req.body.branchId === "string"
+    ? req.body.branchId.trim()
+    : "";
+  return bodyBranch || undefined;
+}
+
+function denyPermission(res: Response, permission?: string, permissions?: string[]): void {
+  res.status(403).json({
+    error: "PERMISSION_DENIED",
+    message: "ليس لديك الصلاحية الكافية لتنفيذ هذا الإجراء.",
+    ...(permission ? { requiredPermission: permission } : {}),
+    ...(permissions ? { requiredPermissions: permissions } : {}),
+  });
+}
 
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -15,52 +159,30 @@ export function requirePermission(permission: string) {
       return;
     }
 
-    const userRoleStr = String(authReq.user.role);
-    const isPlatformOwner = userRoleStr === 'PLATFORM_OWNER' || userRoleStr === 'SUPER_ADMIN';
-    const headerTenant = typeof req.headers["x-tenant-id"] === "string" ? req.headers["x-tenant-id"].trim() : undefined;
-    const tenantId = authReq.user.tenantId || (isPlatformOwner ? headerTenant : undefined);
+    try {
+      const targetBranchId = requestedBranchId(req);
+      const resolved = await resolveBranchContext(authReq, req, targetBranchId);
+      if (!resolved) {
+        denyPermission(res, permission);
+        return;
+      }
 
-    if (!tenantId && !isPlatformOwner) {
-      res.status(401).json({
-        error: "TENANT_REQUIRED",
-        message: "يتطلب هذا الإجراء تحديد مؤسسة صالحة وموثوقة."
+      const hasAccess = await AuthorizationService.can(resolved.userContext, permission, {
+        tenantId: resolved.tenantId,
+        ...(resolved.targetBranchId ? { branchId: resolved.targetBranchId } : {}),
       });
-      return;
+
+      if (!hasAccess) {
+        denyPermission(res, permission);
+        return;
+      }
+
+      next();
+    } catch (error) {
+      // Database or policy resolution failures must never fall back to allow.
+      console.error("[RBAC] Branch authorization failed closed:", error);
+      denyPermission(res, permission);
     }
-
-    if (tenantId === "default-tenant" && process.env.NODE_ENV === "production") {
-      res.status(401).json({
-        error: "INVALID_TENANT",
-        message: "default-tenant غير مسموح به في بيئة التشغيل الفعلية."
-      });
-      return;
-    }
-
-    const branchId = (req.headers["x-branch-id"] as string) || (req.body && req.body.branchId) || undefined;
-
-    const userContext: UserIdentityContext = {
-      userId: authReq.user.userId,
-      username: authReq.user.username,
-      role: authReq.user.role,
-      tenantId: authReq.user.tenantId,
-      branchId: branchId || undefined
-    };
-
-    const hasAccess = await AuthorizationService.can(userContext, permission, {
-      tenantId: tenantId || authReq.user.tenantId || undefined,
-      branchId
-    });
-
-    if (!hasAccess) {
-      res.status(403).json({
-        error: "PERMISSION_DENIED",
-        message: `ليس لديك الصلاحية الكافية لتنفيذ هذا الإجراء (${permission}).`,
-        requiredPermission: permission
-      });
-      return;
-    }
-
-    next();
   };
 }
 
@@ -75,52 +197,29 @@ export function requireAnyPermission(permissions: string[]) {
       return;
     }
 
-    const userRoleStr = String(authReq.user.role);
-    const isPlatformOwner = userRoleStr === 'PLATFORM_OWNER' || userRoleStr === 'SUPER_ADMIN';
-    const headerTenant = typeof req.headers["x-tenant-id"] === "string" ? req.headers["x-tenant-id"].trim() : undefined;
-    const tenantId = authReq.user.tenantId || (isPlatformOwner ? headerTenant : undefined);
+    try {
+      const targetBranchId = requestedBranchId(req);
+      const resolved = await resolveBranchContext(authReq, req, targetBranchId);
+      if (!resolved) {
+        denyPermission(res, undefined, permissions);
+        return;
+      }
 
-    if (!tenantId && !isPlatformOwner) {
-      res.status(401).json({
-        error: "TENANT_REQUIRED",
-        message: "يتطلب هذا الإجراء تحديد مؤسسة صالحة وموثوقة."
+      const hasAccess = await AuthorizationService.canAny(resolved.userContext, permissions, {
+        tenantId: resolved.tenantId,
+        ...(resolved.targetBranchId ? { branchId: resolved.targetBranchId } : {}),
       });
-      return;
+
+      if (!hasAccess) {
+        denyPermission(res, undefined, permissions);
+        return;
+      }
+
+      next();
+    } catch (error) {
+      console.error("[RBAC] Branch authorization failed closed:", error);
+      denyPermission(res, undefined, permissions);
     }
-
-    if (tenantId === "default-tenant" && process.env.NODE_ENV === "production") {
-      res.status(401).json({
-        error: "INVALID_TENANT",
-        message: "default-tenant غير مسموح به في بيئة التشغيل الفعلية."
-      });
-      return;
-    }
-
-    const branchId = (req.headers["x-branch-id"] as string) || (req.body && req.body.branchId) || undefined;
-
-    const userContext: UserIdentityContext = {
-      userId: authReq.user.userId,
-      username: authReq.user.username,
-      role: authReq.user.role,
-      tenantId: authReq.user.tenantId,
-      branchId: branchId || undefined
-    };
-
-    const hasAccess = await AuthorizationService.canAny(userContext, permissions, {
-      tenantId,
-      branchId
-    });
-
-    if (!hasAccess) {
-      res.status(403).json({
-        error: "PERMISSION_DENIED",
-        message: "ليس لديك أي من الصلاحيات المطلوبة لتنفيذ هذا الإجراء.",
-        requiredPermissions: permissions
-      });
-      return;
-    }
-
-    next();
   };
 }
 
@@ -135,28 +234,37 @@ export function requireBranchAccess(branchIdExtractor?: (req: Request) => string
       return;
     }
 
-    const targetBranchId = branchIdExtractor 
-      ? branchIdExtractor(req) 
-      : (req.headers["x-branch-id"] as string) || (req.params && req.params.branchId) || (req.body && req.body.branchId);
+    try {
+      const targetBranchId = branchIdExtractor
+        ? branchIdExtractor(req)
+        : requestedBranchId(req) || (req.params && req.params.branchId);
 
-    const userContext: UserIdentityContext = {
-      userId: authReq.user.userId,
-      username: authReq.user.username,
-      role: authReq.user.role,
-      tenantId: authReq.user.tenantId
-    };
+      if (!targetBranchId) {
+        res.status(403).json({
+          error: "BRANCH_ACCESS_DENIED",
+          message: "تعذر تحديد الفرع المطلوب والتحقق من صلاحية الوصول إليه.",
+        });
+        return;
+      }
 
-    const allowed = AuthorizationService.canAccessBranch(userContext, targetBranchId);
-    if (!allowed) {
+      const resolved = await resolveBranchContext(authReq, req, targetBranchId);
+      if (!resolved) {
+        res.status(403).json({
+          error: "BRANCH_ACCESS_DENIED",
+          message: "تم رفض الوصول: الفرع غير تابع للمؤسسة أو لا توجد عضوية فرع موثقة.",
+          targetBranchId,
+        });
+        return;
+      }
+
+      next();
+    } catch (error) {
+      console.error("[RBAC] Branch access check failed closed:", error);
       res.status(403).json({
         error: "BRANCH_ACCESS_DENIED",
-        message: `تم رفض الوصول: المستخدم غير مصرح له بالعمل على الفرع (${targetBranchId}).`,
-        targetBranchId
+        message: "تعذر التحقق من صلاحية الوصول إلى الفرع.",
       });
-      return;
     }
-
-    next();
   };
 }
 
