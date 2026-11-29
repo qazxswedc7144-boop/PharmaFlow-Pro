@@ -3,6 +3,7 @@ import { UserIdentityContext, AuthorizationEvaluationContext } from './types.js'
 import { PermissionService } from './permission.service.js';
 import { RoleService } from './role.service.js';
 import { PolicyEngine } from './policy.engine.js';
+import { prisma } from '../../database/prisma.js';
 
 export interface AuthorizationDecision {
   allowed: boolean;
@@ -21,60 +22,64 @@ export class AuthorizationService {
   static async getUserEffectivePermissions(
     tenantId: string,
     userId: string,
-    baseRole?: string | null
+    _untrustedBaseRole?: string | null
   ): Promise<Set<string>> {
-    // 1. Check cache
-    const cached = PermissionService.getCachedPermissions(tenantId, userId);
-    if (cached) {
-      return cached.permissions;
+    // Resolve role and version from PostgreSQL. A caller-supplied role is never
+    // authoritative for another user's permission calculation.
+    const target = await prisma.user.findFirst({
+      where: {
+        id: userId,
+        isActive: true,
+        tenantUsers: { some: { tenantId } },
+      },
+      select: { role: true, version: true },
+    });
+    if (!target) {
+      throw new Error("RBAC_TARGET_USER_NOT_ACTIVE_OR_NOT_IN_TENANT");
     }
+
+    const baseRole = String(target.role);
+    const version = target.version;
+    const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version);
+    if (cached) return new Set(cached.permissions);
 
     const effectivePermissions = new Set<string>();
-    const rolesCollected: string[] = [];
-
-    // 2. Base role from JWT or user record
-    if (baseRole) {
-      rolesCollected.push(baseRole);
-      const systemPerms = PermissionService.getSystemRolePermissions(baseRole);
-      for (const p of systemPerms) {
-        effectivePermissions.add(p);
-      }
+    const rolesCollected: string[] = [baseRole];
+    for (const permission of PermissionService.getSystemRolePermissions(baseRole)) {
+      effectivePermissions.add(permission);
     }
 
-    // 3. User assigned custom roles
+    // Do not turn database failures into partial permission sets. In particular,
+    // a failed role/override lookup must never cache an incomplete or permissive result.
     try {
       const userRoles = await RoleService.getUserRoles(tenantId, userId);
-      for (const ur of userRoles) {
-        if (ur.roleName) rolesCollected.push(ur.roleName);
-        const role = await RoleService.getRoleById(ur.roleId, tenantId);
-        if (role && role.permissions) {
-          for (const p of role.permissions) {
-            effectivePermissions.add(p);
-          }
-        }
+      for (const userRole of userRoles) {
+        if (userRole.roleName) rolesCollected.push(userRole.roleName);
+        const role = await RoleService.getRoleById(userRole.roleId, tenantId);
+        if (!role) throw new Error("RBAC_ASSIGNED_ROLE_NOT_FOUND");
+        for (const permission of role.permissions || []) effectivePermissions.add(permission);
       }
-    } catch (err) {
-      console.warn('[AuthService] Error loading user roles:', (err as Error).message);
-    }
 
-    // 4. User permission overrides (ALLOW / DENY)
-    try {
       const overrides = await RoleService.getUserPermissionOverrides(tenantId, userId);
-      for (const ov of overrides) {
-        if (ov.effect === 'ALLOW') {
-          effectivePermissions.add(ov.permissionKey);
-        } else if (ov.effect === 'DENY') {
-          effectivePermissions.delete(ov.permissionKey);
-        }
+      for (const override of overrides) {
+        if (override.effect === "ALLOW") effectivePermissions.add(override.permissionKey);
+        else if (override.effect === "DENY") effectivePermissions.delete(override.permissionKey);
       }
-    } catch (err) {
-      console.warn('[AuthService] Error loading user overrides:', (err as Error).message);
+    } catch (error) {
+      console.error("[AuthService] Effective permission resolution failed closed:", error);
+      throw new Error("RBAC_PERMISSION_DATA_UNAVAILABLE");
     }
 
-    // Cache the result
-    PermissionService.setCachedPermissions(tenantId, userId, effectivePermissions, rolesCollected, []);
-
-    return effectivePermissions;
+    PermissionService.setCachedPermissions(
+      tenantId,
+      userId,
+      effectivePermissions,
+      rolesCollected,
+      [],
+      baseRole,
+      version,
+    );
+    return new Set(effectivePermissions);
   }
 
   /**
