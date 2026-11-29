@@ -155,12 +155,25 @@ try {
 } finally {
   if (app) await app.end().catch(() => {});
   if (admin) {
-    if (policyCreated) await admin.query("DELETE FROM public.tenant_sales_policies WHERE id=$1", [policyId]).catch(() => {});
-    if (tenantCreated) await admin.query('DELETE FROM public.tenants WHERE id=$1', [tenantId]).catch(() => {});
-    if (roleCreated) {
-      await admin.query("DROP OWNED BY " + role).catch(() => {});
-      await admin.query("DROP ROLE IF EXISTS " + role).catch(() => {});
+    try {
+      if (policyCreated) await admin.query("DELETE FROM public.tenant_sales_policies WHERE id=$1", [policyId]);
+      if (tenantCreated) await admin.query('DELETE FROM public.tenants WHERE id=$1', [tenantId]);
+      if (roleCreated) {
+        await admin.query("DROP OWNED BY " + role);
+        await admin.query("DROP ROLE IF EXISTS " + role);
+      }
+      const residue = (await admin.query(
+        "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=$1) AS role_exists, " +
+        "EXISTS (SELECT 1 FROM public.tenant_sales_policies WHERE id=$2) AS policy_exists, " +
+        "EXISTS (SELECT 1 FROM public.tenants WHERE id=$3) AS tenant_exists",
+        [role, policyId, tenantId]
+      )).rows[0];
+      if (residue.role_exists || residue.policy_exists || residue.tenant_exists) {
+        fail("Cleanup left temporary objects behind: " + JSON.stringify(residue));
+      }
+      console.log("[RLS restricted-role] Cleanup verified: temporary role and fixture rows removed.");
+    } finally {
+      await admin.end().catch(() => {});
     }
-    await admin.end().catch(() => {});
   }
 }
