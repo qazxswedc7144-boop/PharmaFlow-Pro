@@ -1,0 +1,88 @@
+name: Refresh Dependency Lockfiles
+
+on:
+  push:
+    branches:
+      - security/fix-npm-vulnerabilities
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "bun.lock"
+      - ".github/workflows/refresh-lockfiles.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  refresh-lockfiles:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Verify toolchain
+        run: |
+          node --version
+          npm --version
+          bun --version
+          node -e "if (process.versions.node.split('.')[0] !== '24') process.exit(1)"
+
+      - name: Refresh npm lockfile
+        run: |
+          npm update --package-lock-only --ignore-scripts --legacy-peer-deps axios firebase multer vite zod
+          npm install --package-lock-only --ignore-scripts --legacy-peer-deps
+
+      - name: Refresh Bun lockfile
+        run: bun install --lockfile-only
+
+      - name: Verify manifests and lockfiles
+        run: |
+          git diff --exit-code -- package.json
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+
+          const npmLock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const bunLock = JSON.parse(fs.readFileSync('bun.lock', 'utf8'));
+
+          if (npmLock.lockfileVersion !== 3) {
+            throw new Error('Unexpected npm lockfile version');
+          }
+
+          if (!bunLock.lockfileVersion) {
+            throw new Error('Invalid Bun lockfile');
+          }
+
+          console.log('npm lockfileVersion:', npmLock.lockfileVersion);
+          console.log('Bun lockfileVersion:', bunLock.lockfileVersion);
+          console.log('Lockfiles are valid JSON.');
+          NODE
+
+          echo "DOMPurify entries:"
+          grep -n -i -A 3 -B 2 '"dompurify"' package-lock.json bun.lock || true
+
+          echo "gRPC entries:"
+          grep -n -i -A 3 -B 2 '"@grpc/grpc-js"' package-lock.json bun.lock || true
+
+          echo "proxy-addr entries:"
+          grep -n -i -A 3 -B 2 '"proxy-addr"' package-lock.json bun.lock || true
+
+      - name: Upload generated lockfiles
+        uses: actions/upload-artifact@v4
+        with:
+          name: pharmaflow-pr74-lockfiles
+          path: |
+            package-lock.json
+            bun.lock
+          if-no-files-found: error
+          retention-days: 7
