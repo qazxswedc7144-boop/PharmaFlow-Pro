@@ -88,14 +88,13 @@ definePostgresHttpSuite(
       }
     });
 
-    it("IAM-001 reproduces branch-header spoofing through the production requirePermission middleware", async () => {
+    it("IAM-001 rejects a cross-tenant branch header through the production requirePermission middleware", async () => {
       const result = await http("/api/__iam_wave0/branch-probe", {
         headers: { "x-branch-id": ctx.branchBId },
       });
 
-      // Expected-to-fail security assertion: the actor is only a member of Tenant/Branch A.
-      // A 200 here demonstrates that the client-selected Branch B became its own authorization context.
-      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      // The actor belongs to Tenant A; a request-selected Tenant B branch must fail closed.
+      expect(result.status, JSON.stringify(result.body)).toBe(403);
     });
 
     it("IAM-002 reproduces actor-role inheritance in GET effective-permissions", async () => {
