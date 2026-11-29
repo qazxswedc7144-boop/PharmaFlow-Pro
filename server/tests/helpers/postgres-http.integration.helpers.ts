@@ -102,7 +102,7 @@ async function login(ctx: PostgresHttpContext, username: string): Promise<string
 
 async function initialize(
   ctx: PostgresHttpContext,
-  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean } = {}
+  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean; includeAccountingRoutes?: boolean } = {}
 ): Promise<void> {
   // A real connection is mandatory: fail rather than allowing Prisma's offline fallback.
   await prisma.$connect();
@@ -123,6 +123,24 @@ async function initialize(
   const tenantB = await prisma.tenant.create({ data: { name: `CI Tenant B ${ctx.suffix}` } });
   ctx.tenantAId = tenantA.id;
   ctx.tenantBId = tenantB.id;
+
+  // Each integration tenant starts with one explicit, open authoritative period.
+  await prisma.accountingPeriod.createMany({
+    data: [
+      {
+        tenantId: ctx.tenantAId,
+        clientId: "CI-DEFAULT-A",
+        startDate: new Date("2000-01-01T00:00:00.000Z"),
+        endDate: new Date("2100-12-31T23:59:59.999Z"),
+      },
+      {
+        tenantId: ctx.tenantBId,
+        clientId: "CI-DEFAULT-B",
+        startDate: new Date("2000-01-01T00:00:00.000Z"),
+        endDate: new Date("2100-12-31T23:59:59.999Z"),
+      },
+    ],
+  });
 
   const passwordHash = await bcrypt.hash(password, 4);
   const userA = await prisma.user.create({
@@ -183,7 +201,7 @@ async function initialize(
   });
   ctx.productAId = product.id;
 
-  await prisma.inventoryBatch.create({
+  const fixtureBatch = await prisma.inventoryBatch.create({
     data: {
       tenantId: ctx.tenantAId,
       productId: ctx.productAId,
@@ -192,6 +210,26 @@ async function initialize(
       stockQuantity: 6,
       cost: 3,
       expiryDate: new Date(Date.now() + 180 * 86400000),
+    },
+  });
+  // Keep the shared PostgreSQL fixture aligned with the authoritative FIFO
+  // layer ledger; migrations baseline existing stock, but test fixtures are
+  // inserted after migrations have already run.
+  await prisma.inventoryLayer.create({
+    data: {
+      tenantId: ctx.tenantAId,
+      productId: ctx.productAId,
+      batchId: fixtureBatch.id,
+      batchNumber: fixtureBatch.batchNumber,
+      sourceReferenceId: `CI-BASELINE-${ctx.suffix}`,
+      sourceReferenceType: "TEST_FIXTURE",
+      sourceKey: `ci-fixture:${ctx.suffix}`,
+      quantityInitial: 6,
+      quantityRemaining: 6,
+      unitCost: 3,
+      expiryDate: fixtureBatch.expiryDate,
+      isLegacyBaseline: true,
+      branchId: ctx.branchAId,
     },
   });
 
@@ -234,6 +272,11 @@ async function initialize(
     const { syncV1Router } = await import("../../../apps/api/src/modules/sync/sync.routes.js");
     logProcessMemory("After production Sync router import");
     app.use("/api/v1/sync", syncV1Router);
+  }
+
+  if (options.includeAccountingRoutes) {
+    const { accountingRouter } = await import("../../routes/accounting.routes.js");
+    app.use("/api/accounting", accountingRouter);
   }
 
   // Load the heavier invoice route tree only for the invoice suite.
@@ -291,6 +334,9 @@ async function cleanup(ctx: PostgresHttpContext): Promise<void> {
             },
           });
 
+          // Remove accounting-period fixtures explicitly before tenant cleanup.
+          await tx.accountingPeriod.deleteMany({ where: tenantScope });
+
           // Remove restrictive children before their parents using the actual
           // Prisma FK graph. No constraints are disabled and no broad CASCADE is used.
           await tx.journalLine.deleteMany({ where: tenantScope });
@@ -300,10 +346,12 @@ async function cleanup(ctx: PostgresHttpContext): Promise<void> {
           await tx.invoice.deleteMany({ where: tenantScope });
 
           await tx.inventoryMovement.deleteMany({ where: tenantScope });
+          await tx.fifoConsumption.deleteMany({ where: tenantScope });
           await tx.reservation.deleteMany({ where: tenantScope });
           await tx.branchTransferItem.deleteMany({ where: tenantScope });
           await tx.branchTransfer.deleteMany({ where: tenantScope });
           await tx.branchInventory.deleteMany({ where: tenantScope });
+          await tx.inventoryLayer.deleteMany({ where: tenantScope });
           await tx.inventoryBatch.deleteMany({ where: tenantScope });
 
           await tx.product.deleteMany({ where: tenantScope });
@@ -380,7 +428,7 @@ async function cleanup(ctx: PostgresHttpContext): Promise<void> {
 export function definePostgresHttpSuite(
   name: string,
   registerTests: (getContext: () => PostgresHttpContext) => void,
-  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean } = {}
+  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean; includeAccountingRoutes?: boolean } = {}
 ): void {
   const suite = enabled ? describe : describe.skip;
   suite(name, { concurrent: false }, () => {

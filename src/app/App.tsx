@@ -665,7 +665,7 @@ function MainLayout() {
       
       if (!health.success || savedStatus === 'RECOVERY_MODE') {
         if (IS_PREVIEW) {
-          const fixed = await IntegritySweepService.runSweep(true).catch(() => false);
+          const fixed = await IntegritySweepService.runSweep(false).catch(() => false);
           if (fixed) {
             setSystemStatus('ACTIVE');
             refreshGlobal();
@@ -776,7 +776,7 @@ function MainLayout() {
     if (currentView === 'branch-reports') return 'تقرير تحليلات الفروع الذكي';
     if (currentView === 'settings') return 'مركز الإدارة والإعدادات';
     if (currentView === 'fifo-audit-temp') return 'تدقيق FIFO مؤقت';
-    return 'العملية';
+    return '';
   };
 
   if (!isReady) {

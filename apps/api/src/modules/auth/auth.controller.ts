@@ -2,6 +2,7 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { AuthService } from "./auth.service.js";
+import jwt from "jsonwebtoken";
 import { AuditService } from "../audit/audit.service.js";
 import { prisma } from "../../../../../server/database/prisma.js";
 import { LoginAttemptAuditError, LoginAttemptStoreError, recordFailedLoginAttempt, releaseLoginAttempt } from "../../../../../server/security/loginAttemptGuard.js";
@@ -116,9 +117,19 @@ export class AuthController {
         return res.status(400).json({ error: "REFRESH_TOKEN_REQUIRED", message: "رمز التحديث مطلوب." });
       }
 
-      const decoded = AuthService.verifyRefreshToken(refreshToken);
+      let decoded;
+      try {
+        decoded = AuthService.verifyRefreshToken(refreshToken);
+      } catch (err) {
+        if (err instanceof jwt.JsonWebTokenError) {
+          return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "رمز التحديث غير صالح أو منتهي الصلاحية." });
+        }
+        throw err;
+      }
+
+      const refreshTokenHash = AuthService.hashRefreshToken(refreshToken);
       const record = await prisma.refreshToken.findUnique({
-        where: { token: AuthService.hashRefreshToken(refreshToken) }
+        where: { token: refreshTokenHash }
       });
 
       if (!record || record.revoked || record.expiresAt < new Date()) {
@@ -152,11 +163,30 @@ export class AuthController {
 
       const newAccessToken = AuthService.generateAccessToken(tokenPayload);
       
-      // ✅ Refresh Token Rotation (إصلاح أمني: إلغاء القديم وإصدار جديد)
-      await AuthService.revokeRefreshToken(refreshToken);
+      // Consume the old token and persist both replacement credentials atomically.
       const newRefreshToken = AuthService.generateRefreshToken(tokenPayload);
-      await AuthService.createRefreshTokenRecord(user.id, newRefreshToken);
-      await AuthService.createSession(user.id, newAccessToken, req.ip, req.headers["user-agent"]);
+      const rotationSucceeded = await prisma.$transaction(async (tx) => {
+        const consumed = await tx.refreshToken.updateMany({
+          where: {
+            token: refreshTokenHash,
+            revoked: false,
+            expiresAt: { gt: new Date() }
+          },
+          data: { revoked: true }
+        });
+
+        // A concurrent request may have consumed the same token while this
+        // request was validating the user and tenant context.
+        if (consumed.count !== 1) return false;
+
+        await AuthService.createRefreshTokenRecord(user.id, newRefreshToken, tx);
+        await AuthService.createSession(user.id, newAccessToken, req.ip, req.headers["user-agent"], tx);
+        return true;
+      });
+
+      if (!rotationSucceeded) {
+        return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "رمز التحديث مستخدم أو ملغى أو منتهي الصلاحية." });
+      }
 
       return res.json({
         success: true,
@@ -164,7 +194,11 @@ export class AuthController {
         refreshToken: newRefreshToken // ✅ تم عكس الرمز
       });
     } catch (err: any) {
-      return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "فشل التحقق من توقيع الرمز." });
+      console.error("[AUTH] Refresh operation failed:", err);
+      return res.status(500).json({
+        error: "INTERNAL_ERROR",
+        message: "تعذر تحديث الجلسة حالياً."
+      });
     }
   }
 

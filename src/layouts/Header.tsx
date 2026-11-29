@@ -111,7 +111,6 @@ const Header = ({
   isHome,
 }: HeaderProps) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-
   const [windowLocation, setWindowLocation] = useState(() => ({
     pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
     hash: typeof window !== 'undefined' ? window.location.hash : '',
@@ -211,9 +210,11 @@ const Header = ({
           </button>
         )}
 
-        <h1 className="text-base font-bold text-gray-800 dark:text-gray-100 hidden md:block">
-          {pageTitle || 'PharmaFlow'}
-        </h1>
+        {pageTitle && (
+          <h1 className="text-base font-bold text-gray-800 dark:text-gray-100 hidden md:block">
+            {pageTitle}
+          </h1>
+        )}
       </div>
     </header>
   );
