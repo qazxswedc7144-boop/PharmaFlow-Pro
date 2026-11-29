@@ -73,11 +73,17 @@ jobs:
           }
           NODE
 
-      - name: Refresh and verify Bun lockfile
+      - name: Update approved packages in Bun lockfile
         shell: bash
         run: |
-          bun install --lockfile-only
+          bun update body-parser ip-address qs source-map-js
+          git diff --exit-code -- package.json
           bun install --frozen-lockfile
+          grep -Fq '"body-parser": ["body-parser@1.20.9"' bun.lock
+          grep -Fq '"ip-address": ["ip-address@10.7.7"' bun.lock
+          grep -Fq '"qs": ["qs@6.16.2"' bun.lock
+          grep -Fq '"source-map-js": ["source-map-js@1.2.4"' bun.lock
+          cmp package.json audit-reports/package.before.json
 
       - name: Verify manifest and dependency constraints
         shell: bash
@@ -124,8 +130,92 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Tests
-        run: npm test -- --run
+      - name: Tests (same curated suites as repository CI)
+        shell: bash
+        env:
+          NODE_ENV: test
+        run: |
+          npx vitest run --reporter=verbose \
+            server/tests/fifo-tenant-boundary.test.ts \
+            server/tests/p0-02-tenant-autolink.test.ts \
+            server/tests/p0-02-test-database-safety.unit.test.ts \
+            server/tests/fifo-cost-chain.test.ts \
+            server/tests/manual-journal-tenant-isolation.test.ts \
+            server/tests/manual-journal-persistence-integrity.test.ts \
+            server/tests/payment-financial-integrity-atomicity.test.ts \
+            server/tests/voucher-cancellation-hardening.test.ts \
+            server/tests/voucher-sync-dispatch.test.ts \
+            server/tests/tenant-isolation-phase2.test.ts \
+            server/tests/integrity-sweep-journal-autofix.test.ts \
+            server/tests/safe-mode-panel-permissions.test.tsx \
+            server/tests/projection-event-bus-transaction-context.test.ts \
+            server/tests/tenant-isolation-hardening.test.ts \
+            server/tests/organization-users-tenant-isolation.test.ts \
+            server/tests/password-hash-compatibility.test.ts \
+            server/tests/sync-security-hardening.test.ts \
+            server/tests/sync-branch-security-hardening.test.ts \
+            server/tests/legacy-local-sync-cleanup.test.ts \
+            server/tests/sync-engine-phase6-e2e.test.ts \
+            server/tests/sync-queue-outbox-atomicity.phase1-1.test.ts \
+            server/tests/idempotency-lock-recovery.phase1-1.test.ts \
+            server/tests/jwt-secrets.test.ts \
+            server/tests/login-attempt-guard.test.ts \
+            server/tests/middleware-fail-closed.test.ts \
+            server/tests/sales-server-price-validation.test.ts \
+            server/tests/sales-pricing.service.test.ts \
+            src/features/accounting/services/AccountingEngine.sales-tax.test.ts \
+            src/features/sales/services/localSalesPricing.service.test.ts \
+            src/features/sales/workflows/SalesWorkflow.local-pricing.test.ts \
+            src/features/purchases/utils/pendingProducts.test.ts \
+            src/features/purchases/utils/recoverablePurchaseDraft.test.ts \
+            src/features/sales/components/productRegistrationError.test.ts \
+            src/features/sales/components/productLookup.test.ts \
+            src/features/sales/hooks/useSales.save-failure.test.ts \
+            src/features/sales/utils/saleStockAvailability.test.ts \
+            src/database/repositories/invoice.repository.p2.test.ts \
+            src/database/repositories/SupplierRepository.payment-history.test.ts \
+            src/services/reports/reportEngine.refresh.test.ts \
+            src/services/integrity/periodService.test.ts \
+            src/features/accounting/services/AccountingPeriodSyncService.test.ts \
+            src/services/transactions/PeriodLockEngine.test.ts \
+            src/features/catalog/workflows/ProductApplicationWorkflow.test.ts \
+            src/features/purchases/workflows/PurchaseWorkflow.sync.test.ts \
+            src/features/purchases/workflows/PurchaseWorkflow.numbering.test.ts \
+            src/core/workflow/syncContract.test.ts \
+            src/core/workflow/workflowContext.test.ts \
+            src/core/integrity/executionGuard.local.test.ts \
+            src/features/branches/services/activeBranchRegistry.test.ts \
+            src/core/workflow/workflowContext.branch.test.ts \
+            src/features/inventory/utils/projectedAutocompleteStock.test.ts \
+            src/features/purchases/utils/failedPurchaseDraft.test.ts \
+            src/features/purchases/utils/cleanupFailedPurchaseOperation.test.ts \
+            src/core/integrity/idempotencyRegistry.persistence.test.ts \
+            src/services/system/DraftService.test.ts \
+            src/services/system/diagnosticLogger.test.ts \
+            src/services/system/ProductionCleanupService.test.ts \
+            src/core/db.inventoryTransactions.schema.test.ts \
+            src/features/purchases/utils/purchaseFailureDisposition.test.ts \
+            src/features/purchases/utils/purchaseSaveFailure.test.ts \
+            src/features/inventory/utils/newPurchaseProduct.test.ts \
+            server/tests/purchase-integrity-phase2.test.ts \
+            server/tests/atomic-post-sale-price-policy.test.ts \
+            server/tests/post-sale-tenant-isolation.test.ts \
+            server/tests/sales-lifecycle-financial-integrity.test.ts \
+            server/tests/payment-idempotency-tenant-isolation.test.ts \
+            server/tests/financial-transaction-sales-price-policy.test.ts \
+            src/features/sales/utils/archiveDateFilters.test.ts \
+            src/features/inventory/utils/localSyncQueueForensics.test.ts \
+            src/features/sales/components/itemEntryModalLifecycle.test.ts \
+            src/features/sync/saleSyncDto.test.ts \
+            src/features/sync/sync.engine.transactional-enqueue.test.ts \
+            src/core/workflow/workflowExecution.sales-atomicity.integration.test.ts \
+            src/core/workflow/workflowExecution.post-commit.test.ts \
+            src/features/inventory/services/phase0a-fifo-expiry-safety.test.ts \
+            src/features/inventory/workflows/__tests__/InventoryAdjustmentWorkflow.failure-injection.test.ts \
+            server/tests/inventory-move-expiry-safety.test.ts
+          npx vitest run --config vitest.phase-c.config.ts --reporter=verbose --maxWorkers=1 \
+            server/tests/purchase-lifecycle-financial-integrity.test.ts \
+            server/tests/supplier-payment-financial-integrity.test.ts
 
       - name: Upload audit evidence and candidate lockfiles
         if: always()
