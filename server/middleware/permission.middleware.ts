@@ -50,28 +50,36 @@ async function resolveBranchContext(
 
   if (claimedBranchId) {
     const claimedMembership = await prisma.branchUser.findFirst({
-      where: {
-        tenantId,
-        userId: actor.userId,
-        branchId: claimedBranchId,
-        branch: { isActive: true },
-      },
+      where: { tenantId, userId: actor.userId, branchId: claimedBranchId },
       select: { branchId: true },
     });
-    if (claimedMembership) trustedBranchId = claimedMembership.branchId;
+    if (claimedMembership) {
+      const activeClaimedBranch = await prisma.branch.findFirst({
+        where: { id: claimedMembership.branchId, tenantId, isActive: true },
+        select: { id: true },
+      });
+      if (activeClaimedBranch) trustedBranchId = activeClaimedBranch.id;
+    }
   }
 
   if (!trustedBranchId) {
-    const defaultMembership = await prisma.branchUser.findFirst({
-      where: {
-        tenantId,
-        userId: actor.userId,
-        branch: { isActive: true },
-      },
+    const memberships = await prisma.branchUser.findMany({
+      where: { tenantId, userId: actor.userId },
       orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
       select: { branchId: true },
     });
-    trustedBranchId = defaultMembership?.branchId;
+    if (memberships.length) {
+      const activeBranches = await prisma.branch.findMany({
+        where: {
+          tenantId,
+          isActive: true,
+          id: { in: memberships.map((membership) => membership.branchId) },
+        },
+        select: { id: true },
+      });
+      const activeBranchIds = new Set(activeBranches.map((branch) => branch.id));
+      trustedBranchId = memberships.find((membership) => activeBranchIds.has(membership.branchId))?.branchId;
+    }
   }
 
   const userContext: UserIdentityContext = {
