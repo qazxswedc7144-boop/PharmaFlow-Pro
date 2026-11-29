@@ -203,12 +203,12 @@ export class PermissionService {
     return SYSTEM_ROLE_PERMISSIONS[normalized] || [];
   }
 
-  static getCacheKey(tenantId: string, userId: string, baseRole?: string | null, version = 0): string {
+  static getCacheKey(tenantId: string, userId: string, baseRole?: string | null, version: string | number = 0): string {
     const normalizedRole = (baseRole || "NO_ROLE").toUpperCase().trim();
     return `${tenantId}:${userId}:${normalizedRole}:v${version}`;
   }
 
-  static getCachedPermissions(tenantId: string, userId: string, baseRole?: string | null, version = 0): PermissionCacheEntry | null {
+  static getCachedPermissions(tenantId: string, userId: string, baseRole?: string | null, version: string | number = 0): PermissionCacheEntry | null {
     const key = this.getCacheKey(tenantId, userId, baseRole, version);
     const entry = this.cache.get(key);
     if (!entry) return null;
@@ -226,7 +226,7 @@ export class PermissionService {
     roles: string[],
     branchAssignments: string[],
     baseRole?: string | null,
-    version = 0
+    version: string | number = 0
   ): void {
     const key = this.getCacheKey(tenantId, userId, baseRole, version);
     this.cache.set(key, {
