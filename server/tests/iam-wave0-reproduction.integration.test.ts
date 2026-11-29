@@ -97,7 +97,7 @@ definePostgresHttpSuite(
       expect(result.status, JSON.stringify(result.body)).toBe(403);
     });
 
-    it("IAM-002 reproduces actor-role inheritance in GET effective-permissions", async () => {
+    it("IAM-002 returns target CASHIER permissions rather than inheriting the caller ADMIN role", async () => {
       const username = `ci_iam002_cashier_${ctx.suffix}`;
       createdUsernames.push(username);
       const target = await prisma.user.create({
@@ -111,9 +111,7 @@ definePostgresHttpSuite(
 
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       expect(result.body.data.userId).toBe(target.id);
-      // ADMIN (the caller) has users.create; CASHIER does not. Its presence proves the route
-      // passed the caller's role as the target user's baseRole.
-      expect(result.body.data.effectivePermissions).toContain("users.create");
+      expect(result.body.data.effectivePermissions).not.toContain("users.create");
     });
 
     it("IAM-003 reproduces assigning a Tenant A role to a Tenant B user without Tenant A membership", async () => {
