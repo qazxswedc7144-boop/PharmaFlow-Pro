@@ -1,0 +1,122 @@
+name: Temporary Safe Production Dependency Audit
+
+on:
+  push:
+    branches:
+      - security/fix-safe-production-deps
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Capture baseline files
+        run: |
+          mkdir -p audit-reports
+          cp package.json audit-reports/package.before.json
+          cp package-lock.json audit-reports/package-lock.before.json
+          cp bun.lock audit-reports/bun.before.lock
+          node --version > audit-reports/node-version.txt
+          bun --version > audit-reports/bun-version.txt
+          git rev-parse HEAD > audit-reports/source-commit.txt
+
+      - name: Baseline production audit
+        shell: bash
+        run: |
+          set +e
+          npm audit --omit=dev --json > audit-reports/audit-production-before.json
+          echo $? > audit-reports/audit-production-before.exit
+          npm ls --all --json > audit-reports/npm-ls-before.json 2>&1
+          echo $? > audit-reports/npm-ls-before.exit
+          npm ls body-parser effect ip-address qs source-map-js @grpc/grpc-js --all > audit-reports/target-tree-before.txt 2>&1
+          echo $? > audit-reports/target-tree-before.exit
+          set -e
+
+      - name: Install exact baseline
+        run: npm ci --legacy-peer-deps
+
+      - name: Apply compatible npm audit fixes (no force)
+        shell: bash
+        run: |
+          set +e
+          npm audit fix --omit=dev --json > audit-reports/audit-fix-result.json 2>&1
+          FIX_EXIT=$?
+          echo "$FIX_EXIT" > audit-reports/audit-fix.exit
+          set -e
+          # Never permit direct dependency manifest edits or Firebase range changes.
+          if ! cmp -s package.json audit-reports/package.before.json; then
+            echo "package.json changed; refusing to continue."
+            diff -u audit-reports/package.before.json package.json || true
+            exit 1
+          fi
+          # Preserve evidence even if npm reports remaining vulnerabilities.
+          echo "npm audit fix exit code: $FIX_EXIT"
+
+      - name: Refresh Bun lockfile
+        run: bun install --lockfile-only
+
+      - name: Verify manifest and dependency constraints
+        shell: bash
+        run: |
+          cmp package.json audit-reports/package.before.json
+          node -e "const p=require('./package.json'); if(p.dependencies.firebase!=='^12.13.0') throw new Error('Firebase range changed');"
+          git diff --check
+          git diff -- package.json > audit-reports/package-json.diff
+          git diff --stat > audit-reports/lockfile-diff-stat.txt
+          git diff -- package-lock.json bun.lock > audit-reports/lockfiles.diff
+
+      - name: Post-fix audit and dependency tree
+        shell: bash
+        run: |
+          set +e
+          npm audit --omit=dev --json > audit-reports/audit-production-after.json
+          echo $? > audit-reports/audit-production-after.exit
+          npm ls --all --json > audit-reports/npm-ls-after.json 2>&1
+          echo $? > audit-reports/npm-ls-after.exit
+          npm ls body-parser effect ip-address qs source-map-js @grpc/grpc-js --all > audit-reports/target-tree-after.txt 2>&1
+          echo $? > audit-reports/target-tree-after.exit
+          set -e
+
+      - name: Prisma validation and generation
+        run: |
+          npx prisma validate
+          npx prisma generate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Tests
+        run: npm test -- --run
+
+      - name: Upload audit evidence and candidate lockfiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safe-production-deps-audit
+          path: |
+            audit-reports/
+            package-lock.json
+            bun.lock
+          if-no-files-found: warn
+          retention-days: 14
