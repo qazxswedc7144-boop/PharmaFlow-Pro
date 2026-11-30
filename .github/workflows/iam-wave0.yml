@@ -22,6 +22,7 @@ on:
       - 'server/routes/organization.routes.ts'
       - 'server/routes/invoice.routes.ts'
       - 'server/routes/inventory.routes.ts'
+      - 'server/routes/accounting.routes.ts'
       - 'server/routes/reporting.routes.ts'
       - 'server/routes/security.routes.ts'
       - 'server/modules/accounting/services/financialTransaction.service.ts'
