@@ -34,6 +34,16 @@ on:
       - 'server/modules/replication/replication.publisher.ts'
       - 'server/services/rbac/role.service.ts'
       - 'server/services/reporting/report-builder.service.ts'
+      - 'src/utils/permissions.ts'
+      - 'src/utils/permissions.test.ts'
+      - 'src/store/authStore.ts'
+      - 'src/features/auth/hooks/useAuth.tsx'
+      - 'src/components/shared/RoleGuard.tsx'
+      - 'src/components/shared/ProtectedRoute.tsx'
+      - 'src/features/organization/components/UserManagement.tsx'
+      - 'src/features/organization/pages/OrganizationModule.tsx'
+      - 'src/app/App.tsx'
+      - 'src/features/settings/components/tabs/SecurityTab.tsx'
       - 'docs/security/IAM_P0_REMEDIATION_SPEC.md'
       - '.github/workflows/iam-wave0.yml'
   workflow_dispatch:
@@ -77,6 +87,8 @@ jobs:
         run: npx prisma generate
       - name: TypeScript type check
         run: npx tsc --noEmit
+      - name: Run UI permission guard tests
+        run: npx vitest run src/utils/permissions.test.ts --reporter=verbose --maxWorkers=1
       - name: Production bundle build (no deployment)
         run: npm run build
       - name: Apply migrations to isolated CI PostgreSQL only
