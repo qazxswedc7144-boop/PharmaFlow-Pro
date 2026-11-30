@@ -641,6 +641,59 @@ definePostgresHttpSuite(
       expect(invalidMove.body?.error || invalidMove.body?.message).toBeTruthy();
     });
 
+    it("creates invoices only with the verified session branch and honors branch-scoped create grants", async () => {
+      const username = `ci_iam_invoice_create_branch_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-CREATE-B-${ctx.suffix}`, name: "IAM Invoice Create Branch B", isActive: true },
+      });
+      createdBranchIds.push(branchB.id);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
+        ],
+      });
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Invoice Create Branch A ${ctx.suffix}`,
+        permissions: ["sales.invoice.create"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
+
+      const tokenA = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
+      const tokenB = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, branchB.id);
+      const invoiceBody = {
+        invoiceNumber: `IAM-CREATE-A-${ctx.suffix}`,
+        type: "SALE",
+        totalAmount: 10,
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }],
+      };
+
+      const branchBDenied = await http("/api/invoices/create", {
+        method: "POST",
+        token: tokenB,
+        body: { ...invoiceBody, invoiceNumber: `IAM-CREATE-B-${ctx.suffix}` },
+      });
+      expect(branchBDenied.status, JSON.stringify(branchBDenied.body)).toBe(403);
+      expect(branchBDenied.body.error).toBe("INVOICE_CREATE_FORBIDDEN");
+
+      const branchAAllowed = await http("/api/invoices/create", {
+        method: "POST",
+        token: tokenA,
+        body: invoiceBody,
+      });
+      expect(branchAAllowed.status, JSON.stringify(branchAAllowed.body)).toBe(201);
+      createdInvoiceIds.push(branchAAllowed.body.invoice.id);
+      expect(branchAAllowed.body.invoice.branchId).toBe(ctx.branchAId);
+    });
+
     it("enforces branch-specific invoice visibility and service-level posting authorization", async () => {
       const username = `ci_iam005_invoice_staff_${ctx.suffix}`;
       createdUsernames.push(username);
