@@ -211,6 +211,49 @@ definePostgresHttpSuite(
       });
     });
 
+    it("preserves built-in system role definitions while loading tenant roles from PostgreSQL", async () => {
+      await expect(RoleService.getRoleById("sys-role-tenant-admin", ctx.tenantAId))
+        .resolves.toMatchObject({ id: "sys-role-tenant-admin", tenantId: null, isSystemRole: true });
+    });
+
+    it("persists custom-role create, update, and delete atomically in PostgreSQL", async () => {
+      const roleName = `IAM002 CRUD ${ctx.suffix}`;
+      const created = await RoleService.createRole(ctx.tenantAId, {
+        name: roleName,
+        permissions: ["users.view"],
+      });
+      try {
+        expect(created.id).toBeTruthy();
+        expect(created.permissions).toEqual(["users.view"]);
+
+        const storedAfterCreate = await prisma.customRole.findUnique({
+          where: { id_tenantId: { id: created.id, tenantId: ctx.tenantAId } },
+          include: { permissions: { include: { permission: true } } },
+        });
+        expect(storedAfterCreate?.permissions.map((entry: any) => entry.permission.key)).toEqual(["users.view"]);
+
+        const updated = await RoleService.updateRole(ctx.tenantAId, created.id, {
+          name: `${roleName} updated`,
+          permissions: ["users.create"],
+        });
+        expect(updated.name).toBe(`${roleName} updated`);
+        expect(updated.permissions).toEqual(["users.create"]);
+
+        const storedAfterUpdate = await prisma.customRole.findUnique({
+          where: { id_tenantId: { id: created.id, tenantId: ctx.tenantAId } },
+          include: { permissions: { include: { permission: true } } },
+        });
+        expect(storedAfterUpdate?.permissions.map((entry: any) => entry.permission.key)).toEqual(["users.create"]);
+
+        await expect(RoleService.deleteRole(ctx.tenantAId, created.id)).resolves.toBe(true);
+        await expect(prisma.customRole.findUnique({
+          where: { id_tenantId: { id: created.id, tenantId: ctx.tenantAId } },
+        })).resolves.toBeNull();
+      } finally {
+        await prisma.customRole.deleteMany({ where: { id: created.id, tenantId: ctx.tenantAId } });
+      }
+    });
+
     it("fails closed for custom-role CRUD and role assignment when PostgreSQL role data is unavailable", async () => {
       await withUnavailableTable("roles", async () => {
         await expect(RoleService.createRole(ctx.tenantAId, {

@@ -49,7 +49,7 @@ export class RoleService {
           }
         });
 
-        return (dbRoles || []).map((r: any) => ({
+        const mappedDatabaseRoles = (dbRoles || []).map((r: any) => ({
           id: r.id,
           tenantId: r.tenantId,
           name: r.name,
@@ -59,6 +59,11 @@ export class RoleService {
           createdAt: r.createdAt,
           updatedAt: r.updatedAt
         }));
+        const databaseRoleIds = new Set(mappedDatabaseRoles.map(role => role.id));
+        const builtInSystemRoles = Array.from(this.inMemoryRoles.values()).filter(
+          role => role.isSystemRole && !databaseRoleIds.has(role.id),
+        );
+        return [...builtInSystemRoles, ...mappedDatabaseRoles];
     } catch (err) {
       console.error("[RoleService] DB role listing failed closed:", err);
       if (tenantId) throw new Error("RBAC_ROLE_DATA_UNAVAILABLE");
