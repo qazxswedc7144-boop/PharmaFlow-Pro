@@ -670,6 +670,14 @@ async function main() {
   });
 
   await runTest("INTEGRITY", "Device status update to ACTIVE clears revocation reason", async () => {
+    await DeviceService.registerDevice({
+      deviceId: "POS-DEV-TEST-REACTIVATE",
+      deviceName: "Platform Control Plane Reactivation Test",
+      tenantId: "TEN_MAIN_DALLAH_09",
+      branchId: "BRH-DALL-01",
+      userId: tenantAdminUser.userId,
+      appVersion: "8.3.0",
+    });
     const updated = await DeviceService.updateDeviceStatus("TEN_MAIN_DALLAH_09", "POS-DEV-TEST-REACTIVATE", "REVOKED", "Suspicious login");
     assertEqual(updated?.status, "REVOKED", "Should be revoked");
     const reactivated = await DeviceService.updateDeviceStatus("TEN_MAIN_DALLAH_09", "POS-DEV-TEST-REACTIVATE", "ACTIVE");
