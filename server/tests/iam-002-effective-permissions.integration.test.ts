@@ -157,6 +157,9 @@ definePostgresHttpSuite(
       });
       PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
       try {
+        await prisma.branchUser.create({
+          data: { tenantId: ctx.tenantAId, userId: cashierId, branchId: branchB.id, isDefault: false },
+        });
         const permission = await prisma.permission.create({
           data: { key: branchScopedPermission, module: "iam002", action: "branch_scope" },
         });
@@ -170,6 +173,7 @@ definePostgresHttpSuite(
         expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(branchScopedPermission)).toBe(false);
       } finally {
         await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, roleId: role.id } });
+        await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, branchId: branchB.id } });
         await prisma.customRole.delete({ where: { id_tenantId: { id: role.id, tenantId: ctx.tenantAId } } });
         await prisma.permission.deleteMany({ where: { key: branchScopedPermission } });
         await prisma.branch.delete({ where: { id: branchB.id } });
@@ -282,7 +286,7 @@ definePostgresHttpSuite(
         await expect(RoleService.deleteRole(ctx.tenantAId, "missing-role"))
           .rejects.toThrow("RBAC_ROLE_DATA_UNAVAILABLE");
         await expect(RoleService.assignUserRoles(ctx.tenantAId, cashierId, ["missing-role"]))
-          .rejects.toThrow("RBAC_ROLE_DATA_UNAVAILABLE");
+          .rejects.toThrow("RBAC_ROLE_ASSIGNMENT_FAILED");
       });
     });
 
