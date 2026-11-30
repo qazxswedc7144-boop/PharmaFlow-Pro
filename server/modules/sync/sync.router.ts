@@ -428,7 +428,7 @@ syncRouter.post("/device/register", requireSyncPermission("sync.configure", { re
     const code = String(error?.message || "DEVICE_REGISTRATION_FAILED");
     const status = code === "DEVICE_REGISTRATION_DATABASE_UNAVAILABLE" || code === "DEVICE_AUTHORITY_UNAVAILABLE"
       ? 503
-      : code.startsWith("DEVICE_ID_") || code === "DEVICE_BRANCH_CONFLICT"
+      : code.startsWith("DEVICE_ID_") || code === "DEVICE_BRANCH_CONFLICT" || code === "DEVICE_ID_CONFLICT"
         ? 409
         : code === "DEVICE_REVOKED" || code === "DEVICE_SUSPENDED"
           ? 403
