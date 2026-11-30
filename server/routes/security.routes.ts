@@ -104,12 +104,18 @@ router.post('/decrypt-backup', authenticateToken, heavyOperationLimiter, (req: R
 
 router.post('/crash', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { branchId, route, deviceFingerprint, appVersion, stackTrace, errorMessage, timestamp } = req.body;
+    const { branchId: requestedBranchId, route, deviceFingerprint, appVersion, stackTrace, errorMessage, timestamp } = req.body;
     const tenantId = req.user!.tenantId;
     const userId = req.user!.userId;
+    const branchId = req.user!.branchId || null;
 
     if (!route || !errorMessage) {
       return res.status(400).json({ status: 'error', code: 'CRASH_BAD_INPUT', message: 'Missing required fields.' });
+    }
+    // The request body is not a branch authority. Only use the branch that
+    // tenantContextMiddleware already verified against the signed session and PostgreSQL.
+    if (requestedBranchId && requestedBranchId !== branchId) {
+      return res.status(403).json({ status: 'error', code: 'BRANCH_CONTEXT_MISMATCH' });
     }
 
     const rawDate = timestamp ? new Date(timestamp) : new Date();
