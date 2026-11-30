@@ -181,11 +181,36 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
 };
 
 export class PermissionService {
+  private static readonly permissionKeys = new Set(ENTERPRISE_PERMISSIONS.map((permission) => permission.key));
   private static cache = new Map<string, PermissionCacheEntry>();
   private static CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
   static getAllPermissions(): StandardPermission[] {
     return ENTERPRISE_PERMISSIONS;
+  }
+
+  static isKnownPermissionKey(permissionKey: unknown): permissionKey is string {
+    return typeof permissionKey === "string" && this.permissionKeys.has(permissionKey);
+  }
+
+  static isTenantAssignablePermissionKey(permissionKey: unknown): permissionKey is string {
+    return this.isKnownPermissionKey(permissionKey) &&
+      permissionKey !== "*" &&
+      !permissionKey.startsWith("platform.") &&
+      permissionKey !== "system.admin_reset";
+  }
+
+  static assertTenantAssignablePermissionKeys(permissionKeys: unknown): asserts permissionKeys is string[] {
+    if (!Array.isArray(permissionKeys)) throw new Error("RBAC_PERMISSION_KEYS_INVALID");
+    for (const permissionKey of permissionKeys) {
+      if (permissionKey === "*") throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
+      if (typeof permissionKey !== "string" || !this.isKnownPermissionKey(permissionKey)) {
+        throw new Error("RBAC_PERMISSION_KEY_UNKNOWN");
+      }
+      if (permissionKey.startsWith("platform.") || permissionKey === "system.admin_reset") {
+        throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+      }
+    }
   }
 
   static getPermissionsByModule(): Record<string, StandardPermission[]> {

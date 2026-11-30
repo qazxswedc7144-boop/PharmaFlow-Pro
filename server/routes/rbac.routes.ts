@@ -235,6 +235,53 @@ router.get("/matrix", requireTenantPermission("users.roles.manage"), async (req,
  * POST /api/rbac/users/:id/overrides
  * Set custom permission override
  */
+router.get("/users/:id/overrides", requireTenantPermission("users.view"), async (req, res: Response) => {
+  const authReq = req as AuthenticatedRequest;
+  const tenantId = authReq.user?.tenantId || (req as any).tenantId;
+  const targetUserId = req.params.id;
+  if (!tenantId || !authReq.user?.userId || !targetUserId) {
+    res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    return;
+  }
+  try {
+    const actorMembership = await prisma.tenantUser.findFirst({
+      where: { tenantId, userId: authReq.user.userId, user: { isActive: true } },
+      select: { userId: true },
+    });
+    if (!actorMembership) {
+      res.status(403).json({ success: false, error: "ACTOR_NOT_IN_TENANT" });
+      return;
+    }
+    const records = await RoleService.getUserPermissionOverrides(tenantId, targetUserId);
+    res.json({ success: true, data: records.map(({ permissionKey, effect }) => ({ permissionKey, effect })) });
+  } catch (error: any) {
+    const status = error.message === "RBAC_TARGET_MEMBERSHIP_REQUIRED" ? 404 : 503;
+    res.status(status).json({ success: false, error: error.message });
+  }
+});
+
+router.put("/users/:id/overrides", requireTenantPermission("users.permissions.override"), async (req, res: Response) => {
+  const authReq = req as AuthenticatedRequest;
+  const tenantId = authReq.user?.tenantId || (req as any).tenantId;
+  const targetUserId = req.params.id;
+  const overrides = req.body?.overrides;
+  if (!tenantId || !authReq.user?.userId || !targetUserId) {
+    res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    return;
+  }
+  try {
+    await RoleService.replaceUserPermissionOverrides(tenantId, targetUserId, authReq.user.userId, overrides);
+    res.json({ success: true, data: { userId: targetUserId, count: overrides.length } });
+  } catch (error: any) {
+    const code = error.message || "RBAC_OVERRIDE_REPLACE_FAILED";
+    const status = code.includes("ACTOR_FORBIDDEN") || code.includes("MEMBERSHIP_REQUIRED") ? 403
+      : code.includes("UNAVAILABLE") ? 503
+      : code.includes("NOT_FOUND") ? 404
+      : 400;
+    res.status(status).json({ success: false, error: code });
+  }
+});
+
 router.post("/users/:id/overrides", requireTenantPermission("users.permissions.override"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;

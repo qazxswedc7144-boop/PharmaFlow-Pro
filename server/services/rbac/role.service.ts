@@ -118,15 +118,7 @@ export class RoleService {
       throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
     }
     const cleanName = data.name.trim();
-    if ((data.permissions || []).includes("*")) {
-      throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
-    }
-    if ((data.permissions || []).some((key) => key.startsWith("platform.") || key === "system.admin_reset")) {
-      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
-    }
-    if ((data.permissions || []).some((key) => key.startsWith("platform.") || key === "system.admin_reset")) {
-      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
-    }
+    PermissionService.assertTenantAssignablePermissionKeys(data.permissions || []);
 
     try {
       const createdRole = await prisma.$transaction(async (tx: any) => {
@@ -167,6 +159,7 @@ export class RoleService {
       };
     } catch (err) {
       console.error("[RoleService] DB role creation failed closed:", err);
+      if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
       throw new Error("RBAC_ROLE_CREATE_FAILED");
     }
   }
@@ -193,11 +186,8 @@ export class RoleService {
     if (!prisma.isConnected?.() || !prisma.customRole || !prisma.rolePermission || !prisma.permission) {
       throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
     }
-    if ((data.permissions || []).includes("*")) {
-      throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
-    }
-    if ((data.permissions || []).some((key) => key.startsWith("platform.") || key === "system.admin_reset")) {
-      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+    if (data.permissions !== undefined) {
+      PermissionService.assertTenantAssignablePermissionKeys(data.permissions);
     }
 
     try {
@@ -240,6 +230,7 @@ export class RoleService {
       };
     } catch (err) {
       console.error("[RoleService] DB role update failed closed:", err);
+      if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
       throw new Error("RBAC_ROLE_UPDATE_FAILED");
     }
   }
@@ -331,6 +322,7 @@ export class RoleService {
         })
       : [];
     if (roles.length !== uniqueRoleIds.length) throw new Error("RBAC_ROLE_NOT_IN_TENANT");
+    if (roles.some((role: any) => role.isSystemRole)) throw new Error("RBAC_SYSTEM_ROLE_ASSIGNMENT_FORBIDDEN");
 
     // Replace assignments only inside the selected scope. Tenant-wide and
     // branch-specific bindings must coexist and must not erase each other.
@@ -418,10 +410,8 @@ export class RoleService {
     effect: 'ALLOW' | 'DENY'
   ): Promise<void> {
     if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
-    if (!permissionKey || permissionKey === "*") throw new Error("RBAC_OVERRIDE_PERMISSION_INVALID");
-    if (permissionKey.startsWith("platform.") || permissionKey === "system.admin_reset") {
-      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
-    }
+    if (!["ALLOW", "DENY"].includes(effect)) throw new Error("RBAC_OVERRIDE_EFFECT_INVALID");
+    PermissionService.assertTenantAssignablePermissionKeys([permissionKey]);
     if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission) {
       throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
@@ -451,6 +441,76 @@ export class RoleService {
       console.error("[RoleService] Override write failed:", err);
       if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
       throw new Error("RBAC_OVERRIDE_WRITE_FAILED");
+    }
+  }
+
+  static async replaceUserPermissionOverrides(
+    tenantId: string,
+    userId: string,
+    actorUserId: string,
+    overrides: Array<{ permissionKey: string; effect: "ALLOW" | "DENY" }>,
+  ): Promise<void> {
+    if (!tenantId || !userId || !actorUserId) throw new Error("RBAC_OVERRIDE_INPUT_INVALID");
+    if (!Array.isArray(overrides)) throw new Error("RBAC_OVERRIDE_INPUT_INVALID");
+
+    const seen = new Set<string>();
+    for (const item of overrides) {
+      if (!item || typeof item.permissionKey !== "string") throw new Error("RBAC_OVERRIDE_INPUT_INVALID");
+      PermissionService.assertTenantAssignablePermissionKeys([item.permissionKey]);
+      if (item.effect !== "ALLOW" && item.effect !== "DENY") throw new Error("RBAC_OVERRIDE_EFFECT_INVALID");
+      if (seen.has(item.permissionKey)) throw new Error("RBAC_OVERRIDE_DUPLICATE_PERMISSION");
+      seen.add(item.permissionKey);
+    }
+
+    if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission || !prisma.tenantUser) {
+      throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
+    }
+
+    const { AuthorizationService } = await import("./authorization.service.js");
+    const actorAllowed = await AuthorizationService.can(
+      { userId: actorUserId, tenantId },
+      "users.permissions.override",
+      { tenantId },
+    );
+    if (!actorAllowed) throw new Error("RBAC_OVERRIDE_ACTOR_FORBIDDEN");
+
+    try {
+      await prisma.$transaction(async (tx: any) => {
+        const [actorMembership, targetMembership] = await Promise.all([
+          tx.tenantUser.findFirst({ where: { tenantId, userId: actorUserId, user: { isActive: true } }, select: { userId: true } }),
+          tx.tenantUser.findFirst({ where: { tenantId, userId, user: { isActive: true } }, select: { userId: true } }),
+        ]);
+        if (!actorMembership) throw new Error("RBAC_OVERRIDE_ACTOR_MEMBERSHIP_REQUIRED");
+        if (!targetMembership) throw new Error("RBAC_TARGET_MEMBERSHIP_REQUIRED");
+
+        const permissionIds: Array<{ permissionId: string; effect: "ALLOW" | "DENY" }> = [];
+        for (const item of overrides) {
+          let permission = await tx.permission.findUnique({ where: { key: item.permissionKey } });
+          if (!permission) {
+            permission = await tx.permission.create({
+              data: {
+                key: item.permissionKey,
+                module: item.permissionKey.split(".")[0],
+                action: item.permissionKey.split(".").slice(-1)[0],
+              },
+            });
+          }
+          permissionIds.push({ permissionId: permission.id, effect: item.effect });
+        }
+
+        await tx.userPermissionOverride.deleteMany({ where: { tenantId, userId } });
+        for (const item of permissionIds) {
+          await tx.userPermissionOverride.create({
+            data: { tenantId, userId, permissionId: item.permissionId, effect: item.effect },
+          });
+        }
+        await this.bumpTenantRbacRevision(tx, tenantId);
+      }, { isolationLevel: "Serializable" });
+      PermissionService.invalidateUserCache(tenantId, userId);
+    } catch (err) {
+      console.error("[RoleService] Atomic override replacement failed:", err);
+      if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
+      throw new Error("RBAC_OVERRIDE_REPLACE_FAILED");
     }
   }
 

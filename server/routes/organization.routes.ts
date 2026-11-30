@@ -84,6 +84,38 @@ router.get("/dashboard", requireTenantPermission("organization.view"), async (re
  * GET /api/organization/users
  * List users for tenant
  */
+router.get("/branches", async (req, res: Response) => {
+  const authReq = req as AuthenticatedRequest;
+  const tenantId = authReq.user?.tenantId || (req as any).tenantId;
+  if (!tenantId || !authReq.user?.userId) {
+    res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    return;
+  }
+  try {
+    const allowed = await AuthorizationService.canAny(
+      { userId: authReq.user.userId, tenantId, role: authReq.user.role, branchId: authReq.user.branchId },
+      ["branches.view", "users.view"],
+      { tenantId },
+    );
+    if (!allowed) {
+      res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+      return;
+    }
+    if (!prisma.isConnected?.() || !prisma.branch) {
+      res.status(503).json({ success: false, error: "DATABASE_UNAVAILABLE" });
+      return;
+    }
+    const branches = await prisma.branch.findMany({
+      where: { tenantId, isActive: true },
+      select: { id: true, name: true, isActive: true },
+      orderBy: { name: "asc" },
+    });
+    res.json({ success: true, data: branches });
+  } catch (error: any) {
+    res.status(503).json({ success: false, error: "BRANCH_DATA_UNAVAILABLE" });
+  }
+});
+
 router.get("/users", requireTenantPermission("users.view"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
@@ -113,7 +145,9 @@ router.get("/users", requireTenantPermission("users.view"), async (req, res: Res
           role: true,
           isActive: true,
           lastLoginAt: true,
-          createdAt: true
+          createdAt: true,
+          tenantUsers: { where: { tenantId }, select: { role: true } },
+          branchUsers: { where: { tenantId }, include: { branch: { select: { id: true, name: true } } } },
         }
       });
     } catch (err) {
@@ -129,7 +163,10 @@ router.get("/users", requireTenantPermission("users.view"), async (req, res: Res
         const overrides = await RoleService.getUserPermissionOverrides(tenantId, u.id);
         return {
           ...u,
-          assignedRoles: roles.map(r => r.roleName || r.roleId),
+          role: u.tenantUsers?.[0]?.role || u.role,
+          branchId: u.branchUsers?.[0]?.branchId || null,
+          branchName: u.branchUsers?.[0]?.branch?.name || null,
+          assignedRoles: roles.map(r => r.roleId),
           overridesCount: overrides.length
         };
       })
@@ -220,7 +257,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       });
 
       await tx.tenantUser.create({
-        data: { tenantId, userId: user.id, role: "STAFF" },
+        data: { tenantId, userId: user.id, role: role as Role },
       });
 
       if (branchId) {
