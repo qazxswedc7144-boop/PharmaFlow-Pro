@@ -286,12 +286,12 @@ export class DeviceService {
   /**
    * List all registered devices for a given tenant or all tenants if '*'
    */
-  static getTenantDevices(tenantId: string): DeviceIdentity[] {
+  static getTenantDevices(tenantId: string, branchId?: string): DeviceIdentity[] {
     const devices: DeviceIdentity[] = [];
     for (const [key, dev] of this.deviceCache.entries()) {
-      if (tenantId === '*' || key.startsWith(`${tenantId}:`)) {
-        devices.push(dev);
-      }
+      const belongsToTenant = tenantId === "*" || key.startsWith(`${tenantId}:`);
+      const belongsToBranch = !branchId || dev.branchId === branchId;
+      if (belongsToTenant && belongsToBranch) devices.push(dev);
     }
     return devices;
   }
