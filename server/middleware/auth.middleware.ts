@@ -151,7 +151,10 @@ export function requireRoles(allowedRoles: Role[]) {
         }
       }
 
-      if (!allowedRolesUpper.includes(effectiveRole)) {
+      const effectiveRoleAliases = new Set([effectiveRole]);
+      if (effectiveRole === "TENANT_ADMIN") effectiveRoleAliases.add("ADMIN");
+      if (effectiveRole === "ADMIN") effectiveRoleAliases.add("TENANT_ADMIN");
+      if (![...effectiveRoleAliases].some((candidate) => allowedRolesUpper.includes(candidate))) {
         res.status(403).json({
           error: "ACCESS_DENIED",
           message: "The current tenant role is not authorized for this resource."

@@ -253,7 +253,7 @@ authRouter.post("/bootstrap", async (req: Request, res: Response) => {
  * POST /api/auth/register
  * Only log-certified ADMIN can construct and register new users
  */
-authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.TENANT_ADMIN, Role.PLATFORM_OWNER]), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { username, password, role, branchId } = req.body;
     // The authenticated token is the sole source of tenant authority.
@@ -281,12 +281,19 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
       });
     }
 
-    if (req.user?.role === Role.ADMIN &&
-        ["PLATFORM_OWNER", "TENANT_ADMIN", "SUPER_ADMIN"].includes(String(role).toUpperCase())) {
-      return res.status(403).json({
-        error: "PRIVILEGE_ESCALATION_FORBIDDEN",
-        message: "ADMIN users cannot create platform or tenant administrator accounts."
-      });
+    const actorIdentity = await prisma.user.findFirst({
+      where: { id: req.user?.userId, isActive: true },
+      select: { role: true },
+    });
+    if (!actorIdentity) return res.status(401).json({ error: "ACCOUNT_INACTIVE_OR_NOT_FOUND" });
+    const isPlatformOwner = actorIdentity.role === Role.PLATFORM_OWNER;
+    if (String(role).toUpperCase() === "PLATFORM_OWNER" || String(role).toUpperCase() === "SUPER_ADMIN") {
+      if (!isPlatformOwner) {
+        return res.status(403).json({
+          error: "PRIVILEGE_ESCALATION_FORBIDDEN",
+          message: "Only a database-verified Platform Owner can create platform-level accounts."
+        });
+      }
     }
 
     const validRoles = Object.values(Role);
@@ -316,13 +323,29 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
     }
 
     const branchExists = await prisma.branch.findFirst({
-      where: { id: branchId, tenantId: targetTenantId }
+      where: { id: branchId, tenantId: targetTenantId, isActive: true }
     });
     if (!branchExists) {
       return res.status(400).json({
         error: "BRANCH_NOT_FOUND",
         message: "The specified Branch ID does not exist in the authenticated tenant."
       });
+    }
+
+    if (!isPlatformOwner) {
+      const actorMembership = await prisma.tenantUser.findFirst({
+        where: { tenantId: targetTenantId, userId: req.user!.userId, user: { isActive: true } },
+        select: { role: true },
+      });
+      if (!actorMembership) return res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
+      const actorTenantRole = String(actorMembership.role || "").toUpperCase();
+      if (actorTenantRole !== "TENANT_ADMIN" && actorTenantRole !== "OWNER") {
+        const actorBranchMembership = await prisma.branchUser.findFirst({
+          where: { tenantId: targetTenantId, userId: req.user!.userId, branchId },
+          select: { id: true },
+        });
+        if (!actorBranchMembership) return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+      }
     }
 
     // 3. Hash the password
@@ -362,27 +385,26 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
         }
       });
 
-      return newUser;
-    });
-
-    // 5. Audit log all user creations using the trusted tenant context.
-    await prisma.auditLog.create({
-      data: {
-        userId: req.user?.userId || user.id,
-        action: "USER_REGISTER",
-        entity: "User",
-        entityId: user.id,
-        before: null,
-        after: JSON.stringify({
-          id: user.id,
-          username: user.username,
-          role: user.role,
+      await tx.auditLog.create({
+        data: {
           tenantId: targetTenantId,
-          branchId,
-          createdBy: req.user?.username || "SYSTEM"
-        }),
-        ipAddress: req.ip
-      }
+          userId: req.user?.userId || newUser.id,
+          action: "USER_REGISTER",
+          entity: "User",
+          entityId: newUser.id,
+          before: null,
+          after: JSON.stringify({
+            id: newUser.id,
+            username: newUser.username,
+            role: newUser.role,
+            tenantId: targetTenantId,
+            branchId,
+            createdBy: req.user?.username || "SYSTEM"
+          }),
+          ipAddress: req.ip
+        }
+      });
+      return newUser;
     });
 
     return res.status(201).json({
@@ -390,6 +412,7 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
       user
     });
   } catch (err: any) {
+    if (err?.code === "P2002") return res.status(409).json({ error: "USER_ALREADY_EXISTS" });
     return res.status(500).json({ error: "INTERNAL_ERROR", message: err.message });
   }
 });
