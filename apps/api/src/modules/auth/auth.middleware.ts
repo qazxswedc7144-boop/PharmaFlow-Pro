@@ -10,6 +10,7 @@ export interface AuthenticatedRequest extends Request {
     username: string;
     role: string;
     tenantId?: string;
+    branchId?: string;
   };
 }
 
@@ -33,7 +34,8 @@ export function authMiddleware(req: AuthenticatedRequest, res: Response, next: N
       userId: decoded.userId,
       username: decoded.username,
       role: decoded.role,
-      tenantId: (decoded as any).tenantId
+      tenantId: decoded.tenantId,
+      branchId: decoded.branchId
     };
 
     next();
