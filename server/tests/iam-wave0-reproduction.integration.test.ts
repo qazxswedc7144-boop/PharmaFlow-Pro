@@ -263,6 +263,43 @@ definePostgresHttpSuite(
       expect(branchMembership).not.toBeNull();
     });
 
+    it("requireRoles uses the current PostgreSQL User.role instead of a stale JWT role claim", async () => {
+      const username = `ci_iam_require_roles_db_role_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const target = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: target.id, role: "STAFF" },
+      });
+      const staleTenantAdminToken = tokenFor(
+        target.id, username, "TENANT_ADMIN", ctx.tenantAId,
+      );
+
+      const deniedByDatabaseRole = await http("/api/iam/tenant-admin-only", {
+        token: staleTenantAdminToken,
+      });
+      expect(deniedByDatabaseRole.status).toBe(403);
+
+      await prisma.user.update({
+        where: { id: target.id },
+        data: { role: "TENANT_ADMIN" },
+      });
+      const allowedByDatabaseRole = await http("/api/iam/tenant-admin-only", {
+        token: staleTenantAdminToken,
+      });
+      expect(allowedByDatabaseRole.status, JSON.stringify(allowedByDatabaseRole.body)).toBe(200);
+
+      await prisma.user.update({
+        where: { id: target.id },
+        data: { role: "CASHIER" },
+      });
+      const revokedByDatabaseRole = await http("/api/iam/tenant-admin-only", {
+        token: staleTenantAdminToken,
+      });
+      expect(revokedByDatabaseRole.status).toBe(403);
+    });
+
     it("does not persist Redis lock bearer tokens in audit records", async () => {
       const { toLockAuditData } = await import("../modules/locking/locking.service.js");
       const bearerToken = "IAM-LOCK-AUDIT-BEARER-SECRET";
