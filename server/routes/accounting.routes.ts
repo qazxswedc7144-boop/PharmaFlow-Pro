@@ -290,7 +290,12 @@ accountingRouter.post("/journal", authenticateToken, requireTenantPermission("ac
   }
 
   const userId = req.user?.userId || "SYSTEM";
-  const branchId = "BRH-MAIN-001";
+  // Locking must use the branch already verified by tenantContextMiddleware;
+  // a static branch ID can mis-scope concurrent journal operations.
+  const branchId = req.user?.branchId?.trim();
+  if (!branchId) {
+    return res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+  }
   const key = `purchase:journal:${userId}`;
 
   const lock = await LockingService.acquireLock({
