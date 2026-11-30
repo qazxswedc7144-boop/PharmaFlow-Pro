@@ -279,6 +279,98 @@ definePostgresHttpSuite(
       }
     });
 
+    it("persists device revocation and prevents cross-tenant or cross-branch device reuse", async () => {
+      const { DeviceService } = await import("../modules/sync/device.service.js");
+      const deviceId = `IAM-DEVICE-DURABLE-${ctx.suffix}`;
+      createdDeviceIds.push(deviceId);
+      const branchA2 = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-DEVICE-BRANCH2-${ctx.suffix}`, name: "IAM Device Branch A2", isActive: true },
+      });
+      createdBranchIds.push(branchA2.id);
+
+      const registered = await DeviceService.registerDevice({
+        deviceId,
+        deviceName: "IAM Durable Device",
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        userId: ctx.userAId,
+        appVersion: "iam-test",
+      });
+      expect(registered.status).toBe("ACTIVE");
+      const initial = await DeviceService.verifyDevice(ctx.tenantAId, deviceId);
+      expect(initial.allowed).toBe(true);
+
+      // Simulate revocation from another serverless instance while this worker
+      // still has an ACTIVE cache entry.
+      await prisma.deviceRegistration.update({
+        where: { deviceId },
+        data: {
+          status: "REVOKED",
+          revokedAt: new Date(),
+          revocationReason: "remote worker revocation",
+        },
+      });
+      const remoteRevocation = await DeviceService.verifyDevice(ctx.tenantAId, deviceId);
+      expect(remoteRevocation.allowed).toBe(false);
+      expect(remoteRevocation.status).toBe("REVOKED");
+
+      const wrongBranchUpdate = await DeviceService.updateDeviceStatus(
+        ctx.tenantAId, deviceId, "ACTIVE", "wrong branch", branchA2.id,
+      );
+      expect(wrongBranchUpdate).toBeNull();
+
+      const reactivated = await DeviceService.updateDeviceStatus(
+        ctx.tenantAId, deviceId, "ACTIVE", "authorized reactivation", ctx.branchAId,
+      );
+      expect(reactivated?.status).toBe("ACTIVE");
+      const revoked = await DeviceService.updateDeviceStatus(
+        ctx.tenantAId, deviceId, "REVOKED", "security test revocation", ctx.branchAId,
+      );
+      expect(revoked?.status).toBe("REVOKED");
+      const persisted = await prisma.deviceRegistration.findUnique({ where: { deviceId } });
+      expect(persisted?.status).toBe("REVOKED");
+      expect(persisted?.revocationReason).toBe("security test revocation");
+
+      await expect(DeviceService.registerDevice({
+        deviceId,
+        deviceName: "Attempted Reactivation",
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        userId: ctx.userAId,
+        appVersion: "iam-test",
+      })).rejects.toThrow("DEVICE_REVOKED");
+
+      await expect(DeviceService.registerDevice({
+        deviceId,
+        deviceName: "Cross Tenant Reuse",
+        tenantId: ctx.tenantBId,
+        branchId: ctx.branchBId,
+        userId: ctx.userBId,
+        appVersion: "iam-test",
+      })).rejects.toThrow("DEVICE_ID_TENANT_CONFLICT");
+
+      await expect(DeviceService.registerDevice({
+        deviceId,
+        deviceName: "Cross Branch Reuse",
+        tenantId: ctx.tenantAId,
+        branchId: branchA2.id,
+        userId: ctx.userAId,
+        appVersion: "iam-test",
+      })).rejects.toThrow("DEVICE_ID_BRANCH_CONFLICT");
+
+      const previousNodeEnv = process.env.NODE_ENV;
+      try {
+        vi.stubEnv("NODE_ENV", "production");
+        const unknown = await DeviceService.verifyDevice(ctx.tenantAId, `IAM-UNKNOWN-${ctx.suffix}`);
+        expect(unknown.allowed).toBe(false);
+        expect(unknown.reason).toBe("DEVICE_NOT_REGISTERED");
+      } finally {
+        if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+        else vi.stubEnv("NODE_ENV", previousNodeEnv);
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("denies ordinary branch staff access to lock tokens and lock control endpoints", async () => {
       const username = `ci_iam_lock_staff_${ctx.suffix}`;
       createdUsernames.push(username);
