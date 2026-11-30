@@ -134,7 +134,7 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
       })
     );
 
-    res.json({ success: true, data: enriched });
+    return res.json({ success: true, data: enriched });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -293,7 +293,7 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
     // Invalidate user cache immediately
     PermissionService.invalidateUserCache(tenantId, id);
 
-    res.json({
+    return res.json({
       success: true,
       message: isActive ? "تم تفعيل حساب المستخدم بنجاح" : "تم تعطيل حساب المستخدم وإلغاء جلساته الفعالة",
       data: { id, isActive }
