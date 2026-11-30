@@ -128,7 +128,9 @@ export async function tenantContextMiddleware(
         return;
       }
 
-      if (tenantMembership) {
+      if (isPlatformOwner) {
+        tokenRole = "PLATFORM_OWNER";
+      } else if (tenantMembership) {
         let effectiveTenantRole = String(tenantMembership.role || "").toUpperCase();
         if (effectiveTenantRole === "STAFF") {
           const membershipCount = await prisma.tenantUser.count({
@@ -137,8 +139,6 @@ export async function tenantContextMiddleware(
           if (membershipCount === 1) effectiveTenantRole = currentRole;
         }
         tokenRole = effectiveTenantRole;
-      } else if (isPlatformOwner) {
-        tokenRole = "PLATFORM_OWNER";
       }
 
       if (extractedBranchId) {

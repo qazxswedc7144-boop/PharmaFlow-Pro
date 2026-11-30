@@ -75,7 +75,7 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
       }
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
