@@ -262,7 +262,7 @@ export function requireBranchAccess(branchIdExtractor?: (req: Request) => string
         });
         return;
       }
-      const targetBranchId = extracted || requested || undefined;
+      const targetBranchId = extracted || requested || authReq.user.branchId || undefined;
 
       if (!targetBranchId) {
         res.status(403).json({
