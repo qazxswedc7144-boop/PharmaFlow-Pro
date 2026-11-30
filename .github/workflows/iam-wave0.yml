@@ -44,6 +44,12 @@ on:
       - 'src/features/organization/pages/OrganizationModule.tsx'
       - 'src/app/App.tsx'
       - 'src/features/settings/components/tabs/SecurityTab.tsx'
+      - 'src/layouts/SidebarMenu.tsx'
+      - 'src/components/PermissionRoute.tsx'
+      - 'src/services/security/PolicyEngine.ts'
+      - 'src/services/auth/tokenProvider.ts'
+      - 'scripts/test-rbac-consolidation.ts'
+      - 'docs/rbac/RBAC_SCREEN_PERMISSION_MAPPING.md'
       - 'docs/security/IAM_P0_REMEDIATION_SPEC.md'
       - '.github/workflows/iam-wave0.yml'
   workflow_dispatch:
