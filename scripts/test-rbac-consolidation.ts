@@ -139,11 +139,13 @@ console.log('✅ TEST 3 PASSED: Permission checks accurately honor aliases and r
 // -----------------------------------------------------------------------------
 console.log('▶ TEST 4: Helper Functions (canAny, canAll, hasRole)');
 
-assert(canAny('Cashier', ['accounting.journal.post', 'sales.pos.access']) === true, 'canAny returns true if one perm matches');
-assert(canAny('Cashier', ['accounting.journal.post', 'inventory.stock.adjust']) === false, 'canAny returns false if none match');
+assert(facadeHasAnyPermission('Cashier', ['accounting.journal.post', 'sales.pos.access']) === true, 'role preview helper returns true if one permission matches');
+assert(facadeHasAnyPermission('Cashier', ['accounting.journal.post', 'inventory.stock.adjust']) === false, 'role preview helper returns false if none match');
 
-assert(canAll('Accountant', ['accounting.journal.view', 'reports.view']) === true, 'canAll returns true if all match');
-assert(canAll('Accountant', ['accounting.journal.view', 'sales.pos.access']) === false, 'canAll returns false if one fails');
+assert(facadeHasAllPermissions('Accountant', ['accounting.journal.view', 'reports.view']) === true, 'role preview helper returns true if all permissions match');
+assert(facadeHasAllPermissions('Accountant', ['accounting.journal.view', 'sales.pos.access']) === false, 'role preview helper returns false if one permission fails');
+assert(canAny(['sales.pos.access', 'reports.view'], ['reports.view'], true) === true, 'canAny uses server-loaded permissions');
+assert(canAll(['sales.pos.access', 'reports.view'], ['reports.view'], true) === false, 'canAll requires every server permission');
 
 assert(hasRole('ADMIN', 'admin') === true, 'hasRole handles case differences');
 assert(hasRole('Cashier', ['admin', 'cashier']) === true, 'hasRole checks against role list');
