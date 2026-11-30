@@ -355,7 +355,10 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
     if (!postAllowed) return res.status(403).json({ error: "INVOICE_POST_FORBIDDEN", requiredPermission: postPermission });
 
     const key = `sales:${invoiceId}`;
-    const branchId = invoiceForAuthorization.branchId || "BRH-MAIN-001";
+    // Legacy invoices may have no stored branch. Never invent a static branch;
+    // use the session branch already verified by tenantContextMiddleware.
+    const branchId = invoiceForAuthorization.branchId || req.user?.branchId?.trim();
+    if (!branchId) return res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
 
     const lock = await LockingService.acquireLock({
       key,
@@ -392,7 +395,7 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
           const type = (invoice.type === "SALE" || invoice.type === "RETURN_SALE") ? "InvoicePosted" : "PurchasePosted";
           await ReplicationPublisher.publish({
             type,
-            branchId: invoice.branchId || "BRH-MAIN-001",
+            branchId: invoice.branchId || branchId,
             userId: req.user?.userId || "SYSTEM",
             tenantId: invoice.tenantId || req.user?.tenantId,
             payload: {
