@@ -7,11 +7,20 @@ import {
 } from 'lucide-react';
 import { TenantUserItem, RoleItem, PermissionDefinition } from '../types';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
+import { useAuthStore } from '@/store/authStore';
 
 export const UserManagement: React.FC = () => {
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [permissions, setPermissions] = useState<PermissionDefinition[]>([]);
+  const [branches, setBranches] = useState<Array<{ id: string; name: string; isActive: boolean }>>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState<string | null>(null);
+  const [permissionSearch, setPermissionSearch] = useState('');
+  const canCreateUsers = useAuthStore((state) => state.hasPermission('users.create'));
+  const canUpdateUsers = useAuthStore((state) => state.hasPermission('users.update'));
+  const canManageRoles = useAuthStore((state) => state.hasPermission('users.roles.manage'));
+  const canOverridePermissions = useAuthStore((state) => state.hasPermission('users.permissions.override'));
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -19,6 +28,7 @@ export const UserManagement: React.FC = () => {
   // Modal states
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState('CASHIER');
   const [newBranchId, setNewBranchId] = useState('');
 
@@ -27,22 +37,31 @@ export const UserManagement: React.FC = () => {
   const [userOverrides, setUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
   const [isSavingUser, setIsSavingUser] = useState(false);
+  const [overridesLoading, setOverridesLoading] = useState(false);
+  const [overridesLoadError, setOverridesLoadError] = useState<string | null>(null);
 
   const fetchUsersAndRoles = async () => {
     setIsLoading(true);
     try {
-      const [uData, rData, pData] = await Promise.all([
+      setBranchesLoading(true);
+      setBranchesError(null);
+      const [uData, rData, pData, bData] = await Promise.all([
         unifiedTransport.get<any>('/api/organization/users'),
-        unifiedTransport.get<any>('/api/rbac/roles'),
-        unifiedTransport.get<any>('/api/rbac/permissions')
+        canManageRoles ? unifiedTransport.get<any>('/api/rbac/roles') : Promise.resolve({ data: [] }),
+        unifiedTransport.get<any>('/api/rbac/permissions'),
+        unifiedTransport.get<any>('/api/organization/branches')
       ]);
 
       if (uData && uData.data) setUsers(uData.data);
-      if (rData && rData.data) setRoles(rData.data);
+      if (rData && rData.data) setRoles(rData.data.filter((role: RoleItem) => !role.isSystemRole && !!role.tenantId));
       if (pData && pData.data?.permissions) setPermissions(pData.data.permissions);
-    } catch (err) {
-      console.warn('[UserMgmt] Fetch error, using memory fallback:', err);
+      if (bData && Array.isArray(bData.data)) setBranches(bData.data.filter((branch: any) => branch.isActive === true));
+    } catch (err: any) {
+      console.warn('[UserMgmt] Fetch error:', err);
+      setBranchesError(err?.message || 'تعذر تحميل الفروع من الخادم');
+      setFeedback({ type: 'error', message: 'تعذر تحميل بيانات المستخدمين أو الفروع من الخادم.' });
     } finally {
+      setBranchesLoading(false);
       setIsLoading(false);
     }
   };
@@ -53,19 +72,26 @@ export const UserManagement: React.FC = () => {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUsername.trim()) return;
+    if (!newUsername.trim() || newPassword.length < 8 || !newBranchId || !branches.some((branch) => branch.id === newBranchId)) {
+      setFeedback({ type: 'error', message: 'أدخل اسم مستخدم وكلمة مرور من 8 أحرف على الأقل واختر فرعاً نشطاً من القائمة.' });
+      return;
+    }
 
     try {
       await unifiedTransport.post('/api/organization/users', {
         username: newUsername.trim(),
+        password: newPassword,
         role: newRole,
-        branchId: newBranchId || null,
-        roleIds: [newRole]
+        branchId: newBranchId,
+        roleIds: []
       });
 
       setFeedback({ type: 'success', message: 'تم إنشاء المستخدم بنجاح وتعيين الصلاحيات الأولية.' });
       setIsCreateModalOpen(false);
       setNewUsername('');
+      setNewPassword('');
+      setNewRole('CASHIER');
+      setNewBranchId('');
       fetchUsersAndRoles();
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'فشل إنشاء المستخدم' });
@@ -87,43 +113,72 @@ export const UserManagement: React.FC = () => {
 
   const openUserDrawer = async (user: TenantUserItem) => {
     setSelectedUser(user);
-    setSelectedUserRoles(user.assignedRoles || [user.role]);
+    setSelectedUserRoles(user.assignedRoles || []);
     setUserOverrides({});
+    setOverridesLoadError(null);
+    setOverridesLoading(true);
 
     try {
-      await unifiedTransport.get(`/api/rbac/users/${user.id}/effective-permissions`);
-    } catch (e) {
-      console.warn('Could not load effective perms:', e);
+      const response: any = await unifiedTransport.get(`/api/rbac/users/${user.id}/overrides`);
+      if (!response?.success || !Array.isArray(response.data)) throw new Error('تعذر قراءة الاستثناءات المحفوظة');
+      const loaded: Record<string, 'ALLOW' | 'DENY'> = {};
+      response.data.forEach((item: any) => {
+        if (item?.permissionKey && (item.effect === 'ALLOW' || item.effect === 'DENY')) loaded[item.permissionKey] = item.effect;
+      });
+      setUserOverrides(loaded);
+    } catch (error: any) {
+      setOverridesLoadError(error?.message || 'تعذر تحميل الاستثناءات من PostgreSQL');
+    } finally {
+      setOverridesLoading(false);
     }
   };
 
   const handleSaveUserOverrides = async () => {
-    if (!selectedUser) return;
+    if (!selectedUser || overridesLoading || overridesLoadError) return;
     setIsSavingUser(true);
+    let rolesSaved = false;
     try {
-      // Update roles
-      await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/roles`, { roleIds: selectedUserRoles });
-
-      // Save each override
-      for (const [permKey, effect] of Object.entries(userOverrides)) {
-        await unifiedTransport.post(`/api/rbac/users/${selectedUser.id}/overrides`, { permissionKey: permKey, effect });
+      if (canManageRoles) {
+        await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/roles`, {
+          roleIds: selectedUserRoles,
+          branchId: selectedUser.branchId || null,
+        });
+        rolesSaved = true;
       }
-
-      setFeedback({ type: 'success', message: 'تم حفظ استثناءات وأدوار المستخدم بنجاح.' });
+      if (canOverridePermissions) {
+        const overrides = Object.entries(userOverrides).map(([permissionKey, effect]) => ({ permissionKey, effect }));
+        await unifiedTransport.put(`/api/rbac/users/${selectedUser.id}/overrides`, { overrides });
+      }
+      setFeedback({ type: 'success', message: 'تم حفظ التغييرات المسموح بها بنجاح.' });
       setSelectedUser(null);
-      fetchUsersAndRoles();
-    } catch {
-      setFeedback({ type: 'error', message: 'فشل حفظ التعديلات على المستخدم' });
+      void fetchUsersAndRoles();
+    } catch (error: any) {
+      setFeedback({
+        type: 'error',
+        message: rolesSaved
+          ? 'تم حفظ الأدوار، لكن فشل حفظ الاستثناءات. بقي المحرر مفتوحاً؛ راجع الخطأ وأعد المحاولة.'
+          : (error?.message || 'فشل حفظ التعديلات. لم يتم إغلاق المحرر.'),
+      });
     } finally {
       setIsSavingUser(false);
     }
   };
 
-  const filteredUsers = users.filter(u => 
+  const filteredUsers = users.filter(u =>
     u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
     u.role.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (u.branchName && u.branchName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
+  const assignablePermissions = permissions.filter((permission) =>
+    permission.key !== '*' && !permission.key.startsWith('platform.') && permission.key !== 'system.admin_reset'
+  );
+  const filteredPermissionGroups = assignablePermissions
+    .filter((permission) => [permission.key, permission.description, permission.module].some((value) => String(value || '').toLowerCase().includes(permissionSearch.toLowerCase())))
+    .reduce<Record<string, PermissionDefinition[]>>((groups, permission) => {
+      const module = permission.module || 'general';
+      (groups[module] ||= []).push(permission);
+      return groups;
+    }, {});
 
   return (
     <div className="space-y-4">
@@ -163,13 +218,13 @@ export const UserManagement: React.FC = () => {
             <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
           </button>
           
-          <button
+          {canCreateUsers && <button
             onClick={() => setIsCreateModalOpen(true)}
-            className="flex-1 sm:flex-none px-4 py-2.5 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-2xl text-xs font-bold shadow-lg shadow-emerald-950/15 flex items-center justify-center gap-2 transition-all"
+            className="flex-1 sm:flex-none min-h-[44px] px-4 py-2.5 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-2xl text-xs font-bold shadow-lg shadow-emerald-950/15 flex items-center justify-center gap-2 transition-all"
           >
             <UserPlus size={16} />
             <span>إضافة مستخدم جديد</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -234,7 +289,7 @@ export const UserManagement: React.FC = () => {
                     <span>تخصيص الصلاحيات</span>
                   </button>
 
-                  <button
+                  {canUpdateUsers && <button
                     onClick={() => handleToggleActive(user)}
                     className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors ${
                       user.isActive 
@@ -244,7 +299,7 @@ export const UserManagement: React.FC = () => {
                   >
                     {user.isActive ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
                     <span>{user.isActive ? 'تعطيل' : 'تفعيل'}</span>
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))
@@ -272,8 +327,13 @@ export const UserManagement: React.FC = () => {
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
                   placeholder="e.g. pharmacist_nour"
-                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  className="w-full min-h-[44px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور</label>
+                <input type="password" required minLength={8} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="8 أحرف على الأقل" className="w-full min-h-[44px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20" />
               </div>
 
               <div>
@@ -287,8 +347,6 @@ export const UserManagement: React.FC = () => {
                   <option value="PHARMACIST">صيدلي مسؤول (PHARMACIST)</option>
                   <option value="INVENTORY_MANAGER">أمين مستودع (INVENTORY_MANAGER)</option>
                   <option value="ACCOUNTANT">محاسب مالي (ACCOUNTANT)</option>
-                  <option value="ADMIN">مدير فرع (ADMIN)</option>
-                  <option value="TENANT_ADMIN">مدير النظام والمؤسسة (TENANT_ADMIN)</option>
                   <option value="AUDITOR">مدقق حسابات ومراجع (AUDITOR)</option>
                 </select>
               </div>
@@ -298,12 +356,14 @@ export const UserManagement: React.FC = () => {
                 <select
                   value={newBranchId}
                   onChange={(e) => setNewBranchId(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  required
+                  disabled={branchesLoading || branches.length === 0}
+                  className="w-full min-h-[44px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
-                  <option value="">جميع الفروع (أو إدارة مركزية)</option>
-                  <option value="branch-01">الفرع الرئيسي (فرع الأمل)</option>
-                  <option value="branch-02">فرع النور</option>
+                  <option value="">{branchesLoading ? 'جاري تحميل الفروع...' : 'اختر فرعاً نشطاً'}</option>
+                  {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                 </select>
+                {branchesError && <p className="mt-2 text-xs text-red-600" role="alert">{branchesError}</p>}
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">
@@ -350,17 +410,17 @@ export const UserManagement: React.FC = () => {
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
                 <h4 className="text-xs font-black text-slate-700 mb-2">الأدوار الممنوحة (Roles)</h4>
                 <div className="flex flex-wrap gap-2">
-                  {roles.map(r => {
-                    const isChecked = selectedUserRoles.includes(r.name) || selectedUserRoles.includes(r.id);
+                  {canManageRoles && roles.map(r => {
+                    const isChecked = selectedUserRoles.includes(r.id);
                     return (
                       <button
                         key={r.id}
                         type="button"
                         onClick={() => {
                           if (isChecked) {
-                            setSelectedUserRoles(selectedUserRoles.filter(x => x !== r.name && x !== r.id));
+                            setSelectedUserRoles(selectedUserRoles.filter(x => x !== r.id));
                           } else {
-                            setSelectedUserRoles([...selectedUserRoles, r.name]);
+                            setSelectedUserRoles([...selectedUserRoles, r.id]);
                           }
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
@@ -382,8 +442,14 @@ export const UserManagement: React.FC = () => {
                 <h4 className="text-xs font-black text-slate-700 mb-2">
                   استثناءات الصلاحيات الفردية (Granular Overrides)
                 </h4>
-                <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
-                  {permissions.slice(0, 20).map((perm) => {
+                <input value={permissionSearch} onChange={(event) => setPermissionSearch(event.target.value)} placeholder="ابحث باسم الصلاحية أو المفتاح أو الوحدة..." className="w-full min-h-[44px] mb-3 px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+                {overridesLoading && <p className="text-xs text-slate-500 py-3">جاري تحميل الاستثناءات المحفوظة...</p>}
+                {overridesLoadError && <p className="text-xs text-red-600 py-3" role="alert">{overridesLoadError}</p>}
+                <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                  {Object.entries(filteredPermissionGroups).map(([module, modulePermissions]) => (
+                    <section key={module} className="space-y-1.5">
+                      <h5 className="sticky top-0 bg-slate-50 px-2 py-1 rounded-lg text-[11px] font-black text-[#1E4D4D]">{module}</h5>
+                      {modulePermissions.map((perm) => {
                     const currentOverride = userOverrides[perm.key];
                     return (
                       <div 
@@ -395,9 +461,10 @@ export const UserManagement: React.FC = () => {
                           <span className="font-mono text-[10px] text-slate-400">{perm.key}</span>
                         </div>
 
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 flex-wrap justify-end">
                           <button
                             type="button"
+                            disabled={!canOverridePermissions || overridesLoading || !!overridesLoadError}
                             onClick={() => {
                               setUserOverrides(prev => {
                                 const next = { ...prev };
@@ -417,6 +484,15 @@ export const UserManagement: React.FC = () => {
 
                           <button
                             type="button"
+                            disabled={!canOverridePermissions || overridesLoading || !!overridesLoadError}
+                            onClick={() => setUserOverrides((prev) => { const next = { ...prev }; delete next[perm.key]; return next; })}
+                            className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${!currentOverride ? 'bg-[#1E4D4D] text-white' : 'bg-slate-100 text-slate-600'}`}
+                          >
+                            موروث (INHERIT)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canOverridePermissions || overridesLoading || !!overridesLoadError}
                             onClick={() => {
                               setUserOverrides(prev => {
                                 const next = { ...prev };
@@ -425,18 +501,18 @@ export const UserManagement: React.FC = () => {
                                 return next;
                               });
                             }}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
-                              currentOverride === 'DENY' 
-                                ? 'bg-red-600 text-white' 
-                                : 'bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700'
+                            className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
+                              currentOverride === 'DENY' ? 'bg-red-600 text-white' : 'bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700'
                             }`}
                           >
                             حجب (DENY)
                           </button>
                         </div>
                       </div>
-                    );
-                  })}
+                      );
+                      })}
+                    </section>
+                  ))}
                 </div>
               </div>
             </div>
@@ -446,13 +522,13 @@ export const UserManagement: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedUser(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
+                className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
               >
                 إلغاء
               </button>
               <button
                 type="button"
-                disabled={isSavingUser}
+                disabled={isSavingUser || overridesLoading || !!overridesLoadError || (!canManageRoles && !canOverridePermissions)}
                 onClick={handleSaveUserOverrides}
                 className="px-6 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/10 flex items-center gap-2 transition-colors"
               >
