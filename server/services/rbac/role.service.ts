@@ -29,8 +29,12 @@ export class RoleService {
   static async getRoles(tenantId?: string | null): Promise<RoleDefinition[]> {
     const isDbReady = prisma.isConnected && prisma.isConnected();
 
-    if (isDbReady && prisma.customRole) {
-      try {
+    if (!isDbReady || !prisma.customRole) {
+      if (tenantId) throw new Error("RBAC_ROLE_DATA_UNAVAILABLE");
+      return Array.from(this.inMemoryRoles.values()).filter(r => r.isSystemRole);
+    }
+
+    try {
         const dbRoles = await prisma.customRole.findMany({
           where: {
             OR: [
@@ -45,27 +49,21 @@ export class RoleService {
           }
         });
 
-        if (dbRoles && dbRoles.length > 0) {
-          return dbRoles.map((r: any) => ({
-            id: r.id,
-            tenantId: r.tenantId,
-            name: r.name,
-            description: r.description,
-            isSystemRole: r.isSystemRole,
-            permissions: r.permissions?.map((rp: any) => rp.permission?.key).filter(Boolean) || [],
-            createdAt: r.createdAt,
-            updatedAt: r.updatedAt
-          }));
-        }
-      } catch (err) {
-        console.warn('[RoleService] DB fetch failed, falling back to memory store:', (err as Error).message);
-      }
+        return (dbRoles || []).map((r: any) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          name: r.name,
+          description: r.description,
+          isSystemRole: r.isSystemRole,
+          permissions: r.permissions?.map((rp: any) => rp.permission?.key).filter(Boolean) || [],
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt
+        }));
+    } catch (err) {
+      console.error("[RoleService] DB role listing failed closed:", err);
+      if (tenantId) throw new Error("RBAC_ROLE_DATA_UNAVAILABLE");
+      return Array.from(this.inMemoryRoles.values()).filter(r => r.isSystemRole);
     }
-
-    // Return in-memory roles
-    return Array.from(this.inMemoryRoles.values()).filter(r => 
-      r.isSystemRole || (tenantId && r.tenantId === tenantId)
-    );
   }
 
   static async getRoleById(roleId: string, tenantId?: string | null): Promise<RoleDefinition | null> {
@@ -105,12 +103,14 @@ export class RoleService {
     tenantId: string,
     data: { name: string; description?: string; permissions: string[] }
   ): Promise<RoleDefinition> {
-    const isDbReady = prisma.isConnected && prisma.isConnected();
+    if (!tenantId || !prisma.isConnected?.() || !prisma.customRole || !prisma.permission || !prisma.rolePermission) {
+      throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
+    }
     const cleanName = data.name.trim();
 
-    if (isDbReady && prisma.customRole) {
-      try {
-        const created = await prisma.customRole.create({
+    try {
+      const createdRole = await prisma.$transaction(async (tx: any) => {
+        const created = await tx.customRole.create({
           data: {
             name: cleanName,
             description: data.description || null,
@@ -119,52 +119,35 @@ export class RoleService {
           }
         });
 
-        // Link permissions if any
-        if (data.permissions && data.permissions.length > 0 && prisma.permission && prisma.rolePermission) {
-          for (const key of data.permissions) {
-            let perm = await prisma.permission.findUnique({ where: { key } });
-            if (!perm) {
-              perm = await prisma.permission.create({
-                data: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' }
-              });
-            }
-            await prisma.rolePermission.create({
-              data: { roleId: created.id, permissionId: perm.id }
+        for (const key of data.permissions || []) {
+          let perm = await tx.permission.findUnique({ where: { key } });
+          if (!perm) {
+            perm = await tx.permission.create({
+              data: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' }
             });
           }
+          await tx.rolePermission.create({
+            data: { roleId: created.id, permissionId: perm.id }
+          });
         }
+        return created;
+      });
 
-        PermissionService.invalidateTenantCache(tenantId);
-        return {
-          id: created.id,
-          tenantId: created.tenantId,
-          name: created.name,
-          description: created.description,
-          isSystemRole: false,
-          permissions: data.permissions || [],
-          createdAt: created.createdAt,
-          updatedAt: created.updatedAt
-        };
-      } catch (err) {
-        console.warn('[RoleService] DB create failed, fallback to memory:', (err as Error).message);
-      }
+      PermissionService.invalidateTenantCache(tenantId);
+      return {
+        id: createdRole.id,
+        tenantId: createdRole.tenantId,
+        name: createdRole.name,
+        description: createdRole.description,
+        isSystemRole: false,
+        permissions: data.permissions || [],
+        createdAt: createdRole.createdAt,
+        updatedAt: createdRole.updatedAt
+      };
+    } catch (err) {
+      console.error("[RoleService] DB role creation failed closed:", err);
+      throw new Error("RBAC_ROLE_CREATE_FAILED");
     }
-
-    // Memory storage
-    const id = `custom-role-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
-    const newRole: RoleDefinition = {
-      id,
-      tenantId,
-      name: cleanName,
-      description: data.description || null,
-      isSystemRole: false,
-      permissions: data.permissions || [],
-      createdAt: new Date(),
-      updatedAt: new Date()
-    };
-    this.inMemoryRoles.set(id, newRole);
-    PermissionService.invalidateTenantCache(tenantId);
-    return newRole;
   }
 
   static async updateRole(
@@ -186,10 +169,13 @@ export class RoleService {
       throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role belongs to another tenant.`);
     }
 
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.customRole) {
-      try {
-        await prisma.customRole.update({
+    if (!prisma.isConnected?.() || !prisma.customRole || !prisma.rolePermission || !prisma.permission) {
+      throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
+    }
+
+    try {
+      const updatedRole = await prisma.$transaction(async (tx: any) => {
+        const updated = await tx.customRole.update({
           where: { id_tenantId: { id: roleId, tenantId } },
           data: {
             name: data.name ?? existing.name,
@@ -197,37 +183,37 @@ export class RoleService {
           }
         });
 
-        if (data.permissions && prisma.rolePermission) {
-          // Delete old
-          await prisma.rolePermission.deleteMany({ where: { roleId } });
-          // Insert new
+        if (data.permissions !== undefined) {
+          await tx.rolePermission.deleteMany({ where: { roleId } });
           for (const key of data.permissions) {
-            let perm = await prisma.permission.findUnique({ where: { key } });
+            let perm = await tx.permission.findUnique({ where: { key } });
             if (!perm) {
-              perm = await prisma.permission.create({
+              perm = await tx.permission.create({
                 data: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' }
               });
             }
-            await prisma.rolePermission.create({
+            await tx.rolePermission.create({
               data: { roleId, permissionId: perm.id }
             });
           }
         }
-      } catch (err) {
-        console.warn('[RoleService] DB update failed, using memory:', (err as Error).message);
-      }
-    }
+        return updated;
+      });
 
-    const updated: RoleDefinition = {
-      ...existing,
-      name: data.name ?? existing.name,
-      description: data.description !== undefined ? data.description : existing.description,
-      permissions: data.permissions ?? existing.permissions,
-      updatedAt: new Date()
-    };
-    this.inMemoryRoles.set(roleId, updated);
-    PermissionService.invalidateTenantCache(tenantId);
-    return updated;
+      PermissionService.invalidateTenantCache(tenantId);
+      return {
+        ...existing,
+        id: updatedRole.id,
+        tenantId: updatedRole.tenantId,
+        name: updatedRole.name,
+        description: updatedRole.description,
+        permissions: data.permissions ?? existing.permissions,
+        updatedAt: updatedRole.updatedAt
+      };
+    } catch (err) {
+      console.error("[RoleService] DB role update failed closed:", err);
+      throw new Error("RBAC_ROLE_UPDATE_FAILED");
+    }
   }
 
   static async duplicateRole(tenantId: string, roleId: string, newName: string): Promise<RoleDefinition> {
@@ -255,15 +241,16 @@ export class RoleService {
       throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role belongs to another tenant.`);
     }
 
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.customRole) {
-      try {
-        await prisma.customRole.delete({
-          where: { id_tenantId: { id: roleId, tenantId } }
-        });
-      } catch (err) {
-        console.warn('[RoleService] DB delete error:', (err as Error).message);
-      }
+    if (!prisma.isConnected?.() || !prisma.customRole) {
+      throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
+    }
+    try {
+      await prisma.customRole.delete({
+        where: { id_tenantId: { id: roleId, tenantId } }
+      });
+    } catch (err) {
+      console.error("[RoleService] DB role deletion failed closed:", err);
+      throw new Error("RBAC_ROLE_DELETE_FAILED");
     }
 
     this.inMemoryRoles.delete(roleId);
@@ -281,50 +268,49 @@ export class RoleService {
       throw new Error("FATAL: tenantId is mandatory for assignUserRoles");
     }
 
-    // Verify role ownership to prevent cross-tenant role assignment
+    // Resolve every role from PostgreSQL within the requested tenant.
+    const roles: RoleDefinition[] = [];
     for (const roleId of roleIds) {
-      const role = await this.getRoleById(roleId);
-      if (!role) {
-        throw new Error(`Role ${roleId} does not exist`);
-      }
+      const role = await this.getRoleById(roleId, tenantId);
+      if (!role) throw new Error(`Role ${roleId} does not exist in tenant ${tenantId}`);
       if (role.tenantId && role.tenantId !== tenantId) {
         throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role ${roleId} belongs to tenant ${role.tenantId}, not ${tenantId}`);
       }
+      roles.push(role);
     }
 
-    const bindings: UserRoleBinding[] = roleIds.map(roleId => {
-      const role = this.inMemoryRoles.get(roleId);
-      return {
-        userId,
-        tenantId,
-        roleId,
-        roleName: role?.name || roleId,
-        branchId: branchId || null
-      };
-    });
+    if (!prisma.isConnected?.() || !prisma.userRole) {
+      throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
+    }
 
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userRole) {
-      try {
-        await prisma.userRole.deleteMany({
-          where: { userId, tenantId }
-        });
-        for (const b of bindings) {
-          await prisma.userRole.create({
+    const bindings: UserRoleBinding[] = roleIds.map((roleId, index) => ({
+      userId,
+      tenantId,
+      roleId,
+      roleName: roles[index].name,
+      branchId: branchId || null
+    }));
+
+    try {
+      await prisma.$transaction(async (tx: any) => {
+        await tx.userRole.deleteMany({ where: { userId, tenantId } });
+        for (const binding of bindings) {
+          await tx.userRole.create({
             data: {
-              userId: b.userId,
-              tenantId: b.tenantId,
-              roleId: b.roleId,
-              branchId: b.branchId
+              userId: binding.userId,
+              tenantId: binding.tenantId,
+              roleId: binding.roleId,
+              branchId: binding.branchId
             }
           });
         }
-      } catch (err) {
-        console.warn('[RoleService] DB assignUserRoles failed:', (err as Error).message);
-      }
+      });
+    } catch (err) {
+      console.error("[RoleService] DB role assignment failed closed:", err);
+      throw new Error("RBAC_ROLE_ASSIGNMENT_FAILED");
     }
 
-    this.inMemoryUserRoles.set(`${tenantId}:${userId}`, bindings);
+    this.inMemoryUserRoles.delete(`${tenantId}:${userId}`);
     PermissionService.invalidateUserCache(tenantId, userId);
   }
 
