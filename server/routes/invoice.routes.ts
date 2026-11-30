@@ -64,13 +64,18 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
   try {
     const data = req.body; // sanitized and verified by validateRequestBody
     const tenantId = req.user?.tenantId?.trim();
+    const branchId = req.user?.branchId?.trim();
 
-    // Tenant identity is security context, never optional client input.
+    // Invoice ownership is assigned from the verified session branch, never
+    // from client input. A tenant-only session cannot create an unscoped invoice.
     if (!tenantId || !req.user?.userId) {
       return res.status(403).json({
         error: "TENANT_REQUIRED",
         message: "لا يمكن إنشاء فاتورة دون سياق مؤسسة موثوق."
       });
+    }
+    if (!branchId) {
+      return res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
     }
     const createPermission = data.type === "SALE" || data.type === "RETURN_SALE"
       ? "sales.invoice.create"
@@ -81,7 +86,7 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
     const canCreate = await AuthorizationService.can(
       { userId: req.user.userId, tenantId, role: req.user.role },
       createPermission,
-      { tenantId }
+      { tenantId, branchId }
     );
     if (!canCreate) return res.status(403).json({ error: "INVOICE_CREATE_FORBIDDEN", requiredPermission: createPermission });
 
@@ -197,7 +202,7 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
               tenantId
             },
             "sales.price.override",
-            { tenantId }
+            { tenantId, branchId }
           );
           if (!canOverridePrice) {
             const error: any = new Error("PRICE_OVERRIDE_FORBIDDEN");
@@ -246,6 +251,7 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
           paymentStatus: data.paymentStatus,
           documentStatus: DocumentStatus.ACTIVE,
           tenantId,
+          branchId,
           items: { create: itemData }
         },
         include: { items: true }
