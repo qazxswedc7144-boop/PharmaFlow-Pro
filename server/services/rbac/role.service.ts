@@ -418,6 +418,16 @@ export class RoleService {
       throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
     const { AuthorizationService } = await import("./authorization.service.js");
+    let activeActorMembership: any;
+    try {
+      activeActorMembership = await prisma.tenantUser.findFirst({
+        where: { tenantId, userId: actorUserId, user: { isActive: true } },
+        select: { userId: true },
+      });
+    } catch {
+      throw new Error("RBAC_OVERRIDE_AUTHORIZATION_UNAVAILABLE");
+    }
+    if (!activeActorMembership) throw new Error("RBAC_OVERRIDE_ACTOR_MEMBERSHIP_REQUIRED");
     const actorDecision = await AuthorizationService.evaluate(
       { userId: actorUserId, tenantId },
       "users.permissions.override",
@@ -482,6 +492,16 @@ export class RoleService {
     }
 
     const { AuthorizationService } = await import("./authorization.service.js");
+    let activeActorMembership: any;
+    try {
+      activeActorMembership = await prisma.tenantUser.findFirst({
+        where: { tenantId, userId: actorUserId, user: { isActive: true } },
+        select: { userId: true },
+      });
+    } catch {
+      throw new Error("RBAC_OVERRIDE_AUTHORIZATION_UNAVAILABLE");
+    }
+    if (!activeActorMembership) throw new Error("RBAC_OVERRIDE_ACTOR_MEMBERSHIP_REQUIRED");
     const actorDecision = await AuthorizationService.evaluate(
       { userId: actorUserId, tenantId },
       "users.permissions.override",
