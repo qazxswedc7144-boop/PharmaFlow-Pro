@@ -1040,6 +1040,9 @@ model DeviceRegistration {
   deviceName     String
   androidVersion String?
   appVersion     String?
+  status         String   @default("ACTIVE")
+  revokedAt      DateTime?
+  revocationReason String?
   lastSync       DateTime @default(now())
   createdAt      DateTime @default(now())
 
