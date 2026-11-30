@@ -52,7 +52,7 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
       }
     }
 
-    res.json({
+    return res.json({
       success: true,
       data: {
         tenantId,
@@ -159,7 +159,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     if (typeof password !== "string" || password.length < 6) {
       return res.status(400).json({ success: false, error: "PASSWORD_REQUIRED" });
     }
-    const assignableRoles = [Role.ACCOUNTANT, Role.PHARMACIST, Role.CASHIER, Role.AUDITOR, Role.INVENTORY_MANAGER];
+    const assignableRoles: Role[] = [Role.ACCOUNTANT, Role.PHARMACIST, Role.CASHIER, Role.AUDITOR, Role.INVENTORY_MANAGER];
     if (!assignableRoles.includes(role as Role)) {
       return res.status(403).json({ success: false, error: "PRIVILEGED_GLOBAL_ROLE_FORBIDDEN" });
     }
@@ -328,7 +328,7 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
     await RoleService.assignUserRoles(tenantId, id, roleIds, branchId);
     PermissionService.invalidateUserCache(tenantId, id);
 
-    res.json({
+    return res.json({
       success: true,
       message: "تم تحديث أدوار المستخدم بنجاح"
     });

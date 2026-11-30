@@ -117,7 +117,7 @@ reportingRouter.get("/cash-flow", (req, res) => handleReportGeneration("cash-flo
 reportingRouter.get("/dashboard-kpis", (req, res) => handleReportGeneration("dashboard-kpis", req, res));
 
 // 11. Report Audit Logs Endpoint
-reportingRouter.get("/audit-logs", (req, res) => {
+reportingRouter.get("/audit-logs", async (req, res) => {
   try {
     const user = (req as any).user;
     const tenantId = (req as any).tenantId || user?.tenantId;
@@ -191,7 +191,7 @@ reportingRouter.post("/export", async (req, res) => {
 });
 
 // 13. Invalidate Report Cache Endpoint
-reportingRouter.post("/cache/clear", (req, res) => {
+reportingRouter.post("/cache/clear", async (req, res) => {
   try {
     const user = (req as any).user;
     const tenantId = (req as any).tenantId || user?.tenantId;
