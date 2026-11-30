@@ -204,12 +204,11 @@ export class PermissionService {
     if (!Array.isArray(permissionKeys)) throw new Error("RBAC_PERMISSION_KEYS_INVALID");
     for (const permissionKey of permissionKeys) {
       if (permissionKey === "*") throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
-      if (typeof permissionKey !== "string" || !this.isKnownPermissionKey(permissionKey)) {
-        throw new Error("RBAC_PERMISSION_KEY_UNKNOWN");
-      }
+      if (typeof permissionKey !== "string") throw new Error("RBAC_PERMISSION_KEY_UNKNOWN");
       if (permissionKey.startsWith("platform.") || permissionKey === "system.admin_reset") {
         throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
       }
+      if (!this.isKnownPermissionKey(permissionKey)) throw new Error("RBAC_PERMISSION_KEY_UNKNOWN");
     }
   }
 

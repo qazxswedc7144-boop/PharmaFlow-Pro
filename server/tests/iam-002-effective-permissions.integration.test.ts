@@ -668,8 +668,8 @@ definePostgresHttpSuite(
       }
     });
 
-    it("lists only active branches from the authenticated tenant and ignores a foreign tenant query", async () => {
-      const result = await fetch(`${baseUrl}/api/organization/branches?tenantId=${ctx.tenantBId}`, {
+    it("lists only active branches from the authenticated tenant and rejects a foreign tenant query", async () => {
+      const result = await fetch(`${baseUrl}/api/organization/branches`, {
         headers: { authorization: `Bearer ${ctx.tokenA}` },
       });
       const body = await result.json();
@@ -677,6 +677,12 @@ definePostgresHttpSuite(
       expect(body.data.some((branch: any) => branch.id === ctx.branchAId)).toBe(true);
       expect(body.data.some((branch: any) => branch.id === ctx.branchBId)).toBe(false);
       expect(body.data.every((branch: any) => branch.isActive === true)).toBe(true);
+
+      const foreignScope = await fetch(`${baseUrl}/api/organization/branches?tenantId=${ctx.tenantBId}`, {
+        headers: { authorization: `Bearer ${ctx.tokenA}` },
+      });
+      expect(foreignScope.status).toBe(403);
+      expect(await foreignScope.json()).toMatchObject({ success: false, error: "TENANT_CONTEXT_MISMATCH" });
     });
 
     it("creates users with the selected TenantUser.role and one verified branch in a single transaction", async () => {
