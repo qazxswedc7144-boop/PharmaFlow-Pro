@@ -37,7 +37,7 @@ export class AuthorizationService {
         select: {
           role: true,
           updatedAt: true,
-          user: { select: { version: true } },
+          user: { select: { version: true, role: true } },
         },
       });
       if (!membership || !membership.role?.trim()) {
@@ -45,6 +45,29 @@ export class AuthorizationService {
       }
 
       const baseRole = membership.role.toUpperCase().trim();
+      // Platform authority belongs to the global User record, never to a
+      // tenant membership string. STAFF remains a valid least-privilege
+      // membership marker and receives only explicitly assigned tenant roles.
+      if (baseRole === "PLATFORM_OWNER" && membership.user.role !== "PLATFORM_OWNER") {
+        throw new Error("RBAC_UNVERIFIED_PLATFORM_ROLE");
+      }
+      if (baseRole === "SUPER_ADMIN") {
+        throw new Error("RBAC_UNSUPPORTED_PLATFORM_ROLE");
+      }
+      if (branchId) {
+        const branch = await prisma.branch.findFirst({
+          where: { id: branchId, tenantId, isActive: true },
+          select: { id: true },
+        });
+        if (!branch) throw new Error("RBAC_BRANCH_NOT_IN_TENANT");
+        if (baseRole !== "TENANT_ADMIN" && baseRole !== "OWNER") {
+          const branchMembership = await prisma.branchUser.findFirst({
+            where: { tenantId, userId, branchId },
+            select: { branchId: true },
+          });
+          if (!branchMembership) throw new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED");
+        }
+      }
       const version = `${membership.user.version}:${membership.updatedAt.getTime()}`;
       const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version, branchId);
       if (cached) return new Set(cached.permissions);
@@ -127,41 +150,50 @@ export class AuthorizationService {
     }
 
     const roleUpper = (user.role || '').toUpperCase().trim();
+    const isPlatformControlPermission =
+      permissionKey.startsWith("platform.") || permissionKey === "system.admin_reset";
 
-    // 1. Platform Owner Wildcard Access
-    if (roleUpper === 'PLATFORM_OWNER' || roleUpper === 'SUPER_ADMIN') {
-      return { allowed: true, reason: "Platform Owner Wildcard Access (*)" };
-    }
-
-    // 2. Strict Platform Domain Protection: Any platform.* permission requires PLATFORM_OWNER or explicit override
-    if (permissionKey.startsWith('platform.')) {
-      // Check if user has explicit override or explicit permission in claims
-      if (user.permissions && Array.isArray(user.permissions)) {
-        if (user.permissions.includes('*') || user.permissions.includes(permissionKey)) {
-          return { allowed: true, reason: "Platform permission present in user claims token" };
-        }
-      }
-      return { allowed: false, reason: "Access Denied: Platform control plane operations are reserved exclusively for Platform Owners" };
-    }
-
-    // 3. Tenant Boundary & Membership Verification
-    const tenantId = (context?.tenantId || user.tenantId || 'default-tenant') as string;
-    if (!context?.tenantId && !user.tenantId) {
-      return { allowed: false, reason: "TENANT_REQUIRED: Tenant context is required for tenant operations" };
-    }
-    if (context?.tenantId && user.tenantId && context.tenantId !== user.tenantId) {
-      return { allowed: false, reason: "Cross-tenant access forbidden" };
-    }
-    if (!user.tenantId && roleUpper !== 'PLATFORM_OWNER' && roleUpper !== 'SUPER_ADMIN') {
-      return { allowed: false, reason: "User has no verified tenant membership" };
+    // Platform authority is reloaded from PostgreSQL on every decision. JWT
+    // role/permissions claims and tenant role mappings are not authoritative.
+    let verifiedPlatformOwner = false;
+    try {
+      const platformIdentity = await prisma.user.findFirst({
+        where: { id: user.userId, isActive: true },
+        select: { role: true },
+      });
+      verifiedPlatformOwner = platformIdentity?.role === "PLATFORM_OWNER";
+    } catch (error) {
+      console.error("[AuthService] Platform identity lookup failed closed:", error);
+      return { allowed: false, reason: "PLATFORM_IDENTITY_UNAVAILABLE" };
     }
 
-    // 4. Branch Level Security Check
-    if (context?.branchId && !PolicyEngine.canAccessBranch(user, context.branchId)) {
-      return { allowed: false, reason: `Branch access violation for branch ${context.branchId}` };
+    if (isPlatformControlPermission) {
+      return verifiedPlatformOwner
+        ? { allowed: true, reason: "Verified platform identity from PostgreSQL" }
+        : { allowed: false, reason: "PLATFORM_OWNER_REQUIRED" };
     }
 
-    // 5. Resolve all database-backed permission sources before considering claims.
+    // Preserve platform-owner administration, but only while the global
+    // database identity remains active and has the protected role.
+    if (verifiedPlatformOwner) {
+      return { allowed: true, reason: "Verified platform owner access" };
+    }
+
+    // Tenant operations require a tenant claim that matches the explicit
+    // request context. No default tenant and no claim-only cross-tenant path.
+    if (!user.tenantId) {
+      return { allowed: false, reason: "TENANT_REQUIRED" };
+    }
+    if (context?.tenantId && context.tenantId !== user.tenantId) {
+      return { allowed: false, reason: "CROSS_TENANT_ACCESS_FORBIDDEN" };
+    }
+    const tenantId = user.tenantId;
+
+    // Branch ownership and BranchUser membership are revalidated by
+    // getUserEffectivePermissions before branch-scoped assignments are read.
+    // Without branch context, only tenant-wide role assignments are loaded.
+
+    // Resolve all database-backed permission sources before making a decision.
     // Any lookup failure is a denial; claims must not bypass unavailable RBAC data.
     let overrides: Awaited<ReturnType<typeof RoleService.getUserPermissionOverrides>>;
     let effective: Set<string>;
@@ -181,15 +213,9 @@ export class AuthorizationService {
       return { allowed: true, reason: `Explicit User Override (ALLOW) for ${permissionKey}` };
     }
 
-    // 6. Explicit user permissions array if already attached. Database RBAC
-    // sources above have already been verified successfully.
-    if (user.permissions && Array.isArray(user.permissions)) {
-      if (user.permissions.includes('*') || user.permissions.includes(permissionKey)) {
-        return { allowed: true, reason: "Permission present in user claims token" };
-      }
-    }
-
-    // 7. Compute effective permissions from roles
+    // Claims are deliberately excluded from authorization. They may be stale,
+    // copied from another tenant, or contain a wildcard. PostgreSQL RBAC is
+    // the sole source for tenant permissions.
     if (effective.has('*') || effective.has(permissionKey)) {
       return { allowed: true, reason: `Permission granted via role matrix for ${permissionKey}` };
     }

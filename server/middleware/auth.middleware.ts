@@ -3,6 +3,7 @@ import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { Role } from "@prisma/client";
 import { getJwtSecret, isProductionRuntime } from "../security/jwtSecrets.js";
+import { prisma } from "../database/prisma.js";
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -90,32 +91,48 @@ export function authenticateToken(req: Request, res: Response, next: NextFunctio
  * Validates if the authenticated user possesses the correct Role from the RBAC hierarchy
  */
 export function requireRoles(allowedRoles: Role[]) {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authenticatedReq = req as AuthenticatedRequest;
-    
+
     if (!authenticatedReq.user) {
-      return res.status(401).json({
+      res.status(401).json({
         error: "UNAUTHORIZED",
         message: "Authentication is required to perform this action."
       });
+      return;
     }
 
-    const userRoleStr = (authenticatedReq.user.role || "").toString().toUpperCase();
-    const allowedRolesUpper = allowedRoles.map(r => (r || "").toString().toUpperCase());
+    const allowedRolesUpper = allowedRoles.map(r => String(r || "").toUpperCase());
 
-    // 🚨 SEC-09 FIX: Strict Role Check. No implicit super-admin bypass.
-    // If an admin needs access, Role.ADMIN must be explicitly passed in the allowedRoles array.
-    const isAllowed = allowedRolesUpper.includes(userRoleStr);
+    // Preserve the explicitly gated development-only local token.
+    if (isDevLocalTokenAllowed() && authenticatedReq.user.userId === "local-admin") {
+      if (allowedRolesUpper.includes(String(authenticatedReq.user.role).toUpperCase())) {
+        next();
+        return;
+      }
+    }
 
-    if (!isAllowed) {
-      console.warn(`[RBAC] Access denied for role '${userRoleStr}'. Required one of: [${allowedRolesUpper.join(', ')}]`);
-      return res.status(403).json({
-        error: "ACCESS_DENIED",
-        message: `Your role (${authenticatedReq.user.role}) is unauthorized to access this resource.`
+    try {
+      // Never authorize a sensitive role from a possibly stale JWT claim.
+      const currentUser = await prisma.user.findFirst({
+        where: { id: authenticatedReq.user.userId, isActive: true },
+        select: { role: true },
+      });
+      const currentRole = String(currentUser?.role || "").toUpperCase();
+      if (!currentUser || !allowedRolesUpper.includes(currentRole)) {
+        res.status(403).json({
+          error: "ACCESS_DENIED",
+          message: "The current database role is not authorized for this resource."
+        });
+        return;
+      }
+      next();
+    } catch (error) {
+      console.error("[Auth] Role verification failed closed:", error);
+      res.status(503).json({
+        error: "ROLE_VERIFICATION_UNAVAILABLE",
+        message: "Unable to verify the current account role."
       });
     }
-
-    next();
-    return;
   };
 }

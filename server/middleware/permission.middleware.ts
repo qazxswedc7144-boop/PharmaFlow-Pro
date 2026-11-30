@@ -26,7 +26,16 @@ async function resolveBranchContext(
   if (!actor) return null;
 
   const role = String(actor.role || "").toUpperCase();
-  const isPlatformOwner = role === "PLATFORM_OWNER" || role === "SUPER_ADMIN";
+  let isPlatformOwner = false;
+  try {
+    const platformIdentity = await prisma.user.findFirst({
+      where: { id: actor.userId, isActive: true },
+      select: { role: true },
+    });
+    isPlatformOwner = platformIdentity?.role === "PLATFORM_OWNER";
+  } catch {
+    return null;
+  }
   const headerTenant =
     typeof req.headers["x-tenant-id"] === "string"
       ? req.headers["x-tenant-id"].trim()
@@ -62,25 +71,8 @@ async function resolveBranchContext(
     }
   }
 
-  if (!trustedBranchId) {
-    const memberships = await prisma.branchUser.findMany({
-      where: { tenantId, userId: actor.userId },
-      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-      select: { branchId: true },
-    });
-    if (memberships.length) {
-      const activeBranches = await prisma.branch.findMany({
-        where: {
-          tenantId,
-          isActive: true,
-          id: { in: memberships.map((membership) => membership.branchId) },
-        },
-        select: { id: true },
-      });
-      const activeBranchIds = new Set(activeBranches.map((branch) => branch.id));
-      trustedBranchId = memberships.find((membership) => activeBranchIds.has(membership.branchId))?.branchId;
-    }
-  }
+  // Do not silently choose an arbitrary branch when the session has no
+  // verified branch claim. No context means tenant-wide permissions only.
 
   const userContext: UserIdentityContext = {
     userId: actor.userId,
@@ -92,7 +84,11 @@ async function resolveBranchContext(
   };
 
   if (!targetBranchId) {
-    return { userContext, tenantId };
+    return {
+      userContext,
+      tenantId,
+      ...(trustedBranchId ? { targetBranchId: trustedBranchId } : {}),
+    };
   }
 
   // Query with the actor's tenant in the WHERE clause. A foreign-tenant
@@ -110,9 +106,9 @@ async function resolveBranchContext(
 
   const tenantRole = String(tenantMembership?.role || "").toUpperCase();
   const isTenantWideAdmin =
-    role === "TENANT_ADMIN" ||
-    role === "PLATFORM_OWNER" ||
-    tenantRole === "TENANT_ADMIN";
+    tenantRole === "TENANT_ADMIN" ||
+    tenantRole === "OWNER" ||
+    isPlatformOwner;
 
   // ADMIN is deliberately not a tenant-wide bypass. Ordinary users must
   // possess an actual BranchUser row for the selected branch.
@@ -142,6 +138,7 @@ function requestedBranchId(req: Request): string | undefined | null {
     req.headers["x-branch-id"],
     req.params?.branchId,
     req.body && typeof req.body.branchId === "string" ? req.body.branchId : undefined,
+    typeof req.query?.branchId === "string" ? req.query.branchId : undefined,
   ]
     .filter((value): value is string => typeof value === "string" && Boolean(value.trim()))
     .map((value) => value.trim());
