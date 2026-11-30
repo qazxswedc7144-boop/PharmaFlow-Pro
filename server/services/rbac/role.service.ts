@@ -7,6 +7,16 @@ export class RoleService {
   // In-memory backing store for local/fast fallback or preview environments
   private static inMemoryRoles = new Map<string, RoleDefinition>();
 
+  // Bump a database-backed RBAC revision in the same transaction as every
+  // permission mutation. Warm instances include Tenant.updatedAt in their
+  // permission-cache key, so revocations propagate across serverless workers.
+  private static async bumpTenantRbacRevision(tx: any, tenantId: string): Promise<void> {
+    await tx.tenant.update({
+      where: { id: tenantId },
+      data: { updatedAt: new Date() },
+    });
+  }
+
   static {
     // Seed initial system roles in memory
     const systemRoleNames = Object.keys(SYSTEM_ROLE_PERMISSIONS);
@@ -140,6 +150,7 @@ export class RoleService {
             data: { roleId: created.id, permissionId: perm.id }
           });
         }
+        await this.bumpTenantRbacRevision(tx, tenantId);
         return created;
       });
 
@@ -210,6 +221,7 @@ export class RoleService {
             });
           }
         }
+        await this.bumpTenantRbacRevision(tx, tenantId);
         return updated;
       });
 
@@ -258,8 +270,11 @@ export class RoleService {
       throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
     }
     try {
-      await prisma.customRole.delete({
-        where: { id_tenantId: { id: roleId, tenantId } }
+      await prisma.$transaction(async (tx: any) => {
+        await tx.customRole.delete({
+          where: { id_tenantId: { id: roleId, tenantId } }
+        });
+        await this.bumpTenantRbacRevision(tx, tenantId);
       });
     } catch (err) {
       console.error("[RoleService] DB role deletion failed closed:", err);
@@ -323,6 +338,7 @@ export class RoleService {
         data: { userId, tenantId, roleId: assignedRole.id, branchId: branchId || null },
       });
     }
+    await this.bumpTenantRbacRevision(tx, tenantId);
   }
 
   static async assignUserRoles(
@@ -425,6 +441,7 @@ export class RoleService {
           create: { userId, permissionId: perm.id, tenantId, effect },
           update: { effect },
         });
+        await this.bumpTenantRbacRevision(tx, tenantId);
       }, { isolationLevel: "Serializable" });
       PermissionService.invalidateUserCache(tenantId, userId);
     } catch (err) {
@@ -457,6 +474,7 @@ export class RoleService {
             where: { userId, permissionId: perm.id, tenantId },
           });
         }
+        await this.bumpTenantRbacRevision(tx, tenantId);
       }, { isolationLevel: "Serializable" });
       PermissionService.invalidateUserCache(tenantId, userId);
     } catch (err) {
