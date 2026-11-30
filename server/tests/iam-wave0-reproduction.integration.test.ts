@@ -30,6 +30,9 @@ definePostgresHttpSuite(
     const createdInvoiceIds: string[] = [];
     const createdBranchIds: string[] = [];
     const createdDeviceIds: string[] = [];
+    const createdAccountIds: string[] = [];
+    const createdAccountingPeriodIds: string[] = [];
+    const createdJournalIds: string[] = [];
     const createdSyncEventIds: string[] = [];
     const createdReplicationAuditIds: string[] = [];
 
@@ -69,6 +72,7 @@ definePostgresHttpSuite(
       const { default: securityRouter } = await import("../routes/security.routes.js");
       const { default: replicationRouter } = await import("../modules/replication/replication.router.js");
       const { syncRouter } = await import("../modules/sync/sync.router.js");
+      const { accountingRouter } = await import("../routes/accounting.routes.js");
       const { saasRouter } = await import("../modules/saas/saas.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
@@ -87,6 +91,7 @@ definePostgresHttpSuite(
       app.use("/api/replication", replicationRouter);
       app.use("/api/v1/sync", syncRouter);
       app.use("/api/sync", syncRouter);
+      app.use("/api/accounting", accountingRouter);
       app.use("/api/saas", saasRouter);
 
       // Test-only probe through the real production permission middleware.
@@ -113,6 +118,15 @@ definePostgresHttpSuite(
       }
       if (createdDeviceIds.length) {
         await prisma.deviceRegistration.deleteMany({ where: { tenantId: ctx.tenantAId, deviceId: { in: createdDeviceIds } } });
+      }
+      if (createdJournalIds.length) {
+        await prisma.journalEntry.deleteMany({ where: { tenantId: ctx.tenantAId, id: { in: createdJournalIds } } });
+      }
+      if (createdAccountIds.length) {
+        await prisma.account.deleteMany({ where: { tenantId: ctx.tenantAId, id: { in: createdAccountIds } } });
+      }
+      if (createdAccountingPeriodIds.length) {
+        await prisma.accountingPeriod.deleteMany({ where: { tenantId: ctx.tenantAId, clientId: { in: createdAccountingPeriodIds } } });
       }
       if (createdSyncEventIds.length) {
         await prisma.syncEvent.deleteMany({ where: { eventId: { in: createdSyncEventIds }, tenantId: ctx.tenantAId } });
@@ -1186,6 +1200,74 @@ definePostgresHttpSuite(
       const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
       await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
       expect(await closed).toBe(4403);
+    });
+
+    it("requires branch-scoped journal permission and persists manual journal entries to the verified branch", async () => {
+      const username = `ci_iam_journal_branch_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-JOURNAL-B-${ctx.suffix}`, name: "IAM Journal Branch B", isActive: true },
+      });
+      createdBranchIds.push(branchB.id);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "AUDITOR", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
+        ],
+      });
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Journal Post Branch A ${ctx.suffix}`,
+        permissions: ["accounting.journal.post"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
+      const tokenA = tokenFor(user.id, username, "AUDITOR", ctx.tenantAId, ctx.branchAId);
+      const tokenB = tokenFor(user.id, username, "AUDITOR", ctx.tenantAId, branchB.id);
+
+      const debitAccount = await prisma.account.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-DA-${ctx.suffix}`, name: "IAM Debit Account", type: "ASSET" },
+      });
+      const creditAccount = await prisma.account.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-CR-${ctx.suffix}`, name: "IAM Credit Account", type: "LIABILITY" },
+      });
+      createdAccountIds.push(debitAccount.id, creditAccount.id);
+      const periodClientId = `IAM-JOURNAL-PERIOD-${ctx.suffix}`;
+      await prisma.accountingPeriod.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          clientId: periodClientId,
+          startDate: new Date("2099-01-01T00:00:00.000Z"),
+          endDate: new Date("2099-12-31T23:59:59.999Z"),
+          isLocked: false,
+        },
+      });
+      createdAccountingPeriodIds.push(periodClientId);
+      const body = {
+        date: "2099-06-01T12:00:00.000Z",
+        description: "IAM branch-scoped manual journal",
+        lines: [
+          { accountId: debitAccount.id, debit: 125, credit: 0 },
+          { accountId: creditAccount.id, debit: 0, credit: 125 },
+        ],
+      };
+
+      const denied = await http("/api/accounting/journal", { method: "POST", token: tokenB, body });
+      expect(denied.status, JSON.stringify(denied.body)).toBe(403);
+
+      const accepted = await http("/api/accounting/journal", { method: "POST", token: tokenA, body });
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+      const entry = await prisma.journalEntry.findFirst({
+        where: { tenantId: ctx.tenantAId, description: "IAM branch-scoped manual journal" },
+        select: { id: true, branchId: true },
+      });
+      expect(entry?.branchId).toBe(ctx.branchAId);
+      if (entry?.id) createdJournalIds.push(entry.id);
     });
 
     it("uses the signed session branch for sync permissions and blocks actions on another branch's device", async () => {
