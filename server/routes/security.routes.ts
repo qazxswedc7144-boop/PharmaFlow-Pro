@@ -7,6 +7,7 @@ import { EncryptionService } from '../security/encryption.service.js';
 import { prisma } from '../database/prisma.js';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { AuthorizationService } from '../services/rbac/authorization.service.js';
+import { requirePermission } from '../middleware/permission.middleware.js';
 
 const router = Router();
 
@@ -219,7 +220,7 @@ router.get('/devices', authenticateToken, async (req: AuthenticatedRequest, res:
   }
 });
 
-router.post('/license/generate', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/license/generate', authenticateToken, requirePermission('platform.licenses.create'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceFingerprint, expiryDate } = req.body;
     const tenantId = req.user!.tenantId;
