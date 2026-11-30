@@ -279,6 +279,44 @@ definePostgresHttpSuite(
       }
     });
 
+    it("requires sync.all_branches before branchless status, metrics, or device-fleet reads", async () => {
+      const username = `ci_iam_sync_tenantwide_view_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Tenantwide Sync View Only ${ctx.suffix}`,
+        permissions: ["sync.view"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], null);
+      const token = tokenFor(user.id, username, "CASHIER", ctx.tenantAId);
+
+      for (const path of ["/api/sync/status", "/api/sync/metrics", "/api/sync/devices"]) {
+        const denied = await http(path, { token });
+        expect(denied.status, `${path}: ${JSON.stringify(denied.body)}`).toBe(403);
+        expect(denied.body.error).toBe("SYNC_PERMISSION_DENIED");
+      }
+
+      await RoleService.updateRole(ctx.tenantAId, role.id, {
+        permissions: ["sync.view", "sync.all_branches"],
+      });
+      const status = await http("/api/sync/status", { token });
+      expect(status.status, JSON.stringify(status.body)).toBe(200);
+      const metrics = await http("/api/sync/metrics", { token });
+      expect(metrics.status, JSON.stringify(metrics.body)).toBe(200);
+      const devices = await http("/api/sync/devices", { token });
+      expect(devices.status, JSON.stringify(devices.body)).toBe(200);
+      expect(devices.body.data.every((device: any) => device.tenantId === ctx.tenantAId)).toBe(true);
+    });
+
     it("persists device revocation and prevents cross-tenant or cross-branch device reuse", async () => {
       const { DeviceService } = await import("../modules/sync/device.service.js");
       const deviceId = `IAM-DEVICE-DURABLE-${ctx.suffix}`;
