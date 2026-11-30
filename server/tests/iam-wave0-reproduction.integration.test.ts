@@ -934,6 +934,119 @@ definePostgresHttpSuite(
       expect(await prisma.journalEntry.count({ where: { tenantId: ctx.tenantAId, sourceId: invoiceA.id } })).toBe(0);
     });
 
+    it("replication recovery returns only global or explicitly targeted events for the verified branch", async () => {
+      const originBranch = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-REP-ORIGIN-${ctx.suffix}`, name: "IAM Replication Origin", isActive: true },
+      });
+      const otherTargetBranch = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-REP-OTHER-${ctx.suffix}`, name: "IAM Replication Other Target", isActive: true },
+      });
+      createdBranchIds.push(originBranch.id, otherTargetBranch.id);
+
+      const createPublishedEvent = async (eventBranchId: string, targetBranchId: string | null, label: string) => {
+        const event = await prisma.syncEvent.create({
+          data: {
+            tenantId: ctx.tenantAId,
+            eventType: "InventoryUpdated",
+            entityType: "REPLICATION",
+            entityId: `IAM-RECOVERY-${label}-${ctx.suffix}`,
+            branchId: eventBranchId,
+            payload: { label },
+            clientTime: new Date(),
+          },
+        });
+        createdSyncEventIds.push(event.eventId);
+        const audit = await prisma.auditLog.create({
+          data: {
+            tenantId: ctx.tenantAId,
+            action: "REPLICATION_PUBLISHED",
+            entity: "ReplicationEvent",
+            entityId: event.eventId,
+            branchId: eventBranchId,
+            userId: ctx.userAId,
+            after: JSON.stringify({
+              type: "InventoryUpdated",
+              branchId: eventBranchId,
+              targetBranchId,
+              targetBranchIds: null,
+            }),
+          },
+        });
+        createdReplicationAuditIds.push(audit.entityId);
+        return event;
+      };
+
+      const globalEvent = await createPublishedEvent(originBranch.id, null, "GLOBAL");
+      const targetedElsewhere = await createPublishedEvent(originBranch.id, otherTargetBranch.id, "OTHER");
+      const targetedHere = await createPublishedEvent(originBranch.id, ctx.branchAId, "HERE");
+      const originatedHere = await createPublishedEvent(ctx.branchAId, null, "OWN");
+
+      const response = await http("/api/replication/recover", {
+        method: "POST",
+        body: { branchId: ctx.branchAId, lastKnownSequence: 0, vectorClock: {} },
+      });
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      const recoveredIds = response.body.recoveredEvents.map((event: any) => event.id);
+      expect(recoveredIds).toContain(globalEvent.eventId);
+      expect(recoveredIds).toContain(targetedHere.eventId);
+      expect(recoveredIds).not.toContain(targetedElsewhere.eventId);
+      expect(recoveredIds).not.toContain(originatedHere.eventId);
+    });
+
+    it("replication replay is limited to the caller's branch unless sync.all_branches is granted", async () => {
+      const username = `ci_iam_replication_branch_view_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const otherBranch = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-REP-VIEW-B-${ctx.suffix}`, name: "IAM Replication View Branch B", isActive: true },
+      });
+      createdBranchIds.push(otherBranch.id);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "INVENTORY_MANAGER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "INVENTORY_MANAGER" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+
+      const ownEvent = await prisma.syncEvent.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          eventType: "InventoryUpdated",
+          entityType: "REPLICATION",
+          entityId: `IAM-REPLAY-OWN-${ctx.suffix}`,
+          branchId: ctx.branchAId,
+          payload: { label: "own-branch" },
+          clientTime: new Date(),
+        },
+      });
+      const otherEvent = await prisma.syncEvent.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          eventType: "InventoryUpdated",
+          entityType: "REPLICATION",
+          entityId: `IAM-REPLAY-OTHER-${ctx.suffix}`,
+          branchId: otherBranch.id,
+          payload: { label: "other-branch" },
+          clientTime: new Date(),
+        },
+      });
+      createdSyncEventIds.push(ownEvent.eventId, otherEvent.eventId);
+      const token = tokenFor(user.id, username, "INVENTORY_MANAGER", ctx.tenantAId, ctx.branchAId);
+
+      const ownReplay = await http("/api/replication/replay", { token });
+      expect(ownReplay.status, JSON.stringify(ownReplay.body)).toBe(200);
+      expect(ownReplay.body.events.map((event: any) => event.id)).toContain(ownEvent.eventId);
+      expect(ownReplay.body.events.map((event: any) => event.id)).not.toContain(otherEvent.eventId);
+
+      const crossBranchReplay = await http(`/api/replication/replay?originBranchId=${otherBranch.id}`, { token });
+      expect(crossBranchReplay.status, JSON.stringify(crossBranchReplay.body)).toBe(403);
+      await prisma.auditLog.deleteMany({
+        where: { tenantId: ctx.tenantAId, action: "REPLICATION_REPLAYED", entityId: "ReplayStream", userId: user.id },
+      });
+    });
+
     it("IAM-WS-001 ignores forged role claims and isolates WebSocket replication by branch", async () => {
       const branchB = await prisma.branch.create({
         data: { tenantId: ctx.tenantAId, code: `IAMWS-B-${ctx.suffix}`, name: "IAM-WS Branch B", isActive: true },
