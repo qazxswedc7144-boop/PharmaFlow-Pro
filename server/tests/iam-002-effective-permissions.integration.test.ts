@@ -275,16 +275,14 @@ definePostgresHttpSuite(
     });
 
     it("does not report override save success when PostgreSQL write fails", async () => {
-      const transactionSpy = vi.spyOn(prisma as any, "$transaction").mockImplementationOnce(async (callback: any) => callback({
-        tenantUser: prisma.tenantUser,
-        permission: prisma.permission,
-        userPermissionOverride: { upsert: vi.fn().mockRejectedValue(new Error("simulated PostgreSQL write failure")) },
-      }));
+      await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION pharmaflow_fail_override_write() RETURNS trigger AS $ BEGIN RAISE EXCEPTION 'simulated PostgreSQL write failure'; END; $ LANGUAGE plpgsql`);
+      await prisma.$executeRawUnsafe(`CREATE TRIGGER pharmaflow_fail_override_write_trigger BEFORE INSERT OR UPDATE ON "user_permission_overrides" FOR EACH ROW EXECUTE FUNCTION pharmaflow_fail_override_write()`);
       try {
         await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW", ctx.userAId))
           .rejects.toThrow("RBAC_OVERRIDE_WRITE_FAILED");
       } finally {
-        transactionSpy.mockRestore();
+        await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS pharmaflow_fail_override_write_trigger ON "user_permission_overrides"`);
+        await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS pharmaflow_fail_override_write()`);
       }
     });
 
