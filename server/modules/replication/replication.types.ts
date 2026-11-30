@@ -63,6 +63,7 @@ export interface ReplicationStatus {
 }
 
 export interface SyncRecoveryRequest {
+  tenantId: string;
   branchId: string;
   lastKnownSequence: number;
   vectorClock: { [branchId: string]: number };
