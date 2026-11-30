@@ -70,11 +70,9 @@ definePostgresHttpSuite(
       const { authV1Router } = await import("../../../apps/api/src/modules/auth/auth.routes.js");
       const { invoiceRouter } = await import("../routes/invoice.routes.js");
       const { inventoryRouter } = await import("../routes/inventory.routes.js");
-      const { accountingRouter } = await import("../routes/accounting.routes.js");
       const { default: securityRouter } = await import("../routes/security.routes.js");
       const { default: replicationRouter } = await import("../modules/replication/replication.router.js");
       const { syncRouter } = await import("../modules/sync/sync.router.js");
-      const { accountingRouter } = await import("../routes/accounting.routes.js");
       const { saasRouter } = await import("../modules/saas/saas.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
