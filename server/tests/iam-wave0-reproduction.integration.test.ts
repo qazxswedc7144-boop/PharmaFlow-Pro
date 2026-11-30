@@ -237,6 +237,36 @@ definePostgresHttpSuite(
       expect(branchMembership).not.toBeNull();
     });
 
+    it("does not persist Redis lock bearer tokens in audit records", async () => {
+      const { LockingService } = await import("../modules/locking/locking.service.js");
+      const { RedisConnectionManager } = await import("../database/redis.js");
+      const { prisma: rawPrisma } = await import("../database/prisma.js");
+      let issuedToken = "";
+      const set = vi.spyOn(RedisConnectionManager, "set").mockImplementation(async (_key, value) => {
+        issuedToken = value;
+        return true;
+      });
+      const get = vi.spyOn(RedisConnectionManager, "get").mockImplementation(async () => issuedToken);
+      const audit = vi.spyOn(rawPrisma.auditLog, "create").mockResolvedValue({} as any);
+      try {
+        const lock = await LockingService.acquireLock({
+          key: "invoice:private-resource",
+          branchId: ctx.branchAId,
+          lockType: "GENERIC",
+          ownerId: ctx.userAId,
+          ttl: 15000,
+        });
+        expect(lock?.id).toBe(issuedToken);
+        const auditData = audit.mock.calls[0]?.[0]?.data as any;
+        expect(auditData.entityId).toBe("invoice:private-resource");
+        expect(JSON.stringify(auditData)).not.toContain(issuedToken);
+      } finally {
+        set.mockRestore();
+        get.mockRestore();
+        audit.mockRestore();
+      }
+    });
+
     it("redacts Redis lock bearer tokens from active-lock diagnostics", async () => {
       const { LockingService } = await import("../modules/locking/locking.service.js");
       const { RedisConnectionManager } = await import("../database/redis.js");
