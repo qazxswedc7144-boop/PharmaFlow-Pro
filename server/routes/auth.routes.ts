@@ -423,7 +423,7 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.T
  */
 authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, async (req: Request, res: Response) => {
   try {
-    const { username, password } = req.body;
+    const { username, password, tenantId: requestedTenantId, branchId: requestedBranchId } = req.body;
 
     // 1. Find user by username
     const user = await prisma.user.findUnique({
@@ -458,12 +458,26 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
     // A valid password must not consume a failed-login reservation.
     await releaseLoginAttempt(req);
 
-    // Tenant membership is checked only after password verification and guard release.
-    const tUser = await prisma.tenantUser.findFirst({
-      where: { userId: user.id }
+    // Resolve tenant membership explicitly; never bind multi-tenant accounts
+    // to whichever membership happens to be returned first by PostgreSQL.
+    const activeTenantMemberships = await prisma.tenantUser.findMany({
+      where: { userId: user.id, tenant: { isActive: true } },
+      select: { tenantId: true },
     });
+    let tenantId: string | null = null;
+    if (typeof requestedTenantId === "string" && requestedTenantId.trim()) {
+      const requestedMembership = activeTenantMemberships.find((membership) => membership.tenantId === requestedTenantId.trim());
+      if (!requestedMembership) {
+        return res.status(403).json({ error: "TENANT_ACCESS_DENIED" });
+      }
+      tenantId = requestedMembership.tenantId;
+    } else if (activeTenantMemberships.length === 1) {
+      tenantId = activeTenantMemberships[0]!.tenantId;
+    } else if (activeTenantMemberships.length > 1) {
+      return res.status(409).json({ error: "TENANT_SELECTION_REQUIRED" });
+    }
 
-    if (!tUser) {
+    if (!tenantId) {
       await prisma.auditLog.create({
         data: {
           userId: user.id,
@@ -480,11 +494,9 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
       });
       return res.status(403).json({
         error: "TENANT_UNASSIGNED",
-        message: "This user is not assigned to a tenant. Contact a platform owner."
+        message: "This user is not assigned to an active tenant. Contact a platform owner."
       });
     }
-
-    const tenantId = tUser.tenantId;
 
     // 3. Reject inactive users after credentials and tenant membership are verified.
     if (!user.isActive) {
@@ -494,33 +506,50 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
       });
     }
 
-    // A tenant membership does not imply membership in any branch.
-    // Never create a BranchUser row or silently attach the account to the first branch at login.
-    const branchMemberships = await prisma.branchUser.findMany({
-      where: { userId: user.id, tenantId },
-      select: { branchId: true, isDefault: true },
-    });
-    const membershipBranchIds = [...new Set(branchMemberships.map((membership) => membership.branchId))];
-    const activeBranches = membershipBranchIds.length
-      ? await prisma.branch.findMany({
-          where: { id: { in: membershipBranchIds }, tenantId, isActive: true },
-          select: { id: true },
-        })
-      : [];
-    const activeBranchIds = new Set(activeBranches.map((branch) => branch.id));
-    const activeMemberships = branchMemberships.filter((membership) => activeBranchIds.has(membership.branchId));
-    const defaultMemberships = activeMemberships.filter((membership) => membership.isDefault);
-
+    // A tenant membership does not imply branch membership. An explicit
+    // selector is checked against BranchUser and the active branch record.
+    const requestedBranch = typeof requestedBranchId === "string" ? requestedBranchId.trim() : "";
     let branchId: string | null = null;
-    if (defaultMemberships.length === 1) {
-      branchId = defaultMemberships[0]!.branchId;
-    } else if (defaultMemberships.length === 0 && activeMemberships.length === 1) {
-      branchId = activeMemberships[0]!.branchId;
-    } else if (activeMemberships.length > 1) {
-      return res.status(409).json({
-        error: "BRANCH_SELECTION_REQUIRED",
-        message: "The account has multiple active branch memberships and no unique default branch."
+    if (requestedBranch) {
+      const requestedMembership = await prisma.branchUser.findFirst({
+        where: { userId: user.id, tenantId, branchId: requestedBranch },
+        select: { branchId: true },
       });
+      if (!requestedMembership) {
+        return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+      }
+      const activeBranch = await prisma.branch.findFirst({
+        where: { id: requestedMembership.branchId, tenantId, isActive: true },
+        select: { id: true },
+      });
+      if (!activeBranch) return res.status(403).json({ error: "BRANCH_INACTIVE" });
+      branchId = activeBranch.id;
+    } else {
+      const branchMemberships = await prisma.branchUser.findMany({
+        where: { userId: user.id, tenantId },
+        select: { branchId: true, isDefault: true },
+      });
+      const membershipBranchIds = [...new Set(branchMemberships.map((membership) => membership.branchId))];
+      const activeBranches = membershipBranchIds.length
+        ? await prisma.branch.findMany({
+            where: { id: { in: membershipBranchIds }, tenantId, isActive: true },
+            select: { id: true },
+          })
+        : [];
+      const activeBranchIds = new Set(activeBranches.map((branch) => branch.id));
+      const activeMemberships = branchMemberships.filter((membership) => activeBranchIds.has(membership.branchId));
+      const defaultMemberships = activeMemberships.filter((membership) => membership.isDefault);
+
+      if (defaultMemberships.length === 1) {
+        branchId = defaultMemberships[0]!.branchId;
+      } else if (defaultMemberships.length === 0 && activeMemberships.length === 1) {
+        branchId = activeMemberships[0]!.branchId;
+      } else if (activeMemberships.length > 1 || defaultMemberships.length > 1) {
+        return res.status(409).json({
+          error: "BRANCH_SELECTION_REQUIRED",
+          message: "The account has multiple active branch memberships and no unique default branch."
+        });
+      }
     }
 
     if (!branchId) {
