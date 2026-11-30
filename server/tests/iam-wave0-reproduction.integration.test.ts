@@ -3,7 +3,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import WebSocket from "ws";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { definePostgresHttpSuite, request, type PostgresHttpContext } from "./helpers/postgres-http.integration.helpers.js";
@@ -235,6 +235,28 @@ definePostgresHttpSuite(
       });
       expect(membership?.role).toBe("STAFF");
       expect(branchMembership).not.toBeNull();
+    });
+
+    it("redacts Redis lock bearer tokens from active-lock diagnostics", async () => {
+      const { LockingService } = await import("../modules/locking/locking.service.js");
+      const { RedisConnectionManager } = await import("../database/redis.js");
+      const bearerToken = "IAM-LOCK-BEARER-SECRET";
+      const scan = vi.spyOn(RedisConnectionManager, "scanKeys")
+        .mockResolvedValue([`lock:${ctx.branchAId}:invoice:private-key`]);
+      const get = vi.spyOn(RedisConnectionManager, "get").mockResolvedValue(bearerToken);
+      try {
+        const activeLocks = await LockingService.getActiveLocks(ctx.branchAId);
+        expect(activeLocks).toEqual([{
+          lockKey: "invoice:private-key",
+          branchId: ctx.branchAId,
+          status: "ACQUIRED",
+        }]);
+        expect(JSON.stringify(activeLocks)).not.toContain(bearerToken);
+        expect(activeLocks[0]).not.toHaveProperty("id");
+      } finally {
+        scan.mockRestore();
+        get.mockRestore();
+      }
     });
 
     it("denies ordinary branch staff access to lock tokens and lock control endpoints", async () => {
