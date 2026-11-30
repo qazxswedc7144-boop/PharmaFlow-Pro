@@ -494,60 +494,41 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
       });
     }
 
-    // TODO: P0-06 - Branch Auto-Link requires separate analysis
-    // Look up branch registration link for isolation support (with dynamic self-healing)
-    let bUser = await prisma.branchUser.findFirst({
-      where: { userId: user.id, tenantId }
+    // A tenant membership does not imply membership in any branch.
+    // Never create a BranchUser row or silently attach the account to the first branch at login.
+    const branchMemberships = await prisma.branchUser.findMany({
+      where: { userId: user.id, tenantId },
+      select: { branchId: true, isDefault: true },
     });
-    if (!bUser) {
-      console.warn(`⚠️ User "${username}" lacks branch association. Securing default branch...`);
-      let branch = await prisma.branch.findFirst({
-        where: { tenantId, isActive: true }
-      });
-      if (!branch) {
-        const branchCode = `BRH-${tenantId.slice(0, 4).toUpperCase()}-101`;
-        branch = await prisma.branch.create({
-          data: {
-            code: branchCode,
-            name: "الفرع الرئيسي",
-            isActive: true,
-            tenantId,
-          }
-        });
-        await prisma.branchSettings.create({
-          data: {
-            branchId: branch.id,
-            enableAutoMatching: true,
-            strictFifo: true,
-            ledgerSyncEnabled: true,
-            dualAuthLimit: 10000.00,
-            allowedIpRanges: "*",
-          }
-        }).catch(() => {});
-      }
+    const membershipBranchIds = [...new Set(branchMemberships.map((membership) => membership.branchId))];
+    const activeBranches = membershipBranchIds.length
+      ? await prisma.branch.findMany({
+          where: { id: { in: membershipBranchIds }, tenantId, isActive: true },
+          select: { id: true },
+        })
+      : [];
+    const activeBranchIds = new Set(activeBranches.map((branch) => branch.id));
+    const activeMemberships = branchMemberships.filter((membership) => activeBranchIds.has(membership.branchId));
+    const defaultMemberships = activeMemberships.filter((membership) => membership.isDefault);
 
-      // Keep the newly-created membership in bUser so the JWT is issued with
-      // the verified branchId. Previously the write was fire-and-forget while
-      // bUser remained null, producing a branch-less authenticated session.
-      try {
-        bUser = await prisma.branchUser.create({
-          data: {
-            tenantId,
-            branchId: branch.id,
-            userId: user.id,
-            isDefault: true,
-          }
-        });
-      } catch (createError) {
-        // Handle a concurrent login that created the same membership first.
-        bUser = await prisma.branchUser.findFirst({
-          where: { userId: user.id, tenantId, branchId: branch.id }
-        });
-        if (!bUser) throw createError;
-      }
+    let branchId: string | null = null;
+    if (defaultMemberships.length === 1) {
+      branchId = defaultMemberships[0]!.branchId;
+    } else if (defaultMemberships.length === 0 && activeMemberships.length === 1) {
+      branchId = activeMemberships[0]!.branchId;
+    } else if (activeMemberships.length > 1) {
+      return res.status(409).json({
+        error: "BRANCH_SELECTION_REQUIRED",
+        message: "The account has multiple active branch memberships and no unique default branch."
+      });
     }
 
-    const branchId = bUser?.branchId || null;
+    if (!branchId) {
+      return res.status(403).json({
+        error: "BRANCH_MEMBERSHIP_REQUIRED",
+        message: "The account must be assigned to an active branch by an administrator before login."
+      });
+    }
     let subscriptionPlan = "ENTERPRISE";
     try {
       const sub = await prisma.tenantSubscription.findFirst({
