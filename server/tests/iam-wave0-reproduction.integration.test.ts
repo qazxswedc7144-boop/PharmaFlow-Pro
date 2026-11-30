@@ -289,6 +289,85 @@ definePostgresHttpSuite(
       expect(body.error).toBe("TENANT_MEMBERSHIP_REQUIRED");
     });
 
+    it("rejects a legacy refresh token without a branch when multiple active memberships have no unique default", async () => {
+      const username = `ci_iam_refresh_ambiguous_branch_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      const branchC = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-REFRESH-C-${ctx.suffix}`, name: "IAM Refresh Branch C", isActive: true },
+      });
+      createdBranchIds.push(branchC.id);
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "CASHIER" },
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: false },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchC.id, isDefault: false },
+        ],
+      });
+
+      const refreshToken = jwt.sign(
+        { userId: user.id, tenantId: ctx.tenantAId, jti: crypto.randomUUID() },
+        getJwtRefreshSecret(),
+        { expiresIn: "7d" },
+      );
+      const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+      await prisma.refreshToken.create({
+        data: { userId: user.id, token: tokenHash, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+      });
+
+      const response = await fetch(`${baseUrl}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      const body = await response.json() as any;
+
+      expect(response.status, JSON.stringify(body)).toBe(409);
+      expect(body.error).toBe("BRANCH_SELECTION_REQUIRED");
+    });
+
+    it("rejects a refresh token whose signed branch is no longer assigned instead of silently switching branches", async () => {
+      const username = `ci_iam_refresh_stale_branch_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      const branchC = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-REFRESH-D-${ctx.suffix}`, name: "IAM Refresh Branch D", isActive: true },
+      });
+      createdBranchIds.push(branchC.id);
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "CASHIER" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: branchC.id, isDefault: true },
+      });
+
+      const refreshToken = jwt.sign(
+        { userId: user.id, tenantId: ctx.tenantAId, branchId: ctx.branchAId, jti: crypto.randomUUID() },
+        getJwtRefreshSecret(),
+        { expiresIn: "7d" },
+      );
+      const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+      await prisma.refreshToken.create({
+        data: { userId: user.id, token: tokenHash, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+      });
+
+      const response = await fetch(`${baseUrl}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      const body = await response.json() as any;
+
+      expect(response.status, JSON.stringify(body)).toBe(403);
+      expect(body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+    });
+
     it("does not leak a legacy global ADMIN role into login permissions for a multi-tenant STAFF user", async () => {
       const username = `ci_iam_login_multitenant_staff_${ctx.suffix}`;
       const password = "CI-only-login-password-2026";
