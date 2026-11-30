@@ -1739,14 +1739,14 @@ definePostgresHttpSuite(
         return { user, socket, ack };
       };
 
-      const expectRevoked = async (session: { socket: WebSocket; ack: any }) => {
+      const expectRevoked = async (session: { socket: WebSocket; ack: any }, expectedCloseCode = 4403) => {
         const serverSocket = (ReplicationGateway as any).activeSockets.get(session.ack.session.sessionId);
         expect(serverSocket).toBeDefined();
         serverSocket.session.authorizationCheckedAt = 0;
         const closed = new Promise<number>((resolve) => session.socket.once("close", (code) => resolve(code)));
         const valid = await (ReplicationGateway as any).revalidateSession(serverSocket);
         expect(valid).toBe(false);
-        expect(await closed).toBe(4403);
+        expect(await closed).toBe(expectedCloseCode);
       };
 
       const membershipSession = await createSession("membership");
@@ -1763,11 +1763,14 @@ definePostgresHttpSuite(
       await expectRevoked(disabledSession);
 
       const unavailableSession = await createSession("database");
-      const dbSpy = vi.spyOn(prisma.user, "findFirst").mockRejectedValueOnce(new Error("simulated PostgreSQL outage"));
+      const authorizationSpy = vi.spyOn(ReplicationGateway as any, "resolveSessionAuthorization")
+        .mockRejectedValueOnce(new Error("simulated PostgreSQL outage"));
       try {
-        await expectRevoked(unavailableSession);
+        // Fault-inject the session's database-authority resolver without
+        // replacing Prisma delegates used by the rest of the HTTP suite.
+        await expectRevoked(unavailableSession, 1011);
       } finally {
-        dbSpy.mockRestore();
+        authorizationSpy.mockRestore();
       }
     });
 
