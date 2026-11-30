@@ -295,7 +295,7 @@ async function runPhase5Tests() {
   assert(vvDev?.versionVector?.["DEV-POS-NORTH"] === 15, "[DeviceFleet] Version vector persisted per device");
 
   // Tenant Isolation: Tenant B cannot access Tenant A's device fleet
-  const otherTenantDevices = DeviceService.getTenantDevices("tenant-other-fleet");
+  const otherTenantDevices = await DeviceService.getTenantDevices("tenant-other-fleet");
   assert(otherTenantDevices.every(d => d.tenantId === "tenant-other-fleet"), "[TenantIsolation] Tenant devices are strictly isolated per tenantId");
 
   // ---------------------------------------------------------------------------
