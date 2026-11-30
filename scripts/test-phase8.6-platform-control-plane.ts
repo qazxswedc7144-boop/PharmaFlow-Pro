@@ -369,7 +369,7 @@ async function main() {
       schemaVersion: 1
     });
 
-    const devices = DeviceService.getTenantDevices("TEN_MAIN_DALLAH_09");
+    const devices = await DeviceService.getTenantDevices("TEN_MAIN_DALLAH_09");
     assert(devices.length >= 1, "Should find registered device");
     assert(devices.some(d => d.deviceId === "POS-DEV-DALLAH-991"), "Device must be present in tenant list");
   });
@@ -404,7 +404,7 @@ async function main() {
   });
 
   await runTest("DEVICE", "Revoked device is blocked by DeviceService security check", async () => {
-    const secStatus = DeviceService.getDeviceSecurityStatus("TEN_MAIN_DALLAH_09", "POS-DEV-DALLAH-991");
+    const secStatus = await DeviceService.getDeviceSecurityStatus("TEN_MAIN_DALLAH_09", "POS-DEV-DALLAH-991");
     assert(!secStatus.isAuthorized, "Revoked device must not be authorized");
     assertEqual(secStatus.status, "REVOKED", "Device status must be REVOKED");
   });
