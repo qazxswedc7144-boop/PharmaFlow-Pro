@@ -1,4 +1,5 @@
 import express from "express";
+import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import WebSocket from "ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -54,16 +55,18 @@ definePostgresHttpSuite(
       ctx = getContext();
       const app = express();
       app.use(express.json({ limit: "1mb" }));
-      app.use("/api", authenticateToken);
-      app.use("/api", tenantContextMiddleware);
-      app.use("/api", subscriptionGuard);
-
       const { default: organizationRouter } = await import("../routes/organization.routes.js");
       const { default: rbacRouter } = await import("../routes/rbac.routes.js");
       const { authRouter } = await import("../routes/auth.routes.js");
       const { invoiceRouter } = await import("../routes/invoice.routes.js");
       const { inventoryRouter } = await import("../routes/inventory.routes.js");
+
+      // Auth routes own their authentication requirements: login and refresh stay public,
+      // while register and branch-context enforce authenticateToken themselves.
       app.use("/api/auth", authRouter);
+      app.use("/api", authenticateToken);
+      app.use("/api", tenantContextMiddleware);
+      app.use("/api", subscriptionGuard);
       app.use("/api/organization", organizationRouter);
       app.use("/api/rbac", rbacRouter);
       app.use("/api/invoices", invoiceRouter);
@@ -214,6 +217,43 @@ definePostgresHttpSuite(
       );
       expect(effective.has("sales.invoice.create")).toBe(true);
       expect(effective.has("inventory.product.view")).toBe(true);
+    });
+
+    it("does not leak a legacy global ADMIN role into login permissions for a multi-tenant STAFF user", async () => {
+      const username = `ci_iam_login_multitenant_staff_${ctx.suffix}`;
+      const password = "CI-only-login-password-2026";
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: {
+          username,
+          passwordHash: await bcrypt.hash(password, 4),
+          role: "ADMIN",
+          isActive: true,
+        },
+      });
+      await prisma.tenantUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+          { tenantId: ctx.tenantBId, userId: user.id, role: "STAFF" },
+        ],
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantBId, userId: user.id, branchId: ctx.branchBId, isDefault: true },
+        ],
+      });
+
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const body = await response.json() as any;
+
+      expect(response.status, JSON.stringify(body)).toBe(200);
+      expect(body.user?.permissions).not.toContain("users.create");
+      expect(body.user?.permissions).not.toContain("*");
     });
 
     it("denies tenant administrators from creating global PLATFORM_OWNER accounts", async () => {
