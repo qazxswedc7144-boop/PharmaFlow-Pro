@@ -1016,6 +1016,9 @@ definePostgresHttpSuite(
       expect(recoveredIds).toContain(targetedHere.eventId);
       expect(recoveredIds).not.toContain(targetedElsewhere.eventId);
       expect(recoveredIds).not.toContain(originatedHere.eventId);
+      await prisma.auditLog.deleteMany({
+        where: { tenantId: ctx.tenantAId, action: "UPDATE", entity: "BranchReplicationState", entityId: ctx.branchAId, userId: ctx.userAId },
+      });
     });
 
     it("replication replay is limited to the caller's branch unless sync.all_branches is granted", async () => {
@@ -1068,7 +1071,7 @@ definePostgresHttpSuite(
       const crossBranchReplay = await http(`/api/replication/replay?originBranchId=${otherBranch.id}`, { token });
       expect(crossBranchReplay.status, JSON.stringify(crossBranchReplay.body)).toBe(403);
       await prisma.auditLog.deleteMany({
-        where: { tenantId: ctx.tenantAId, action: "REPLICATION_REPLAYED", entityId: "ReplayStream", userId: user.id },
+        where: { tenantId: ctx.tenantAId, action: "CREATE", entity: "ReplicationReplay", entityId: "ReplayStream", userId: user.id },
       });
     });
 
