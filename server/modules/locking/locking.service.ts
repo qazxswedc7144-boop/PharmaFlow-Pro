@@ -230,7 +230,9 @@ export class LockingService {
         userId: record.ownerId !== "SYSTEM" && record.ownerId !== "RECOVERY_DAEMON" ? record.ownerId : null,
         action,
         entity: "DistributedLock",
-        entityId: record.id,
+        // record.id is the Redis bearer token used to release/extend the lock.
+        // Audit logs must identify the resource without persisting that secret.
+        entityId: record.lockKey,
         after: JSON.stringify({
           lockKey: record.lockKey,
           branchId: record.branchId,
