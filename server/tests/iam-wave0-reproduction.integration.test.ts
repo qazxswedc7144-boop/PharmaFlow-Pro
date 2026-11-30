@@ -299,6 +299,23 @@ definePostgresHttpSuite(
       expect(journal.status, JSON.stringify(journal.body)).toBe(403);
     });
 
+    it("requires a verified session branch before acquiring the journal posting lock", async () => {
+      const username = `ci_iam_journal_no_branch_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "ACCOUNTANT" },
+      });
+
+      const token = tokenFor(user.id, username, "ACCOUNTANT", ctx.tenantAId);
+      const result = await http("/api/accounting/journal", { method: "POST", body: {}, token });
+
+      expect(result.status, JSON.stringify(result.body)).toBe(403);
+      expect(result.body.error).toBe("TRUSTED_BRANCH_CONTEXT_REQUIRED");
+    });
+
     it("enforces the accounting period management DENY override on period creation", async () => {
       const username = `ci_iam_period_deny_${ctx.suffix}`;
       createdUsernames.push(username);
