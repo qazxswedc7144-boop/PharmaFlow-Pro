@@ -129,6 +129,35 @@ definePostgresHttpSuite(
       }
     });
 
+    it("does not apply a branch-assigned custom role outside its assigned branch", async () => {
+      const branchScopedPermission = `iam002.branch_scope.${ctx.suffix}`;
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM002-B-${ctx.suffix}`, name: "IAM-002 Branch Scope B", isActive: true },
+      });
+      const role = await prisma.customRole.create({
+        data: { tenantId: ctx.tenantAId, name: `IAM002 Branch Role ${ctx.suffix}`, isSystemRole: false },
+      });
+      try {
+        const permission = await prisma.permission.create({
+          data: { key: branchScopedPermission, module: "iam002", action: "branch_scope" },
+        });
+        await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+        await prisma.userRole.create({
+          data: { tenantId: ctx.tenantAId, userId: cashierId, roleId: role.id, branchId: ctx.branchAId },
+        });
+
+        expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId, undefined, ctx.branchAId)).has(branchScopedPermission)).toBe(true);
+        expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId, undefined, branchB.id)).has(branchScopedPermission)).toBe(false);
+        expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(branchScopedPermission)).toBe(false);
+      } finally {
+        await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, roleId: role.id } });
+        await prisma.customRole.delete({ where: { id_tenantId: { id: role.id, tenantId: ctx.tenantAId } } });
+        await prisma.permission.deleteMany({ where: { key: branchScopedPermission } });
+        await prisma.branch.delete({ where: { id: branchB.id } });
+        PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
+      }
+    });
+
     it("denies AuthorizationService.evaluate when override loading fails, even if claims contain permission", async () => {
       const spy = vi.spyOn(prisma.userPermissionOverride, "findMany").mockRejectedValueOnce(new Error("simulated override DB failure"));
       try {
