@@ -296,3 +296,30 @@ export function requireBranchAccess(branchIdExtractor?: (req: Request) => string
 export function requireRole(roleName: string) {
   return requireRoles([roleName as Role]);
 }
+
+
+export function requireTenantPermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId;
+    if (!authReq.user?.userId || !tenantId || tenantId === "default-tenant" || tenantId === "TEN-DEV-001") {
+      res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+      return;
+    }
+    try {
+      const allowed = await AuthorizationService.can(
+        { userId: authReq.user.userId, tenantId, role: authReq.user.role },
+        permission,
+        { tenantId }
+      );
+      if (!allowed) {
+        denyPermission(res, permission);
+        return;
+      }
+      next();
+    } catch (error) {
+      console.error("[RBAC] Tenant-wide authorization failed closed:", error);
+      res.status(503).json({ error: "AUTHORIZATION_UNAVAILABLE", requiredPermission: permission });
+    }
+  };
+}
