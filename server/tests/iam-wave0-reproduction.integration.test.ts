@@ -75,6 +75,7 @@ definePostgresHttpSuite(
       const { default: replicationRouter } = await import("../modules/replication/replication.router.js");
       const { syncRouter } = await import("../modules/sync/sync.router.js");
       const { saasRouter } = await import("../modules/saas/saas.router.js");
+      const { consolidationRouter } = await import("../modules/consolidation/consolidation.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
@@ -94,6 +95,7 @@ definePostgresHttpSuite(
       app.use("/api/v1/sync", syncRouter);
       app.use("/api/sync", syncRouter);
       app.use("/api/saas", saasRouter);
+      app.use("/api/consolidation", consolidationRouter);
 
       // Test-only probe through the real production permission middleware.
       app.get(
@@ -231,6 +233,26 @@ definePostgresHttpSuite(
       });
       expect(membership?.role).toBe("STAFF");
       expect(branchMembership).not.toBeNull();
+    });
+
+    it("honors financial report DENY overrides on tenant-wide consolidation endpoints", async () => {
+      const username = `ci_iam_consolidation_deny_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "ACCOUNTANT" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "reports.financial.view", "DENY");
+      const token = tokenFor(user.id, username, "ACCOUNTANT", ctx.tenantAId, ctx.branchAId);
+
+      const summary = await http("/api/consolidation/summary", { token });
+      expect(summary.status, JSON.stringify(summary.body)).toBe(403);
+      expect(summary.body.error).toBe("PERMISSION_DENIED");
     });
 
     it("does not let users.create assign custom roles or create tenant-wide role bindings", async () => {
