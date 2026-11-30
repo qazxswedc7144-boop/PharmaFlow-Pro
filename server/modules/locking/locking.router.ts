@@ -7,6 +7,8 @@ import { LockingService } from "./locking.service.js";
 
 export const lockingRouter = Router();
 
+const LOCK_OPERATION_ROLES = [Role.ADMIN, Role.TENANT_ADMIN, Role.INVENTORY_MANAGER, Role.ACCOUNTANT];
+
 // Secure all lock routes using token authentication
 lockingRouter.use(authenticateToken);
 
@@ -58,7 +60,7 @@ lockingRouter.post(
 /**
  * POST /api/locks/release
  */
-lockingRouter.post("/release", async (req: AuthenticatedRequest, res: Response) => {
+lockingRouter.post("/release", requireRoles(LOCK_OPERATION_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { key, lockId, branchId } = req.body;
     const userId = req.user?.userId || "SYSTEM";
@@ -78,7 +80,7 @@ lockingRouter.post("/release", async (req: AuthenticatedRequest, res: Response) 
 /**
  * POST /api/locks/extend
  */
-lockingRouter.post("/extend", async (req: AuthenticatedRequest, res: Response) => {
+lockingRouter.post("/extend", requireRoles(LOCK_OPERATION_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { key, lockId, branchId, ttl } = req.body;
     const userId = req.user?.userId || "SYSTEM";
@@ -98,7 +100,7 @@ lockingRouter.post("/extend", async (req: AuthenticatedRequest, res: Response) =
 /**
  * GET /api/locks/check/:key
  */
-lockingRouter.get("/check/:key", async (req: AuthenticatedRequest, res: Response) => {
+lockingRouter.get("/check/:key", requireRoles(LOCK_OPERATION_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { key } = req.params;
     const { branchId } = req.query;
@@ -117,7 +119,7 @@ lockingRouter.get("/check/:key", async (req: AuthenticatedRequest, res: Response
 /**
  * GET /api/locks/active
  */
-lockingRouter.get("/active", async (req: AuthenticatedRequest, res: Response) => {
+lockingRouter.get("/active", requireRoles(LOCK_OPERATION_ROLES), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const requestedBranchId = typeof req.query.branchId === "string" ? req.query.branchId.trim() : "";
     const branchId = requestedBranchId || req.user?.branchId?.trim();
@@ -139,7 +141,7 @@ lockingRouter.get("/active", async (req: AuthenticatedRequest, res: Response) =>
  */
 lockingRouter.post(
   "/recover",
-  requireRoles([Role.ADMIN]),
+  requireRoles([Role.ADMIN, Role.TENANT_ADMIN]),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { branchId, key } = req.body;
