@@ -253,7 +253,7 @@ authRouter.post("/bootstrap", async (req: Request, res: Response) => {
  * POST /api/auth/register
  * Only log-certified ADMIN can construct and register new users
  */
-authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.TENANT_ADMIN, Role.PLATFORM_OWNER]), async (req: AuthenticatedRequest, res: Response) => {
+authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.TENANT_ADMIN, Role.PLATFORM_OWNER]), requirePermission("users.create"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { username, password, role, branchId } = req.body;
     // The authenticated token is the sole source of tenant authority.
