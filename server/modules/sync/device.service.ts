@@ -158,14 +158,21 @@ export class DeviceService {
    */
   static async getDevice(tenantId: string, deviceId: string): Promise<DeviceIdentity | (DeviceIdentity & { lastSeen: string }) | null> {
     const cacheKey = this.getCacheKey(tenantId, deviceId);
-    const dev = this.deviceCache.get(cacheKey);
-    if (!dev) return null;
+    let dev = this.deviceCache.get(cacheKey);
 
+    if (prisma.isConnected && prisma.isConnected()) {
+      const dbDevice = await prisma.deviceRegistration.findFirst({ where: { tenantId, deviceId } });
+      if (!dbDevice) return null;
+      dev = this.fromDatabaseRecord(dbDevice, dev);
+      this.deviceCache.set(cacheKey, dev);
+    } else if (process.env.NODE_ENV === "production") {
+      return null;
+    }
+
+    if (!dev) return null;
     const now = Date.now();
     const lastSeenMs = new Date(dev.lastSeenAt).getTime();
     const ageSeconds = Math.max(0, (now - lastSeenMs) / 1000);
-
-    // Dynamically evaluate sync health based on age, sequence lag, and security status
     let health: "HEALTHY" | "DEGRADED" | "UNHEALTHY" | "STALE" = "HEALTHY";
     const sequenceLag = Math.max(0, (dev.lastSyncedSequence || 0) - (dev.lastAcknowledgedSequence || 0));
 
@@ -185,10 +192,7 @@ export class DeviceService {
 
     dev.syncHealth = health;
     const lastSeenStr = dev.lastSeenAt instanceof Date ? dev.lastSeenAt.toISOString() : String(dev.lastSeenAt || new Date().toISOString());
-    return {
-      ...dev,
-      lastSeen: lastSeenStr
-    };
+    return { ...dev, lastSeen: lastSeenStr };
   }
 
   /**
