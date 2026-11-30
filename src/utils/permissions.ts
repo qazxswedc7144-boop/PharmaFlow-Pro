@@ -186,37 +186,50 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
 };
 
 /**
- * Universal Permission Helper
- * Examines if the given role has the requested permission (resolving aliases and normalization).
+ * UI authorization helper. Only effective permissions loaded from the authenticated
+ * server session can grant access. Role names and wildcard claims are ignored.
  */
-export function can(role: string | null | undefined, permission: Permission | string, customPermissions?: string[]): boolean {
+export function can(permission: Permission | string, trustedPermissions?: string[] | null, permissionsLoaded = false): boolean {
+  if (!permissionsLoaded || !Array.isArray(trustedPermissions)) return false;
   const canonicalPerm = resolveCanonicalPermission(permission);
-
-  // Check user custom permissions override if present
-  if (customPermissions && Array.isArray(customPermissions)) {
-    if (customPermissions.includes('*') || 
-        customPermissions.includes(permission) || 
-        customPermissions.includes(canonicalPerm) ||
-        customPermissions.some(cp => resolveCanonicalPermission(cp) === canonicalPerm)) {
-      return true;
-    }
-  }
-
-  if (!role || role.trim() === '') return false;
-  
-  const normalizedRole = normalizeRole(role);
-  
-  // Super admin / Owner bypass
-  if (['admin', 'owner', 'platform_owner', 'tenant_admin'].includes(normalizedRole)) {
-    return true;
-  }
-
-  const permissions = ROLE_PERMISSIONS[normalizedRole];
-  if (!permissions) return false;
-  
-  if (permissions.includes('*')) return true;
-  return permissions.includes(canonicalPerm) || permissions.includes(permission);
+  if (!canonicalPerm || canonicalPerm === '*' || canonicalPerm.startsWith('platform.') || canonicalPerm === 'system.admin_reset') return false;
+  return trustedPermissions.some((granted) =>
+    typeof granted === 'string' && granted !== '*' && resolveCanonicalPermission(granted) === canonicalPerm
+  );
 }
+
+/**
+ * Role preview helpers used only to describe predefined role templates in the
+ * read-only matrix. They are not authorization guards.
+ */
+export function hasPermission(role: string | null | undefined, permission: Permission | string): boolean {
+  if (!role) return false;
+  const normalizedRole = normalizeRole(role);
+  const rolePermissions = ROLE_PERMISSIONS[normalizedRole] || [];
+  const canonicalPerm = resolveCanonicalPermission(permission);
+  return rolePermissions.includes('*') || rolePermissions.some((key) => resolveCanonicalPermission(key) === canonicalPerm);
+}
+
+export function canAny(permissionKeys: (Permission | string)[], trustedPermissions?: string[] | null, permissionsLoaded = false): boolean {
+  return permissionKeys.some((permission) => can(permission, trustedPermissions, permissionsLoaded));
+}
+
+export function hasAnyPermission(role: string | null | undefined, permissions: (Permission | string)[]): boolean {
+  return permissions.some((permission) => hasPermission(role, permission));
+}
+
+export function canAll(permissionKeys: (Permission | string)[], trustedPermissions?: string[] | null, permissionsLoaded = false): boolean {
+  return permissionKeys.every((permission) => can(permission, trustedPermissions, permissionsLoaded));
+}
+
+export function hasAllPermissions(role: string | null | undefined, permissions: (Permission | string)[]): boolean {
+  return permissions.every((permission) => hasPermission(role, permission));
+}
+
+/** Explicit permission set for local-only preview/development sessions. */
+export const DEV_PREVIEW_PERMISSION_KEYS = Array.from(new Set(
+  Object.values(ROLE_PERMISSIONS).flat().filter((key) => key !== '*' && !key.startsWith('platform.') && key !== 'system.admin_reset')
+));
 
 /**
  * Checks if a role has a specific permission (Alias of can)

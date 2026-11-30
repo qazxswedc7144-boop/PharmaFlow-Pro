@@ -2,8 +2,9 @@ import { UserRole, Permission } from '@/types';
 import { can as canonicalCan, normalizeRole, ROLE_PERMISSIONS as CANONICAL_PERMS } from '@/utils/permissions';
 
 export class PolicyEngine {
-  static can(role: UserRole | string, permission: Permission | string): boolean {
-    return canonicalCan(role, permission);
+  static can(role: UserRole | string, permission: Permission | string, trustedPermissions?: string[], permissionsLoaded = false): boolean {
+    void role;
+    return canonicalCan(permission, trustedPermissions, permissionsLoaded);
   }
 
   static getPermissions(role: UserRole | string): Permission[] {

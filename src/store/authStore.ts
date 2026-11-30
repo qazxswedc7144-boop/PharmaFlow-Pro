@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { User } from '@/types';
-import { can, canAny, normalizeRole } from '@/utils/permissions';
+import { can, canAny } from '@/utils/permissions';
 
 export interface TenantAuthContext {
   tenantId?: string | null;
@@ -20,12 +20,14 @@ interface AuthState {
   branchId: string | null;
   roles: string[];
   permissions: string[];
+  permissionsLoaded: boolean;
   subscriptionPlan: string | null;
   isAuthenticated: boolean;
   setUser: (user: User | null) => void;
   setTenantContext: (context: TenantAuthContext) => void;
   login: (user: User, token: string, context?: TenantAuthContext, refreshToken?: string | null) => void;
   setTokens: (accessToken: string | null, refreshToken?: string | null) => void;
+  setServerPermissions: (permissions: string[], loaded?: boolean) => void;
   logout: () => void;
   hasPermission: (permission: string) => boolean;
   hasAnyPermission: (permissions: string[]) => boolean;
@@ -42,6 +44,7 @@ export const useAuthStore = create<AuthState>()(
       branchId: null,
       roles: [],
       permissions: [],
+      permissionsLoaded: false,
       subscriptionPlan: null,
       isAuthenticated: false,
       
@@ -50,7 +53,8 @@ export const useAuthStore = create<AuthState>()(
         tenantId: user?.tenantId || user?.tenant_id || state.tenantId,
         branchId: user?.branchId || user?.branch_id || state.branchId,
         roles: (user as any)?.roles || (user?.role ? [user.role] : state.roles),
-        permissions: user?.permissions || state.permissions,
+        permissions: [],
+        permissionsLoaded: false,
         subscriptionPlan: user?.subscriptionPlan || state.subscriptionPlan
       })),
 
@@ -58,7 +62,8 @@ export const useAuthStore = create<AuthState>()(
         tenantId: ctx.tenantId !== undefined ? ctx.tenantId : state.tenantId,
         branchId: ctx.branchId !== undefined ? ctx.branchId : state.branchId,
         roles: ctx.roles !== undefined ? ctx.roles : state.roles,
-        permissions: ctx.permissions !== undefined ? ctx.permissions : state.permissions,
+        permissions: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? [] : state.permissions,
+        permissionsLoaded: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? false : state.permissionsLoaded,
         subscriptionPlan: ctx.subscriptionPlan !== undefined ? ctx.subscriptionPlan : state.subscriptionPlan
       })),
 
@@ -69,10 +74,16 @@ export const useAuthStore = create<AuthState>()(
         tenantId: context?.tenantId || user?.tenantId || user?.tenant_id || null,
         branchId: context?.branchId || user?.branchId || user?.branch_id || null,
         roles: context?.roles || (user as any)?.roles || (user?.role ? [user.role] : ['CASHIER']),
-        permissions: context?.permissions || user?.permissions || [],
+        permissions: [],
+        permissionsLoaded: false,
         subscriptionPlan: context?.subscriptionPlan || user?.subscriptionPlan || 'ENTERPRISE',
         isAuthenticated: true
       })),
+
+      setServerPermissions: (permissions, loaded = true) => set({
+        permissions: Array.isArray(permissions) ? permissions.filter((key) => typeof key === 'string' && key !== '*') : [],
+        permissionsLoaded: loaded,
+      }),
 
       setTokens: (accessToken, refreshToken) => set((state) => ({
         token: accessToken,
@@ -88,34 +99,33 @@ export const useAuthStore = create<AuthState>()(
         branchId: null,
         roles: [],
         permissions: [],
+        permissionsLoaded: false,
         subscriptionPlan: null,
         isAuthenticated: false
       }),
 
       hasPermission: (perm: string) => {
         const state = get();
-        const role = state.user?.role;
-        return can(role, perm, state.permissions);
+        return can(perm, state.permissions, state.permissionsLoaded);
       },
 
       hasAnyPermission: (perms: string[]) => {
         const state = get();
-        const role = state.user?.role;
-        return canAny(role, perms, state.permissions);
+        return canAny(perms, state.permissions, state.permissionsLoaded);
       },
 
       canAccessBranch: (targetBranchId?: string | null) => {
         const state = get();
-        if (!targetBranchId) return true;
-        const role = normalizeRole(state.user?.role);
-        if (['admin', 'owner', 'platform_owner', 'tenant_admin'].includes(role)) {
-          return true;
-        }
-        if (!state.branchId) return true;
+        if (!targetBranchId || !state.branchId) return false;
         return state.branchId === targetBranchId;
       }
     }),
-    { name: 'pharma-auth-storage' }
+    {
+      name: 'pharma-auth-storage',
+      version: 2,
+      partialize: (state) => ({ ...state, permissions: [], permissionsLoaded: false }),
+      migrate: (persisted: any) => ({ ...persisted, permissions: [], permissionsLoaded: false }),
+    }
   )
 );
 

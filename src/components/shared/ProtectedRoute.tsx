@@ -7,7 +7,7 @@ import { ShieldAlert, Home } from 'lucide-react';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  permission?: Permission;
+  permission?: Permission | string;
 }
 
 /**
@@ -30,7 +30,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permis
           window.location.hash = '#/login';
         }
       } else {
-        const permitted = permission ? can(profile?.role, permission) : true;
+        const permitted = permission ? can(permission, profile?.permissions, profile?.permissionsLoaded === true) : true;
         setHasPermission(permitted);
         if (!permitted) {
           if (window.location.hash !== '#/403') {
@@ -41,7 +41,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permis
     }
   }, [user, accessToken, profile, loading, permission]);
 
-  if (loading || isAuthenticated === null || (isAuthenticated && hasPermission === null)) {
+  if (loading || isAuthenticated === null || (isAuthenticated && hasPermission === null) || (isAuthenticated && !!permission && profile?.permissionsLoaded !== true)) {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
         <div className="w-10 h-10 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div>

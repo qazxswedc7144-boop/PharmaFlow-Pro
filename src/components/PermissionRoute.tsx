@@ -17,9 +17,9 @@ export const PermissionRoute: React.FC<PermissionRouteProps> = ({
   children,
   onNavigateBack
 }) => {
-  const { user, permissions } = useAuthStore();
+  const { permissions, permissionsLoaded } = useAuthStore();
 
-  const isAllowed = can(user?.role, permission, permissions);
+  const isAllowed = can(permission, permissions, permissionsLoaded);
 
   if (!isAllowed) {
     return (

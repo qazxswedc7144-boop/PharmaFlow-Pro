@@ -24,7 +24,7 @@ const RoleGuard: React.FC<RoleGuardProps> = ({
   
   if (loading) return null; // Wait for auth profile to evaluate
   
-  const hasAccess = permission ? can(profile?.role, permission) : true;
+  const hasAccess = permission ? can(permission, profile?.permissions, profile?.permissionsLoaded === true) : true;
 
   if (!hasAccess) {
     if (hideOnFailure) return null;
