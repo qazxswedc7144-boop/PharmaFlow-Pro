@@ -715,6 +715,40 @@ definePostgresHttpSuite(
       await prisma.user.delete({ where: { id: created!.id } });
     });
 
+    it("rejects protected base roles, short passwords, foreign branches, and role names in roleIds", async () => {
+      const privilegedName = `ci_u1_privileged_${ctx.suffix}`;
+      const privileged = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+        body: JSON.stringify({ username: privilegedName, password: "CI-only-password-2026!", role: "TENANT_ADMIN", branchId: ctx.branchAId, roleIds: [] }),
+      });
+      expect(privileged.status).toBe(403);
+      expect(await prisma.user.findUnique({ where: { username: privilegedName } })).toBeNull();
+
+      const shortPasswordName = `ci_u1_short_pw_${ctx.suffix}`;
+      const shortPassword = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+        body: JSON.stringify({ username: shortPasswordName, password: "short", role: "CASHIER", branchId: ctx.branchAId, roleIds: [] }),
+      });
+      expect(shortPassword.status).toBe(400);
+      expect(await prisma.user.findUnique({ where: { username: shortPasswordName } })).toBeNull();
+
+      const roleNameUsername = `ci_u1_role_name_${ctx.suffix}`;
+      const roleNameAsId = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+        body: JSON.stringify({ username: roleNameUsername, password: "CI-only-password-2026!", role: "CASHIER", branchId: ctx.branchAId, roleIds: ["CASHIER"] }),
+      });
+      expect(roleNameAsId.status).toBe(400);
+      expect(await prisma.user.findUnique({ where: { username: roleNameUsername } })).toBeNull();
+
+      const foreignBranchUsername = `ci_u1_foreign_branch_${ctx.suffix}`;
+      const foreignBranch = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+        body: JSON.stringify({ username: foreignBranchUsername, password: "CI-only-password-2026!", role: "CASHIER", branchId: ctx.branchBId, roleIds: [] }),
+      });
+      expect(foreignBranch.status).toBe(403);
+      expect(await prisma.user.findUnique({ where: { username: foreignBranchUsername } })).toBeNull();
+    });
+
     it("replaces permission overrides atomically through GET/PUT and rejects cross-tenant targets", async () => {
       const username = `ci_u1_override_target_${ctx.suffix}`;
       const target = await prisma.user.create({ data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true } });
