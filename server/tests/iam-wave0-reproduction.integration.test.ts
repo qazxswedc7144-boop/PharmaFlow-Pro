@@ -224,6 +224,37 @@ definePostgresHttpSuite(
       expect(effective.has("inventory.product.view")).toBe(true);
     });
 
+    it("does not auto-create branch membership for a tenant user during login", async () => {
+      const username = `ci_iam_login_no_branch_${ctx.suffix}`;
+      const password = "CI-only-login-password-2026";
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: {
+          username,
+          passwordHash: await bcrypt.hash(password, 4),
+          role: "CASHIER",
+          isActive: true,
+        },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const body = await response.json() as any;
+      const branchMembership = await prisma.branchUser.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: user.id },
+      });
+
+      expect(response.status, JSON.stringify(body)).toBe(403);
+      expect(body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+      expect(branchMembership).toBeNull();
+    });
+
     it("does not let a refresh token for Tenant A silently switch to Tenant B", async () => {
       const username = `ci_iam_refresh_tenant_scope_${ctx.suffix}`;
       createdUsernames.push(username);
