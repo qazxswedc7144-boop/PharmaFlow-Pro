@@ -83,7 +83,12 @@ router.post("/roles", requireTenantPermission("users.roles.manage"), async (req,
       data: created
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const code = error?.message || "RBAC_ROLE_CREATE_FAILED";
+    const status = code.includes("UNAVAILABLE") ? 503
+      : code.includes("FORBIDDEN") ? 403
+      : code.includes("PERMISSION_KEY_UNKNOWN") || code.includes("WILDCARD") || code.includes("PLATFORM_PERMISSION") || code.includes("INVALID") ? 400
+      : 500;
+    res.status(status).json({ success: false, error: code });
   }
 });
 
@@ -119,7 +124,12 @@ router.put("/roles/:id", requireTenantPermission("users.roles.manage"), async (r
       data: updated
     });
   } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
+    const code = error?.message || "RBAC_ROLE_UPDATE_FAILED";
+    const status = code.includes("UNAVAILABLE") ? 503
+      : code.includes("FORBIDDEN") ? 403
+      : code.includes("PERMISSION_KEY_UNKNOWN") || code.includes("WILDCARD") || code.includes("PLATFORM_PERMISSION") || code.includes("INVALID") ? 400
+      : 500;
+    res.status(status).json({ success: false, error: code });
   }
 });
 
@@ -306,7 +316,7 @@ router.post("/users/:id/overrides", requireTenantPermission("users.permissions.o
     });
   } catch (error: any) {
     const code = error?.message || "RBAC_OVERRIDE_WRITE_FAILED";
-    const status = code.startsWith("RBAC_") ? (code.includes("UNAVAILABLE") ? 503 : code.includes("MEMBERSHIP_REQUIRED") ? 403 : 400) : 500;
+    const status = code.startsWith("RBAC_") ? (code.includes("UNAVAILABLE") ? 503 : (code.includes("FORBIDDEN") || code.includes("MEMBERSHIP_REQUIRED")) ? 403 : 400) : 500;
     res.status(status).json({ success: false, error: code });
   }
 });
