@@ -37,6 +37,7 @@ export class AuthorizationService {
         select: {
           role: true,
           updatedAt: true,
+          tenant: { select: { updatedAt: true } },
           user: { select: { version: true, role: true } },
         },
       });
@@ -80,7 +81,10 @@ export class AuthorizationService {
           if (!branchMembership) throw new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED");
         }
       }
-      const version = `${membership.user.version}:${membership.updatedAt.getTime()}`;
+      // Tenant.updatedAt is bumped transactionally by every RBAC mutation.
+      // Including it in the cache key invalidates warm-instance caches across
+      // Vercel/serverless workers, not only the process that performed the write.
+      const version = `${membership.user.version}:${membership.updatedAt.getTime()}:${membership.tenant.updatedAt.getTime()}`;
       const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version, branchId);
       if (cached) return new Set(cached.permissions);
 
