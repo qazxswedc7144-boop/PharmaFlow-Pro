@@ -8,6 +8,7 @@ import { useUI } from '@/contexts/AppContext';
 import Header from '@/layouts/Header';
 import { useUIStore } from '@/store/useUIStore';
 import { useAuthStore } from '@/store/authStore';
+import { DEV_PREVIEW_PERMISSION_KEYS } from '@/utils/permissions';
 import { useSalesStore } from '@/store/useSalesStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
@@ -303,6 +304,8 @@ function MainLayout() {
             User_Name: "Administrator", User_Email: "admin@admin.com", tenant_id: "local-tenant-01", Is_Active: true
           };
           TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
+          useAuthStore.getState().setServerPermissions(DEV_PREVIEW_PERMISSION_KEYS, true);
+          useAuthStore.getState().setActiveBranches([], true);
           const currentHash = window.location.hash;
           if (currentHash === '#/login' || !currentHash) window.location.hash = '#/dashboard';
         } else if (!authEnabled) {

@@ -76,6 +76,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(false);
   const serverPermissions = useAuthStore((state) => state.permissions);
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const activeTenantId = useAuthStore((state) => state.tenantId);
 
   // Sync state when authStore changes
   useEffect(() => {
@@ -157,7 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     void loadEffectivePermissions();
     return () => { cancelled = true; };
-  }, [user?.id, (user as any)?.user_id, user?.tenantId, user?.tenant_id, accessToken, authenticationEnabled]);
+  }, [user?.id, (user as any)?.user_id, user?.tenantId, user?.tenant_id, activeTenantId, accessToken, authenticationEnabled]);
 
   const logout = useCallback(async () => {
     setLoading(true);
@@ -350,7 +351,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     name: user.User_Name || user.fullName || user.username || (user as any).name || '',
     role: user.Role || user.role || (user as any).Role_Type || 'USER',
     email: user.User_Email || user.email || '',
-    tenantId: user.tenant_id || user.tenantId || null,
+    tenantId: activeTenantId || user.tenant_id || user.tenantId || null,
     permissions: serverPermissions,
     permissionsLoaded
   } : null;
