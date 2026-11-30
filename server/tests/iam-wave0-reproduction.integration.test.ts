@@ -59,6 +59,7 @@ definePostgresHttpSuite(
       const { default: organizationRouter } = await import("../routes/organization.routes.js");
       const { default: rbacRouter } = await import("../routes/rbac.routes.js");
       const { authRouter } = await import("../routes/auth.routes.js");
+      const { authV1Router } = await import("../../../apps/api/src/modules/auth/auth.routes.js");
       const { invoiceRouter } = await import("../routes/invoice.routes.js");
       const { inventoryRouter } = await import("../routes/inventory.routes.js");
       const { accountingRouter } = await import("../routes/accounting.routes.js");
@@ -67,6 +68,7 @@ definePostgresHttpSuite(
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
       app.use("/api/auth", authRouter);
+      app.use("/api/v1/auth", authV1Router);
       app.use("/api", authenticateToken);
       app.use("/api", tenantContextMiddleware);
       app.use("/api", subscriptionGuard);
@@ -773,7 +775,7 @@ definePostgresHttpSuite(
       });
       createdBranchIds.push(branchB.id);
       const user = await prisma.user.create({
-        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+        data: { username, passwordHash: "ci-only-not-used", role: "AUDITOR", isActive: true },
       });
       await prisma.tenantUser.create({
         data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
@@ -791,8 +793,8 @@ definePostgresHttpSuite(
       createdRoleIds.push(role.id);
       await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
 
-      const tokenA = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
-      const tokenB = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, branchB.id);
+      const tokenA = tokenFor(user.id, username, "AUDITOR", ctx.tenantAId, ctx.branchAId);
+      const tokenB = tokenFor(user.id, username, "AUDITOR", ctx.tenantAId, branchB.id);
       const invoiceBody = {
         invoiceNumber: `IAM-CREATE-A-${ctx.suffix}`,
         type: "SALE",
