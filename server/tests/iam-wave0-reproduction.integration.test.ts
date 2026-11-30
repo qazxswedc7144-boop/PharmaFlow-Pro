@@ -76,6 +76,7 @@ definePostgresHttpSuite(
       const { syncRouter } = await import("../modules/sync/sync.router.js");
       const { saasRouter } = await import("../modules/saas/saas.router.js");
       const { consolidationRouter } = await import("../modules/consolidation/consolidation.router.js");
+      const { lockingRouter } = await import("../modules/locking/locking.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
@@ -96,6 +97,7 @@ definePostgresHttpSuite(
       app.use("/api/sync", syncRouter);
       app.use("/api/saas", saasRouter);
       app.use("/api/consolidation", consolidationRouter);
+      app.use("/api/locks", lockingRouter);
 
       // Test-only probe through the real production permission middleware.
       app.get(
@@ -233,6 +235,48 @@ definePostgresHttpSuite(
       });
       expect(membership?.role).toBe("STAFF");
       expect(branchMembership).not.toBeNull();
+    });
+
+    it("denies ordinary branch staff access to lock tokens and lock control endpoints", async () => {
+      const username = `ci_iam_lock_staff_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      const token = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
+
+      const active = await http(`/api/locks/active?branchId=${ctx.branchAId}`, { token });
+      expect(active.status, JSON.stringify(active.body)).toBe(403);
+
+      const check = await http(`/api/locks/check/iam-lock?branchId=${ctx.branchAId}`, { token });
+      expect(check.status, JSON.stringify(check.body)).toBe(403);
+
+      const release = await http("/api/locks/release", {
+        method: "POST",
+        token,
+        body: { key: "iam-lock", lockId: "not-a-real-token", branchId: ctx.branchAId },
+      });
+      expect(release.status, JSON.stringify(release.body)).toBe(403);
+
+      const extend = await http("/api/locks/extend", {
+        method: "POST",
+        token,
+        body: { key: "iam-lock", lockId: "not-a-real-token", branchId: ctx.branchAId, ttl: 30000 },
+      });
+      expect(extend.status, JSON.stringify(extend.body)).toBe(403);
+
+      const recover = await http("/api/locks/recover", {
+        method: "POST",
+        token,
+        body: { branchId: ctx.branchAId },
+      });
+      expect(recover.status, JSON.stringify(recover.body)).toBe(403);
     });
 
     it("keeps organization and RBAC administration tenant-wide while allowing explicit branch role assignment", async () => {
