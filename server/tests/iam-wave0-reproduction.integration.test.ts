@@ -1950,6 +1950,56 @@ definePostgresHttpSuite(
       expect(branchMembership).not.toBeNull();
     });
 
+    it("rejects /push when a device registered to Branch A is presented for Branch B", async () => {
+      const username = `ci_iam_sync_device_branch_binding_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-DEVICE-BIND-B-${ctx.suffix}`, name: "IAM Device Binding Branch B", isActive: true },
+      });
+      createdBranchIds.push(branchB.id);
+
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
+        ],
+      });
+
+      const deviceId = `IAM-DEVICE-BOUND-A-${ctx.suffix}`;
+      createdDeviceIds.push(deviceId);
+      const { DeviceService } = await import("../modules/sync/device.service.js");
+      await DeviceService.registerDevice({
+        deviceId,
+        deviceName: "Branch A bound device",
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        userId: user.id,
+        appVersion: "iam-test",
+      });
+
+      // The user legitimately belongs to both branches. Only the device is
+      // out of scope: its PostgreSQL registration binds it to Branch A.
+      const token = tokenFor(user.id, username, "ACCOUNTANT", ctx.tenantAId, branchB.id);
+      const result = await http("/api/v1/sync/push", {
+        method: "POST",
+        token,
+        body: {
+          branchId: branchB.id,
+          deviceId,
+          mutations: [],
+        },
+      });
+
+      expect(result.status, JSON.stringify(result.body)).toBe(403);
+      expect(result.body.success).toBe(false);
+    });
+
     it("IAM-004 rejects duplicate usernames without returning a false success", async () => {
       const result = await http("/api/organization/users", {
         method: "POST",
