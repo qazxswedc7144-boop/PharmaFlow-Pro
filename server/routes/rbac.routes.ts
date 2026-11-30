@@ -305,7 +305,9 @@ router.post("/users/:id/overrides", requireTenantPermission("users.permissions.o
       message: `تم ضبط استثناء الصلاحية (${permissionKey}) إلى ${effect} بنجاح`
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const code = error?.message || "RBAC_OVERRIDE_WRITE_FAILED";
+    const status = code.startsWith("RBAC_") ? (code.includes("UNAVAILABLE") ? 503 : code.includes("MEMBERSHIP_REQUIRED") ? 403 : 400) : 500;
+    res.status(status).json({ success: false, error: code });
   }
 });
 
@@ -335,7 +337,9 @@ router.delete("/users/:id/overrides/:permissionKey", requireTenantPermission("us
       message: "تم إلغاء الاستثناء واستعادة الصلاحية الافتراضية للدور"
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const code = error?.message || "RBAC_OVERRIDE_DELETE_FAILED";
+    const status = code.startsWith("RBAC_") ? (code.includes("UNAVAILABLE") ? 503 : code.includes("MEMBERSHIP_REQUIRED") ? 403 : 400) : 500;
+    res.status(status).json({ success: false, error: code });
   }
 });
 

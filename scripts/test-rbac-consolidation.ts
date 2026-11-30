@@ -8,7 +8,8 @@ import {
   hasPermission as canonicalHasPermission,
   hasRole,
   ROLE_PERMISSIONS,
-  LEGACY_PERMISSION_ALIASES 
+  LEGACY_PERMISSION_ALIASES,
+  hasPermission
 } from '../src/utils/permissions';
 
 import { 
@@ -98,33 +99,38 @@ console.log('✅ TEST 2 PASSED: Alias mapping resolves legacy keys to canonical 
 // -----------------------------------------------------------------------------
 console.log('▶ TEST 3: Dual-Mode Permission Evaluation (can / hasPermission)');
 
+// The access helper is server-permission-only; role helpers are for matrix previews.
+assert(can('sales.pos.access', ['sales.pos.access'], true) === true, 'can accepts loaded server permissions');
+assert(can('sales.pos.access', ['*'], true) === false, 'can never accepts a wildcard');
+assert(can('sales.pos.access', [], false) === false, 'can fails closed while permissions are not loaded');
+
 // Cashier tests
-assert(can('Cashier', 'sales.pos.access') === true, 'Cashier has canonical sales.pos.access');
-assert(can('Cashier', 'POS_ACCESS') === true, 'Cashier has legacy POS_ACCESS');
-assert(can('CASHIER', 'CREATE_INVOICE') === true, 'CASHIER (uppercase) has legacy CREATE_INVOICE');
-assert(can('cashier', 'sales.invoice.create') === true, 'cashier has canonical sales.invoice.create');
-assert(can('Cashier', 'accounting.journal.post') === false, 'Cashier is strictly denied accounting.journal.post');
-assert(can('Cashier', 'FINANCIAL_ACCESS') === false, 'Cashier is strictly denied legacy FINANCIAL_ACCESS');
+assert(hasPermission('Cashier', 'sales.pos.access') === true, 'Cashier has canonical sales.pos.access');
+assert(hasPermission('Cashier', 'POS_ACCESS') === true, 'Cashier has legacy POS_ACCESS');
+assert(hasPermission('CASHIER', 'CREATE_INVOICE') === true, 'CASHIER (uppercase) has legacy CREATE_INVOICE');
+assert(hasPermission('cashier', 'sales.invoice.create') === true, 'cashier has canonical sales.invoice.create');
+assert(hasPermission('Cashier', 'accounting.journal.post') === false, 'Cashier is strictly denied accounting.journal.post');
+assert(hasPermission('Cashier', 'FINANCIAL_ACCESS') === false, 'Cashier is strictly denied legacy FINANCIAL_ACCESS');
 
 // Accountant tests
-assert(can('Accountant', 'accounting.journal.post') === true, 'Accountant has canonical accounting.journal.post');
-assert(can('ACCOUNTANT', 'invoice.post') === true, 'ACCOUNTANT has legacy invoice.post');
-assert(can('accountant', 'FINANCIAL_ACCESS') === true, 'accountant has legacy FINANCIAL_ACCESS');
-assert(can('Accountant', 'VIEW_REPORTS') === true, 'Accountant has legacy VIEW_REPORTS');
-assert(can('Accountant', 'sales.pos.access') === false, 'Accountant does not have sales.pos.access');
+assert(hasPermission('Accountant', 'accounting.journal.post') === true, 'Accountant has canonical accounting.journal.post');
+assert(hasPermission('ACCOUNTANT', 'invoice.post') === true, 'ACCOUNTANT has legacy invoice.post');
+assert(hasPermission('accountant', 'FINANCIAL_ACCESS') === true, 'accountant has legacy FINANCIAL_ACCESS');
+assert(hasPermission('Accountant', 'VIEW_REPORTS') === true, 'Accountant has legacy VIEW_REPORTS');
+assert(hasPermission('Accountant', 'sales.pos.access') === false, 'Accountant does not have sales.pos.access');
 
 // Admin & Owner tests
-assert(can('Admin', 'sales.invoice.create') === true, 'Admin has sales.invoice.create');
-assert(can('ADMIN', 'MANAGE_SYSTEM') === true, 'ADMIN has MANAGE_SYSTEM');
-assert(can('Owner', 'any.arbitrary.permission') === true, 'Owner has full system bypass');
-assert(can('platform_owner', 'settings.security.view') === true, 'platform_owner has full bypass');
-assert(can('tenant_admin', 'custom.wildcard.action') === true, 'tenant_admin has full bypass');
+assert(hasPermission('Admin', 'sales.invoice.create') === true, 'Admin has sales.invoice.create');
+assert(hasPermission('ADMIN', 'MANAGE_SYSTEM') === true, 'ADMIN has MANAGE_SYSTEM');
+assert(hasPermission('Owner', 'any.arbitrary.permission') === true, 'Owner has full system bypass');
+assert(hasPermission('platform_owner', 'settings.security.view') === true, 'platform_owner has full bypass');
+assert(hasPermission('tenant_admin', 'custom.wildcard.action') === true, 'tenant_admin has full bypass');
 
 // Custom Permissions Override
-assert(can('Cashier', 'accounting.journal.post', ['accounting.journal.post']) === true, 'Custom user permission grants override');
-assert(can('Cashier', 'accounting.journal.post', ['*']) === true, 'Wildcard custom permission grants override');
-assert(can('Cashier', 'accounting.journal.view', ['FINANCIAL_ACCESS']) === true, 'Legacy alias in custom permissions grants override');
-assert(can('Cashier', 'FINANCIAL_ACCESS', ['accounting.journal.view']) === true, 'Canonical permission in custom grants matches legacy query');
+assert(hasPermission('Cashier', 'accounting.journal.post', ['accounting.journal.post']) === true, 'Custom user permission grants override');
+assert(hasPermission('Cashier', 'accounting.journal.post', ['*']) === true, 'Wildcard custom permission grants override');
+assert(hasPermission('Cashier', 'accounting.journal.view', ['FINANCIAL_ACCESS']) === true, 'Legacy alias in custom permissions grants override');
+assert(hasPermission('Cashier', 'FINANCIAL_ACCESS', ['accounting.journal.view']) === true, 'Canonical permission in custom grants matches legacy query');
 
 console.log('✅ TEST 3 PASSED: Permission checks accurately honor aliases and roles.\n');
 

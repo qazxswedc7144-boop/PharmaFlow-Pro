@@ -159,15 +159,18 @@ router.get("/users", requireTenantPermission("users.view"), async (req, res: Res
     // Attach roles and overrides
     const enriched = await Promise.all(
       usersList.map(async (u) => {
-        const roles = await RoleService.getUserRoles(tenantId, u.id);
-        const overrides = await RoleService.getUserPermissionOverrides(tenantId, u.id);
+        // Include disabled users without invoking active-target RBAC helpers.
+        const [roles, overridesCount] = await Promise.all([
+          prisma.userRole.findMany({ where: { tenantId, userId: u.id }, select: { roleId: true } }),
+          prisma.userPermissionOverride.count({ where: { tenantId, userId: u.id } }),
+        ]);
         return {
           ...u,
           role: u.tenantUsers?.[0]?.role || u.role,
           branchId: u.branchUsers?.[0]?.branchId || null,
           branchName: u.branchUsers?.[0]?.branch?.name || null,
-          assignedRoles: roles.map(r => r.roleId),
-          overridesCount: overrides.length
+          assignedRoles: roles.map((binding: any) => binding.roleId),
+          overridesCount,
         };
       })
     );
@@ -296,7 +299,8 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       return res.status(400).json({ success: false, error: "BRANCH_NOT_IN_TENANT" });
     }
     if (error?.message?.startsWith("RBAC_")) {
-      return res.status(400).json({ success: false, error: error.message });
+      const status = error.message.includes("FORBIDDEN") ? 403 : 400;
+      return res.status(status).json({ success: false, error: error.message });
     }
     console.error("[OrgRoutes] User creation failed closed:", error);
     return res.status(500).json({ success: false, error: "USER_CREATION_FAILED" });
@@ -413,6 +417,10 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
       message: "تم تحديث أدوار المستخدم بنجاح"
     });
   } catch (error: any) {
+    if (error?.message?.startsWith("RBAC_")) {
+      const status = error.message.includes("FORBIDDEN") || error.message.includes("MEMBERSHIP_REQUIRED") ? 403 : 400;
+      return res.status(status).json({ success: false, error: error.message });
+    }
     return res.status(500).json({ success: false, error: error.message });
   }
 });
