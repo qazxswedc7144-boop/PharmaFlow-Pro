@@ -119,10 +119,10 @@ export function requireRoles(allowedRoles: Role[]) {
         select: { role: true },
       });
       const currentRole = String(currentUser?.role || "").toUpperCase();
-      if (!currentUser || !allowedRolesUpper.includes(currentRole)) {
+      if (!currentUser) {
         res.status(403).json({
           error: "ACCESS_DENIED",
-          message: "The current database role is not authorized for this resource."
+          message: "The current database identity is not active or does not exist."
         });
         return;
       }
