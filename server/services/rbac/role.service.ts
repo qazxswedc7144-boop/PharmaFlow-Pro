@@ -7,7 +7,6 @@ export class RoleService {
   // In-memory backing store for local/fast fallback or preview environments
   private static inMemoryRoles = new Map<string, RoleDefinition>();
   private static inMemoryUserRoles = new Map<string, UserRoleBinding[]>();
-  private static inMemoryUserOverrides = new Map<string, UserPermissionOverrideItem[]>();
 
   static {
     // Seed initial system roles in memory
