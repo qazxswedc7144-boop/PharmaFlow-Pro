@@ -3,7 +3,7 @@ import { Router, Response } from "express";
 import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { requireTenantPermission } from "../middleware/permission.middleware.js";
 import { Prisma, Role } from "@prisma/client";
 import { LockingService } from "../modules/locking/locking.service.js";
