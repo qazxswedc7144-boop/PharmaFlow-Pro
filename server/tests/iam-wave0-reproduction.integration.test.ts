@@ -68,6 +68,7 @@ definePostgresHttpSuite(
       const { accountingRouter } = await import("../routes/accounting.routes.js");
       const { default: securityRouter } = await import("../routes/security.routes.js");
       const { default: replicationRouter } = await import("../modules/replication/replication.router.js");
+      const { syncRouter } = await import("../modules/sync/sync.router.js");
       const { saasRouter } = await import("../modules/saas/saas.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
@@ -84,6 +85,8 @@ definePostgresHttpSuite(
       app.use("/api/accounting", accountingRouter);
       app.use("/api/security", securityRouter);
       app.use("/api/replication", replicationRouter);
+      app.use("/api/v1/sync", syncRouter);
+      app.use("/api/sync", syncRouter);
       app.use("/api/saas", saasRouter);
 
       // Test-only probe through the real production permission middleware.
@@ -1183,6 +1186,66 @@ definePostgresHttpSuite(
       const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
       await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
       expect(await closed).toBe(4403);
+    });
+
+    it("uses the signed session branch for sync permissions and blocks actions on another branch's device", async () => {
+      const username = `ci_iam_sync_branch_device_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-SYNC-B-${ctx.suffix}`, name: "IAM Sync Branch B", isActive: true },
+      });
+      createdBranchIds.push(branchB.id);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "AUDITOR", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
+        ],
+      });
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Sync View Configure Branch A ${ctx.suffix}`,
+        permissions: ["sync.view", "sync.configure"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
+      const tokenA = tokenFor(user.id, username, "AUDITOR", ctx.tenantAId, ctx.branchAId);
+
+      const ownStatus = await http("/api/v1/sync/status", { token: tokenA });
+      expect(ownStatus.status, JSON.stringify(ownStatus.body)).toBe(200);
+
+      const otherBranchStatus = await http("/api/v1/sync/status", {
+        token: tokenA,
+        headers: { "x-branch-id": branchB.id },
+      });
+      expect(otherBranchStatus.status, JSON.stringify(otherBranchStatus.body)).toBe(403);
+
+      const deviceId = `IAM-SYNC-DEVICE-B-${ctx.suffix}`;
+      await prisma.deviceRegistration.create({
+        data: {
+          deviceId,
+          tenantId: ctx.tenantAId,
+          branchId: branchB.id,
+          deviceName: "Branch B Protected Device",
+          appVersion: "test",
+        },
+      });
+      createdDeviceIds.push(deviceId);
+
+      const revokeOtherBranchDevice = await http("/api/v1/sync/device/revoke", {
+        method: "POST",
+        token: tokenA,
+        body: { deviceId, reason: "IAM branch isolation test" },
+      });
+      expect(revokeOtherBranchDevice.status, JSON.stringify(revokeOtherBranchDevice.body)).toBe(403);
+      expect(revokeOtherBranchDevice.body.error).toBe("SYNC_DEVICE_BRANCH_FORBIDDEN");
+
+      const viewOtherBranchDevice = await http(`/api/v1/sync/device/${deviceId}/status`, { token: tokenA });
+      expect(viewOtherBranchDevice.status, JSON.stringify(viewOtherBranchDevice.body)).toBe(403);
     });
 
     it("enforces branch-scoped sync.configure on the security device registration endpoint", async () => {
