@@ -5,7 +5,7 @@ import { OfflineDatabaseError } from "../database/prisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { requireTenantPermission } from "../middleware/permission.middleware.js";
-import { Prisma, Role } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { AccountingEntrySchema } from "../../src/shared/validation/accounting.schema.js";
 import { validateRequestBody } from "../middleware/validate.js";
