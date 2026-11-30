@@ -81,8 +81,8 @@ export class ReplicationService {
       if (recoveredEvents.length > 0) {
         await tenantPrisma.auditLog.create({
           data: {
-            action: "REPLICATION_RECOVERED",
-            entity: "Branch",
+            action: "UPDATE",
+            entity: "BranchReplicationState",
             entityId: branchId,
             before: JSON.stringify({ lastKnownSequence }),
             after: JSON.stringify({
@@ -152,8 +152,8 @@ export class ReplicationService {
       // Log auditing record for system replay
       await tenantPrisma.auditLog.create({
         data: {
-          action: "REPLICATION_REPLAYED",
-          entity: "System",
+          action: "CREATE",
+          entity: "ReplicationReplay",
           entityId: "ReplayStream",
           before: JSON.stringify(params),
           after: JSON.stringify({ replayedCount: processedEvents.length }),
@@ -192,7 +192,7 @@ export class ReplicationService {
         where: {
           ...branchFilter,
           action: {
-            in: ["REPLICATION_PUBLISHED", "REPLICATION_RECEIVED", "REPLICATION_REPLAYED", "REPLICATION_RECOVERED"]
+            in: ["REPLICATION_PUBLISHED"]
           }
         }
       });
