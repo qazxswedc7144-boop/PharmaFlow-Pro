@@ -3,19 +3,20 @@
 
 import { Router, Response } from "express";
 import { randomUUID } from "crypto";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
+import { authenticateToken, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
+import { requireTenantPermission } from "../../middleware/permission.middleware.js";
 import { ConsolidationService } from "./consolidation.service.js";
 import { getCurrentTenantId, runWithTenantContext } from "../../context/tenantContext.js";
-import { Role } from "@prisma/client";
 import { ConsolidationLogger } from "./consolidation.logger.js";
 import { ConsolidationMetrics } from "./consolidation.metrics.js";
 import { formatErrorResponse, TenantIsolationError } from "./consolidation.errors.js";
 
 const router = Router();
 
-// Define RBAC rule guarding all endpoints to ADMIN, ACCOUNTANT, AUDITOR roles
-const permittedRoles: Role[] = [Role.ADMIN, Role.ACCOUNTANT, Role.AUDITOR];
-const rbacGuards = [authenticateToken, requireRoles(permittedRoles)];
+// Consolidation endpoints return tenant-wide financial data. Authorize the
+// explicit tenant-wide report permission so branch-only grants cannot read all
+// branches and explicit DENY overrides are always honored.
+const rbacGuards = [authenticateToken, requireTenantPermission("reports.financial.view")];
 
 interface RequestContextInfo {
   tenantId: string;
