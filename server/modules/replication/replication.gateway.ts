@@ -394,53 +394,57 @@ export class ReplicationGateway {
     const scope = event.scope;
 
     await Promise.all(Array.from(this.activeSockets.values()).map(async (ws) => {
-      if (!ws.session || ws.readyState !== WebSocket.OPEN) return;
+      try {
+        if (!ws.session || ws.readyState !== WebSocket.OPEN) return;
 
-      // Revalidate at most every five seconds, and always fail closed on DB/cache errors.
-      if (Date.now() - (ws.session.authorizationCheckedAt || 0) >= AUTH_REVALIDATION_INTERVAL_MS) {
-        const valid = await this.revalidateSession(ws);
-        if (!valid || ws.readyState !== WebSocket.OPEN || !ws.session) return;
-      }
-
-      if (ws.session.tenantId !== event.tenantId) return;
-      if (originSessionId && ws.session.sessionId === originSessionId) return;
-
-      if (channel.startsWith("branch:")) {
-        const targetBranchId = channel.slice("branch:".length);
-        if (!targetBranchId) return;
-        if (ws.session.branchId !== targetBranchId) {
-          if (!ws.session.canViewAllBranches) return;
-          const canViewTargetBranch = await AuthorizationService.can(
-            { userId: ws.session.userId, tenantId: ws.session.tenantId, role: ws.session.role },
-            "sync.all_branches",
-            { tenantId: ws.session.tenantId, branchId: targetBranchId }
-          );
-          if (!canViewTargetBranch) return;
+        // Revalidate at most every five seconds, and always fail closed on DB/cache errors.
+        if (Date.now() - (ws.session.authorizationCheckedAt || 0) >= AUTH_REVALIDATION_INTERVAL_MS) {
+          const valid = await this.revalidateSession(ws);
+          if (!valid || ws.readyState !== WebSocket.OPEN || !ws.session) return;
         }
-      } else if (channel === "group:all") {
-        if (scope === "SAME_BRANCH") {
-          if (ws.session.branchId !== event.branchId) {
+
+        if (ws.session.tenantId !== event.tenantId) return;
+        if (originSessionId && ws.session.sessionId === originSessionId) return;
+
+        if (channel.startsWith("branch:")) {
+          const targetBranchId = channel.slice("branch:".length);
+          if (!targetBranchId) return;
+          if (ws.session.branchId !== targetBranchId) {
             if (!ws.session.canViewAllBranches) return;
-            const canViewOriginBranch = await AuthorizationService.can(
+            const canViewTargetBranch = await AuthorizationService.can(
               { userId: ws.session.userId, tenantId: ws.session.tenantId, role: ws.session.role },
               "sync.all_branches",
-              { tenantId: ws.session.tenantId, branchId: event.branchId }
+              { tenantId: ws.session.tenantId, branchId: targetBranchId }
             );
-            if (!canViewOriginBranch) return;
+            if (!canViewTargetBranch) return;
           }
-        } else if (!ws.session.canViewAllBranches) {
+        } else if (channel === "group:all") {
+          if (scope === "SAME_BRANCH") {
+            if (ws.session.branchId !== event.branchId) {
+              if (!ws.session.canViewAllBranches) return;
+              const canViewOriginBranch = await AuthorizationService.can(
+                { userId: ws.session.userId, tenantId: ws.session.tenantId, role: ws.session.role },
+                "sync.all_branches",
+                { tenantId: ws.session.tenantId, branchId: event.branchId }
+              );
+              if (!canViewOriginBranch) return;
+            }
+          } else if (!ws.session.canViewAllBranches) {
+            return;
+          }
+        } else {
           return;
         }
-      } else {
-        return;
-      }
 
-      if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
-        try { ws.terminate(); } catch { /* noop */ }
-        return;
-      }
+        if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+          try { ws.terminate(); } catch { /* noop */ }
+          return;
+        }
 
-      try { ws.send(JSON.stringify({ type: "ReplicationEvent", event })); } catch { /* noop */ }
+        try { ws.send(JSON.stringify({ type: "ReplicationEvent", event })); } catch { /* noop */ }
+      } catch (error: any) {
+        console.error("[REPLICATION_GATEWAY] Event authorization failed closed:", error?.message ?? error);
+      }
     }));
   }
 
