@@ -109,7 +109,7 @@ accountingRouter.get("/periods", authenticateToken, requireTenantPermission("acc
  * Only tenant administrators may establish the initial authoritative set.
  */
 accountingRouter.post("/periods/bootstrap", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.period.manage"),
   async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = getTrustedPeriodTenant(req, res);
     if (!tenantId) return;
@@ -175,7 +175,7 @@ accountingRouter.post("/periods/bootstrap", authenticateToken,
  * Creates a tenant-wide period without overlapping an existing period.
  */
 accountingRouter.post("/periods", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.period.manage"),
   async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = getTrustedPeriodTenant(req, res);
     if (!tenantId) return;
@@ -266,11 +266,11 @@ async function setAccountingPeriodLock(
 }
 
 accountingRouter.patch("/periods/:clientId/lock", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.period.manage"),
   (req: AuthenticatedRequest, res: Response) => setAccountingPeriodLock(req, res, true)
 );
 accountingRouter.patch("/periods/:clientId/unlock", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.period.manage"),
   (req: AuthenticatedRequest, res: Response) => setAccountingPeriodLock(req, res, false)
 );
 
