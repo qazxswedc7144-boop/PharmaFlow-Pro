@@ -8,6 +8,7 @@ import { prisma } from '../database/prisma.js';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { AuthorizationService } from '../services/rbac/authorization.service.js';
 import { requirePermission } from '../middleware/permission.middleware.js';
+import { requireTenantPermission } from '../middleware/permission.middleware.js';
 
 const router = Router();
 
@@ -195,7 +196,7 @@ router.post('/device/register', authenticateToken, async (req: AuthenticatedRequ
   }
 });
 
-router.get('/device/status/:deviceId', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/device/status/:deviceId', authenticateToken, requireTenantPermission('settings.security.view'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceId } = req.params;
     const tenantId = req.user!.tenantId;
@@ -210,7 +211,7 @@ router.get('/device/status/:deviceId', authenticateToken, async (req: Authentica
   }
 });
 
-router.get('/devices', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/devices', authenticateToken, requireTenantPermission('settings.security.view'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId;
     const devices = await prisma.deviceRegistration.findMany({ where: { tenantId }, orderBy: { lastSync: 'desc' } });
