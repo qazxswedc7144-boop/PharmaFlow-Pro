@@ -299,6 +299,20 @@ definePostgresHttpSuite(
       expect(journal.status, JSON.stringify(journal.body)).toBe(403);
     });
 
+    it("denies tenant users from generating platform-signed device licenses", async () => {
+      const result = await http("/api/security/license/generate", {
+        method: "POST",
+        body: {
+          deviceFingerprint: "ci-device-fingerprint",
+          expiryDate: "2027-12-31T23:59:59.999Z",
+        },
+      });
+
+      expect(result.status, JSON.stringify(result.body)).toBe(403);
+      expect(result.body.error).toBe("PERMISSION_DENIED");
+      expect(result.body.requiredPermission).toBe("platform.licenses.create");
+    });
+
     it("requires a verified session branch before acquiring the journal posting lock", async () => {
       const username = `ci_iam_journal_no_branch_${ctx.suffix}`;
       createdUsernames.push(username);
