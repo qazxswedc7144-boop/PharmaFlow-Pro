@@ -1,6 +1,6 @@
 import express from "express";
 import jwt from "jsonwebtoken";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { definePostgresHttpSuite, type PostgresHttpContext } from "./helpers/postgres-http.integration.helpers.js";
@@ -12,6 +12,19 @@ import { prisma } from "../database/prisma.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
+
+async function withUnavailableTable<T>(
+  tableName: "user_permission_overrides" | "user_roles" | "roles",
+  run: () => Promise<T>,
+): Promise<T> {
+  const unavailableTableName = `${tableName}_iam002_unavailable`;
+  await prisma.$executeRawUnsafe(`ALTER TABLE "${tableName}" RENAME TO "${unavailableTableName}"`);
+  try {
+    return await run();
+  } finally {
+    await prisma.$executeRawUnsafe(`ALTER TABLE "${unavailableTableName}" RENAME TO "${tableName}"`);
+  }
+}
 
 definePostgresHttpSuite(
   "IAM-002 effective permissions isolation — PostgreSQL integration",
@@ -159,10 +172,9 @@ definePostgresHttpSuite(
       }
     });
 
-    it("denies AuthorizationService.evaluate when override loading fails, even if claims contain permission", async () => {
+    it("denies AuthorizationService.evaluate when PostgreSQL override reads fail, even if claims contain permission", async () => {
       PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
-      const spy = vi.spyOn(prisma.userPermissionOverride, "findMany").mockRejectedValueOnce(new Error("simulated override DB failure"));
-      try {
+      await withUnavailableTable("user_permission_overrides", async () => {
         const decision = await AuthorizationService.evaluate({
           userId: cashierId,
           username: createdUsername,
@@ -173,15 +185,12 @@ definePostgresHttpSuite(
         }, "users.create", { tenantId: ctx.tenantAId });
         expect(decision.allowed).toBe(false);
         expect(decision.reason).toBe("RBAC_PERMISSION_DATA_UNAVAILABLE");
-      } finally {
-        spy.mockRestore();
-      }
+      });
     });
 
-    it("denies AuthorizationService.evaluate when role loading fails, even if claims contain permission", async () => {
+    it("denies AuthorizationService.evaluate when PostgreSQL role reads fail, even if claims contain permission", async () => {
       PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
-      const spy = vi.spyOn(prisma.userRole, "findMany").mockRejectedValueOnce(new Error("simulated role DB failure"));
-      try {
+      await withUnavailableTable("user_roles", async () => {
         const decision = await AuthorizationService.evaluate({
           userId: cashierId,
           username: createdUsername,
@@ -192,19 +201,30 @@ definePostgresHttpSuite(
         }, "users.create", { tenantId: ctx.tenantAId });
         expect(decision.allowed).toBe(false);
         expect(decision.reason).toBe("RBAC_PERMISSION_DATA_UNAVAILABLE");
-      } finally {
-        spy.mockRestore();
-      }
+      });
     });
 
     it("does not report override save success when PostgreSQL write fails", async () => {
-      const spy = vi.spyOn(prisma.userPermissionOverride, "upsert").mockRejectedValueOnce(new Error("simulated override write failure"));
-      try {
+      await withUnavailableTable("user_permission_overrides", async () => {
         await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW"))
           .rejects.toThrow("RBAC_OVERRIDE_WRITE_FAILED");
-      } finally {
-        spy.mockRestore();
-      }
+      });
+    });
+
+    it("fails closed for custom-role CRUD and role assignment when PostgreSQL role data is unavailable", async () => {
+      await withUnavailableTable("roles", async () => {
+        await expect(RoleService.createRole(ctx.tenantAId, {
+          name: `IAM002 unavailable role ${ctx.suffix}`,
+          permissions: ["users.view"],
+        })).rejects.toThrow("RBAC_ROLE_CREATE_FAILED");
+
+        await expect(RoleService.updateRole(ctx.tenantAId, "missing-role", { name: "Should not persist" }))
+          .rejects.toThrow("RBAC_ROLE_DATA_UNAVAILABLE");
+        await expect(RoleService.deleteRole(ctx.tenantAId, "missing-role"))
+          .rejects.toThrow("RBAC_ROLE_DATA_UNAVAILABLE");
+        await expect(RoleService.assignUserRoles(ctx.tenantAId, cashierId, ["missing-role"]))
+          .rejects.toThrow("RBAC_ROLE_DATA_UNAVAILABLE");
+      });
     });
 
     it("uses TenantUser.role per tenant and refreshes cached permissions after role change", async () => {

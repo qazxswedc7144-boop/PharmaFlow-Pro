@@ -61,7 +61,15 @@ jobs:
         run: npx tsc --noEmit
       - name: Apply migrations to isolated CI PostgreSQL only
         run: npx prisma migrate deploy
-      - name: Run IAM Wave 0, IAM-001 and IAM-002 PostgreSQL suites
-        run: npx vitest run server/tests/iam-wave0-reproduction.integration.test.ts server/tests/iam-001-branch-isolation.integration.test.ts server/tests/iam-002-effective-permissions.integration.test.ts --reporter=verbose --maxWorkers=1
+      - name: Run IAM-002 role-change regression in isolation
+        run: npx vitest run server/tests/iam-002-effective-permissions.integration.test.ts --testNamePattern="uses TenantUser.role per tenant and refreshes cached permissions after role change" --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+      - name: Run complete IAM-002 PostgreSQL suite
+        run: npx vitest run server/tests/iam-002-effective-permissions.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+      - name: Run IAM-001 and Wave 0 PostgreSQL suites
+        run: npx vitest run server/tests/iam-001-branch-isolation.integration.test.ts server/tests/iam-wave0-reproduction.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
