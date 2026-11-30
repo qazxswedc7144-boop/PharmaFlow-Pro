@@ -275,13 +275,16 @@ definePostgresHttpSuite(
     });
 
     it("does not report override save success when PostgreSQL write fails", async () => {
-      const writeSpy = vi.spyOn(prisma.userPermissionOverride, "upsert")
-        .mockRejectedValueOnce(new Error("simulated PostgreSQL write failure"));
+      const transactionSpy = vi.spyOn(prisma as any, "$transaction").mockImplementationOnce(async (callback: any) => callback({
+        tenantUser: prisma.tenantUser,
+        permission: prisma.permission,
+        userPermissionOverride: { upsert: vi.fn().mockRejectedValue(new Error("simulated PostgreSQL write failure")) },
+      }));
       try {
         await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW", ctx.userAId))
           .rejects.toThrow("RBAC_OVERRIDE_WRITE_FAILED");
       } finally {
-        writeSpy.mockRestore();
+        transactionSpy.mockRestore();
       }
     });
 
@@ -686,7 +689,7 @@ definePostgresHttpSuite(
         headers: { authorization: `Bearer ${ctx.tokenA}` },
       });
       expect(foreignScope.status).toBe(403);
-      expect(await foreignScope.json()).toMatchObject({ success: false, error: "TENANT_CONTEXT_MISMATCH" });
+      expect(await foreignScope.json()).toEqual({ error: "TENANT_CONTEXT_MISMATCH" });
     });
 
     it("creates users with the selected TenantUser.role and one verified branch in a single transaction", async () => {
@@ -745,8 +748,11 @@ definePostgresHttpSuite(
           ] }),
         });
         expect(invalid.status).toBe(400);
-        expect((await RoleService.getUserPermissionOverrides(ctx.tenantAId, target.id)).map(x => [x.permissionKey, x.effect])).toEqual([
-          ["sales.invoice.view", "ALLOW"], ["sales.invoice.approve", "DENY"],
+        const preserved = (await RoleService.getUserPermissionOverrides(ctx.tenantAId, target.id))
+          .map((x) => [x.permissionKey, x.effect])
+          .sort((left, right) => String(left[0]).localeCompare(String(right[0])));
+        expect(preserved).toEqual([
+          ["sales.invoice.approve", "DENY"], ["sales.invoice.view", "ALLOW"],
         ]);
 
         const cleared = await fetch(endpoint, {
