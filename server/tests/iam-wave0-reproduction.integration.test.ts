@@ -297,6 +297,26 @@ definePostgresHttpSuite(
       expect(claims.tenantId).toBe(ctx.tenantAId);
       expect(claims.branchId).toBe(ctx.branchAId);
       expect(selectedBody.user.branchId).toBe(ctx.branchAId);
+
+      const legacyAmbiguous = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const legacyAmbiguousBody = await legacyAmbiguous.json() as any;
+      expect(legacyAmbiguous.status, JSON.stringify(legacyAmbiguousBody)).toBe(409);
+      expect(legacyAmbiguousBody.error).toBe("TENANT_SELECTION_REQUIRED");
+
+      const legacySelected = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password, tenantId: ctx.tenantAId }),
+      });
+      const legacySelectedBody = await legacySelected.json() as any;
+      expect(legacySelected.status, JSON.stringify(legacySelectedBody)).toBe(200);
+      const legacyClaims = jwt.verify(legacySelectedBody.accessToken, getJwtSecret()) as any;
+      expect(legacyClaims.tenantId).toBe(ctx.tenantAId);
+      expect(legacyClaims.branchId).toBe(ctx.branchAId);
     });
 
     it("v1 login requires explicit branch selection when multiple active branches have no unique default", async () => {
@@ -339,6 +359,26 @@ definePostgresHttpSuite(
       const claims = jwt.verify(selectedBody.accessToken, getJwtSecret()) as any;
       expect(claims.tenantId).toBe(ctx.tenantAId);
       expect(claims.branchId).toBe(branchC.id);
+
+      const legacyAmbiguous = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password, tenantId: ctx.tenantAId }),
+      });
+      const legacyAmbiguousBody = await legacyAmbiguous.json() as any;
+      expect(legacyAmbiguous.status, JSON.stringify(legacyAmbiguousBody)).toBe(409);
+      expect(legacyAmbiguousBody.error).toBe("BRANCH_SELECTION_REQUIRED");
+
+      const legacySelected = await fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password, tenantId: ctx.tenantAId, branchId: branchC.id }),
+      });
+      const legacySelectedBody = await legacySelected.json() as any;
+      expect(legacySelected.status, JSON.stringify(legacySelectedBody)).toBe(200);
+      const legacyClaims = jwt.verify(legacySelectedBody.accessToken, getJwtSecret()) as any;
+      expect(legacyClaims.tenantId).toBe(ctx.tenantAId);
+      expect(legacyClaims.branchId).toBe(branchC.id);
     });
 
     it("v1 refresh rejects ambiguous legacy branch context instead of selecting the first branch", async () => {
