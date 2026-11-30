@@ -2,7 +2,7 @@
 import { Router, Response } from "express";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
-import { requirePermission } from "../middleware/permission.middleware.js";
+import { requireTenantPermission } from "../middleware/permission.middleware.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
@@ -37,7 +37,7 @@ router.get("/permissions", async (_req, res: Response) => {
  * GET /api/rbac/roles
  * List system & tenant-custom roles
  */
-router.get("/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.get("/roles", requireTenantPermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -56,7 +56,7 @@ router.get("/roles", requirePermission("users.roles.manage"), async (req, res: R
  * POST /api/rbac/roles
  * Create custom role
  */
-router.post("/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.post("/roles", requireTenantPermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -91,7 +91,7 @@ router.post("/roles", requirePermission("users.roles.manage"), async (req, res: 
  * PUT /api/rbac/roles/:id
  * Update custom role
  */
-router.put("/roles/:id", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.put("/roles/:id", requireTenantPermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -127,7 +127,7 @@ router.put("/roles/:id", requirePermission("users.roles.manage"), async (req, re
  * POST /api/rbac/roles/:id/duplicate
  * Clone an existing role
  */
-router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.post("/roles/:id/duplicate", requireTenantPermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -163,7 +163,7 @@ router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), asy
  * DELETE /api/rbac/roles/:id
  * Delete custom role
  */
-router.delete("/roles/:id", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.delete("/roles/:id", requireTenantPermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -196,7 +196,7 @@ router.delete("/roles/:id", requirePermission("users.roles.manage"), async (req,
  * GET /api/rbac/matrix
  * Get matrix of all roles and permissions
  */
-router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.get("/matrix", requireTenantPermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -235,7 +235,7 @@ router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: 
  * POST /api/rbac/users/:id/overrides
  * Set custom permission override
  */
-router.post("/users/:id/overrides", requirePermission("users.permissions.override"), async (req, res: Response) => {
+router.post("/users/:id/overrides", requireTenantPermission("users.permissions.override"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -266,7 +266,7 @@ router.post("/users/:id/overrides", requirePermission("users.permissions.overrid
  * DELETE /api/rbac/users/:id/overrides/:permissionKey
  * Remove permission override
  */
-router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.permissions.override"), async (req, res: Response) => {
+router.delete("/users/:id/overrides/:permissionKey", requireTenantPermission("users.permissions.override"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
