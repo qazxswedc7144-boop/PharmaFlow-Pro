@@ -46,11 +46,6 @@ interface CustomWebSocket extends WebSocket {
   rateLimit?: { windowStart: number; count: number };
 }
 
-type EnrichedReplicationEvent = ReplicationEvent & {
-  originSessionId?: string;
-  scope?: "SAME_BRANCH" | "ALL_BRANCHES";
-};
-
 // ---------------------------------------------------------------------------
 // الـ Gateway
 // ---------------------------------------------------------------------------
@@ -407,10 +402,26 @@ export class ReplicationGateway {
       if (channel.startsWith("branch:")) {
         const targetBranchId = channel.slice("branch:".length);
         if (!targetBranchId) return;
-        if (ws.session.branchId !== targetBranchId && !ws.session.canViewAllBranches) return;
+        if (ws.session.branchId !== targetBranchId) {
+          if (!ws.session.canViewAllBranches) return;
+          const canViewTargetBranch = await AuthorizationService.can(
+            { userId: ws.session.userId, tenantId: ws.session.tenantId, role: ws.session.role },
+            "sync.all_branches",
+            { tenantId: ws.session.tenantId, branchId: targetBranchId }
+          );
+          if (!canViewTargetBranch) return;
+        }
       } else if (channel === "group:all") {
         if (scope === "SAME_BRANCH") {
-          if (ws.session.branchId !== event.branchId && !ws.session.canViewAllBranches) return;
+          if (ws.session.branchId !== event.branchId) {
+            if (!ws.session.canViewAllBranches) return;
+            const canViewOriginBranch = await AuthorizationService.can(
+              { userId: ws.session.userId, tenantId: ws.session.tenantId, role: ws.session.role },
+              "sync.all_branches",
+              { tenantId: ws.session.tenantId, branchId: event.branchId }
+            );
+            if (!canViewOriginBranch) return;
+          }
         } else if (!ws.session.canViewAllBranches) {
           return;
         }
