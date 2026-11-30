@@ -76,9 +76,21 @@ syncRouter.get("/status", requireSyncPermission("sync.view"), async (req: Reques
        res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
        return;
     }
+    const branchId = resolveExplicitBranchId(req);
+    const canViewAllBranches = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
+      "sync.all_branches",
+      { tenantId },
+    );
+    const tenantWideView = !branchId && await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
+      "sync.view",
+      { tenantId },
+    );
+    const scopedBranchId = canViewAllBranches || tenantWideView ? undefined : branchId;
     const currentCursor = SyncChangelogService.getCurrentCursor();
-    const openConflicts = SyncConflictService.getConflicts(tenantId).length;
-    const metrics = SyncMetricsService.getMetrics(tenantId);
+    const openConflicts = SyncConflictService.getConflicts(tenantId, scopedBranchId).length;
+    const metrics = SyncMetricsService.getMetrics(tenantId, scopedBranchId);
 
     res.status(200).json({
       status: "healthy",
@@ -117,7 +129,18 @@ syncRouter.get("/metrics", requireSyncPermission("sync.view"), async (req: Reque
        res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
        return;
     }
-    const snapshot = SyncMetricsService.getMetrics(tenantId);
+    const branchId = resolveExplicitBranchId(req);
+    const canViewAllBranches = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
+      "sync.all_branches",
+      { tenantId },
+    );
+    const tenantWideView = !branchId && await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
+      "sync.view",
+      { tenantId },
+    );
+    const snapshot = SyncMetricsService.getMetrics(tenantId, canViewAllBranches || tenantWideView ? undefined : branchId);
 
     res.status(200).json({
       success: true,
@@ -159,11 +182,11 @@ if (!authenticatedUserId) {
     const envelope: SyncEnvelope = {
       tenantId: authenticatedTenantId,
       branchId:
-      typeof rawBody.branchId === "string" && rawBody.branchId.trim()
-    ? rawBody.branchId.trim()
-    : typeof req.headers["x-branch-id"] === "string"
-      ? req.headers["x-branch-id"].trim() || undefined
-      : undefined,
+        (typeof rawBody.branchId === "string" && rawBody.branchId.trim()
+          ? rawBody.branchId.trim()
+          : typeof req.headers["x-branch-id"] === "string"
+            ? req.headers["x-branch-id"].trim()
+            : authReq.user?.branchId?.trim()) || undefined,
       userId: authenticatedUserId,
       deviceId: rawBody.deviceId || (req.headers["x-device-id"] as string) || "unidentified-device",
       idempotencyKey: rawBody.idempotencyKey || (req.headers["idempotency-key"] as string),
@@ -203,6 +226,7 @@ if (!authenticatedUserId) {
     const durationMs = Date.now() - startTime;
     SyncMetricsService.recordPushMetrics({
       tenantId: authenticatedTenantId,
+      branchId: envelope.branchId,
       durationMs,
       processedCount: response.processedCount,
       failedCount: response.summary.rejected.length + response.summary.unauthorized.length,
@@ -264,7 +288,7 @@ const handlePull = async (req: Request, res: Response): Promise<void> => {
       batchSize: bodyOrQuery.batchSize ? parseInt(String(bodyOrQuery.batchSize), 10) : 100,
       entities: bodyOrQuery.entities ? (Array.isArray(bodyOrQuery.entities) ? bodyOrQuery.entities : [String(bodyOrQuery.entities)]) : undefined,
       lastSyncTimestamp: bodyOrQuery.lastSyncTimestamp,
-      branchId: bodyOrQuery.branchId || (req.headers["x-branch-id"] as string) || null,
+      branchId: bodyOrQuery.branchId || (req.headers["x-branch-id"] as string) || authReq.user?.branchId || null,
       tenantId: authenticatedTenantId
     };
 
@@ -326,6 +350,7 @@ const handlePull = async (req: Request, res: Response): Promise<void> => {
     const durationMs = Date.now() - startTime;
     SyncMetricsService.recordPullMetrics({
       tenantId: authenticatedTenantId,
+      branchId: pullRequest.branchId || undefined,
       durationMs,
       changesReturned: changelogDelta.changes.length,
       responseBytes: JSON.stringify(responsePayload).length,
@@ -579,7 +604,7 @@ syncRouter.get("/conflicts", requireSyncPermission("sync.view", { tenantWidePerm
        res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
        return;
     }
-    const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
+    const branchId = resolveExplicitBranchId(req);
 
     const conflicts = SyncConflictService.getConflicts(tenantId, branchId);
     res.status(200).json({
@@ -654,7 +679,7 @@ syncRouter.get("/audit-logs", requireSyncPermission("sync.view", { tenantWidePer
        res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
        return;
     }
-    const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
+    const branchId = resolveExplicitBranchId(req);
     const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 100;
 
     const logs = SyncAuditService.getLogs({ tenantId, branchId, limit });
@@ -706,7 +731,13 @@ syncRouter.get("/devices", requireSyncPermission("sync.view"), async (req: Reque
        res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
        return;
     }
-    const devices = DeviceService.getTenantDevices(authenticatedTenantId);
+    const branchId = resolveExplicitBranchId(req);
+    const canViewAllBranches = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
+      "sync.all_branches",
+      { tenantId: authenticatedTenantId },
+    );
+    const devices = DeviceService.getTenantDevices(authenticatedTenantId, canViewAllBranches ? undefined : branchId);
 
     res.status(200).json({
       success: true,
@@ -770,7 +801,7 @@ syncRouter.post("/integrity-check", requireSyncPermission("accounting.journal.vi
        res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
        return;
     }
-    const branchId = req.body.branchId || undefined;
+    const branchId = req.body.branchId || resolveExplicitBranchId(req);
 
     const report = await SyncFinancialIntegrityService.verifyTenantIntegrity(
       authenticatedTenantId,
@@ -816,7 +847,11 @@ syncRouter.post("/compensating-transaction", async (req: Request, res: Response)
       res.status(400).json({ success: false, error: "COMPENSATING_TRANSACTION_TYPE_OR_SCOPE_INVALID" });
       return;
     }
-    const branchId = typeof payload.branchId === "string" ? payload.branchId : undefined;
+    const branchId = typeof payload.branchId === "string" ? payload.branchId : resolveExplicitBranchId(req);
+    if (!branchId) {
+      res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+      return;
+    }
     const authorized = await AuthorizationService.can(
       { userId: authenticatedUserId, tenantId: authenticatedTenantId, role: authReq.user?.role },
       requiredPermission,
@@ -833,6 +868,7 @@ syncRouter.post("/compensating-transaction", async (req: Request, res: Response)
       result = CompensatingTransactionService.generateReversingJournalEntry({
         ...payload,
         tenantId: authenticatedTenantId,
+        branchId,
         actorId: authenticatedUserId
       });
     } else if (type === "CREDIT_NOTE") {
