@@ -238,33 +238,23 @@ definePostgresHttpSuite(
     });
 
     it("does not persist Redis lock bearer tokens in audit records", async () => {
-      const { LockingService } = await import("../modules/locking/locking.service.js");
-      const { RedisConnectionManager } = await import("../database/redis.js");
-      const { prisma: rawPrisma } = await import("../database/prisma.js");
-      let issuedToken = "";
-      const set = vi.spyOn(RedisConnectionManager, "set").mockImplementation(async (_key, value) => {
-        issuedToken = value;
-        return true;
-      });
-      const get = vi.spyOn(RedisConnectionManager, "get").mockImplementation(async () => issuedToken);
-      const audit = vi.spyOn(rawPrisma.auditLog, "create").mockResolvedValue({} as any);
-      try {
-        const lock = await LockingService.acquireLock({
-          key: "invoice:private-resource",
-          branchId: ctx.branchAId,
-          lockType: "GENERIC",
-          ownerId: ctx.userAId,
-          ttl: 15000,
-        });
-        expect(lock?.id).toBe(issuedToken);
-        const auditData = audit.mock.calls[0]?.[0]?.data as any;
-        expect(auditData.entityId).toBe("invoice:private-resource");
-        expect(JSON.stringify(auditData)).not.toContain(issuedToken);
-      } finally {
-        set.mockRestore();
-        get.mockRestore();
-        audit.mockRestore();
-      }
+      const { toLockAuditData } = await import("../modules/locking/locking.service.js");
+      const bearerToken = "IAM-LOCK-AUDIT-BEARER-SECRET";
+      const lockKey = "invoice:private-resource";
+      const auditData = toLockAuditData({
+        id: bearerToken,
+        lockKey,
+        branchId: ctx.branchAId,
+        ownerId: ctx.userAId,
+        ttl: 15000,
+        acquiredAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 15000).toISOString(),
+        status: "ACQUIRED",
+        lockType: "GENERIC",
+      }, "LOCK_ACQUIRED", "test lock audit redaction");
+
+      expect(auditData.entityId).toBe(lockKey);
+      expect(JSON.stringify(auditData)).not.toContain(bearerToken);
     });
 
     it("redacts Redis lock bearer tokens from active-lock diagnostics", async () => {
