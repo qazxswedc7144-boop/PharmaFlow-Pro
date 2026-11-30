@@ -65,7 +65,7 @@ saasRouter.post("/register-tenant", async (req: Request, res: Response) => {
  * Returns Platform Owner Dashboard statistics. Scoped to PLATFORM_OWNER.
  * But we also allow a fallback so standard admins can inspect during Phase 5 validation.
  */
-saasRouter.get("/metrics", authenticateToken, requirePermission("platform.dashboard.view"), async (req: AuthenticatedRequest, res: Response) => {
+saasRouter.get("/metrics", authenticateToken, requirePermission("platform.dashboard.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const metrics = await SaasService.getPlatformOwnerMetrics();
     return res.json({
@@ -84,7 +84,7 @@ saasRouter.get("/metrics", authenticateToken, requirePermission("platform.dashbo
  * GET /api/saas/subscription-status/:tenantId
  * Checks trial limits or subscription health of a tenant
  */
-saasRouter.get("/subscription-status/:tenantId", authenticateToken, async (req: Request, res: Response) => {
+saasRouter.get("/subscription-status/:tenantId", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { tenantId } = req.params;
     const targetTenantId = typeof tenantId === "string" ? tenantId.trim() : "";
