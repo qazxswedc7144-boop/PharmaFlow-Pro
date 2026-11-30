@@ -65,6 +65,20 @@ export class FinancialTransactionService {
           throw new Error(`INVOICE_NOT_FOUND: Invoice ID ${invoiceId} doesn't exist or access is unauthorized.`);
         }
 
+        const postingPermission = invoice.type === "SALE" || invoice.type === "RETURN_SALE"
+          ? "sales.invoice.approve"
+          : "purchases.invoice.approve";
+        const canPost = await AuthorizationService.can(
+          { userId: userId || "", tenantId, role: userRole },
+          postingPermission,
+          { tenantId, ...(invoice.branchId ? { branchId: invoice.branchId } : {}) }
+        );
+        if (!canPost) {
+          const error: any = new Error("INVOICE_POST_FORBIDDEN");
+          error.code = "INVOICE_POST_FORBIDDEN";
+          throw error;
+        }
+
         return await this.executeInvoiceLedgerPosting(tx, invoice, userId, ipAddress, tenantId, userRole);
       });
     } catch (err: any) {
@@ -217,7 +231,7 @@ export class FinancialTransactionService {
           userId: userId || "",
           role: userRole,
           tenantId
-        }, "sales.price.override", { tenantId });
+        }, "sales.price.override", { tenantId, ...(invoice.branchId ? { branchId: invoice.branchId } : {}) });
 
         if (!canOverridePrice) {
           const error: any = new Error("PRICE_OVERRIDE_FORBIDDEN");

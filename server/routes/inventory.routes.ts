@@ -3,8 +3,8 @@ import { Router, Response } from "express";
 import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
 import { FifoService } from "../modules/inventory/services/fifo.service.js";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { Role } from "@prisma/client";
+import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { requireTenantPermission } from "../middleware/permission.middleware.js";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
 import { StockMoveSchema } from "../../src/shared/validation/inventory.schema.js";
@@ -16,7 +16,7 @@ export const inventoryRouter = Router();
  * POST /api/inventory/move
  * Post custom inward stock additions or adjustments securely.
  */
-inventoryRouter.post("/move", authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN, Role.INVENTORY_MANAGER]), validateRequestBody(StockMoveSchema), async (req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.post("/move", authenticateToken, requireTenantPermission("inventory.adjust"), validateRequestBody(StockMoveSchema), async (req: AuthenticatedRequest, res: Response) => {
   const data = req.body; // sanitized and verified by validateRequestBody
   const tenantId = req.user?.tenantId;
   if (!tenantId) {
@@ -127,7 +127,7 @@ inventoryRouter.post("/move", authenticateToken, requireRoles([Role.PLATFORM_OWN
  * GET /api/inventory/batches
  * Fetches all dynamic medicine physical inventory batches
  */
-inventoryRouter.get("/batches", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.get("/batches", authenticateToken, requireTenantPermission("inventory.batch.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const batches = await prisma.inventoryBatch.findMany({
       where: {
@@ -155,7 +155,7 @@ inventoryRouter.get("/batches", authenticateToken, async (_req: AuthenticatedReq
  * GET /api/inventory/products
  * Fetch products and their current aggregate stock quantities
  */
-inventoryRouter.get("/products", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.get("/products", authenticateToken, requireTenantPermission("inventory.product.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const products = await prisma.product.findMany({
       where: { deletedAt: null },

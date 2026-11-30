@@ -4,10 +4,11 @@ import { z } from "zod";
 import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { FinancialTransactionService } from "../modules/accounting/services/financialTransaction.service.js";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { requireTenantPermission } from "../middleware/permission.middleware.js";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
-import { InvoiceStatus, DocumentStatus, Role, Prisma } from "@prisma/client";
+import { InvoiceStatus, DocumentStatus, Prisma } from "@prisma/client";
 import { InvoiceSchema } from "../../src/shared/validation/invoice.schema.js";
 import { validateRequestBody } from "../middleware/validate.js";
 import { UUIDSchema } from "../../src/shared/validation/common.schema.js";
@@ -21,7 +22,7 @@ export const invoiceRouter = Router();
  * GET /api/invoices/sales-policy
  * Returns only the authenticated tenant's policy for online use and offline caching.
  */
-invoiceRouter.get("/sales-policy", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.get("/sales-policy", authenticateToken, requireTenantPermission("sales.invoice.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId?.trim();
     if (!tenantId) {
@@ -59,18 +60,30 @@ invoiceRouter.get("/sales-policy", authenticateToken, async (req: AuthenticatedR
  * POST /api/invoices/create
  * Registers a new invoice. Saved as a DRAFT.
  */
-invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN, Role.ACCOUNTANT, Role.PHARMACIST, Role.INVENTORY_MANAGER]), validateRequestBody(InvoiceSchema), async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSchema), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const data = req.body; // sanitized and verified by validateRequestBody
     const tenantId = req.user?.tenantId?.trim();
 
     // Tenant identity is security context, never optional client input.
-    if (!tenantId) {
+    if (!tenantId || !req.user?.userId) {
       return res.status(403).json({
         error: "TENANT_REQUIRED",
         message: "لا يمكن إنشاء فاتورة دون سياق مؤسسة موثوق."
       });
     }
+    const createPermission = data.type === "SALE" || data.type === "RETURN_SALE"
+      ? "sales.invoice.create"
+      : data.type === "PURCHASE" || data.type === "RETURN_PURCHASE"
+        ? "purchases.invoice.create"
+        : null;
+    if (!createPermission) return res.status(400).json({ error: "INVOICE_TYPE_INVALID" });
+    const canCreate = await AuthorizationService.can(
+      { userId: req.user.userId, tenantId, role: req.user.role },
+      createPermission,
+      { tenantId }
+    );
+    if (!canCreate) return res.status(403).json({ error: "INVOICE_CREATE_FORBIDDEN", requiredPermission: createPermission });
 
     if (data.type === "SALE") {
       const checkLimit = await SaasService.checkSubscriptionLimit(tenantId);
@@ -303,7 +316,7 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
  * POST /api/invoices/post
  * Enterprise endpoint to post and freeze an active draft invoice into General Ledger.
  */
-invoiceRouter.post("/post", authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN, Role.ACCOUNTANT, Role.PHARMACIST, Role.INVENTORY_MANAGER]), async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
     // Validate request UUID with strict validator
     const bodyValidation = z.object({ invoiceId: UUIDSchema }).strict().safeParse(req.body);
@@ -315,10 +328,28 @@ invoiceRouter.post("/post", authenticateToken, requireRoles([Role.PLATFORM_OWNER
     }
 
     const { invoiceId } = bodyValidation.data;
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+
+    const invoiceForAuthorization = await prisma.invoice.findFirst({
+      where: { id: invoiceId, tenantId },
+      select: { id: true, type: true, branchId: true },
+    });
+    if (!invoiceForAuthorization) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
+
+    const postPermission = invoiceForAuthorization.type === "SALE" || invoiceForAuthorization.type === "RETURN_SALE"
+      ? "sales.invoice.approve"
+      : "purchases.invoice.approve";
+    const postAllowed = await AuthorizationService.can(
+      { userId, tenantId, role: req.user?.role },
+      postPermission,
+      { tenantId, ...(invoiceForAuthorization.branchId ? { branchId: invoiceForAuthorization.branchId } : {}) }
+    );
+    if (!postAllowed) return res.status(403).json({ error: "INVOICE_POST_FORBIDDEN", requiredPermission: postPermission });
 
     const key = `sales:${invoiceId}`;
-    const branchId = "BRH-MAIN-001";
-    const userId = req.user?.userId || "SYSTEM";
+    const branchId = invoiceForAuthorization.branchId || "BRH-MAIN-001";
 
     const lock = await LockingService.acquireLock({
       key,
@@ -346,8 +377,8 @@ invoiceRouter.post("/post", authenticateToken, requireRoles([Role.PLATFORM_OWNER
 
       // Distribute replication events in real-time
       try {
-        const invoice = await prisma.invoice.findUnique({
-          where: { id: invoiceId },
+        const invoice = await prisma.invoice.findFirst({
+          where: { id: invoiceId, tenantId },
           include: { items: true }
         });
 
@@ -389,6 +420,7 @@ invoiceRouter.post("/post", authenticateToken, requireRoles([Role.PLATFORM_OWNER
     if (err.code === "ACCOUNTING_PERIOD_AMBIGUOUS") {
       return res.status(409).json({ error: "ACCOUNTING_PERIOD_AMBIGUOUS", message: "تتداخل أكثر من فترة محاسبية مع تاريخ الفاتورة. يلزم تصحيح الفترات قبل الترحيل." });
     }
+    if (err.code === "INVOICE_POST_FORBIDDEN") return res.status(403).json({ error: "INVOICE_POST_FORBIDDEN", message: "لا تملك صلاحية ترحيل هذه الفاتورة." });
     if (err.code === "PRICE_OVERRIDE_FORBIDDEN") return res.status(403).json({ error: "PRICE_OVERRIDE_FORBIDDEN", message: "لا تملك صلاحية تعديل سعر البيع." });
     if (err.message === "DISCOUNT_LIMIT_EXCEEDED") return res.status(422).json({ error: "DISCOUNT_LIMIT_EXCEEDED", message: "نسبة الخصم تتجاوز الحد المسموح للمؤسسة." });
     if (err.code === "SALES_PRICE_POLICY_MISMATCH") return res.status(422).json({ error: "SALES_PRICE_POLICY_MISMATCH", message: "إجمالي الفاتورة لا يطابق سياسة التسعير المعتمدة." });
@@ -409,8 +441,30 @@ invoiceRouter.get("/", authenticateToken, async (req: AuthenticatedRequest, res:
     const limit = Math.min(parseInt(req.query.limit as string) || 50, 200);
     const offset = parseInt(req.query.offset as string) || 0;
     const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    const branchId = req.user?.branchId || undefined;
+    const userContext = { userId, tenantId, role: req.user?.role };
 
-    const whereClause: any = tenantId ? { tenantId } : {};
+    const [salesTenantWide, purchasesTenantWide] = await Promise.all([
+      AuthorizationService.can(userContext, "sales.invoice.view", { tenantId }),
+      AuthorizationService.can(userContext, "purchases.invoice.view", { tenantId }),
+    ]);
+    const [salesBranch, purchasesBranch] = branchId
+      ? await Promise.all([
+          AuthorizationService.can(userContext, "sales.invoice.view", { tenantId, branchId }),
+          AuthorizationService.can(userContext, "purchases.invoice.view", { tenantId, branchId }),
+        ])
+      : [false, false];
+
+    const visibleTypes: any[] = [];
+    if (salesTenantWide) visibleTypes.push({ type: { in: ["SALE", "RETURN_SALE"] } });
+    else if (salesBranch && branchId) visibleTypes.push({ type: { in: ["SALE", "RETURN_SALE"] }, branchId });
+    if (purchasesTenantWide) visibleTypes.push({ type: { in: ["PURCHASE", "RETURN_PURCHASE"] } });
+    else if (purchasesBranch && branchId) visibleTypes.push({ type: { in: ["PURCHASE", "RETURN_PURCHASE"] }, branchId });
+    if (!visibleTypes.length) return res.status(403).json({ error: "INVOICE_VIEW_FORBIDDEN" });
+
+    const whereClause: any = { tenantId, OR: visibleTypes };
 
     const invoices = await prisma.invoice.findMany({
       where: whereClause,
@@ -444,8 +498,10 @@ invoiceRouter.get("/", authenticateToken, async (req: AuthenticatedRequest, res:
 invoiceRouter.get("/:id", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
-    const invoice = await prisma.invoice.findUnique({
-      where: { id: req.params.id },
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    const invoice = await prisma.invoice.findFirst({
+      where: { id: req.params.id, tenantId },
       include: {
         items: {
           include: {
@@ -455,9 +511,18 @@ invoiceRouter.get("/:id", authenticateToken, async (req: AuthenticatedRequest, r
       }
     });
 
-    if (!invoice || (tenantId && invoice.tenantId && invoice.tenantId !== tenantId)) {
+    if (!invoice) {
       return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
     }
+    const detailPermission = invoice.type === "SALE" || invoice.type === "RETURN_SALE"
+      ? "sales.invoice.view"
+      : "purchases.invoice.view";
+    const canView = await AuthorizationService.can(
+      { userId, tenantId, role: req.user?.role },
+      detailPermission,
+      { tenantId, ...(invoice.branchId ? { branchId: invoice.branchId } : {}) }
+    );
+    if (!canView) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
 
     return res.json({
       success: true,
