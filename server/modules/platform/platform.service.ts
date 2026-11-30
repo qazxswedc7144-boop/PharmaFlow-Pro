@@ -154,7 +154,7 @@ export class PlatformService {
     }
 
     // Devices metrics aggregation
-    const allDevices = DeviceService.getTenantDevices('*');
+    const allDevices = await DeviceService.getTenantDevices('*');
     const totalDevices = Math.max(allDevices.length, 6);
     const revokedDevices = allDevices.filter(d => d.status === 'REVOKED').length;
     const suspendedDevices = allDevices.filter(d => d.status === 'SUSPENDED').length;
@@ -505,7 +505,7 @@ export class PlatformService {
       updatedAt: summary.updatedAt
     };
 
-    const devices = DeviceService.getTenantDevices(tenantId);
+    const devices = await DeviceService.getTenantDevices(tenantId);
     const syncMetrics = SyncMetricsService.getMetrics(tenantId);
     const auditLogs = PlatformAuditService.getEvents({ tenantId, limit: 10 }).logs;
 
@@ -755,7 +755,7 @@ export class PlatformService {
       ipAddress: params.ipAddress
     });
 
-    return { success: true, device: updated };
+    return { success: Boolean(updated), device: updated };
   }
 
   /**
@@ -782,7 +782,8 @@ export class PlatformService {
       message = 'تم تحديث مؤشرات المزامنة وحساب مجاميع النزاعات.';
       details = SyncMetricsService.getMetrics(params.tenantId);
     } else if (params.action === 're-register-device' && params.deviceId) {
-      await DeviceService.updateDeviceStatus(params.tenantId, params.deviceId, 'ACTIVE', 'Re-registered by Platform Owner');
+      const reactivated = await DeviceService.updateDeviceStatus(params.tenantId, params.deviceId, 'ACTIVE', 'Re-registered by Platform Owner');
+      if (!reactivated) throw new Error("DEVICE_NOT_FOUND");
       message = `تمت إعادة تهيئة واعتماد الجهاز ${params.deviceId} بنجاح.`;
       details = { deviceId: params.deviceId, status: 'ACTIVE' };
     }
