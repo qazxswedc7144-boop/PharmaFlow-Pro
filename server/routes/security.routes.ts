@@ -138,7 +138,7 @@ router.post('/crash', authenticateToken, async (req: AuthenticatedRequest, res: 
   }
 });
 
-router.post('/device/register', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/device/register', authenticateToken, requirePermission('sync.configure'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceId, branchId, deviceName, androidVersion, appVersion } = req.body;
     const tenantId = req.user!.tenantId;
