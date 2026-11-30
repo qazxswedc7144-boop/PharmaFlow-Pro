@@ -214,6 +214,32 @@ definePostgresHttpSuite(
       expect(illegalBinding).toBeNull();
     });
 
+    it("IAM-003 allows role assignment to an active user with valid Tenant A membership", async () => {
+      const role = await prisma.customRole.create({
+        data: { tenantId: ctx.tenantAId, name: `CI IAM003 member ${ctx.suffix}`, isSystemRole: false },
+      });
+      createdRoleIds.push(role.id);
+
+      const membership = await prisma.tenantUser.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: ctx.userAId, user: { isActive: true } },
+        select: { userId: true },
+      });
+      expect(membership?.userId).toBe(ctx.userAId);
+
+      await expect(RoleService.assignUserRoles(ctx.tenantAId, ctx.userAId, [role.id])).resolves.toBeUndefined();
+
+      const persistedBinding = await prisma.userRole.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: ctx.userAId, roleId: role.id, branchId: null },
+      });
+      expect(persistedBinding).not.toBeNull();
+      expect(persistedBinding).toMatchObject({
+        tenantId: ctx.tenantAId,
+        userId: ctx.userAId,
+        roleId: role.id,
+        branchId: null,
+      });
+    });
+
     it("IAM-004 creates a real user and tenant/branch membership atomically", async () => {
       const username = `ci_iam004_user_${ctx.suffix}`;
       createdUsernames.push(username);
