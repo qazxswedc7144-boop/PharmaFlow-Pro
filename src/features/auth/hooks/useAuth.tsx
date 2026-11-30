@@ -144,16 +144,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const effective = response?.data?.effectivePermissions;
         if (!Array.isArray(effective)) throw new Error('INVALID_EFFECTIVE_PERMISSION_PAYLOAD');
         if (!cancelled) useAuthStore.getState().setServerPermissions(effective, true);
+      } catch (error) {
+        console.warn('[Auth] Effective permissions unavailable; UI access remains closed:', error);
+        if (!cancelled) useAuthStore.getState().setServerPermissions([], true);
+        useAuthStore.getState().setActiveBranches([], true);
+        return;
+      }
+
+      // Branch validation is independent from permission hydration. A user without
+      // branch-list permission must still retain valid non-branch permissions.
+      try {
         const branchResponse: any = await unifiedTransport.get('/api/organization/branches');
         const branchRows = branchResponse?.data;
         if (!Array.isArray(branchRows)) throw new Error('INVALID_ACTIVE_BRANCH_PAYLOAD');
         if (!cancelled) useAuthStore.getState().setActiveBranches(branchRows.filter((branch: any) => branch?.isActive === true).map((branch: any) => branch.id), true);
       } catch (error) {
-        console.warn('[Auth] Server permissions unavailable; UI access remains closed:', error);
-        if (!cancelled) {
-          useAuthStore.getState().setServerPermissions([], true);
-          useAuthStore.getState().setActiveBranches([], true);
-        }
+        console.warn('[Auth] Active branch context unavailable; branch-scoped UI access remains closed:', error);
+        if (!cancelled) useAuthStore.getState().setActiveBranches([], true);
       }
     };
     void loadEffectivePermissions();
