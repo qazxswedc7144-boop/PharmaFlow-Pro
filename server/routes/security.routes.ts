@@ -5,8 +5,8 @@ import fs from 'fs/promises';
 import crypto from 'crypto';
 import { EncryptionService } from '../security/encryption.service.js';
 import { prisma } from '../database/prisma.js';
-import { authenticateToken, requireRoles, AuthenticatedRequest } from '../middleware/auth.middleware.js';
-import { Role } from '@prisma/client';
+import { authenticateToken, AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { AuthorizationService } from '../services/rbac/authorization.service.js';
 
 const router = Router();
 
@@ -31,6 +31,21 @@ const heavyOperationLimiter = rateLimit({
 });
 
 router.use(standardRateLimiter);
+
+async function canAccessBackupTenant(req: AuthenticatedRequest, targetTenantId: string): Promise<boolean> {
+  const actor = req.user;
+  if (!actor?.userId || !actor.tenantId || !targetTenantId) return false;
+
+  const permissionKey = actor.tenantId === targetTenantId
+    ? "settings.backup.manage"
+    : "platform.backups.manage";
+
+  return AuthorizationService.can(
+    { userId: actor.userId, tenantId: actor.tenantId, role: actor.role },
+    permissionKey,
+    { tenantId: actor.tenantId }
+  );
+}
 
 const validateRawPayload = (req: Request, res: Response, next: NextFunction): void => {
   const { text } = req.body;
@@ -243,14 +258,14 @@ router.post('/license/verify', authenticateToken, async (req: AuthenticatedReque
   }
 });
 
-router.post('/backup/upload', authenticateToken, heavyOperationLimiter, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/backup/upload', authenticateToken, heavyOperationLimiter, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { tenantId, filename, payload } = req.body;
     if (!tenantId || !filename || !payload) {
       return res.status(400).json({ status: 'error', code: 'BACKUP_UPLOAD_BAD_INPUT', message: 'Missing parameters.' });
     }
 
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
+    if (!(await canAccessBackupTenant(req, String(tenantId)))) {
       return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized access.' });
     }
 
@@ -305,12 +320,12 @@ router.post('/backup/upload', authenticateToken, heavyOperationLimiter, requireR
   }
 });
 
-router.get('/backup/list', authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.get('/backup/list', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = (req.query.tenantId as string) || req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ status: 'error', code: 'BACKUP_LIST_MISSING_TENANT', message: 'tenantId required.' });
 
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
+    if (!(await canAccessBackupTenant(req, String(tenantId)))) {
       return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized.' });
     }
 
@@ -335,7 +350,7 @@ router.get('/backup/list', authenticateToken, requireRoles([Role.PLATFORM_OWNER,
   }
 });
 
-router.get('/backup/download', authenticateToken, heavyOperationLimiter, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.get('/backup/download', authenticateToken, heavyOperationLimiter, async (req: AuthenticatedRequest, res: Response) => {
   let tenantId = '';
   let filename = '';
   try {
@@ -344,7 +359,7 @@ router.get('/backup/download', authenticateToken, heavyOperationLimiter, require
 
     if (!tenantId || !filename) return res.status(400).json({ status: 'error', code: 'BACKUP_DOWNLOAD_BAD_INPUT', message: 'Missing parameters.' });
 
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
+    if (!(await canAccessBackupTenant(req, String(tenantId)))) {
       return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized.' });
     }
 
@@ -377,7 +392,7 @@ router.get('/backup/download', authenticateToken, heavyOperationLimiter, require
   }
 });
 
-router.get('/backup/verify', authenticateToken, heavyOperationLimiter, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.get('/backup/verify', authenticateToken, heavyOperationLimiter, async (req: AuthenticatedRequest, res: Response) => {
   let tenantId = '';
   let filename = '';
   try {
@@ -387,7 +402,7 @@ router.get('/backup/verify', authenticateToken, heavyOperationLimiter, requireRo
 
     if (!tenantId || !filename) return res.status(400).json({ status: 'error', code: 'BACKUP_VERIFY_BAD_INPUT', message: 'Missing parameters.' });
 
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
+    if (!(await canAccessBackupTenant(req, String(tenantId)))) {
       return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized.' });
     }
 
