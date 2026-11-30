@@ -334,6 +334,28 @@ definePostgresHttpSuite(
       expect(journal.status, JSON.stringify(journal.body)).toBe(403);
     });
 
+    it("requires tenant security permission before listing registered devices", async () => {
+      const username = `ci_iam_device_read_denied_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "CASHIER" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      const token = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
+
+      const devices = await http("/api/security/devices", { token });
+      const deviceStatus = await http("/api/security/device/status/ci-unknown-device", { token });
+
+      expect(devices.status, JSON.stringify(devices.body)).toBe(403);
+      expect(deviceStatus.status, JSON.stringify(deviceStatus.body)).toBe(403);
+      expect(devices.body.requiredPermission).toBe("settings.security.view");
+    });
+
     it("denies tenant users from generating platform-signed device licenses", async () => {
       const result = await http("/api/security/license/generate", {
         method: "POST",
