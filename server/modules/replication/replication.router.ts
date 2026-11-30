@@ -51,7 +51,10 @@ replicationRouter.get(
         return res.status(403).json({ success: false, error: "SYNC_VIEW_FORBIDDEN" });
       }
 
-      const stats = await ReplicationService.getReplicationMetrics();
+      const stats = await ReplicationService.getReplicationMetrics({
+        branchId,
+        includeAllBranches: canViewAllBranches,
+      });
       const activeSessions = ReplicationGateway.getActiveSessions(tenantId, branchId, canViewAllBranches);
       return res.json({
         success: true,
