@@ -425,7 +425,15 @@ syncRouter.post("/device/register", requireSyncPermission("sync.configure", { re
       data: device
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const code = String(error?.message || "DEVICE_REGISTRATION_FAILED");
+    const status = code === "DEVICE_REGISTRATION_DATABASE_UNAVAILABLE" || code === "DEVICE_AUTHORITY_UNAVAILABLE"
+      ? 503
+      : code.startsWith("DEVICE_ID_") || code === "DEVICE_BRANCH_CONFLICT"
+        ? 409
+        : code === "DEVICE_REVOKED" || code === "DEVICE_SUSPENDED"
+          ? 403
+          : 500;
+    res.status(status).json({ success: false, error: code });
   }
 });
 
@@ -473,6 +481,10 @@ syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<v
       reason || "Security Revocation",
       device.branchId,
     );
+    if (!updated) {
+      res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+      return;
+    }
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
@@ -575,6 +587,10 @@ syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response):
     }
 
     const updated = await DeviceService.updateDeviceStatus(authenticatedTenantId, deviceId, status, reason, device.branchId);
+    if (!updated) {
+      res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+      return;
+    }
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
