@@ -292,18 +292,17 @@ export class DeviceService {
    * List all registered devices for a given tenant or all tenants if '*'
    */
   static async getTenantDevices(tenantId: string, branchId?: string): Promise<DeviceIdentity[]> {
-    if (!tenantId || tenantId === "*") {
-      throw new Error("TENANT_SCOPED_DEVICE_LIST_REQUIRED");
-    }
+    if (!tenantId) throw new Error("TENANT_SCOPED_DEVICE_LIST_REQUIRED");
     if (!prisma.isConnected || !prisma.isConnected()) {
       throw new Error("DEVICE_AUTHORITY_UNAVAILABLE");
     }
+    const platformWide = tenantId === "*";
     const rows = await prisma.deviceRegistration.findMany({
-      where: { tenantId, ...(branchId ? { branchId } : {}) },
+      where: platformWide ? {} : { tenantId, ...(branchId ? { branchId } : {}) },
       orderBy: { lastSync: "desc" },
     });
     return rows.map((row) => {
-      const key = this.getCacheKey(tenantId, row.deviceId);
+      const key = this.getCacheKey(row.tenantId, row.deviceId);
       const device = this.fromDatabaseRecord(row, this.deviceCache.get(key));
       this.deviceCache.set(key, device);
       return device;
