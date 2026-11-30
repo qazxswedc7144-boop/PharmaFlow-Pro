@@ -147,7 +147,7 @@ router.post('/device/register', authenticateToken, requirePermission('sync.confi
       return res.status(400).json({ status: 'error', code: 'REG_BAD_INPUT', message: 'Missing required properties.' });
     }
 
-    const branch = await prisma.branch.findFirst({ where: { id: branchId, tenantId } });
+    const branch = await prisma.branch.findFirst({ where: { id: branchId, tenantId, isActive: true } });
     if (!branch) {
       return res.status(400).json({ status: 'error', code: 'BRANCH_TENANT_MISMATCH', message: 'الفرع المحدد لا ينتمي إلى هذه المؤسسة.' });
     }
@@ -155,6 +155,16 @@ router.post('/device/register', authenticateToken, requirePermission('sync.confi
     const globalDevice = await prisma.deviceRegistration.findUnique({ where: { deviceId } });
     if (globalDevice && globalDevice.tenantId !== tenantId) {
       return res.status(403).json({ status: 'error', code: 'CROSS_TENANT_DEVICE_FORBIDDEN', message: 'هذا الجهاز مسجل لمؤسسة أخرى.' });
+    }
+    if (globalDevice && globalDevice.branchId !== branchId) {
+      return res.status(409).json({ status: 'error', code: 'DEVICE_BRANCH_CONFLICT', message: 'هذا الجهاز مسجل لفرع آخر ولا يمكن نقله عبر التسجيل العادي.' });
+    }
+    if (globalDevice && globalDevice.status !== 'ACTIVE') {
+      return res.status(403).json({
+        status: 'error',
+        code: globalDevice.status === 'REVOKED' ? 'DEVICE_REVOKED' : 'DEVICE_SUSPENDED',
+        message: 'لا يمكن إعادة تسجيل جهاز موقوف؛ يجب على المسؤول إعادة تفعيله أولاً.',
+      });
     }
     const isExisting = !!globalDevice;
 
