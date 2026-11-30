@@ -1395,6 +1395,51 @@ definePostgresHttpSuite(
       expect(ownTenantStatus.status, JSON.stringify(ownTenantStatus.body)).toBe(200);
     });
 
+    it("keeps STAFF registration compatible while blocking tenant role escalation", async () => {
+      const elevatedUsername = `ci_iam_register_escalation_${ctx.suffix}`;
+      createdUsernames.push(elevatedUsername);
+      const elevated = await http("/api/auth/register", {
+        method: "POST",
+        body: {
+          username: elevatedUsername,
+          password: "CI-only-registration-password",
+          role: "TENANT_ADMIN",
+          branchId: ctx.branchAId,
+        },
+      });
+      expect(elevated.status, JSON.stringify(elevated.body)).toBe(403);
+      expect(elevated.body.error).toBe("ROLE_ASSIGNMENT_FORBIDDEN");
+      expect(await prisma.user.findUnique({ where: { username: elevatedUsername }, select: { id: true } })).toBeNull();
+
+      const staffUsername = `ci_iam_register_staff_${ctx.suffix}`;
+      createdUsernames.push(staffUsername);
+      const registered = await http("/api/auth/register", {
+        method: "POST",
+        body: {
+          username: staffUsername,
+          password: "CI-only-registration-password",
+          role: "CASHIER",
+          branchId: ctx.branchAId,
+        },
+      });
+      expect(registered.status, JSON.stringify(registered.body)).toBe(201);
+      const createdUser = await prisma.user.findUnique({
+        where: { username: staffUsername },
+        select: { id: true, role: true },
+      });
+      expect(createdUser?.role).toBe("CASHIER");
+      const tenantMembership = await prisma.tenantUser.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: createdUser!.id },
+        select: { role: true },
+      });
+      expect(tenantMembership?.role).toBe("STAFF");
+      const branchMembership = await prisma.branchUser.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: createdUser!.id, branchId: ctx.branchAId },
+        select: { id: true },
+      });
+      expect(branchMembership).not.toBeNull();
+    });
+
     it("IAM-004 rejects duplicate usernames without returning a false success", async () => {
       const result = await http("/api/organization/users", {
         method: "POST",
