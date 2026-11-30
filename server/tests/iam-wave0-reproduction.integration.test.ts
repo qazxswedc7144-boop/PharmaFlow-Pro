@@ -233,6 +233,62 @@ definePostgresHttpSuite(
       expect(branchMembership).not.toBeNull();
     });
 
+    it("does not let users.create assign custom roles or create tenant-wide role bindings", async () => {
+      const username = `ci_iam_users_create_only_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const actor = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "AUDITOR", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: actor.id, role: "STAFF" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: actor.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      const createOnlyRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM users.create only ${ctx.suffix}`,
+        permissions: ["users.create"],
+      });
+      createdRoleIds.push(createOnlyRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, actor.id, [createOnlyRole.id], ctx.branchAId);
+      const token = tokenFor(actor.id, username, "AUDITOR", ctx.tenantAId, ctx.branchAId);
+
+      const scopedAttempt = await http("/api/organization/users", {
+        method: "POST",
+        token,
+        body: {
+          username: `ci_iam_escalated_scoped_${ctx.suffix}`,
+          password: "CI-only-password-2026",
+          role: "CASHIER",
+          branchId: ctx.branchAId,
+          roleIds: [createOnlyRole.id],
+        },
+      });
+      expect(scopedAttempt.status, JSON.stringify(scopedAttempt.body)).toBe(403);
+      expect(scopedAttempt.body.error).toBe("ROLE_ASSIGNMENT_FORBIDDEN");
+
+      const tenantWideAttempt = await http("/api/organization/users", {
+        method: "POST",
+        token,
+        body: {
+          username: `ci_iam_escalated_global_${ctx.suffix}`,
+          password: "CI-only-password-2026",
+          role: "CASHIER",
+          roleIds: [createOnlyRole.id],
+        },
+      });
+      expect(tenantWideAttempt.status, JSON.stringify(tenantWideAttempt.body)).toBe(403);
+      expect(tenantWideAttempt.body.error).toBe("ROLE_ASSIGNMENT_REQUIRES_BRANCH_SCOPE");
+
+      const created = await prisma.user.findMany({
+        where: { username: { in: [
+          `ci_iam_escalated_scoped_${ctx.suffix}`,
+          `ci_iam_escalated_global_${ctx.suffix}`,
+        ] } },
+      });
+      expect(created).toHaveLength(0);
+    });
+
     it("preserves /api/auth/register STAFF compatibility using the verified legacy role", async () => {
       const username = `ci_iam005_registered_staff_${ctx.suffix}`;
       createdUsernames.push(username);
