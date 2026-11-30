@@ -166,7 +166,7 @@ router.get("/users", requireTenantPermission("users.view"), async (req, res: Res
         ]);
         return {
           ...u,
-          role: u.tenantUsers?.[0]?.role || u.role,
+          role: u.tenantUsers?.[0]?.role || "STAFF",
           branchId: u.branchUsers?.[0]?.branchId || null,
           branchName: u.branchUsers?.[0]?.branch?.name || null,
           assignedRoles: roles.map((binding: any) => binding.roleId),
@@ -210,7 +210,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     if (branchId !== undefined && (typeof branchId !== "string" || !branchId.trim())) {
       return res.status(400).json({ success: false, error: "INVALID_BRANCH_ID" });
     }
-    if (roleIds !== undefined && !Array.isArray(roleIds)) {
+    if (roleIds !== undefined && (!Array.isArray(roleIds) || roleIds.some((id: unknown) => typeof id !== "string" || !id.trim()))) {
       return res.status(400).json({ success: false, error: "INVALID_ROLE_IDS" });
     }
     // Creating a user does not implicitly grant the ability to assign custom
