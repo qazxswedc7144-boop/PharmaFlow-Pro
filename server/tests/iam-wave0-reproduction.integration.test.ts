@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import WebSocket from "ws";
@@ -11,7 +12,7 @@ import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { subscriptionGuard } from "../middleware/subscription.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
 import { prisma } from "../database/prisma.js";
-import { getJwtSecret } from "../security/jwtSecrets.js";
+import { getJwtSecret, getJwtRefreshSecret } from "../security/jwtSecrets.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { FinancialTransactionService } from "../modules/accounting/services/financialTransaction.service.js";
@@ -221,6 +222,40 @@ definePostgresHttpSuite(
       );
       expect(effective.has("sales.invoice.create")).toBe(true);
       expect(effective.has("inventory.product.view")).toBe(true);
+    });
+
+    it("does not let a refresh token for Tenant A silently switch to Tenant B", async () => {
+      const username = `ci_iam_refresh_tenant_scope_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantBId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantBId, userId: user.id, branchId: ctx.branchBId, isDefault: true },
+      });
+
+      const refreshToken = jwt.sign(
+        { userId: user.id, tenantId: ctx.tenantAId, branchId: ctx.branchAId, jti: crypto.randomUUID() },
+        getJwtRefreshSecret(),
+        { expiresIn: "7d" },
+      );
+      const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+      await prisma.refreshToken.create({
+        data: { userId: user.id, token: tokenHash, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+      });
+
+      const response = await fetch(`${baseUrl}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      const body = await response.json() as any;
+
+      expect(response.status, JSON.stringify(body)).toBe(403);
+      expect(body.error).toBe("TENANT_MEMBERSHIP_REQUIRED");
     });
 
     it("does not leak a legacy global ADMIN role into login permissions for a multi-tenant STAFF user", async () => {
