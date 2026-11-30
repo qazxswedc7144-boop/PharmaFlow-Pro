@@ -29,6 +29,8 @@ definePostgresHttpSuite(
     const createdRoleIds: string[] = [];
     const createdInvoiceIds: string[] = [];
     const createdBranchIds: string[] = [];
+    const createdSyncEventIds: string[] = [];
+    const createdReplicationAuditIds: string[] = [];
 
     function tokenFor(userId: string, username: string, role: string, tenantId: string, branchId?: string, extra: Record<string, unknown> = {}) {
       return jwt.sign({ userId, username, role, tenantId, branchId: branchId || null, ...extra }, getJwtSecret(), {
@@ -570,7 +572,7 @@ definePostgresHttpSuite(
       const response = await fetch(`${baseUrl}/api/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, tenantId: ctx.tenantAId }),
       });
       const body = await response.json() as any;
 
