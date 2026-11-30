@@ -4,7 +4,7 @@ import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
 import { FifoService } from "../modules/inventory/services/fifo.service.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { requireTenantPermission } from "../middleware/permission.middleware.js";
+import { requirePermission, requireTenantPermission } from "../middleware/permission.middleware.js";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
 import { StockMoveSchema } from "../../src/shared/validation/inventory.schema.js";
@@ -16,7 +16,7 @@ export const inventoryRouter = Router();
  * POST /api/inventory/move
  * Post custom inward stock additions or adjustments securely.
  */
-inventoryRouter.post("/move", authenticateToken, requireTenantPermission("inventory.adjust"), validateRequestBody(StockMoveSchema), async (req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.adjust"), validateRequestBody(StockMoveSchema), async (req: AuthenticatedRequest, res: Response) => {
   const data = req.body; // sanitized and verified by validateRequestBody
   const tenantId = req.user?.tenantId;
   if (!tenantId) {
