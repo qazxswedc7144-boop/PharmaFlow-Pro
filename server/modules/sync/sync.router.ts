@@ -398,7 +398,7 @@ syncRouter.post("/device/register", requireSyncPermission("sync.configure", { re
  * POST /device/revoke
  * Endpoint to revoke or disable a compromised/lost device
  */
-syncRouter.post("/device/revoke", requireSyncPermission("sync.configure"), async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -413,6 +413,24 @@ syncRouter.post("/device/revoke", requireSyncPermission("sync.configure"), async
       return;
     }
 
+    const device = await prisma.deviceRegistration.findFirst({
+      where: { tenantId: authenticatedTenantId, deviceId },
+      select: { branchId: true },
+    });
+    if (!device) {
+      res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+      return;
+    }
+    const canRevokeDevice = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
+      "sync.configure",
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+    );
+    if (!canRevokeDevice) {
+      res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
+      return;
+    }
+
     const updated = await DeviceService.updateDeviceStatus(
       authenticatedTenantId,
       deviceId,
@@ -422,6 +440,7 @@ syncRouter.post("/device/revoke", requireSyncPermission("sync.configure"), async
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
+      branchId: device.branchId || undefined,
       userId: authReq.user?.userId,
       deviceId,
       operation: "DEVICE_REVOKED",
@@ -444,7 +463,7 @@ syncRouter.post("/device/revoke", requireSyncPermission("sync.configure"), async
  * GET /device/:deviceId/status
  * Check device registration and authorization status
  */
-syncRouter.get("/device/:deviceId/status", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/device/:deviceId/status", async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -453,6 +472,23 @@ syncRouter.get("/device/:deviceId/status", requireSyncPermission("sync.view"), a
        return;
     }
     const deviceId = req.params.deviceId || "";
+    const device = await prisma.deviceRegistration.findFirst({
+      where: { tenantId: authenticatedTenantId, deviceId },
+      select: { branchId: true },
+    });
+    if (!device) {
+      res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+      return;
+    }
+    const canViewDevice = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
+      "sync.view",
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+    );
+    if (!canViewDevice) {
+      res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
+      return;
+    }
 
     const verification = await DeviceService.verifyDevice(authenticatedTenantId, deviceId);
     res.status(200).json({
@@ -468,7 +504,7 @@ syncRouter.get("/device/:deviceId/status", requireSyncPermission("sync.view"), a
  * POST /device/:deviceId/status
  * Security admin action to update status of a device (ACTIVE / REVOKED / SUSPENDED)
  */
-syncRouter.post("/device/:deviceId/status", requireSyncPermission("sync.configure"), async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -484,10 +520,29 @@ syncRouter.post("/device/:deviceId/status", requireSyncPermission("sync.configur
       return;
     }
 
+    const device = await prisma.deviceRegistration.findFirst({
+      where: { tenantId: authenticatedTenantId, deviceId },
+      select: { branchId: true },
+    });
+    if (!device) {
+      res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+      return;
+    }
+    const canManageDevice = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
+      "sync.configure",
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+    );
+    if (!canManageDevice) {
+      res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
+      return;
+    }
+
     const updated = await DeviceService.updateDeviceStatus(authenticatedTenantId, deviceId, status, reason);
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
+      branchId: device.branchId || undefined,
       userId: authReq.user?.userId,
       deviceId,
       operation: status === "REVOKED" ? "DEVICE_REVOKED" : "DEVICE_SUSPENDED",
