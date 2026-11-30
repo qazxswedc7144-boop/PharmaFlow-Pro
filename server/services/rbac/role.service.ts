@@ -6,7 +6,6 @@ import { prisma } from '../../database/prisma.js';
 export class RoleService {
   // In-memory backing store for local/fast fallback or preview environments
   private static inMemoryRoles = new Map<string, RoleDefinition>();
-  private static inMemoryUserRoles = new Map<string, UserRoleBinding[]>();
 
   static {
     // Seed initial system roles in memory
