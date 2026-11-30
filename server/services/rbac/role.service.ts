@@ -111,6 +111,12 @@ export class RoleService {
     if ((data.permissions || []).includes("*")) {
       throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
     }
+    if ((data.permissions || []).some((key) => key.startsWith("platform.") || key === "system.admin_reset")) {
+      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+    }
+    if ((data.permissions || []).some((key) => key.startsWith("platform.") || key === "system.admin_reset")) {
+      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+    }
 
     try {
       const createdRole = await prisma.$transaction(async (tx: any) => {
@@ -394,6 +400,9 @@ export class RoleService {
   ): Promise<void> {
     if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
     if (!permissionKey || permissionKey === "*") throw new Error("RBAC_OVERRIDE_PERMISSION_INVALID");
+    if (permissionKey.startsWith("platform.") || permissionKey === "system.admin_reset") {
+      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+    }
     if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission) {
       throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }

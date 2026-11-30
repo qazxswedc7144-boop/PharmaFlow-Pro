@@ -491,6 +491,29 @@ definePostgresHttpSuite(
       }
     });
 
+    it("rejects Platform permissions from tenant custom roles and user overrides", async () => {
+      const platformPermission = "platform.backups.manage";
+      await expect(
+        RoleService.createRole(ctx.tenantAId, {
+          name: `IAM002 Platform Role Block ${ctx.suffix}`,
+          permissions: [platformPermission],
+        })
+      ).rejects.toThrow("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+
+      await expect(
+        RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, platformPermission, "ALLOW")
+      ).rejects.toThrow("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+
+      const createdRole = await prisma.customRole.findFirst({
+        where: { tenantId: ctx.tenantAId, name: `IAM002 Platform Role Block ${ctx.suffix}` },
+      });
+      const override = await prisma.userPermissionOverride.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: cashierId, permission: { key: platformPermission } },
+      });
+      expect(createdRole).toBeNull();
+      expect(override).toBeNull();
+    });
+
     it("validates target membership, tenant role ownership and branch membership before replacing assignments", async () => {
       const tenantARole = await RoleService.createRole(ctx.tenantAId, {
         name: `IAM002 Assign A ${ctx.suffix}`, permissions: ["users.view"],
