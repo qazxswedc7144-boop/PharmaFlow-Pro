@@ -1246,14 +1246,14 @@ definePostgresHttpSuite(
         data: {
           tenantId: ctx.tenantAId,
           clientId: periodClientId,
-          startDate: new Date("2099-01-01T00:00:00.000Z"),
-          endDate: new Date("2099-12-31T23:59:59.999Z"),
+          startDate: new Date("2200-01-01T00:00:00.000Z"),
+          endDate: new Date("2200-12-31T23:59:59.999Z"),
           isLocked: false,
         },
       });
       createdAccountingPeriodIds.push(periodClientId);
       const body = {
-        date: "2099-06-01T12:00:00.000Z",
+        date: "2200-06-01T12:00:00.000Z",
         description: "IAM branch-scoped manual journal",
         lines: [
           { accountId: debitAccount.id, debit: 125, credit: 0 },
