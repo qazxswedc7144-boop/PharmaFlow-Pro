@@ -61,6 +61,7 @@ definePostgresHttpSuite(
       const { invoiceRouter } = await import("../routes/invoice.routes.js");
       const { inventoryRouter } = await import("../routes/inventory.routes.js");
       const { accountingRouter } = await import("../routes/accounting.routes.js");
+      const { default: securityRouter } = await import("../routes/security.routes.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
@@ -73,6 +74,7 @@ definePostgresHttpSuite(
       app.use("/api/invoices", invoiceRouter);
       app.use("/api/inventory", inventoryRouter);
       app.use("/api/accounting", accountingRouter);
+      app.use("/api/security", securityRouter);
 
       // Test-only probe through the real production permission middleware.
       app.get(
@@ -256,6 +258,20 @@ definePostgresHttpSuite(
       expect(response.status, JSON.stringify(body)).toBe(200);
       expect(body.user?.permissions).not.toContain("users.create");
       expect(body.user?.permissions).not.toContain("*");
+    });
+
+    it("rejects a crash log branch supplied outside the verified session branch", async () => {
+      const result = await http("/api/security/crash", {
+        method: "POST",
+        body: {
+          branchId: ctx.branchBId,
+          route: "/iam-branch-probe",
+          errorMessage: "cross-tenant branch must not be accepted",
+        },
+      });
+
+      expect(result.status, JSON.stringify(result.body)).toBe(403);
+      expect(result.body.code).toBe("BRANCH_CONTEXT_MISMATCH");
     });
 
     it("enforces accounting permission overrides on chart, trial-balance and journal routes", async () => {
