@@ -153,18 +153,18 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
     'sales.invoice.view', 'sales.invoice.export',
     'purchases.invoice.view', 'purchases.invoice.export',
     'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
-    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.aging.view', 'reports.branch.view'
+    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.aging.view', 'reports.branch.view', 'sync.view'
   ],
   INVENTORY_MANAGER: [
     'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update',
-    'reports.view', 'reports.export'
+    'reports.view', 'reports.export', 'sync.view'
   ],
   PHARMACIST: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.export', 'sales.refund', 'sales.pos.access',
     'purchases.invoice.view', 'purchases.invoice.create',
     'inventory.product.view', 'inventory.batch.view', 'inventory.transfer.create',
-    'reports.view'
+    'reports.view', 'sync.view'
   ],
   CASHIER: [
     'sales.pos.access', 'sales.invoice.create', 'sales.invoice.view', 'inventory.product.view'

@@ -340,6 +340,7 @@ definePostgresHttpSuite(
         data: { username: forgedUsername, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
       });
       await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: forgedUser.id, role: "STAFF" } });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantBId, userId: forgedUser.id, role: "STAFF" } });
       await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: forgedUser.id, branchId: ctx.branchAId, isDefault: true } });
 
       const forgedToken = tokenFor(
@@ -367,6 +368,7 @@ definePostgresHttpSuite(
         data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
       });
       await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" } });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantBId, userId: user.id, role: "STAFF" } });
       await prisma.branchUser.createMany({
         data: [
           { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },

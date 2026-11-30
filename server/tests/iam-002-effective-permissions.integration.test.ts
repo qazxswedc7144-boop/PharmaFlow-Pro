@@ -443,6 +443,7 @@ definePostgresHttpSuite(
         expect(effective.has(customKey)).toBe(true);
         expect(effective.has("sales.invoice.create")).toBe(true);
         expect(effective.has("purchases.invoice.create")).toBe(true);
+        expect(effective.has("sync.view")).toBe(true);
       } finally {
         PermissionService.invalidateUser(staff.id);
         await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: staff.id } });
