@@ -68,7 +68,7 @@ const requireSyncPermission = (
  * GET /status (or /api/v1/sync/status)
  * Dynamic health and pipeline diagnostics for the synchronization engine.
  */
-syncRouter.get("/status", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/status", requireSyncPermission("sync.view", { tenantWidePermissionKey: "sync.all_branches" }), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -82,12 +82,11 @@ syncRouter.get("/status", requireSyncPermission("sync.view"), async (req: Reques
       "sync.all_branches",
       { tenantId },
     );
-    const tenantWideView = !branchId && await AuthorizationService.can(
-      { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
-      "sync.view",
-      { tenantId },
-    );
-    const scopedBranchId = canViewAllBranches || tenantWideView ? undefined : branchId;
+    if (!branchId && !canViewAllBranches) {
+      res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+      return;
+    }
+    const scopedBranchId = canViewAllBranches ? undefined : branchId;
     const currentCursor = SyncChangelogService.getCurrentCursor();
     const openConflicts = SyncConflictService.getConflicts(tenantId, scopedBranchId).length;
     const metrics = SyncMetricsService.getMetrics(tenantId, scopedBranchId);
@@ -121,7 +120,7 @@ syncRouter.get("/status", requireSyncPermission("sync.view"), async (req: Reques
  * GET /metrics
  * Structured synchronization metrics and observability
  */
-syncRouter.get("/metrics", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/metrics", requireSyncPermission("sync.view", { tenantWidePermissionKey: "sync.all_branches" }), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -135,12 +134,11 @@ syncRouter.get("/metrics", requireSyncPermission("sync.view"), async (req: Reque
       "sync.all_branches",
       { tenantId },
     );
-    const tenantWideView = !branchId && await AuthorizationService.can(
-      { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
-      "sync.view",
-      { tenantId },
-    );
-    const snapshot = SyncMetricsService.getMetrics(tenantId, canViewAllBranches || tenantWideView ? undefined : branchId);
+    if (!branchId && !canViewAllBranches) {
+      res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+      return;
+    }
+    const snapshot = SyncMetricsService.getMetrics(tenantId, canViewAllBranches ? undefined : branchId);
 
     res.status(200).json({
       success: true,
@@ -760,7 +758,7 @@ syncRouter.post("/ack", requireSyncPermission("sync.trigger"), async (req: Reque
  * GET /devices
  * List all registered devices for the authenticated tenant (Multi-Device Fleet)
  */
-syncRouter.get("/devices", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/devices", requireSyncPermission("sync.view", { tenantWidePermissionKey: "sync.all_branches" }), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -774,6 +772,10 @@ syncRouter.get("/devices", requireSyncPermission("sync.view"), async (req: Reque
       "sync.all_branches",
       { tenantId: authenticatedTenantId },
     );
+    if (!branchId && !canViewAllBranches) {
+      res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+      return;
+    }
     const devices = await DeviceService.getTenantDevices(authenticatedTenantId, canViewAllBranches ? undefined : branchId);
 
     res.status(200).json({
