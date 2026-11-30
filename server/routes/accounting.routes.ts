@@ -4,6 +4,7 @@ import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { requireTenantPermission } from "../middleware/permission.middleware.js";
 import { Prisma, Role } from "@prisma/client";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { AccountingEntrySchema } from "../../src/shared/validation/accounting.schema.js";
@@ -87,7 +88,7 @@ function getTrustedPeriodTenant(req: AuthenticatedRequest, res: Response): strin
  * GET /api/accounting/periods
  * Returns the authenticated tenant's authoritative accounting periods.
  */
-accountingRouter.get("/periods", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+accountingRouter.get("/periods", authenticateToken, requireTenantPermission("accounting.journal.view"), async (req: AuthenticatedRequest, res: Response) => {
   const tenantId = getTrustedPeriodTenant(req, res);
   if (!tenantId) return;
   try {
@@ -278,7 +279,7 @@ accountingRouter.patch("/periods/:clientId/unlock", authenticateToken,
  * Manually posts a multi-line general journal entry directly to the Ledger.
  * Uses Row-Level Locking, version checks, and Double-entry balancing enforcement.
  */
-accountingRouter.post("/journal", authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN, Role.ACCOUNTANT]), validateRequestBody(AccountingEntrySchema), async (req: AuthenticatedRequest, res: Response) => {
+accountingRouter.post("/journal", authenticateToken, requireTenantPermission("accounting.journal.post"), validateRequestBody(AccountingEntrySchema), async (req: AuthenticatedRequest, res: Response) => {
   const tenantId = req.user?.tenantId?.trim();
   const requestTenantId = (req as any).tenantId;
   if (!tenantId || (requestTenantId && requestTenantId !== tenantId)) {
@@ -469,7 +470,7 @@ accountingRouter.post("/journal", authenticateToken, requireRoles([Role.PLATFORM
  * GET /api/reports/trial-balance
  * Generates an instantaneous Trial Balance report mapping all debit/credit ledgers
  */
-accountingRouter.get("/reports/trial-balance", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+accountingRouter.get("/reports/trial-balance", authenticateToken, requireTenantPermission("accounting.account.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const rawAccounts = await prisma.account.findMany({
       orderBy: { code: "asc" }
@@ -515,7 +516,7 @@ accountingRouter.get("/reports/trial-balance", authenticateToken, async (_req: A
  * GET /api/accounting/accounts
  * Fetch all registered chart of accounts
  */
-accountingRouter.get("/accounts", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+accountingRouter.get("/accounts", authenticateToken, requireTenantPermission("accounting.account.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const accounts = await prisma.account.findMany({
       orderBy: { code: "asc" },
