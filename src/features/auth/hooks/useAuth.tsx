@@ -133,7 +133,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       useAuthStore.getState().setServerPermissions([], false);
       useAuthStore.getState().setActiveBranches([], false);
-      if (!authenticationEnabled || !userId || !accessToken || offlineOnly || accessToken === 'local-admin-token') return;
+      if (!authenticationEnabled || !userId || !accessToken || offlineOnly || accessToken === 'local-admin-token') {
+        useAuthStore.getState().setServerPermissions([], true);
+        useAuthStore.getState().setActiveBranches([], true);
+        return;
+      }
       try {
         const response: any = await unifiedTransport.get('/api/rbac/users/' + encodeURIComponent(String(userId)) + '/effective-permissions');
         const effective = response?.data?.effectivePermissions;
@@ -146,8 +150,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch (error) {
         console.warn('[Auth] Server permissions unavailable; UI access remains closed:', error);
         if (!cancelled) {
-          useAuthStore.getState().setServerPermissions([], false);
-          useAuthStore.getState().setActiveBranches([], false);
+          useAuthStore.getState().setServerPermissions([], true);
+          useAuthStore.getState().setActiveBranches([], true);
         }
       }
     };
