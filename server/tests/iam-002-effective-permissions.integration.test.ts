@@ -131,6 +131,54 @@ definePostgresHttpSuite(
       expect([403, 404]).toContain(result.status);
     });
 
+    it("invalidates warm permission caches across workers when the tenant RBAC revision changes", async () => {
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `CI cross-worker cache revision ${ctx.suffix}`,
+        permissions: ["inventory.adjust"],
+      });
+      try {
+        await RoleService.assignUserRoles(ctx.tenantAId, cashierId, [role.id]);
+        const firstPermissions = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId);
+        expect(firstPermissions).toContain("inventory.adjust");
+
+        const membership = await prisma.tenantUser.findFirst({
+          where: { tenantId: ctx.tenantAId, userId: cashierId },
+          select: {
+            updatedAt: true,
+            tenant: { select: { updatedAt: true } },
+            user: { select: { version: true } },
+          },
+        });
+        expect(membership).not.toBeNull();
+        const oldVersion = `${membership!.user.version}:${membership!.updatedAt.getTime()}:${membership!.tenant.updatedAt.getTime()}`;
+        expect(PermissionService.getCachedPermissions(
+          ctx.tenantAId,
+          cashierId,
+          "CASHIER",
+          oldVersion,
+        )).not.toBeNull();
+
+        // Simulate a second serverless worker updating the role in PostgreSQL:
+        // no local PermissionService invalidation occurs in this process.
+        const permission = await prisma.permission.findUnique({ where: { key: "inventory.adjust" } });
+        expect(permission).not.toBeNull();
+        await prisma.$transaction(async (tx) => {
+          await tx.rolePermission.deleteMany({
+            where: { roleId: role.id, permissionId: permission!.id },
+          });
+          await tx.tenant.update({
+            where: { id: ctx.tenantAId },
+            data: { updatedAt: new Date(membership!.tenant.updatedAt.getTime() + 10000) },
+          });
+        });
+
+        const refreshedPermissions = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId);
+        expect(refreshedPermissions).not.toContain("inventory.adjust");
+      } finally {
+        await RoleService.deleteRole(ctx.tenantAId, role.id);
+      }
+    });
+
     it("refreshes effective-permission cache for ALLOW → DENY and DENY → ALLOW overrides", async () => {
       const permissionKey = "users.create";
       try {
