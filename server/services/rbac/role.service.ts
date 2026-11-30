@@ -574,6 +574,7 @@ export class RoleService {
       });
     } catch (err) {
       console.error("[RoleService] Override lookup failed closed:", err);
+      if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
       throw new Error("RBAC_OVERRIDE_DATA_UNAVAILABLE");
     }
   }

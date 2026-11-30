@@ -13,6 +13,7 @@ import { prisma } from "../database/prisma.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
+import organizationRouter from "../routes/organization.routes.js";
 
 async function withUnavailableTable<T>(
   tableName: "user_permission_overrides" | "user_roles" | "roles" | "role_permissions",
@@ -77,6 +78,7 @@ definePostgresHttpSuite(
       app.use("/api", subscriptionGuard);
       const { default: rbacRouter } = await import("../routes/rbac.routes.js");
       app.use("/api/rbac", rbacRouter);
+      app.use("/api/organization", organizationRouter);
 
       server = app.listen(0);
       await new Promise<void>((resolve, reject) => {
@@ -599,7 +601,7 @@ definePostgresHttpSuite(
       const createKey = `iam002.rollback_create.${ctx.suffix}`;
       await expect(RoleService.createRole(ctx.tenantAId, {
         name: createName, permissions: [createKey, createKey],
-      })).rejects.toThrow("RBAC_ROLE_CREATE_FAILED");
+      })).rejects.toThrow("RBAC_PERMISSION_KEY_UNKNOWN");
       expect(await prisma.customRole.findFirst({ where: { tenantId: ctx.tenantAId, name: createName } })).toBeNull();
       expect(await prisma.permission.findUnique({ where: { key: createKey } })).toBeNull();
 
@@ -627,6 +629,134 @@ definePostgresHttpSuite(
       await expect(RoleService.createRole(ctx.tenantAId, {
         name: `IAM002 Wildcard ${ctx.suffix}`, permissions: ["*"],
       })).rejects.toThrow("RBAC_TENANT_WILDCARD_FORBIDDEN");
+    });
+
+
+    it("rejects unknown, wildcard, and platform permission keys before creating Permission rows", async () => {
+      const unknownKey = `ci.unregistered.${ctx.suffix}`;
+      await expect(RoleService.createRole(ctx.tenantAId, {
+        name: `U1 unknown key ${ctx.suffix}`, permissions: [unknownKey],
+      })).rejects.toThrow("RBAC_PERMISSION_KEY_UNKNOWN");
+      await expect(RoleService.createRole(ctx.tenantAId, {
+        name: `U1 platform key ${ctx.suffix}`, permissions: ["platform.tenants.read"],
+      })).rejects.toThrow("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+      await expect(RoleService.createRole(ctx.tenantAId, {
+        name: `U1 reset key ${ctx.suffix}`, permissions: ["system.admin_reset"],
+      })).rejects.toThrow("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+      expect(await prisma.permission.findUnique({ where: { key: unknownKey } })).toBeNull();
+      expect(await prisma.customRole.findFirst({ where: { tenantId: ctx.tenantAId, name: `U1 unknown key ${ctx.suffix}` } })).toBeNull();
+    });
+
+    it("keeps prior role permissions unchanged when updateRole receives an unknown catalog key", async () => {
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `U1 atomic role ${ctx.suffix}`, permissions: ["users.view"],
+      });
+      const unknownKey = `not.in.catalog.${ctx.suffix}`;
+      try {
+        await expect(RoleService.updateRole(ctx.tenantAId, role.id, {
+          name: `U1 atomic changed ${ctx.suffix}`, permissions: [unknownKey],
+        })).rejects.toThrow("RBAC_PERMISSION_KEY_UNKNOWN");
+        const stored = await prisma.customRole.findUnique({
+          where: { id_tenantId: { id: role.id, tenantId: ctx.tenantAId } },
+          include: { permissions: { include: { permission: true } } },
+        });
+        expect(stored?.name).toBe(`U1 atomic role ${ctx.suffix}`);
+        expect(stored?.permissions.map((entry: any) => entry.permission.key)).toEqual(["users.view"]);
+        expect(await prisma.permission.findUnique({ where: { key: unknownKey } })).toBeNull();
+      } finally {
+        await prisma.customRole.deleteMany({ where: { id: role.id, tenantId: ctx.tenantAId } });
+      }
+    });
+
+    it("lists only active branches from the authenticated tenant and ignores a foreign tenant query", async () => {
+      const result = await fetch(`${baseUrl}/api/organization/branches?tenantId=${ctx.tenantBId}`, {
+        headers: { authorization: `Bearer ${ctx.tokenA}` },
+      });
+      const body = await result.json();
+      expect(result.status, JSON.stringify(body)).toBe(200);
+      expect(body.data.some((branch: any) => branch.id === ctx.branchAId)).toBe(true);
+      expect(body.data.some((branch: any) => branch.id === ctx.branchBId)).toBe(false);
+      expect(body.data.every((branch: any) => branch.isActive === true)).toBe(true);
+    });
+
+    it("creates users with the selected TenantUser.role and one verified branch in a single transaction", async () => {
+      const username = `ci_u1_create_${ctx.suffix}`;
+      const result = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+        body: JSON.stringify({ username, password: "CI-only-password-2026!", role: "CASHIER", branchId: ctx.branchAId, roleIds: [] }),
+      });
+      const body = await result.json();
+      expect(result.status, JSON.stringify(body)).toBe(201);
+      const created = await prisma.user.findUnique({ where: { username }, select: { id: true, role: true } });
+      expect(created?.role).toBe("CASHIER");
+      const membership = await prisma.tenantUser.findUnique({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: created!.id } },
+        select: { role: true },
+      });
+      expect(membership?.role).toBe("CASHIER");
+      expect(await prisma.branchUser.findFirst({ where: { tenantId: ctx.tenantAId, userId: created!.id, branchId: ctx.branchAId } })).not.toBeNull();
+      await prisma.branchUser.deleteMany({ where: { userId: created!.id } });
+      await prisma.tenantUser.deleteMany({ where: { userId: created!.id } });
+      await prisma.auditLog.deleteMany({ where: { entityId: created!.id } });
+      await prisma.user.delete({ where: { id: created!.id } });
+    });
+
+    it("replaces permission overrides atomically through GET/PUT and rejects cross-tenant targets", async () => {
+      const username = `ci_u1_override_target_${ctx.suffix}`;
+      const target = await prisma.user.create({ data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true } });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+      const endpoint = `${baseUrl}/api/rbac/users/${target.id}/overrides`;
+      try {
+        const emptyRead = await fetch(endpoint, { headers: { authorization: `Bearer ${ctx.tokenA}` } });
+        expect(emptyRead.status).toBe(200);
+        expect((await emptyRead.json()).data).toEqual([]);
+
+        const saved = await fetch(endpoint, {
+          method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+          body: JSON.stringify({ overrides: [
+            { permissionKey: "sales.invoice.view", effect: "ALLOW" },
+            { permissionKey: "sales.invoice.approve", effect: "DENY" },
+          ] }),
+        });
+        expect(saved.status).toBe(200);
+        const readBack = await fetch(endpoint, { headers: { authorization: `Bearer ${ctx.tokenA}` } });
+        const records = (await readBack.json()).data;
+        expect(records).toEqual(expect.arrayContaining([
+          { permissionKey: "sales.invoice.view", effect: "ALLOW" },
+          { permissionKey: "sales.invoice.approve", effect: "DENY" },
+        ]));
+
+        const invalid = await fetch(endpoint, {
+          method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+          body: JSON.stringify({ overrides: [
+            { permissionKey: "sales.invoice.view", effect: "ALLOW" },
+            { permissionKey: `unknown.permission.${ctx.suffix}`, effect: "DENY" },
+          ] }),
+        });
+        expect(invalid.status).toBe(400);
+        expect((await RoleService.getUserPermissionOverrides(ctx.tenantAId, target.id)).map(x => [x.permissionKey, x.effect])).toEqual([
+          ["sales.invoice.view", "ALLOW"], ["sales.invoice.approve", "DENY"],
+        ]);
+
+        const cleared = await fetch(endpoint, {
+          method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+          body: JSON.stringify({ overrides: [] }),
+        });
+        expect(cleared.status).toBe(200);
+        expect(await RoleService.getUserPermissionOverrides(ctx.tenantAId, target.id)).toEqual([]);
+
+        const foreign = await fetch(`${baseUrl}/api/rbac/users/${ctx.userBId}/overrides`, {
+          method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+          body: JSON.stringify({ overrides: [{ permissionKey: "users.view", effect: "DENY" }] }),
+        });
+        expect([403, 404]).toContain(foreign.status);
+        expect(await prisma.userPermissionOverride.count({ where: { tenantId: ctx.tenantBId, userId: ctx.userBId } })).toBe(0);
+      } finally {
+        await prisma.userPermissionOverride.deleteMany({ where: { tenantId: ctx.tenantAId, userId: target.id } });
+        await prisma.tenantUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: target.id } });
+        await prisma.user.deleteMany({ where: { id: target.id } });
+      }
     });
 
     it("uses TenantUser.role per tenant and refreshes cached permissions after role change", async () => {
