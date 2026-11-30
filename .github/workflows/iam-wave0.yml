@@ -16,6 +16,23 @@ on:
       - 'server/services/rbac/authorization.service.ts'
       - 'server/services/rbac/permission.service.ts'
       - 'server/middleware/permission.middleware.ts'
+      - 'server/middleware/auth.middleware.ts'
+      - 'server/middleware/tenant.middleware.ts'
+      - 'server/routes/auth.routes.ts'
+      - 'server/routes/organization.routes.ts'
+      - 'server/routes/invoice.routes.ts'
+      - 'server/routes/inventory.routes.ts'
+      - 'server/routes/reporting.routes.ts'
+      - 'server/routes/security.routes.ts'
+      - 'server/modules/accounting/services/financialTransaction.service.ts'
+      - 'server/modules/sync/sync.router.ts'
+      - 'server/modules/sync/sync-conflict.service.ts'
+      - 'server/modules/sync/sync-processor.service.ts'
+      - 'server/modules/replication/replication.gateway.ts'
+      - 'server/modules/replication/replication.types.ts'
+      - 'server/modules/replication/replication.publisher.ts'
+      - 'server/services/rbac/role.service.ts'
+      - 'server/services/reporting/report-builder.service.ts'
       - 'docs/security/IAM_P0_REMEDIATION_SPEC.md'
       - '.github/workflows/iam-wave0.yml'
   workflow_dispatch:
@@ -59,6 +76,8 @@ jobs:
         run: npx prisma generate
       - name: TypeScript type check
         run: npx tsc --noEmit
+      - name: Production bundle build (no deployment)
+        run: npm run build
       - name: Apply migrations to isolated CI PostgreSQL only
         run: npx prisma migrate deploy
       - name: Run IAM-002 role-change regression in isolation
