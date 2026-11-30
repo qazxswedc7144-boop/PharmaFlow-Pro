@@ -334,6 +334,27 @@ definePostgresHttpSuite(
       expect(journal.status, JSON.stringify(journal.body)).toBe(403);
     });
 
+    it("honors the users.create DENY override on the registration endpoint", async () => {
+      const username = `ci_iam_register_deny_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ADMIN", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "users.create", "DENY");
+
+      const token = tokenFor(user.id, username, "ADMIN", ctx.tenantAId, ctx.branchAId);
+      const result = await http("/api/auth/register", { method: "POST", body: {}, token });
+
+      expect(result.status, JSON.stringify(result.body)).toBe(403);
+      expect(result.body.requiredPermission).toBe("users.create");
+    });
+
     it("requires tenant security permission before listing registered devices", async () => {
       const username = `ci_iam_device_read_denied_${ctx.suffix}`;
       createdUsernames.push(username);
