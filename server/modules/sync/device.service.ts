@@ -210,7 +210,7 @@ export class DeviceService {
       const cached = this.deviceCache.get(this.getCacheKey(tenantId, deviceId));
       if (!cached) return { allowed: true, status: "UNKNOWN" };
       if (cached.status === "REVOKED" || cached.status === "SUSPENDED") {
-        return { allowed: false, status: cached.status, reason: cached.revocationReason, device: cached };
+        return { allowed: false, status: cached.status, reason: cached.revocationReason || undefined, device: cached };
       }
       return { allowed: true, status: cached.status, device: cached };
     }
