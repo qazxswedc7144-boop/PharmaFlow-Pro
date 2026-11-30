@@ -30,7 +30,7 @@ export async function tenantContextMiddleware(
   let tokenTenantId = scopedReq.user?.tenantId || null;
   let extractedUserId = scopedReq.user?.userId || null;
   let extractedUsername = scopedReq.user?.username || null;
-  let tokenRole = scopedReq.user?.role || null;
+  let tokenRole: string | null = scopedReq.user?.role ? String(scopedReq.user.role) : null;
   let tokenBranchId = scopedReq.user?.branchId || null;
 
   if (!extractedUserId) {
@@ -218,7 +218,7 @@ export async function tenantContextMiddleware(
     branchId: extractedBranchId,
     userId: extractedUserId,
     username: extractedUsername,
-    role: String(tokenRole || currentRole),
+    role: String(tokenRole || currentRole) as any,
     subscriptionPlan,
     isActive,
   };

@@ -136,7 +136,7 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
 
     res.json({ success: true, data: enriched });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -299,7 +299,7 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
       data: { id, isActive }
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -333,7 +333,7 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
       message: "تم تحديث أدوار المستخدم بنجاح"
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
