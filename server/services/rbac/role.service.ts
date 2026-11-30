@@ -330,32 +330,27 @@ export class RoleService {
   }
 
   static async getUserRoles(tenantId: string, userId: string): Promise<UserRoleBinding[]> {
-    if (!tenantId) {
-      throw new Error("FATAL: tenantId is mandatory for getUserRoles");
+    if (!tenantId) throw new Error("FATAL: tenantId is mandatory for getUserRoles");
+    if (!prisma.isConnected?.() || !prisma.userRole) {
+      throw new Error("RBAC_ROLE_DATA_UNAVAILABLE");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userRole) {
-      try {
-        const records = await prisma.userRole.findMany({
-          where: { userId, tenantId },
-          include: { role: true }
-        });
-        if (records && records.length > 0) {
-          return records.map((r: any) => ({
-            id: r.id,
-            userId: r.userId,
-            tenantId: r.tenantId,
-            roleId: r.roleId,
-            roleName: r.role?.name,
-            branchId: r.branchId
-          }));
-        }
-      } catch (err) {
-        console.warn('[RoleService] DB getUserRoles fallback:', (err as Error).message);
-      }
+    try {
+      const records = await prisma.userRole.findMany({
+        where: { userId, tenantId },
+        include: { role: true },
+      });
+      return records.map((r: any) => ({
+        id: r.id,
+        userId: r.userId,
+        tenantId: r.tenantId,
+        roleId: r.roleId,
+        roleName: r.role?.name,
+        branchId: r.branchId,
+      }));
+    } catch (err) {
+      console.error("[RoleService] User role lookup failed closed:", err);
+      throw new Error("RBAC_ROLE_DATA_UNAVAILABLE");
     }
-
-    return this.inMemoryUserRoles.get(`${tenantId}:${userId}`) || [];
   }
 
   static async setUserPermissionOverride(
@@ -364,34 +359,27 @@ export class RoleService {
     permissionKey: string,
     effect: 'ALLOW' | 'DENY'
   ): Promise<void> {
-    if (!tenantId) {
-      throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
+    if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
+    if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission) {
+      throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userPermissionOverride && prisma.permission) {
-      try {
-        let perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
-        if (!perm) {
-          perm = await prisma.permission.create({
-            data: { key: permissionKey, module: permissionKey.split('.')[0] || 'general', action: permissionKey.split('.')[2] || 'custom' }
-          });
-        }
-        await prisma.userPermissionOverride.upsert({
-          where: { userId_permissionId_tenantId: { userId, permissionId: perm.id, tenantId } },
-          create: { userId, permissionId: perm.id, tenantId, effect },
-          update: { effect }
+    try {
+      let perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
+      if (!perm) {
+        perm = await prisma.permission.create({
+          data: { key: permissionKey, module: permissionKey.split('.')[0] || 'general', action: permissionKey.split('.')[2] || 'custom' },
         });
-      } catch (err) {
-        console.warn('[RoleService] DB setUserPermissionOverride fallback:', (err as Error).message);
       }
+      await prisma.userPermissionOverride.upsert({
+        where: { userId_permissionId_tenantId: { userId, permissionId: perm.id, tenantId } },
+        create: { userId, permissionId: perm.id, tenantId, effect },
+        update: { effect },
+      });
+      PermissionService.invalidateUserCache(tenantId, userId);
+    } catch (err) {
+      console.error("[RoleService] Override write failed:", err);
+      throw new Error("RBAC_OVERRIDE_WRITE_FAILED");
     }
-
-    const key = `${tenantId}:${userId}`;
-    const current = this.inMemoryUserOverrides.get(key) || [];
-    const filtered = current.filter(o => o.permissionKey !== permissionKey);
-    filtered.push({ userId, permissionKey, effect });
-    this.inMemoryUserOverrides.set(key, filtered);
-    PermissionService.invalidateUserCache(tenantId, userId);
   }
 
   static async removeUserPermissionOverride(
@@ -399,53 +387,46 @@ export class RoleService {
     userId: string,
     permissionKey: string
   ): Promise<void> {
-    if (!tenantId) {
-      throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
+    if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
+    if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission) {
+      throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userPermissionOverride && prisma.permission) {
-      try {
-        const perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
-        if (perm) {
-          await prisma.userPermissionOverride.deleteMany({
-            where: { userId, permissionId: perm.id, tenantId }
-          });
-        }
-      } catch (err) {
-        console.warn('[RoleService] DB removeUserPermissionOverride error:', (err as Error).message);
+    try {
+      const perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
+      if (perm) {
+        await prisma.userPermissionOverride.deleteMany({
+          where: { userId, permissionId: perm.id, tenantId },
+        });
       }
+      PermissionService.invalidateUserCache(tenantId, userId);
+    } catch (err) {
+      console.error("[RoleService] Override deletion failed:", err);
+      throw new Error("RBAC_OVERRIDE_DELETE_FAILED");
     }
-
-    const key = `${tenantId}:${userId}`;
-    const current = this.inMemoryUserOverrides.get(key) || [];
-    this.inMemoryUserOverrides.set(key, current.filter(o => o.permissionKey !== permissionKey));
-    PermissionService.invalidateUserCache(tenantId, userId);
   }
 
   static async getUserPermissionOverrides(tenantId: string, userId: string): Promise<UserPermissionOverrideItem[]> {
-    if (!tenantId) {
-      throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
+    if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
+    if (!prisma.isConnected?.() || !prisma.userPermissionOverride) {
+      throw new Error("RBAC_OVERRIDE_DATA_UNAVAILABLE");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userPermissionOverride) {
-      try {
-        const records = await prisma.userPermissionOverride.findMany({
-          where: { userId, tenantId },
-          include: { permission: true }
-        });
-        if (records && records.length > 0) {
-          return records.map((r: any) => ({
-            id: r.id,
-            userId: r.userId,
-            permissionKey: r.permission?.key,
-            effect: r.effect
-          })).filter((o: any) => Boolean(o.permissionKey));
-        }
-      } catch (err) {
-        console.warn('[RoleService] DB getUserPermissionOverrides fallback:', (err as Error).message);
-      }
+    try {
+      const records = await prisma.userPermissionOverride.findMany({
+        where: { userId, tenantId },
+        include: { permission: true },
+      });
+      return records.map((r: any) => {
+        if (!r.permission?.key) throw new Error("RBAC_OVERRIDE_PERMISSION_DATA_INVALID");
+        return {
+          id: r.id,
+          userId: r.userId,
+          permissionKey: r.permission.key,
+          effect: r.effect,
+        };
+      });
+    } catch (err) {
+      console.error("[RoleService] Override lookup failed closed:", err);
+      throw new Error("RBAC_OVERRIDE_DATA_UNAVAILABLE");
     }
-
-    return this.inMemoryUserOverrides.get(`${tenantId}:${userId}`) || [];
   }
 }
