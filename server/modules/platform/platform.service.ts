@@ -741,6 +741,7 @@ export class PlatformService {
       params.status,
       params.reason
     );
+    if (!updated) return { success: false, device: null };
 
     // Record Security / Audit Event
     await PlatformAuditService.recordEvent({
