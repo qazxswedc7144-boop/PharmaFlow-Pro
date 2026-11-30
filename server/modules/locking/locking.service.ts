@@ -15,6 +15,29 @@ import { BackendLockAcquisitionOptions, RedisLockRecord } from "./locking.types.
  *   FIFO deductions, and idempotency locks are authoritatively enforced at the PostgreSQL
  *   database transaction layer (ACID transactions, SELECT FOR UPDATE row locks, unique constraints).
  */
+export function toLockAuditData(record: RedisLockRecord, action: string, details: string) {
+  return {
+    id: crypto.randomUUID(),
+    timestamp: new Date(),
+    userId: record.ownerId !== "SYSTEM" && record.ownerId !== "RECOVERY_DAEMON" ? record.ownerId : null,
+    action,
+    entity: "DistributedLock",
+    // record.id is the Redis bearer token used to release/extend the lock.
+    // Audit logs must identify the resource without persisting that secret.
+    entityId: record.lockKey,
+    after: JSON.stringify({
+      lockKey: record.lockKey,
+      branchId: record.branchId,
+      ttl: record.ttl,
+      lockType: record.lockType,
+      idempotencyKey: record.idempotencyKey,
+      status: record.status
+    }),
+    branchId: record.branchId,
+    requestId: details
+  };
+}
+
 export class LockingService {
 
   private static LUA_RELEASE = `
@@ -224,26 +247,7 @@ export class LockingService {
     // Audit persistence is mandatory: propagate failures to the caller instead of
     // silently treating a missing audit row as a successful lock operation.
     await prisma.auditLog.create({
-      data: {
-        id: crypto.randomUUID(),
-        timestamp: new Date(),
-        userId: record.ownerId !== "SYSTEM" && record.ownerId !== "RECOVERY_DAEMON" ? record.ownerId : null,
-        action,
-        entity: "DistributedLock",
-        // record.id is the Redis bearer token used to release/extend the lock.
-        // Audit logs must identify the resource without persisting that secret.
-        entityId: record.lockKey,
-        after: JSON.stringify({
-          lockKey: record.lockKey,
-          branchId: record.branchId,
-          ttl: record.ttl,
-          lockType: record.lockType,
-          idempotencyKey: record.idempotencyKey,
-          status: record.status
-        }),
-        branchId: record.branchId,
-        requestId: details
-      }
+      data: toLockAuditData(record, action, details)
     });
   }
 }
