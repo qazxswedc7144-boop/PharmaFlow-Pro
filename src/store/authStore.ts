@@ -21,6 +21,8 @@ interface AuthState {
   roles: string[];
   permissions: string[];
   permissionsLoaded: boolean;
+  activeBranchIds: string[];
+  branchContextLoaded: boolean;
   subscriptionPlan: string | null;
   isAuthenticated: boolean;
   setUser: (user: User | null) => void;
@@ -28,6 +30,7 @@ interface AuthState {
   login: (user: User, token: string, context?: TenantAuthContext, refreshToken?: string | null) => void;
   setTokens: (accessToken: string | null, refreshToken?: string | null) => void;
   setServerPermissions: (permissions: string[], loaded?: boolean) => void;
+  setActiveBranches: (branchIds: string[], loaded?: boolean) => void;
   logout: () => void;
   hasPermission: (permission: string) => boolean;
   hasAnyPermission: (permissions: string[]) => boolean;
@@ -45,6 +48,8 @@ export const useAuthStore = create<AuthState>()(
       roles: [],
       permissions: [],
       permissionsLoaded: false,
+      activeBranchIds: [],
+      branchContextLoaded: false,
       subscriptionPlan: null,
       isAuthenticated: false,
       
@@ -55,6 +60,8 @@ export const useAuthStore = create<AuthState>()(
         roles: (user as any)?.roles || (user?.role ? [user.role] : state.roles),
         permissions: [],
         permissionsLoaded: false,
+        activeBranchIds: [],
+        branchContextLoaded: false,
         subscriptionPlan: user?.subscriptionPlan || state.subscriptionPlan
       })),
 
@@ -64,6 +71,8 @@ export const useAuthStore = create<AuthState>()(
         roles: ctx.roles !== undefined ? ctx.roles : state.roles,
         permissions: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? [] : state.permissions,
         permissionsLoaded: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? false : state.permissionsLoaded,
+        activeBranchIds: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? [] : state.activeBranchIds,
+        branchContextLoaded: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? false : state.branchContextLoaded,
         subscriptionPlan: ctx.subscriptionPlan !== undefined ? ctx.subscriptionPlan : state.subscriptionPlan
       })),
 
@@ -76,6 +85,8 @@ export const useAuthStore = create<AuthState>()(
         roles: context?.roles || (user as any)?.roles || (user?.role ? [user.role] : ['CASHIER']),
         permissions: [],
         permissionsLoaded: false,
+        activeBranchIds: [],
+        branchContextLoaded: false,
         subscriptionPlan: context?.subscriptionPlan || user?.subscriptionPlan || 'ENTERPRISE',
         isAuthenticated: true
       })),
@@ -83,6 +94,11 @@ export const useAuthStore = create<AuthState>()(
       setServerPermissions: (permissions, loaded = true) => set({
         permissions: Array.isArray(permissions) ? permissions.filter((key) => typeof key === 'string' && key !== '*') : [],
         permissionsLoaded: loaded,
+      }),
+
+      setActiveBranches: (branchIds, loaded = true) => set({
+        activeBranchIds: Array.isArray(branchIds) ? branchIds.filter((id) => typeof id === 'string' && id.length > 0) : [],
+        branchContextLoaded: loaded,
       }),
 
       setTokens: (accessToken, refreshToken) => set((state) => ({
@@ -100,6 +116,8 @@ export const useAuthStore = create<AuthState>()(
         roles: [],
         permissions: [],
         permissionsLoaded: false,
+        activeBranchIds: [],
+        branchContextLoaded: false,
         subscriptionPlan: null,
         isAuthenticated: false
       }),
@@ -116,15 +134,15 @@ export const useAuthStore = create<AuthState>()(
 
       canAccessBranch: (targetBranchId?: string | null) => {
         const state = get();
-        if (!targetBranchId || !state.branchId) return false;
-        return state.branchId === targetBranchId;
+        if (!targetBranchId || !state.branchId || !state.branchContextLoaded) return false;
+        return state.branchId === targetBranchId && state.activeBranchIds.includes(targetBranchId);
       }
     }),
     {
       name: 'pharma-auth-storage',
       version: 2,
-      partialize: (state) => ({ ...state, permissions: [], permissionsLoaded: false }),
-      migrate: (persisted: any) => ({ ...persisted, permissions: [], permissionsLoaded: false }),
+      partialize: (state) => ({ ...state, permissions: [], permissionsLoaded: false, activeBranchIds: [], branchContextLoaded: false }),
+      migrate: (persisted: any) => ({ ...persisted, permissions: [], permissionsLoaded: false, activeBranchIds: [], branchContextLoaded: false }),
     }
   )
 );

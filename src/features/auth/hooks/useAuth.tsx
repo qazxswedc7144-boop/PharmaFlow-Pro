@@ -128,18 +128,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const offlineOnly = Boolean((user as any)?.offlineOnly) || Boolean(accessToken?.startsWith('offline-local-'));
       if (!authenticationEnabled && SAFE_PREVIEW_RUNTIME && accessToken === 'local-admin-token') {
         useAuthStore.getState().setServerPermissions(DEV_PREVIEW_PERMISSION_KEYS, true);
+        useAuthStore.getState().setActiveBranches([], true);
         return;
       }
       useAuthStore.getState().setServerPermissions([], false);
+      useAuthStore.getState().setActiveBranches([], false);
       if (!authenticationEnabled || !userId || !accessToken || offlineOnly || accessToken === 'local-admin-token') return;
       try {
         const response: any = await unifiedTransport.get('/api/rbac/users/' + encodeURIComponent(String(userId)) + '/effective-permissions');
         const effective = response?.data?.effectivePermissions;
         if (!Array.isArray(effective)) throw new Error('INVALID_EFFECTIVE_PERMISSION_PAYLOAD');
         if (!cancelled) useAuthStore.getState().setServerPermissions(effective, true);
+        const branchResponse: any = await unifiedTransport.get('/api/organization/branches');
+        const branchRows = branchResponse?.data;
+        if (!Array.isArray(branchRows)) throw new Error('INVALID_ACTIVE_BRANCH_PAYLOAD');
+        if (!cancelled) useAuthStore.getState().setActiveBranches(branchRows.filter((branch: any) => branch?.isActive === true).map((branch: any) => branch.id), true);
       } catch (error) {
         console.warn('[Auth] Server permissions unavailable; UI access remains closed:', error);
-        if (!cancelled) useAuthStore.getState().setServerPermissions([], false);
+        if (!cancelled) {
+          useAuthStore.getState().setServerPermissions([], false);
+          useAuthStore.getState().setActiveBranches([], false);
+        }
       }
     };
     void loadEffectivePermissions();
@@ -155,6 +164,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setRefreshTokenState(null);
       setUser(null);
       useAuthStore.getState().setServerPermissions([], false);
+      useAuthStore.getState().setActiveBranches([], false);
       setLoading(false);
     }
   }, []);
@@ -167,6 +177,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setRefreshTokenState(session.refreshToken);
       setUser(session.user);
       useAuthStore.getState().setServerPermissions([], false);
+      useAuthStore.getState().setActiveBranches([], false);
       return newAccess;
     } catch (err) {
       await logout();
@@ -200,6 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setRefreshTokenState(refresh);
       setUser(authenticatedUser);
       useAuthStore.getState().setServerPermissions([], false);
+      useAuthStore.getState().setActiveBranches([], false);
 
       return { user: authenticatedUser, accessToken: access };
     } catch (err: any) {
@@ -268,6 +280,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setRefreshTokenState(null);
               setUser(offlineUser);
               useAuthStore.getState().setServerPermissions([], false);
+              useAuthStore.getState().setActiveBranches([], false);
               setAuthenticationEnabledState(true);
               configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
               return { user: offlineUser, accessToken: offlineToken };
@@ -308,18 +321,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setRefreshTokenState('local-admin-refresh-token');
         TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
         useAuthStore.getState().setServerPermissions(DEV_PREVIEW_PERMISSION_KEYS, true);
+        useAuthStore.getState().setActiveBranches([], true);
       } else {
         setUser(null);
         setAccessToken(null);
         setRefreshTokenState(null);
         TokenProvider.clearSession();
         useAuthStore.getState().setServerPermissions([], false);
+        useAuthStore.getState().setActiveBranches([], false);
       }
     } else {
       setUser(null);
       setAccessToken(null);
       setRefreshTokenState(null);
       useAuthStore.getState().setServerPermissions([], false);
+      useAuthStore.getState().setActiveBranches([], false);
       TokenProvider.clearSession();
     }
   }, []);

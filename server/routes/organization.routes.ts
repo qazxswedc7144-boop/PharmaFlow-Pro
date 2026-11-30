@@ -95,7 +95,7 @@ router.get("/branches", async (req, res: Response) => {
     const allowed = await AuthorizationService.canAny(
       { userId: authReq.user.userId, tenantId, role: authReq.user.role, branchId: authReq.user.branchId },
       ["branches.view", "users.view"],
-      { tenantId },
+      { tenantId, branchId: authReq.user.branchId },
     );
     if (!allowed) {
       res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
