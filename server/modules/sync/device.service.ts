@@ -81,23 +81,29 @@ export class DeviceService {
 
     // Use CREATE for first registration so a concurrent request from another
     // tenant cannot turn an upsert into a cross-tenant metadata update.
-    const persisted = existing
-      ? await prisma.deviceRegistration.update({
-          where: { deviceId: data.deviceId },
-          data: { deviceName: data.deviceName, appVersion: data.appVersion, lastSync: now },
-        })
-      : await prisma.deviceRegistration.create({
-          data: {
-            deviceId: data.deviceId,
-            deviceName: data.deviceName,
-            tenantId: data.tenantId,
-            branchId: data.branchId,
-            appVersion: data.appVersion,
-            status: "ACTIVE",
-            lastSync: now,
-            createdAt: now,
-          },
-        });
+    let persisted;
+    try {
+      persisted = existing
+        ? await prisma.deviceRegistration.update({
+            where: { deviceId: data.deviceId },
+            data: { deviceName: data.deviceName, appVersion: data.appVersion, lastSync: now },
+          })
+        : await prisma.deviceRegistration.create({
+            data: {
+              deviceId: data.deviceId,
+              deviceName: data.deviceName,
+              tenantId: data.tenantId,
+              branchId: data.branchId,
+              appVersion: data.appVersion,
+              status: "ACTIVE",
+              lastSync: now,
+              createdAt: now,
+            },
+          });
+    } catch (error: any) {
+      if (error?.code === "P2002") throw new Error("DEVICE_ID_CONFLICT");
+      throw error;
+    }
 
     const record: DeviceIdentity = {
       deviceId: persisted.deviceId,
