@@ -333,7 +333,8 @@ export class AuthController {
         id: req.user.userId,
         username: req.user.username,
         role: req.user.role,
-        tenantId: (req.user as any).tenantId, // ✅ إضافة مهمة جداً للـ frontend
+        tenantId: (req.user as any).tenantId,
+        branchId: (req.user as any).branchId,
       }
     });
   }
