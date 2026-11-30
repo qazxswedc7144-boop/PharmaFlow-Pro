@@ -306,6 +306,9 @@ definePostgresHttpSuite(
         });
         expect(updated.name).toBe(`${roleName} updated`);
         expect(updated.permissions).toEqual(["users.create"]);
+        await expect(RoleService.updateRole(ctx.tenantAId, created.id, {
+          permissions: ["platform.tenants.read"],
+        })).rejects.toThrow("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
 
         const storedAfterUpdate = await prisma.customRole.findUnique({
           where: { id_tenantId: { id: created.id, tenantId: ctx.tenantAId } },
