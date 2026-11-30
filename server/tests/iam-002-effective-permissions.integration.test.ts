@@ -275,10 +275,14 @@ definePostgresHttpSuite(
     });
 
     it("does not report override save success when PostgreSQL write fails", async () => {
-      await withUnavailableTable("user_permission_overrides", async () => {
+      const writeSpy = vi.spyOn(prisma.userPermissionOverride, "upsert")
+        .mockRejectedValueOnce(new Error("simulated PostgreSQL write failure"));
+      try {
         await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW", ctx.userAId))
           .rejects.toThrow("RBAC_OVERRIDE_WRITE_FAILED");
-      });
+      } finally {
+        writeSpy.mockRestore();
+      }
     });
 
     it("preserves built-in system role definitions while loading tenant roles from PostgreSQL", async () => {

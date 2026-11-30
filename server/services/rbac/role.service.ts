@@ -418,12 +418,17 @@ export class RoleService {
       throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
     const { AuthorizationService } = await import("./authorization.service.js");
-    const actorAllowed = await AuthorizationService.can(
+    const actorDecision = await AuthorizationService.evaluate(
       { userId: actorUserId, tenantId },
       "users.permissions.override",
       { tenantId },
     );
-    if (!actorAllowed) throw new Error("RBAC_OVERRIDE_ACTOR_FORBIDDEN");
+    if (!actorDecision.allowed) {
+      if (actorDecision.reason === "RBAC_PERMISSION_DATA_UNAVAILABLE" || actorDecision.reason === "PLATFORM_IDENTITY_UNAVAILABLE") {
+        throw new Error("RBAC_OVERRIDE_AUTHORIZATION_UNAVAILABLE");
+      }
+      throw new Error("RBAC_OVERRIDE_ACTOR_FORBIDDEN");
+    }
     try {
       await prisma.$transaction(async (tx: any) => {
         const [actorMembership, membership] = await Promise.all([
@@ -477,12 +482,17 @@ export class RoleService {
     }
 
     const { AuthorizationService } = await import("./authorization.service.js");
-    const actorAllowed = await AuthorizationService.can(
+    const actorDecision = await AuthorizationService.evaluate(
       { userId: actorUserId, tenantId },
       "users.permissions.override",
       { tenantId },
     );
-    if (!actorAllowed) throw new Error("RBAC_OVERRIDE_ACTOR_FORBIDDEN");
+    if (!actorDecision.allowed) {
+      if (actorDecision.reason === "RBAC_PERMISSION_DATA_UNAVAILABLE" || actorDecision.reason === "PLATFORM_IDENTITY_UNAVAILABLE") {
+        throw new Error("RBAC_OVERRIDE_AUTHORIZATION_UNAVAILABLE");
+      }
+      throw new Error("RBAC_OVERRIDE_ACTOR_FORBIDDEN");
+    }
 
     try {
       await prisma.$transaction(async (tx: any) => {
