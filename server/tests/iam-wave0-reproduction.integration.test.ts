@@ -399,7 +399,7 @@ definePostgresHttpSuite(
         socket.on("error", reject);
       });
       const { socket, ack } = await connect(tokenA);
-      expect(ack.session.role).toBe("ACCOUNTANT");
+      expect(ack.session.role).toBe("STAFF");
       expect(ack.session.branchId).toBe(ctx.branchAId);
       expect(ack.session.canViewAllBranches).toBe(false);
 
