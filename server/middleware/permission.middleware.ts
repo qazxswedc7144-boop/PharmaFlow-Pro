@@ -25,7 +25,6 @@ async function resolveBranchContext(
   const actor = authReq.user;
   if (!actor) return null;
 
-  const role = String(actor.role || "").toUpperCase();
   let isPlatformOwner = false;
   try {
     const platformIdentity = await prisma.user.findFirst({

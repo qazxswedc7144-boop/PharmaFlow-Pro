@@ -36,12 +36,9 @@ export class RoleService {
 
     try {
         const dbRoles = await prisma.customRole.findMany({
-          where: {
-            OR: [
-              { isSystemRole: true },
-              { tenantId: tenantId || null }
-            ]
-          },
+          where: tenantId
+            ? { OR: [{ isSystemRole: true, tenantId: null }, { tenantId }] }
+            : { isSystemRole: true, tenantId: null },
           include: {
             permissions: {
               include: { permission: true }
@@ -112,6 +109,9 @@ export class RoleService {
       throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
     }
     const cleanName = data.name.trim();
+    if ((data.permissions || []).includes("*")) {
+      throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
+    }
 
     try {
       const createdRole = await prisma.$transaction(async (tx: any) => {
@@ -176,6 +176,9 @@ export class RoleService {
 
     if (!prisma.isConnected?.() || !prisma.customRole || !prisma.rolePermission || !prisma.permission) {
       throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
+    }
+    if ((data.permissions || []).includes("*")) {
+      throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
     }
 
     try {
@@ -269,53 +272,81 @@ export class RoleService {
     roleIds: string[],
     branchId?: string | null
   ): Promise<void> {
-    if (!tenantId) {
-      throw new Error("FATAL: tenantId is mandatory for assignUserRoles");
+    if (!tenantId || !userId || !Array.isArray(roleIds)) {
+      throw new Error("RBAC_ROLE_ASSIGNMENT_INPUT_INVALID");
     }
-
-    // Resolve every role from PostgreSQL within the requested tenant.
-    const roles: RoleDefinition[] = [];
-    for (const roleId of roleIds) {
-      const role = await this.getRoleById(roleId, tenantId);
-      if (!role) throw new Error(`Role ${roleId} does not exist in tenant ${tenantId}`);
-      if (role.tenantId && role.tenantId !== tenantId) {
-        throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role ${roleId} belongs to tenant ${role.tenantId}, not ${tenantId}`);
-      }
-      roles.push(role);
+    if (roleIds.some((roleId) => typeof roleId !== "string" || !roleId.trim())) {
+      throw new Error("RBAC_ROLE_ASSIGNMENT_INPUT_INVALID");
     }
+    const uniqueRoleIds = [...new Set(roleIds)];
 
-    if (!prisma.isConnected?.() || !prisma.userRole) {
+    if (
+      !prisma.isConnected?.() ||
+      !prisma.userRole ||
+      !prisma.tenantUser ||
+      !prisma.branchUser ||
+      !prisma.branch ||
+      !prisma.customRole
+    ) {
       throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
     }
 
-    const bindings: UserRoleBinding[] = roles.map(role => ({
-      userId,
-      tenantId,
-      roleId: role.id,
-      roleName: role.name,
-      branchId: branchId || null
-    }));
-
     try {
       await prisma.$transaction(async (tx: any) => {
+        // Membership, role ownership and branch assignment are checked inside
+        // the same transaction as the replacement to close the cross-tenant
+        // and membership-removal race windows.
+        const targetMembership = await tx.tenantUser.findFirst({
+          where: { tenantId, userId, user: { isActive: true } },
+          select: { userId: true },
+        });
+        if (!targetMembership) {
+          throw new Error("RBAC_TARGET_MEMBERSHIP_REQUIRED");
+        }
+
+        if (branchId) {
+          const branch = await tx.branch.findFirst({
+            where: { id: branchId, tenantId, isActive: true },
+            select: { id: true },
+          });
+          if (!branch) throw new Error("RBAC_BRANCH_NOT_IN_TENANT");
+
+          const branchMembership = await tx.branchUser.findFirst({
+            where: { tenantId, userId, branchId },
+            select: { branchId: true },
+          });
+          if (!branchMembership) throw new Error("RBAC_TARGET_BRANCH_MEMBERSHIP_REQUIRED");
+        }
+
+        const roles = uniqueRoleIds.length
+          ? await tx.customRole.findMany({
+              where: { id: { in: uniqueRoleIds }, tenantId },
+              select: { id: true, tenantId: true, name: true, isSystemRole: true },
+            })
+          : [];
+        if (roles.length !== uniqueRoleIds.length) {
+          throw new Error("RBAC_ROLE_NOT_IN_TENANT");
+        }
+
         await tx.userRole.deleteMany({ where: { userId, tenantId } });
-        for (const binding of bindings) {
+        for (const role of roles) {
+          if (role.tenantId !== tenantId) throw new Error("RBAC_CROSS_TENANT_ROLE_FORBIDDEN");
           await tx.userRole.create({
             data: {
-              userId: binding.userId,
-              tenantId: binding.tenantId,
-              roleId: binding.roleId,
-              branchId: binding.branchId
-            }
+              userId,
+              tenantId,
+              roleId: role.id,
+              branchId: branchId || null,
+            },
           });
         }
-      });
+      }, { isolationLevel: "Serializable" });
     } catch (err) {
       console.error("[RoleService] DB role assignment failed closed:", err);
+      if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
       throw new Error("RBAC_ROLE_ASSIGNMENT_FAILED");
     }
 
-    this.inMemoryUserRoles.delete(`${tenantId}:${userId}`);
     PermissionService.invalidateUserCache(tenantId, userId);
   }
 

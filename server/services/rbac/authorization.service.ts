@@ -156,15 +156,17 @@ export class AuthorizationService {
     // Platform authority is reloaded from PostgreSQL on every decision. JWT
     // role/permissions claims and tenant role mappings are not authoritative.
     let verifiedPlatformOwner = false;
-    try {
-      const platformIdentity = await prisma.user.findFirst({
-        where: { id: user.userId, isActive: true },
-        select: { role: true },
-      });
-      verifiedPlatformOwner = platformIdentity?.role === "PLATFORM_OWNER";
-    } catch (error) {
-      console.error("[AuthService] Platform identity lookup failed closed:", error);
-      return { allowed: false, reason: "PLATFORM_IDENTITY_UNAVAILABLE" };
+    if (isPlatformControlPermission || roleUpper === "PLATFORM_OWNER" || roleUpper === "SUPER_ADMIN") {
+      try {
+        const platformIdentity = await prisma.user.findFirst({
+          where: { id: user.userId, isActive: true },
+          select: { role: true },
+        });
+        verifiedPlatformOwner = platformIdentity?.role === "PLATFORM_OWNER";
+      } catch (error) {
+        console.error("[AuthService] Platform identity lookup failed closed:", error);
+        return { allowed: false, reason: "PLATFORM_IDENTITY_UNAVAILABLE" };
+      }
     }
 
     if (isPlatformControlPermission) {
@@ -216,7 +218,7 @@ export class AuthorizationService {
     // Claims are deliberately excluded from authorization. They may be stale,
     // copied from another tenant, or contain a wildcard. PostgreSQL RBAC is
     // the sole source for tenant permissions.
-    if (effective.has('*') || effective.has(permissionKey)) {
+    if (effective.has(permissionKey)) {
       return { allowed: true, reason: `Permission granted via role matrix for ${permissionKey}` };
     }
 
