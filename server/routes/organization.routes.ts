@@ -214,7 +214,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
         data: {
           tenantId,
           userId: authReq.user?.userId || null,
-          action: "USER_CREATE",
+          action: "USER_REGISTER",
           entity: "User",
           entityId: user.id,
           before: null,
