@@ -359,7 +359,16 @@ definePostgresHttpSuite(
       });
 
       const token = tokenFor(user.id, username, "ACCOUNTANT", ctx.tenantAId);
-      const result = await http("/api/accounting/journal", { method: "POST", body: {}, token });
+      const result = await http("/api/accounting/journal", {
+        method: "POST",
+        token,
+        body: {
+          lines: [
+            { accountId: "00000000-0000-4000-8000-000000000001", debit: 1, credit: 0 },
+            { accountId: "00000000-0000-4000-8000-000000000002", debit: 0, credit: 1 },
+          ],
+        },
+      });
 
       expect(result.status, JSON.stringify(result.body)).toBe(403);
       expect(result.body.error).toBe("TRUSTED_BRANCH_CONTEXT_REQUIRED");
