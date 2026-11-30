@@ -9,18 +9,25 @@ import { RoleManagement } from '../components/RoleManagement';
 import { PermissionMatrix } from '../components/PermissionMatrix';
 import { BranchSecurityManager } from '../components/BranchSecurityManager';
 import { useAuthStore } from '../../../store/authStore';
+import { can } from '../../../utils/permissions';
 
 export const OrganizationModule: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'roles' | 'matrix' | 'branches'>('dashboard');
-  const { tenantId, user } = useAuthStore();
+  const { tenantId, user, permissions, permissionsLoaded } = useAuthStore();
 
-  const tabs = [
+  const allTabs = [
     { id: 'dashboard', label: 'لوحة الهيكل والمؤشرات', icon: Layers },
     { id: 'users', label: 'المستخدمون والصلاحيات', icon: Users },
     { id: 'roles', label: 'الأدوار والمجموعات', icon: KeyRound },
     { id: 'matrix', label: 'مصفوفة الصلاحيات', icon: Grid },
     { id: 'branches', label: 'أمان وضوابط الفروع', icon: Building2 },
   ] as const;
+  const tabs = allTabs.filter((tab) => {
+    if (tab.id === 'dashboard') return can('users.view', permissions, permissionsLoaded);
+    if (tab.id === 'users') return can('users.view', permissions, permissionsLoaded);
+    if (tab.id === 'roles' || tab.id === 'matrix') return can('users.roles.manage', permissions, permissionsLoaded);
+    return can('branches.view', permissions, permissionsLoaded) || can('users.view', permissions, permissionsLoaded);
+  });
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
@@ -46,7 +53,7 @@ export const OrganizationModule: React.FC = () => {
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex items-center gap-1.5 bg-slate-50 p-1.5 rounded-2xl border border-slate-200/60 overflow-x-auto custom-scrollbar">
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 p-1.5 rounded-2xl border border-slate-200/60">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -70,6 +77,7 @@ export const OrganizationModule: React.FC = () => {
 
       {/* Main View Area */}
       <div>
+        {tabs.length === 0 && <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">لا توجد صلاحية لعرض وحدات إدارة المؤسسة.</div>}
         {activeTab === 'dashboard' && <OrganizationDashboard onNavigateTab={(tab) => setActiveTab(tab as any)} />}
         {activeTab === 'users' && <UserManagement />}
         {activeTab === 'roles' && <RoleManagement />}
