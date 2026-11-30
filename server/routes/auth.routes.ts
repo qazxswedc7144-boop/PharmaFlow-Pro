@@ -678,6 +678,13 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
       return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "Refresh token is invalid, revoked, or expired." });
     }
 
+    if (typeof decoded?.userId !== "string" || !decoded.userId) {
+      return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "Refresh token identity is invalid." });
+    }
+    if (record.userId !== decoded.userId) {
+      return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "Refresh token owner does not match its stored record." });
+    }
+
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId }
     });
@@ -690,14 +697,30 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
       return res.status(403).json({ error: "ACCOUNT_SUSPENDED", message: "Account is suspended." });
     }
 
-    const tUser = await prisma.tenantUser.findFirst({
-      where: { userId: user.id }
-    });
+    // Refresh must preserve the tenant embedded in the signed refresh token.
+    // For legacy tokens without tenantId, permit compatibility only when the
+    // user has exactly one active tenant membership; never choose findFirst().
+    const tokenTenantId = typeof decoded.tenantId === "string" ? decoded.tenantId.trim() : "";
+    let tUser = tokenTenantId
+      ? await prisma.tenantUser.findFirst({ where: { userId: user.id, tenantId: tokenTenantId } })
+      : null;
+    if (!tokenTenantId) {
+      const memberships = await prisma.tenantUser.findMany({
+        where: { userId: user.id },
+        select: { tenantId: true },
+        take: 2,
+      });
+      if (memberships.length === 1) {
+        tUser = await prisma.tenantUser.findFirst({
+          where: { userId: user.id, tenantId: memberships[0]!.tenantId },
+        });
+      }
+    }
     const tenantId = tUser?.tenantId || null;
     if (!tenantId) {
       return res.status(403).json({
-        error: "TRUSTED_TENANT_CONTEXT_REQUIRED",
-        message: "No active tenant membership is available for this authenticated user."
+        error: "TENANT_MEMBERSHIP_REQUIRED",
+        message: "The refresh token tenant is no longer assigned to this user."
       });
     }
 
