@@ -67,6 +67,7 @@ definePostgresHttpSuite(
       const { accountingRouter } = await import("../routes/accounting.routes.js");
       const { default: securityRouter } = await import("../routes/security.routes.js");
       const { default: replicationRouter } = await import("../modules/replication/replication.router.js");
+      const { saasRouter } = await import("../modules/saas/saas.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
@@ -82,6 +83,7 @@ definePostgresHttpSuite(
       app.use("/api/accounting", accountingRouter);
       app.use("/api/security", securityRouter);
       app.use("/api/replication", replicationRouter);
+      app.use("/api/saas", saasRouter);
 
       // Test-only probe through the real production permission middleware.
       app.get(
@@ -1177,6 +1179,20 @@ definePostgresHttpSuite(
       const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
       await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
       expect(await closed).toBe(4403);
+    });
+
+    it("denies tenant administrators from platform SaaS metrics, plan seeding, and other-tenant subscription status", async () => {
+      const metrics = await http("/api/saas/metrics");
+      expect(metrics.status, JSON.stringify(metrics.body)).toBe(403);
+
+      const seedPlans = await http("/api/saas/seed-plans", { method: "POST", body: {} });
+      expect(seedPlans.status, JSON.stringify(seedPlans.body)).toBe(403);
+
+      const crossTenantStatus = await http(`/api/saas/subscription-status/${ctx.tenantBId}`);
+      expect(crossTenantStatus.status, JSON.stringify(crossTenantStatus.body)).toBe(403);
+
+      const ownTenantStatus = await http(`/api/saas/subscription-status/${ctx.tenantAId}`);
+      expect(ownTenantStatus.status, JSON.stringify(ownTenantStatus.body)).toBe(200);
     });
 
     it("IAM-004 rejects duplicate usernames without returning a false success", async () => {
