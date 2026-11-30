@@ -62,6 +62,8 @@ definePostgresHttpSuite(
       ctx = getContext();
       const app = express();
       app.use(express.json({ limit: "1mb" }));
+      const { requireRoles } = await import("../middleware/auth.middleware.js");
+      const { Role } = await import("@prisma/client");
       const { default: organizationRouter } = await import("../routes/organization.routes.js");
       const { default: rbacRouter } = await import("../routes/rbac.routes.js");
       const { authRouter } = await import("../routes/auth.routes.js");
@@ -82,6 +84,7 @@ definePostgresHttpSuite(
       app.use("/api", authenticateToken);
       app.use("/api", tenantContextMiddleware);
       app.use("/api", subscriptionGuard);
+      app.get("/api/iam/tenant-admin-only", authenticateToken, requireRoles([Role.TENANT_ADMIN]), (_req, res) => res.json({ success: true }));
       app.use("/api/organization", organizationRouter);
       app.use("/api/rbac", rbacRouter);
       app.use("/api/invoices", invoiceRouter);
@@ -1393,6 +1396,28 @@ definePostgresHttpSuite(
 
       const ownTenantStatus = await http(`/api/saas/subscription-status/${ctx.tenantAId}`);
       expect(ownTenantStatus.status, JSON.stringify(ownTenantStatus.body)).toBe(200);
+    });
+
+    it("does not treat a tenant ADMIN role as TENANT_ADMIN in database-backed requireRoles", async () => {
+      const username = `ci_iam_admin_not_tenant_admin_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ADMIN", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "ADMIN" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      const adminToken = tokenFor(user.id, username, "ADMIN", ctx.tenantAId, ctx.branchAId);
+
+      const tenantAdmin = await http("/api/iam/tenant-admin-only", { token: ctx.tokenA });
+      expect(tenantAdmin.status, JSON.stringify(tenantAdmin.body)).toBe(200);
+
+      const ordinaryAdmin = await http("/api/iam/tenant-admin-only", { token: adminToken });
+      expect(ordinaryAdmin.status, JSON.stringify(ordinaryAdmin.body)).toBe(403);
+      expect(ordinaryAdmin.body.error).toBe("ACCESS_DENIED");
     });
 
     it("keeps STAFF registration compatible while blocking tenant role escalation", async () => {
