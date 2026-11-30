@@ -6,10 +6,10 @@ import { Duplex } from "stream";
 import url from "url";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "crypto";
-import { Role } from "@prisma/client";
+import { prisma } from "../../database/prisma.js";
+import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 import { ReplicationSubscriber } from "./replication.subscriber.js";
 import { ReplicationEvent, ClientConnectionInfo } from "./replication.types.js";
-import { tenantPrisma } from "../../database/tenantPrisma.js";
 import { getJwtSecret } from "../../security/jwtSecrets.js";
 
 // ---------------------------------------------------------------------------
@@ -24,20 +24,7 @@ const RATE_LIMIT_MAX_MESSAGES = 50;
 
 
 
-const AUTHORIZED_ROLES = new Set<string>([
-  Role.ADMIN,
-  Role.ACCOUNTANT,
-  Role.PHARMACIST,
-  Role.INVENTORY_MANAGER,
-  Role.TENANT_ADMIN,
-  Role.PLATFORM_OWNER,
-]);
-
-const BRANCH_SWITCH_ALLOWED_ROLES = new Set<string>([
-  Role.ADMIN,
-  Role.TENANT_ADMIN,
-  Role.PLATFORM_OWNER,
-]);
+const AUTH_REVALIDATION_INTERVAL_MS = 5_000;
 
 // ---------------------------------------------------------------------------
 // الأنواع
@@ -45,7 +32,7 @@ const BRANCH_SWITCH_ALLOWED_ROLES = new Set<string>([
 
 interface JwtPayload {
   userId?: string;
-  role?: Role;
+  role?: string;
   branchId?: string;
   tenantId?: string;
   exp?: number;
@@ -84,12 +71,12 @@ export class ReplicationGateway {
 
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
 
-    ReplicationSubscriber.addMessageHandler((_channel, event) => {
-      this.routeEventToClients(event);
+    ReplicationSubscriber.addMessageHandler((channel, event) => {
+      void this.routeEventToClients(event, channel);
     });
 
     server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-      this.handleUpgrade(request, socket, head);
+      void this.handleUpgrade(request, socket, head);
     });
 
     this.wss.on("connection", (ws: CustomWebSocket, session: ClientConnectionInfo) => {
@@ -120,7 +107,7 @@ export class ReplicationGateway {
   // Upgrade + JWT Auth
   // -------------------------------------------------------------------------
 
-  private static handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
+  private static async handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     try {
       const parsedUrl = url.parse(request.url || "", true);
       if (parsedUrl.pathname !== "/ws") return;
@@ -128,7 +115,6 @@ export class ReplicationGateway {
       const token =
         (parsedUrl.query.token as string | undefined) ||
         this.extractTokenFromCookies(request.headers.cookie);
-
       if (!token) {
         this.rejectUpgrade(socket, 401, "Unauthorized", "Missing credentials");
         return;
@@ -136,53 +122,134 @@ export class ReplicationGateway {
 
       let decoded: JwtPayload;
       try {
-        decoded = jwt.verify(token, getJwtSecret(), {
-          algorithms: ["HS256"], // يمنع algorithm confusion
-        }) as JwtPayload;
+        decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as JwtPayload;
       } catch (err: any) {
         this.rejectUpgrade(socket, 403, "Forbidden", `Invalid JWT: ${err?.message ?? "unknown"}`);
         return;
       }
 
-      // التحقق من انتهاء JWT
-      if (typeof decoded.exp !== "number") {
-        this.rejectUpgrade(socket, 403, "Forbidden", "JWT missing exp claim");
+      if (typeof decoded.exp !== "number" || decoded.exp * 1000 <= Date.now()) {
+        this.rejectUpgrade(socket, 403, "Forbidden", "JWT expired or missing exp claim");
         return;
       }
-      if (decoded.exp * 1000 <= Date.now()) {
-        this.rejectUpgrade(socket, 403, "Forbidden", "JWT expired");
-        return;
-      }
-
-      // إجبارية tenantId
-      if (!decoded.tenantId || typeof decoded.tenantId !== "string") {
-        this.rejectUpgrade(socket, 403, "Forbidden", "JWT missing tenantId");
+      if (typeof decoded.userId !== "string" || !decoded.userId || typeof decoded.tenantId !== "string" || !decoded.tenantId) {
+        this.rejectUpgrade(socket, 403, "Forbidden", "JWT missing trusted identity claims");
         return;
       }
 
-      if (!decoded.role || !AUTHORIZED_ROLES.has(decoded.role)) {
-        this.rejectUpgrade(socket, 403, "Forbidden", `Unauthorized role: ${decoded.role ?? "none"}`);
+      // JWT role/permission claims are deliberately ignored. Resolve the current
+      // database identity, tenant membership and branch membership instead.
+      const authorization = await this.resolveSessionAuthorization(
+        decoded.userId,
+        decoded.tenantId,
+        typeof decoded.branchId === "string" && decoded.branchId ? decoded.branchId : null
+      );
+      if (!authorization) {
+        this.rejectUpgrade(socket, 403, "Forbidden", "Current database authorization denied WebSocket access");
         return;
       }
 
-      const branchId = decoded.branchId || "GENERIC";
-      const role = decoded.role;
-      const tenantId = decoded.tenantId;
+      const session: ClientConnectionInfo = {
+        sessionId: randomUUID(),
+        userId: decoded.userId,
+        tenantId: decoded.tenantId,
+        branchId: typeof decoded.branchId === "string" && decoded.branchId ? decoded.branchId : null,
+        role: authorization.role,
+        canViewAllBranches: authorization.canViewAllBranches,
+        authorizationCheckedAt: Date.now(),
+        connectedAt: new Date().toISOString(),
+      };
 
       this.wss?.handleUpgrade(request, socket, head, (ws: CustomWebSocket) => {
-        const session: ClientConnectionInfo = {
-          sessionId: randomUUID(),
-          userId: decoded.userId || "unknown",
-          tenantId,
-          branchId,
-          role,
-          connectedAt: new Date().toISOString(),
-        };
         this.wss?.emit("connection", ws, session);
       });
     } catch (err: any) {
-      console.error("[REPLICATION_GATEWAY] Upgrade intercept failure:", err?.message ?? err);
-      try { socket.destroy(); } catch { /* noop */ }
+      console.error("[REPLICATION_GATEWAY] Upgrade authorization failed closed:", err?.message ?? err);
+      this.rejectUpgrade(socket, 503, "Service Unavailable", "Authorization service unavailable");
+    }
+  }
+
+  private static async resolveSessionAuthorization(
+    userId: string,
+    tenantId: string,
+    branchId: string | null
+  ): Promise<{ role: string; canViewAllBranches: boolean } | null> {
+    const user = await prisma.user.findFirst({
+      where: { id: userId, isActive: true },
+      select: { role: true },
+    });
+    if (!user) return null;
+
+    const isPlatformOwner = String(user.role).toUpperCase() === "PLATFORM_OWNER";
+    let effectiveRole = String(user.role).toUpperCase();
+
+    if (!isPlatformOwner) {
+      const membership = await prisma.tenantUser.findFirst({
+        where: { tenantId, userId, user: { isActive: true } },
+        select: { role: true },
+      });
+      if (!membership) return null;
+
+      effectiveRole = String(membership.role || "").toUpperCase();
+      if (effectiveRole === "STAFF") {
+        const membershipCount = await prisma.tenantUser.count({
+          where: { userId, user: { isActive: true } },
+        });
+        if (membershipCount === 1) effectiveRole = String(user.role).toUpperCase();
+      }
+    }
+
+    if (branchId) {
+      const branch = await prisma.branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true },
+      });
+      if (!branch) return null;
+
+      if (!isPlatformOwner && effectiveRole !== "TENANT_ADMIN" && effectiveRole !== "OWNER") {
+        const branchMembership = await prisma.branchUser.findFirst({
+          where: { tenantId, userId, branchId },
+          select: { id: true },
+        });
+        if (!branchMembership) return null;
+      }
+    }
+
+    const userContext = { userId, tenantId, role: effectiveRole };
+    const canViewAllBranches = await AuthorizationService.can(
+      userContext,
+      "sync.all_branches",
+      { tenantId }
+    );
+    const canViewBranch = branchId
+      ? await AuthorizationService.can(userContext, "sync.view", { tenantId, branchId })
+      : false;
+
+    if (branchId ? (!canViewBranch && !canViewAllBranches) : !canViewAllBranches) return null;
+    return { role: effectiveRole, canViewAllBranches };
+  }
+
+  private static async revalidateSession(ws: CustomWebSocket): Promise<boolean> {
+    const session = ws.session;
+    if (!session) return false;
+    try {
+      const authorization = await this.resolveSessionAuthorization(
+        session.userId,
+        session.tenantId,
+        session.branchId
+      );
+      if (!authorization) {
+        try { ws.close(4403, "Authorization revoked"); } catch { try { ws.terminate(); } catch { /* noop */ } }
+        return false;
+      }
+      session.role = authorization.role;
+      session.canViewAllBranches = authorization.canViewAllBranches;
+      session.authorizationCheckedAt = Date.now();
+      return true;
+    } catch (error: any) {
+      console.error("[REPLICATION_GATEWAY] Session revalidation failed closed:", error?.message ?? error);
+      try { ws.close(1011, "Authorization unavailable"); } catch { try { ws.terminate(); } catch { /* noop */ } }
+      return false;
     }
   }
 
@@ -206,7 +273,7 @@ export class ReplicationGateway {
     userSessions.add(session.sessionId);
     this.sessionsByUser.set(session.userId, userSessions);
 
-    console.log(`🔌 [REPLICATION_GATEWAY] Client connected: user=${session.userId}, tenant=${session.tenantId}, role=${session.role}, branch=${session.branchId}`);
+    console.log(`🔌 [REPLICATION_GATEWAY] Client connected: user=${session.userId}, tenant=${session.tenantId}, role=${session.role}, branch=${session.branchId || "none"}`);
 
     try {
       ws.send(JSON.stringify({
@@ -261,29 +328,38 @@ export class ReplicationGateway {
 
     switch (msg?.type) {
       case "Heartbeat":
-        try { ws.send(JSON.stringify({ type: "HeartbeatAck", timestamp: Date.now() })); } catch { /* noop */ }
+        void this.revalidateSession(ws).then((valid) => {
+          if (valid) {
+            try { ws.send(JSON.stringify({ type: "HeartbeatAck", timestamp: Date.now() })); } catch { /* noop */ }
+          }
+        });
         return;
-      case "ChangeBranch":
-        if (!BRANCH_SWITCH_ALLOWED_ROLES.has(session.role)) return;
+      case "ChangeBranch": {
         const targetBranch = typeof msg.branchId === "string" ? msg.branchId.trim() : null;
         if (!targetBranch) return;
 
-        (async () => {
+        void (async () => {
           try {
-            const branchRecord = await tenantPrisma.branch.findFirst({
-              where: { id: targetBranch, tenantId: session.tenantId }
-            });
-            if (!branchRecord) {
-              try { ws.send(JSON.stringify({ type: "Error", message: "Unauthorized branch switch: branch does not exist or belongs to another tenant" })); } catch {}
+            const authorization = await this.resolveSessionAuthorization(
+              session.userId,
+              session.tenantId,
+              targetBranch
+            );
+            if (!authorization) {
+              try { ws.send(JSON.stringify({ type: "Error", message: "Branch access denied" })); } catch { /* noop */ }
               return;
             }
             session.branchId = targetBranch;
+            session.role = authorization.role;
+            session.canViewAllBranches = authorization.canViewAllBranches;
+            session.authorizationCheckedAt = Date.now();
             try { ws.send(JSON.stringify({ type: "BranchChanged", branchId: targetBranch })); } catch { /* noop */ }
           } catch {
-            try { ws.send(JSON.stringify({ type: "Error", message: "Branch verification failed" })); } catch {}
+            try { ws.send(JSON.stringify({ type: "Error", message: "Branch authorization unavailable" })); } catch { /* noop */ }
           }
         })();
         return;
+      }
       default: return;
     }
   }
@@ -295,7 +371,11 @@ export class ReplicationGateway {
         return;
       }
       ws.isAlive = false;
-      try { ws.ping(); } catch { /* noop */ }
+      void this.revalidateSession(ws).then((valid) => {
+        if (valid && ws.readyState === WebSocket.OPEN) {
+          try { ws.ping(); } catch { /* noop */ }
+        }
+      });
     });
   }
 
@@ -303,40 +383,48 @@ export class ReplicationGateway {
   // توجيه الأحداث — مع عزل الـ tenant + anti-loopback + scope
   // -------------------------------------------------------------------------
 
-  private static routeEventToClients(event: ReplicationEvent): void {
-    if (!event || !event.id) return;
-
-    if (!event.tenantId) {
-      console.error(`[REPLICATION_GATEWAY] Dropped event ${event.id}: missing tenantId.`);
+  private static async routeEventToClients(event: ReplicationEvent, channel: string): Promise<void> {
+    if (!event || !event.id || !event.tenantId || !event.branchId) {
+      console.error("[REPLICATION_GATEWAY] Dropped replication event with missing identity/scope.");
       return;
     }
 
-    const enriched = event as EnrichedReplicationEvent;
-    const originSessionId = enriched.originSessionId;
-    const scope = enriched.scope;
+    const originSessionId = event.originSessionId;
+    const scope = event.scope;
 
-    this.activeSockets.forEach((ws) => {
+    await Promise.all(Array.from(this.activeSockets.values()).map(async (ws) => {
       if (!ws.session || ws.readyState !== WebSocket.OPEN) return;
 
-      // عزل المؤسسات
-      if (event.tenantId && ws.session.tenantId !== event.tenantId) return;
+      // Revalidate at most every five seconds, and always fail closed on DB/cache errors.
+      if (Date.now() - (ws.session.authorizationCheckedAt || 0) >= AUTH_REVALIDATION_INTERVAL_MS) {
+        const valid = await this.revalidateSession(ws);
+        if (!valid || ws.readyState !== WebSocket.OPEN || !ws.session) return;
+      }
 
-      // Anti-loopback
+      if (ws.session.tenantId !== event.tenantId) return;
       if (originSessionId && ws.session.sessionId === originSessionId) return;
 
-      // Scope filter
-      if (scope === "SAME_BRANCH" && ws.session.branchId !== event.branchId) return;
+      if (channel.startsWith("branch:")) {
+        const targetBranchId = channel.slice("branch:".length);
+        if (!targetBranchId) return;
+        if (ws.session.branchId !== targetBranchId && !ws.session.canViewAllBranches) return;
+      } else if (channel === "group:all") {
+        if (scope === "SAME_BRANCH") {
+          if (ws.session.branchId !== event.branchId && !ws.session.canViewAllBranches) return;
+        } else if (!ws.session.canViewAllBranches) {
+          return;
+        }
+      } else {
+        return;
+      }
 
-      // Backpressure
       if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
         try { ws.terminate(); } catch { /* noop */ }
         return;
       }
 
-      try {
-        ws.send(JSON.stringify({ type: "ReplicationEvent", event }));
-      } catch { /* noop */ }
-    });
+      try { ws.send(JSON.stringify({ type: "ReplicationEvent", event })); } catch { /* noop */ }
+    }));
   }
 
   // -------------------------------------------------------------------------

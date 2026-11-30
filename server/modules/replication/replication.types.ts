@@ -48,8 +48,10 @@ export interface ClientConnectionInfo {
   sessionId: string;
   userId: string;
   tenantId: string;
-  branchId: string;
+  branchId: string | null;
   role: string;
+  canViewAllBranches: boolean;
+  authorizationCheckedAt: number;
   connectedAt: string;
 }
 

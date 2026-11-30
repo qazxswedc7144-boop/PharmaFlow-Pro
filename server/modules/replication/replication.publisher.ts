@@ -66,6 +66,9 @@ export class ReplicationPublisher {
       sequence,
       vectorClock,
       checksum,
+      scope: params.targetBranchId || (params.targetBranchIds && params.targetBranchIds.length > 0)
+        ? "SAME_BRANCH"
+        : "ALL_BRANCHES",
     };
 
     try {
