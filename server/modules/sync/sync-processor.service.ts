@@ -225,9 +225,16 @@ export class SyncProcessorService {
       );
     }
 
-    const deviceVerification = await DeviceService.verifyDevice(tenantId, envelope.deviceId);
+    const deviceVerification = await DeviceService.verifyDevice(tenantId, envelope.deviceId, targetBranchId);
     if (!deviceVerification.allowed) {
-      return this.buildRejectResponse(deviceVerification.status === "REVOKED" ? "DEVICE_REVOKED" : "DEVICE_SUSPENDED", deviceVerification.reason || "الجهاز ملغى أو معلق.", tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary);
+      const deviceErrorCode = deviceVerification.reason === "DEVICE_BRANCH_MISMATCH"
+        ? "DEVICE_BRANCH_MISMATCH"
+        : deviceVerification.status === "REVOKED"
+          ? "DEVICE_REVOKED"
+          : deviceVerification.status === "SUSPENDED"
+            ? "DEVICE_SUSPENDED"
+            : "DEVICE_AUTHORITY_UNAVAILABLE";
+      return this.buildRejectResponse(deviceErrorCode, deviceVerification.reason || "الجهاز غير مخول للمزامنة.", tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary);
     }
 
     DeviceService.touchDevice(tenantId, envelope.deviceId);

@@ -198,7 +198,7 @@ export class DeviceService {
   /**
    * Verifies if a device is allowed to synchronize
    */
-  static async verifyDevice(tenantId: string, deviceId: string): Promise<{
+  static async verifyDevice(tenantId: string, deviceId: string, branchId?: string | null): Promise<{
     allowed: boolean;
     status: DeviceStatus;
     reason?: string;
@@ -213,6 +213,9 @@ export class DeviceService {
       }
       const cached = this.deviceCache.get(this.getCacheKey(tenantId, deviceId));
       if (!cached) return { allowed: true, status: "UNKNOWN" };
+      if (branchId !== undefined && (cached.branchId || null) !== branchId) {
+        return { allowed: false, status: "UNKNOWN", reason: "DEVICE_BRANCH_MISMATCH", device: cached };
+      }
       if (cached.status === "REVOKED" || cached.status === "SUSPENDED") {
         return { allowed: false, status: cached.status, reason: cached.revocationReason || undefined, device: cached };
       }
@@ -235,6 +238,11 @@ export class DeviceService {
       const cacheKey = this.getCacheKey(tenantId, deviceId);
       const device = this.fromDatabaseRecord(dbDevice, this.deviceCache.get(cacheKey));
       this.deviceCache.set(cacheKey, device);
+
+      // A device is bound to one tenant/branch pair; user membership cannot rebind it.
+      if (branchId !== undefined && (device.branchId || null) !== branchId) {
+        return { allowed: false, status: "UNKNOWN", reason: "DEVICE_BRANCH_MISMATCH", device };
+      }
 
       if (device.status === "REVOKED") {
         return {

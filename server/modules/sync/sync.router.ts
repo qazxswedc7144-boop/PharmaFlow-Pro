@@ -236,6 +236,7 @@ if (!authenticatedUserId) {
 
     const forbiddenResultCodes = new Set([
       "BRANCH_MEMBERSHIP_REQUIRED",
+      "DEVICE_BRANCH_MISMATCH",
       "DELETION_OF_POSTED_DOCUMENT_FORBIDDEN",
       "PERMISSION_DENIED"
     ]);

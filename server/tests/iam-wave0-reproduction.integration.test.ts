@@ -1998,6 +1998,7 @@ definePostgresHttpSuite(
 
       expect(result.status, JSON.stringify(result.body)).toBe(403);
       expect(result.body.success).toBe(false);
+      expect(result.body.errorCode).toBe("DEVICE_BRANCH_MISMATCH");
     });
 
     it("IAM-004 rejects duplicate usernames without returning a false success", async () => {
