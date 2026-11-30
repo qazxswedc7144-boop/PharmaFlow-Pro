@@ -7,6 +7,7 @@ import { ReplicationService } from "./replication.service.js";
 import { ReplicationPublisher } from "./replication.publisher.js";
 import { ReplicationGateway } from "./replication.gateway.js";
 import { BusinessEventType } from "./replication.types.js";
+import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 
 const replicationRouter = Router();
 
@@ -28,8 +29,28 @@ replicationRouter.get(
   requireRoles(REPLICATION_ROLES),
   async (_req: AuthenticatedRequest, res: Response) => {
     try {
+      const tenantId = req.user?.tenantId?.trim();
+      const branchId = req.user?.branchId?.trim() || null;
+      const userId = req.user?.userId || "";
+      if (!tenantId || !userId) {
+        return res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+      }
+
+      const userContext = { userId, tenantId, role: req.user?.role };
+      const canViewAllBranches = await AuthorizationService.can(
+        userContext,
+        "sync.all_branches",
+        { tenantId },
+      );
+      const canViewBranch = branchId
+        ? await AuthorizationService.can(userContext, "sync.view", { tenantId, branchId })
+        : false;
+      if (!canViewAllBranches && !canViewBranch) {
+        return res.status(403).json({ success: false, error: "SYNC_VIEW_FORBIDDEN" });
+      }
+
       const stats = await ReplicationService.getReplicationMetrics();
-      const activeSessions = ReplicationGateway.getActiveSessions();
+      const activeSessions = ReplicationGateway.getActiveSessions(tenantId, branchId, canViewAllBranches);
       return res.json({
         success: true,
         ...stats,
