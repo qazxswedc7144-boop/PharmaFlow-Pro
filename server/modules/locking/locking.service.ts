@@ -172,8 +172,9 @@ export class LockingService {
         if (parts.length >= 3) {
           const bId = parts[1];
           const actualKey = parts.slice(2).join(":");
+          // The Redis token is a bearer secret accepted by release/extend.
+          // Never expose it through a diagnostic listing.
           result.push({
-            id: token,
             lockKey: actualKey,
             branchId: bId,
             status: "ACQUIRED"
