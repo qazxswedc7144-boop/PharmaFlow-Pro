@@ -1,6 +1,6 @@
 import express from "express";
 import jwt from "jsonwebtoken";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { definePostgresHttpSuite, type PostgresHttpContext } from "./helpers/postgres-http.integration.helpers.js";
@@ -10,6 +10,8 @@ import { subscriptionGuard } from "../middleware/subscription.middleware.js";
 import { getJwtSecret } from "../security/jwtSecrets.js";
 import { prisma } from "../database/prisma.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { RoleService } from "../services/rbac/role.service.js";
 
 definePostgresHttpSuite(
   "IAM-002 effective permissions isolation — PostgreSQL integration",
@@ -109,6 +111,68 @@ definePostgresHttpSuite(
     it("rejects Tenant A administrator reading a Tenant B user's permissions", async () => {
       const result = await getPermissions(ctx.userBId, ctx.tokenA);
       expect([403, 404]).toContain(result.status);
+    });
+
+    it("refreshes effective-permission cache for ALLOW → DENY and DENY → ALLOW overrides", async () => {
+      const permissionKey = "users.create";
+      try {
+        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "ALLOW");
+        expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(permissionKey)).toBe(true);
+
+        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "DENY");
+        expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(permissionKey)).toBe(false);
+
+        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "ALLOW");
+        expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(permissionKey)).toBe(true);
+      } finally {
+        await RoleService.removeUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey);
+      }
+    });
+
+    it("denies AuthorizationService.evaluate when override loading fails, even if claims contain permission", async () => {
+      const spy = vi.spyOn(prisma.userPermissionOverride, "findMany").mockRejectedValueOnce(new Error("simulated override DB failure"));
+      try {
+        const decision = await AuthorizationService.evaluate({
+          userId: cashierId,
+          username: createdUsername,
+          role: "CASHIER",
+          tenantId: ctx.tenantAId,
+          isActive: true,
+          permissions: ["users.create"],
+        }, "users.create", { tenantId: ctx.tenantAId });
+        expect(decision.allowed).toBe(false);
+        expect(decision.reason).toBe("RBAC_PERMISSION_DATA_UNAVAILABLE");
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("denies AuthorizationService.evaluate when role loading fails, even if claims contain permission", async () => {
+      const spy = vi.spyOn(prisma.userRole, "findMany").mockRejectedValueOnce(new Error("simulated role DB failure"));
+      try {
+        const decision = await AuthorizationService.evaluate({
+          userId: cashierId,
+          username: createdUsername,
+          role: "CASHIER",
+          tenantId: ctx.tenantAId,
+          isActive: true,
+          permissions: ["users.create"],
+        }, "users.create", { tenantId: ctx.tenantAId });
+        expect(decision.allowed).toBe(false);
+        expect(decision.reason).toBe("RBAC_PERMISSION_DATA_UNAVAILABLE");
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it("does not report override save success when PostgreSQL write fails", async () => {
+      const spy = vi.spyOn(prisma.userPermissionOverride, "upsert").mockRejectedValueOnce(new Error("simulated override write failure"));
+      try {
+        await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW"))
+          .rejects.toThrow("RBAC_OVERRIDE_WRITE_FAILED");
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it("uses TenantUser.role per tenant and refreshes cached permissions after role change", async () => {
