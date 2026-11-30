@@ -3,6 +3,8 @@ import { Router, Request, Response } from "express";
 import { SaasService } from "./saas.service.js";
 import { authenticateToken, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
 import bcrypt from "bcryptjs";
+import { requirePermission } from "../../middleware/permission.middleware.js";
+import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 
 export const saasRouter = Router();
 
@@ -63,17 +65,8 @@ saasRouter.post("/register-tenant", async (req: Request, res: Response) => {
  * Returns Platform Owner Dashboard statistics. Scoped to PLATFORM_OWNER.
  * But we also allow a fallback so standard admins can inspect during Phase 5 validation.
  */
-saasRouter.get("/metrics", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+saasRouter.get("/metrics", authenticateToken, requirePermission("platform.dashboard.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    // Check if the user is authorized as Platform Owner
-    const isPlatformOwner = req.user?.role === "PLATFORM_OWNER" || req.user?.role === "ADMIN";
-    if (!isPlatformOwner) {
-      return res.status(403).json({
-        success: false,
-        message: "هذا الإجراء مخصص لمالك المنصة السحابية الرئيسي فقط.",
-      });
-    }
-
     const metrics = await SaasService.getPlatformOwnerMetrics();
     return res.json({
       success: true,
@@ -94,7 +87,23 @@ saasRouter.get("/metrics", authenticateToken, async (req: AuthenticatedRequest, 
 saasRouter.get("/subscription-status/:tenantId", authenticateToken, async (req: Request, res: Response) => {
   try {
     const { tenantId } = req.params;
-    const limitCheck = await SaasService.checkSubscriptionLimit(tenantId || "");
+    const targetTenantId = typeof tenantId === "string" ? tenantId.trim() : "";
+    const actor = req.user;
+    if (!targetTenantId || !actor?.userId) {
+      return res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    }
+
+    const sameTenant = Boolean(actor.tenantId && actor.tenantId === targetTenantId);
+    const canReadPlatformTenant = await AuthorizationService.can(
+      { userId: actor.userId, tenantId: actor.tenantId, role: actor.role },
+      "platform.tenants.read",
+      actor.tenantId ? { tenantId: actor.tenantId } : undefined,
+    );
+    if (!sameTenant && !canReadPlatformTenant) {
+      return res.status(403).json({ success: false, error: "CROSS_TENANT_SUBSCRIPTION_ACCESS_FORBIDDEN" });
+    }
+
+    const limitCheck = await SaasService.checkSubscriptionLimit(targetTenantId);
     return res.json({
       success: true,
       ...limitCheck,
@@ -111,7 +120,7 @@ saasRouter.get("/subscription-status/:tenantId", authenticateToken, async (req: 
  * POST /api/saas/seed-plans
  * Admin utility to trigger plan synchronization
  */
-saasRouter.post("/seed-plans", async (_req: Request, res: Response) => {
+saasRouter.post("/seed-plans", authenticateToken, requirePermission("platform.subscriptions.manage"), async (_req: Request, res: Response) => {
   try {
     await SaasService.seedSubscriptionPlans();
     return res.json({
