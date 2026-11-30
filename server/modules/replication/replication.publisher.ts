@@ -92,6 +92,7 @@ export class ReplicationPublisher {
       // 4. Generate immutable audit trail event: REPLICATION_PUBLISHED
       await prisma.auditLog.create({
         data: {
+          tenantId,
           action: "REPLICATION_PUBLISHED",
           entity: "ReplicationEvent",
           entityId: event.id,
