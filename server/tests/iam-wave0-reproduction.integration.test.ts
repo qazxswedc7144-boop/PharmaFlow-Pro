@@ -235,6 +235,81 @@ definePostgresHttpSuite(
       expect(branchMembership).not.toBeNull();
     });
 
+    it("keeps organization and RBAC administration tenant-wide while allowing explicit branch role assignment", async () => {
+      const actorUsername = `ci_iam_branch_admin_scope_${ctx.suffix}`;
+      const targetUsername = `ci_iam_branch_admin_target_${ctx.suffix}`;
+      createdUsernames.push(actorUsername, targetUsername);
+      const actor = await prisma.user.create({
+        data: { username: actorUsername, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: actor.id, role: "STAFF" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: actor.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      const target = await prisma.user.create({
+        data: { username: targetUsername, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: target.id, role: "STAFF" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: target.id, branchId: ctx.branchAId, isDefault: true },
+      });
+
+      const branchAdminRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Branch Admin Scope ${ctx.suffix}`,
+        permissions: ["users.view", "users.update", "users.roles.manage", "users.permissions.override"],
+      });
+      const targetBranchRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Target Branch Role ${ctx.suffix}`,
+        permissions: ["inventory.adjust"],
+      });
+      createdRoleIds.push(branchAdminRole.id, targetBranchRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, actor.id, [branchAdminRole.id], ctx.branchAId);
+      const token = tokenFor(actor.id, actorUsername, "CASHIER", ctx.tenantAId, ctx.branchAId);
+
+      const userList = await http("/api/organization/users", { token });
+      expect(userList.status, JSON.stringify(userList.body)).toBe(403);
+
+      const userStatus = await http(`/api/organization/users/${target.id}/status`, {
+        method: "PUT",
+        token,
+        body: { isActive: false },
+      });
+      expect(userStatus.status, JSON.stringify(userStatus.body)).toBe(403);
+
+      const roleCatalog = await http("/api/rbac/roles", { token });
+      expect(roleCatalog.status, JSON.stringify(roleCatalog.body)).toBe(403);
+
+      const override = await http(`/api/rbac/users/${target.id}/overrides`, {
+        method: "POST",
+        token,
+        body: { permissionKey: "inventory.adjust", effect: "DENY" },
+      });
+      expect(override.status, JSON.stringify(override.body)).toBe(403);
+
+      const tenantWideAssignment = await http(`/api/organization/users/${target.id}/roles`, {
+        method: "POST",
+        token,
+        body: { roleIds: [targetBranchRole.id] },
+      });
+      expect(tenantWideAssignment.status, JSON.stringify(tenantWideAssignment.body)).toBe(403);
+      expect(tenantWideAssignment.body.error).toBe("TENANT_WIDE_ROLE_ASSIGNMENT_FORBIDDEN");
+
+      const branchAssignment = await http(`/api/organization/users/${target.id}/roles`, {
+        method: "POST",
+        token,
+        body: { roleIds: [targetBranchRole.id], branchId: ctx.branchAId },
+      });
+      expect(branchAssignment.status, JSON.stringify(branchAssignment.body)).toBe(200);
+      const binding = await prisma.userRole.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: target.id, roleId: targetBranchRole.id, branchId: ctx.branchAId },
+      });
+      expect(binding).not.toBeNull();
+    });
+
     it("honors financial report DENY overrides on tenant-wide consolidation endpoints", async () => {
       const username = `ci_iam_consolidation_deny_${ctx.suffix}`;
       createdUsernames.push(username);
