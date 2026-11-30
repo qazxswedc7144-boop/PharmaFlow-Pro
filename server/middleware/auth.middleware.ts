@@ -127,6 +127,7 @@ export function requireRoles(allowedRoles: Role[]) {
         return;
       }
 
+      let effectiveRole = currentRole;
       if (currentRole !== "PLATFORM_OWNER") {
         const tenantId = authenticatedReq.user.tenantId;
         if (!tenantId) {
@@ -135,15 +136,30 @@ export function requireRoles(allowedRoles: Role[]) {
         }
         const membership = await prisma.tenantUser.findFirst({
           where: { tenantId, userId: authenticatedReq.user.userId, user: { isActive: true } },
-          select: { userId: true },
+          select: { role: true },
         });
         if (!membership) {
           res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
           return;
         }
+        effectiveRole = String(membership.role || "").toUpperCase();
+        if (effectiveRole === "STAFF") {
+          const membershipCount = await prisma.tenantUser.count({
+            where: { userId: authenticatedReq.user.userId, user: { isActive: true } },
+          });
+          if (membershipCount === 1) effectiveRole = currentRole;
+        }
       }
 
-      authenticatedReq.user.role = currentUser.role;
+      if (!allowedRolesUpper.includes(effectiveRole)) {
+        res.status(403).json({
+          error: "ACCESS_DENIED",
+          message: "The current tenant role is not authorized for this resource."
+        });
+        return;
+      }
+
+      authenticatedReq.user.role = effectiveRole as Role;
       next();
     } catch (error) {
       console.error("[Auth] Role verification failed closed:", error);

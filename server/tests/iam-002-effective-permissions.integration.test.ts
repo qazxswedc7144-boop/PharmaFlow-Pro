@@ -424,7 +424,7 @@ definePostgresHttpSuite(
       }
     });
 
-    it("keeps registered STAFF memberships valid without inheriting the global User.role", async () => {
+    it("preserves the legacy User.role for a single registered STAFF membership", async () => {
       const username = `ci_iam002_staff_compat_${ctx.suffix}`;
       const customKey = `iam002.staff_custom.${ctx.suffix}`;
       const staff = await prisma.user.create({
@@ -445,14 +445,52 @@ definePostgresHttpSuite(
 
         const effective = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, staff.id);
         expect(effective.has(customKey)).toBe(true);
-        expect(effective.has("sales.invoice.create")).toBe(false);
-        expect(effective.has("purchases.invoice.create")).toBe(false);
+        expect(effective.has("sales.invoice.create")).toBe(true);
+        expect(effective.has("purchases.invoice.create")).toBe(true);
       } finally {
         PermissionService.invalidateUser(staff.id);
         await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: staff.id } });
         await prisma.customRole.deleteMany({ where: { id: role.id, tenantId: ctx.tenantAId } });
         await prisma.permission.deleteMany({ where: { key: customKey } });
         await prisma.tenantUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: staff.id } });
+        await prisma.user.delete({ where: { id: staff.id } });
+      }
+    });
+
+    it("does not propagate a legacy STAFF global role across multiple tenant memberships", async () => {
+      const username = `ci_iam002_staff_multi_${ctx.suffix}`;
+      const customKey = `iam002.staff_tenant_a_only.${ctx.suffix}`;
+      const staff = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: Role.PHARMACIST, isActive: true },
+      });
+      const role = await prisma.customRole.create({
+        data: { tenantId: ctx.tenantAId, name: `IAM002 STAFF Tenant A ${ctx.suffix}`, isSystemRole: false },
+      });
+      try {
+        await prisma.tenantUser.createMany({
+          data: [
+            { tenantId: ctx.tenantAId, userId: staff.id, role: "STAFF" },
+            { tenantId: ctx.tenantBId, userId: staff.id, role: "STAFF" },
+          ],
+        });
+        const permission = await prisma.permission.create({
+          data: { key: customKey, module: "iam002", action: "tenant_a_only" },
+        });
+        await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+        await RoleService.assignUserRoles(ctx.tenantAId, staff.id, [role.id]);
+
+        const tenantA = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, staff.id);
+        const tenantB = await AuthorizationService.getUserEffectivePermissions(ctx.tenantBId, staff.id);
+        expect(tenantA.has(customKey)).toBe(true);
+        expect(tenantA.has("sales.invoice.create")).toBe(false);
+        expect(tenantB.has(customKey)).toBe(false);
+        expect(tenantB.has("sales.invoice.create")).toBe(false);
+      } finally {
+        PermissionService.invalidateUser(staff.id);
+        await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: staff.id } });
+        await prisma.customRole.deleteMany({ where: { id: role.id, tenantId: ctx.tenantAId } });
+        await prisma.permission.deleteMany({ where: { key: customKey } });
+        await prisma.tenantUser.deleteMany({ where: { userId: staff.id } });
         await prisma.user.delete({ where: { id: staff.id } });
       }
     });

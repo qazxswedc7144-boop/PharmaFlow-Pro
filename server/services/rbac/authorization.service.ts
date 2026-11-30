@@ -44,10 +44,22 @@ export class AuthorizationService {
         throw new Error("RBAC_TARGET_MEMBERSHIP_MISSING_OR_INACTIVE");
       }
 
-      const baseRole = membership.role.toUpperCase().trim();
+      let baseRole = membership.role.toUpperCase().trim();
+      // Backward compatibility: /api/auth/register stores TenantUser.role=STAFF
+      // while the selected legacy system role remains on User.role. Honor that
+      // legacy role only for a single-tenant account; multi-tenant users must
+      // receive tenant-specific roles to prevent global-role propagation.
+      if (baseRole === "STAFF") {
+        const activeMembershipCount = await prisma.tenantUser.count({
+          where: { userId, user: { isActive: true } },
+        });
+        const legacyRole = String(membership.user.role || "").toUpperCase().trim();
+        if (activeMembershipCount === 1 && legacyRole && legacyRole !== "PLATFORM_OWNER" && legacyRole !== "SUPER_ADMIN") {
+          baseRole = legacyRole;
+        }
+      }
       // Platform authority belongs to the global User record, never to a
-      // tenant membership string. STAFF remains a valid least-privilege
-      // membership marker and receives only explicitly assigned tenant roles.
+      // tenant membership string.
       if (baseRole === "PLATFORM_OWNER" && membership.user.role !== "PLATFORM_OWNER") {
         throw new Error("RBAC_UNVERIFIED_PLATFORM_ROLE");
       }

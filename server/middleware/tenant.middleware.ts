@@ -128,6 +128,19 @@ export async function tenantContextMiddleware(
         return;
       }
 
+      if (tenantMembership) {
+        let effectiveTenantRole = String(tenantMembership.role || "").toUpperCase();
+        if (effectiveTenantRole === "STAFF") {
+          const membershipCount = await prisma.tenantUser.count({
+            where: { userId: extractedUserId, user: { isActive: true } },
+          });
+          if (membershipCount === 1) effectiveTenantRole = currentRole;
+        }
+        tokenRole = effectiveTenantRole;
+      } else if (isPlatformOwner) {
+        tokenRole = "PLATFORM_OWNER";
+      }
+
       if (extractedBranchId) {
         const branch = await prisma.branch.findFirst({
           where: { id: extractedBranchId, tenantId: finalTenantId, isActive: true },
@@ -138,7 +151,7 @@ export async function tenantContextMiddleware(
           return;
         }
 
-        const tenantRole = String(tenantMembership?.role || "").toUpperCase();
+        const tenantRole = String(tokenRole || tenantMembership?.role || "").toUpperCase();
         if (!isPlatformOwner && tenantRole !== "TENANT_ADMIN" && tenantRole !== "OWNER") {
           const branchMembership = await prisma.branchUser.findFirst({
             where: { tenantId: finalTenantId, userId: extractedUserId, branchId: extractedBranchId },
@@ -196,7 +209,7 @@ export async function tenantContextMiddleware(
   if (scopedReq.user) {
     scopedReq.user.tenantId = finalTenantId;
     scopedReq.user.branchId = extractedBranchId;
-    if (!isLocalDevUser) scopedReq.user.role = currentRole as any;
+    if (!isLocalDevUser) scopedReq.user.role = String(tokenRole || currentRole) as any;
   }
 
   const context: TenantContext = {
@@ -205,7 +218,7 @@ export async function tenantContextMiddleware(
     branchId: extractedBranchId,
     userId: extractedUserId,
     username: extractedUsername,
-    role: currentRole,
+    role: String(tokenRole || currentRole),
     subscriptionPlan,
     isActive,
   };
