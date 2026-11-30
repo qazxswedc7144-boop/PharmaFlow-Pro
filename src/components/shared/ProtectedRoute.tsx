@@ -29,14 +29,12 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permis
         if (window.location.hash !== '#/login') {
           window.location.hash = '#/login';
         }
+      } else if (permission && profile?.permissionsLoaded !== true) {
+        setHasPermission(null);
       } else {
         const permitted = permission ? can(permission, profile?.permissions, profile?.permissionsLoaded === true) : true;
         setHasPermission(permitted);
-        if (!permitted) {
-          if (window.location.hash !== '#/403') {
-            window.location.hash = '#/403';
-          }
-        }
+        if (!permitted && window.location.hash !== '#/403') window.location.hash = '#/403';
       }
     }
   }, [user, accessToken, profile, loading, permission]);

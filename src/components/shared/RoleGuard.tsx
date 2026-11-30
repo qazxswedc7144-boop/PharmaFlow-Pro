@@ -6,7 +6,7 @@ import { can } from '@/utils/permissions';
 
 interface RoleGuardProps {
   children: React.ReactNode;
-  permission?: Permission;
+  permission?: Permission | string;
   fallback?: React.ReactNode;
   hideOnFailure?: boolean;
 }
@@ -22,8 +22,8 @@ const RoleGuard: React.FC<RoleGuardProps> = ({
 }) => {
   const { profile, loading } = useAuth();
   
-  if (loading) return null; // Wait for auth profile to evaluate
-  
+  if (loading || (permission && profile?.permissionsLoaded !== true)) return <div className="flex min-h-[180px] items-center justify-center text-sm text-slate-500">جاري التحقق من الصلاحيات...</div>;
+
   const hasAccess = permission ? can(permission, profile?.permissions, profile?.permissionsLoaded === true) : true;
 
   if (!hasAccess) {
