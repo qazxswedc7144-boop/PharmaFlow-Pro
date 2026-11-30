@@ -12,7 +12,7 @@ import { useAuthStore } from '../../../store/authStore';
 import { can } from '../../../utils/permissions';
 
 export const OrganizationModule: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'roles' | 'matrix' | 'branches'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'roles' | 'matrix' | 'branches'>('users');
   const { tenantId, user, permissions, permissionsLoaded } = useAuthStore();
 
   const allTabs = [
@@ -23,10 +23,10 @@ export const OrganizationModule: React.FC = () => {
     { id: 'branches', label: 'أمان وضوابط الفروع', icon: Building2 },
   ] as const;
   const tabs = allTabs.filter((tab) => {
-    if (tab.id === 'dashboard') return can('users.view', permissions, permissionsLoaded);
+    if (tab.id === 'dashboard') return can('organization.view', permissions, permissionsLoaded);
     if (tab.id === 'users') return can('users.view', permissions, permissionsLoaded);
     if (tab.id === 'roles' || tab.id === 'matrix') return can('users.roles.manage', permissions, permissionsLoaded);
-    return can('branches.view', permissions, permissionsLoaded) || can('users.view', permissions, permissionsLoaded);
+    return can('branches.view', permissions, permissionsLoaded);
   });
 
   return (
