@@ -1,6 +1,7 @@
 import express from "express";
 import jwt from "jsonwebtoken";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Role } from "@prisma/client";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { definePostgresHttpSuite, type PostgresHttpContext } from "./helpers/postgres-http.integration.helpers.js";
@@ -14,7 +15,7 @@ import { AuthorizationService } from "../services/rbac/authorization.service.js"
 import { RoleService } from "../services/rbac/role.service.js";
 
 async function withUnavailableTable<T>(
-  tableName: "user_permission_overrides" | "user_roles" | "roles",
+  tableName: "user_permission_overrides" | "user_roles" | "roles" | "role_permissions",
   run: () => Promise<T>,
 ): Promise<T> {
   const unavailableTableName = `${tableName}_iam002_unavailable`;
@@ -64,6 +65,9 @@ definePostgresHttpSuite(
       await prisma.tenantUser.create({
         data: { tenantId: ctx.tenantAId, userId: cashier.id, role: "CASHIER" },
       });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: cashier.id, branchId: ctx.branchAId, isDefault: true },
+      });
       cashierToken = tokenFor(cashier.id, createdUsername, "CASHIER", ctx.tenantAId);
 
       const app = express();
@@ -94,6 +98,7 @@ definePostgresHttpSuite(
         PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
         await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId } });
         await prisma.userPermissionOverride.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId } });
+        await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId } });
         await prisma.tenantUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId } });
         await prisma.user.deleteMany({ where: { id: cashierId } });
       }
@@ -170,6 +175,17 @@ definePostgresHttpSuite(
         await prisma.branch.delete({ where: { id: branchB.id } });
         PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
       }
+    });
+
+    it("does not grant tenant permissions from stale or wildcard JWT claims", async () => {
+      const explicit = await AuthorizationService.evaluate({
+        userId: cashierId, role: "CASHIER", tenantId: ctx.tenantAId, isActive: true, permissions: ["users.create"],
+      }, "users.create", { tenantId: ctx.tenantAId });
+      const wildcard = await AuthorizationService.evaluate({
+        userId: cashierId, role: "CASHIER", tenantId: ctx.tenantAId, isActive: true, permissions: ["*"],
+      }, "users.create", { tenantId: ctx.tenantAId });
+      expect(explicit.allowed).toBe(false);
+      expect(wildcard.allowed).toBe(false);
     });
 
     it("denies AuthorizationService.evaluate when PostgreSQL override reads fail, even if claims contain permission", async () => {
@@ -268,6 +284,236 @@ definePostgresHttpSuite(
         await expect(RoleService.assignUserRoles(ctx.tenantAId, cashierId, ["missing-role"]))
           .rejects.toThrow("RBAC_ROLE_DATA_UNAVAILABLE");
       });
+    });
+
+    it("applies tenant-wide roles across branches while isolating branch-scoped roles", async () => {
+      const generalKey = `iam002.general_scope.${ctx.suffix}`;
+      const branchAKey = `iam002.branch_a_scope.${ctx.suffix}`;
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM002-GEN-B-${ctx.suffix}`, name: "IAM-002 General Scope B", isActive: true },
+      });
+      const generalRole = await prisma.customRole.create({
+        data: { tenantId: ctx.tenantAId, name: `IAM002 General Role ${ctx.suffix}`, isSystemRole: false },
+      });
+      const branchRole = await prisma.customRole.create({
+        data: { tenantId: ctx.tenantAId, name: `IAM002 Branch A Role ${ctx.suffix}`, isSystemRole: false },
+      });
+      try {
+        await prisma.branchUser.create({
+          data: { tenantId: ctx.tenantAId, userId: cashierId, branchId: branchB.id, isDefault: false },
+        });
+        const generalPermission = await prisma.permission.create({
+          data: { key: generalKey, module: "iam002", action: "general_scope" },
+        });
+        const branchPermission = await prisma.permission.create({
+          data: { key: branchAKey, module: "iam002", action: "branch_a_scope" },
+        });
+        await prisma.rolePermission.createMany({
+          data: [
+            { roleId: generalRole.id, permissionId: generalPermission.id },
+            { roleId: branchRole.id, permissionId: branchPermission.id },
+          ],
+        });
+        await prisma.userRole.createMany({
+          data: [
+            { tenantId: ctx.tenantAId, userId: cashierId, roleId: generalRole.id, branchId: null },
+            { tenantId: ctx.tenantAId, userId: cashierId, roleId: branchRole.id, branchId: ctx.branchAId },
+          ],
+        });
+        PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
+
+        const branchA = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId, undefined, ctx.branchAId);
+        const branchBPermissions = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId, undefined, branchB.id);
+        const noBranch = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId);
+
+        expect(branchA.has(generalKey)).toBe(true);
+        expect(branchA.has(branchAKey)).toBe(true);
+        expect(branchBPermissions.has(generalKey)).toBe(true);
+        expect(branchBPermissions.has(branchAKey)).toBe(false);
+        expect(noBranch.has(generalKey)).toBe(true);
+        expect(noBranch.has(branchAKey)).toBe(false);
+
+        await expect(
+          AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId, undefined, ctx.branchBId),
+        ).rejects.toThrow("RBAC_PERMISSION_DATA_UNAVAILABLE");
+        await expect(
+          AuthorizationService.getUserEffectivePermissions(ctx.tenantBId, cashierId),
+        ).rejects.toThrow("RBAC_PERMISSION_DATA_UNAVAILABLE");
+      } finally {
+        await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, roleId: { in: [generalRole.id, branchRole.id] } } });
+        await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, branchId: branchB.id } });
+        await prisma.customRole.deleteMany({ where: { id: { in: [generalRole.id, branchRole.id] }, tenantId: ctx.tenantAId } });
+        await prisma.permission.deleteMany({ where: { key: { in: [generalKey, branchAKey] } } });
+        await prisma.branch.delete({ where: { id: branchB.id } });
+        PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
+      }
+    });
+
+    it("denies platform permissions from tenant claims, wildcard claims, tenant roles, and stale owner claims", async () => {
+      const platformKey = `platform.iam002_probe.${ctx.suffix}`;
+      const role = await prisma.customRole.create({
+        data: { tenantId: ctx.tenantAId, name: `IAM002 Platform Attempt ${ctx.suffix}`, isSystemRole: false },
+      });
+      try {
+        const permission = await prisma.permission.create({
+          data: { key: platformKey, module: "platform", action: "probe" },
+        });
+        await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+        await prisma.userRole.create({
+          data: { tenantId: ctx.tenantAId, userId: cashierId, roleId: role.id, branchId: null },
+        });
+
+        const explicitClaim = await AuthorizationService.evaluate({
+          userId: cashierId, role: "CASHIER", tenantId: ctx.tenantAId, isActive: true, permissions: [platformKey],
+        }, platformKey, { tenantId: ctx.tenantAId });
+        const wildcardClaim = await AuthorizationService.evaluate({
+          userId: cashierId, role: "CASHIER", tenantId: ctx.tenantAId, isActive: true, permissions: ["*"],
+        }, platformKey, { tenantId: ctx.tenantAId });
+        const staleOwnerClaim = await AuthorizationService.evaluate({
+          userId: cashierId, role: "PLATFORM_OWNER", tenantId: ctx.tenantAId, isActive: true, permissions: ["*"],
+        }, platformKey, { tenantId: ctx.tenantAId });
+        const systemReset = await AuthorizationService.evaluate({
+          userId: cashierId, role: "CASHIER", tenantId: ctx.tenantAId, isActive: true,
+        }, "system.admin_reset", { tenantId: ctx.tenantAId });
+
+        expect(explicitClaim.allowed).toBe(false);
+        expect(wildcardClaim.allowed).toBe(false);
+        expect(staleOwnerClaim.allowed).toBe(false);
+        expect(systemReset.allowed).toBe(false);
+      } finally {
+        await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, roleId: role.id } });
+        await prisma.customRole.delete({ where: { id_tenantId: { id: role.id, tenantId: ctx.tenantAId } } });
+        await prisma.permission.deleteMany({ where: { key: platformKey } });
+        PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
+      }
+    });
+
+    it("allows only a database-verified PLATFORM_OWNER and rejects platform authority mapped into TenantUser.role", async () => {
+      const ownerUsername = `ci_iam002_platform_owner_${ctx.suffix}`;
+      const forgedUsername = `ci_iam002_forged_platform_${ctx.suffix}`;
+      const owner = await prisma.user.create({
+        data: { username: ownerUsername, passwordHash: "ci-only-not-used", role: Role.PLATFORM_OWNER, isActive: true },
+      });
+      const forged = await prisma.user.create({
+        data: { username: forgedUsername, passwordHash: "ci-only-not-used", role: Role.CASHIER, isActive: true },
+      });
+      try {
+        await prisma.tenantUser.createMany({
+          data: [
+            { tenantId: ctx.tenantAId, userId: owner.id, role: "STAFF" },
+            { tenantId: ctx.tenantAId, userId: forged.id, role: "PLATFORM_OWNER" },
+          ],
+        });
+        const verifiedOwner = await AuthorizationService.evaluate({
+          userId: owner.id, role: "PLATFORM_OWNER", tenantId: ctx.tenantAId, isActive: true,
+        }, "platform.dashboard.view", { tenantId: ctx.tenantAId });
+        expect(verifiedOwner.allowed).toBe(true);
+
+        await expect(
+          AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, forged.id),
+        ).rejects.toThrow("RBAC_PERMISSION_DATA_UNAVAILABLE");
+      } finally {
+        PermissionService.invalidateUser(owner.id);
+        PermissionService.invalidateUser(forged.id);
+        await prisma.tenantUser.deleteMany({ where: { userId: { in: [owner.id, forged.id] } } });
+        await prisma.user.deleteMany({ where: { id: { in: [owner.id, forged.id] } } });
+      }
+    });
+
+    it("keeps registered STAFF memberships valid without inheriting the global User.role", async () => {
+      const username = `ci_iam002_staff_compat_${ctx.suffix}`;
+      const customKey = `iam002.staff_custom.${ctx.suffix}`;
+      const staff = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: Role.PHARMACIST, isActive: true },
+      });
+      const role = await prisma.customRole.create({
+        data: { tenantId: ctx.tenantAId, name: `IAM002 STAFF Compatibility ${ctx.suffix}`, isSystemRole: false },
+      });
+      try {
+        await prisma.tenantUser.create({
+          data: { tenantId: ctx.tenantAId, userId: staff.id, role: "STAFF" },
+        });
+        const permission = await prisma.permission.create({
+          data: { key: customKey, module: "iam002", action: "staff_custom" },
+        });
+        await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: permission.id } });
+        await RoleService.assignUserRoles(ctx.tenantAId, staff.id, [role.id]);
+
+        const effective = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, staff.id);
+        expect(effective.has(customKey)).toBe(true);
+        expect(effective.has("sales.invoice.create")).toBe(false);
+        expect(effective.has("purchases.invoice.create")).toBe(false);
+      } finally {
+        PermissionService.invalidateUser(staff.id);
+        await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: staff.id } });
+        await prisma.customRole.deleteMany({ where: { id: role.id, tenantId: ctx.tenantAId } });
+        await prisma.permission.deleteMany({ where: { key: customKey } });
+        await prisma.tenantUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: staff.id } });
+        await prisma.user.delete({ where: { id: staff.id } });
+      }
+    });
+
+    it("validates target membership, tenant role ownership and branch membership before replacing assignments", async () => {
+      const tenantARole = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM002 Assign A ${ctx.suffix}`, permissions: ["users.view"],
+      });
+      const tenantBRole = await RoleService.createRole(ctx.tenantBId, {
+        name: `IAM002 Assign B ${ctx.suffix}`, permissions: ["users.view"],
+      });
+      try {
+        await RoleService.assignUserRoles(ctx.tenantAId, cashierId, [tenantARole.id, tenantARole.id]);
+        expect(await prisma.userRole.count({ where: { tenantId: ctx.tenantAId, userId: cashierId, roleId: tenantARole.id } })).toBe(1);
+
+        await expect(RoleService.assignUserRoles(ctx.tenantAId, ctx.userBId, [tenantARole.id]))
+          .rejects.toThrow("RBAC_TARGET_MEMBERSHIP_REQUIRED");
+        await expect(RoleService.assignUserRoles(ctx.tenantAId, cashierId, [tenantBRole.id]))
+          .rejects.toThrow("RBAC_ROLE_NOT_IN_TENANT");
+        await expect(RoleService.assignUserRoles(ctx.tenantAId, cashierId, [tenantARole.id], ctx.branchBId))
+          .rejects.toThrow("RBAC_BRANCH_NOT_IN_TENANT");
+
+        expect(await prisma.userRole.count({ where: { tenantId: ctx.tenantAId, userId: cashierId, roleId: tenantARole.id } })).toBe(1);
+        const tenantRoles = await RoleService.getRoles(ctx.tenantAId);
+        expect(tenantRoles.some((entry) => entry.id === tenantBRole.id)).toBe(false);
+      } finally {
+        await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId } });
+        await RoleService.deleteRole(ctx.tenantAId, tenantARole.id);
+        await RoleService.deleteRole(ctx.tenantBId, tenantBRole.id);
+      }
+    });
+
+    it("rolls back custom-role create and update when a duplicate permission binding fails", async () => {
+      const createName = `IAM002 Create Rollback ${ctx.suffix}`;
+      const createKey = `iam002.rollback_create.${ctx.suffix}`;
+      await expect(RoleService.createRole(ctx.tenantAId, {
+        name: createName, permissions: [createKey, createKey],
+      })).rejects.toThrow("RBAC_ROLE_CREATE_FAILED");
+      expect(await prisma.customRole.findFirst({ where: { tenantId: ctx.tenantAId, name: createName } })).toBeNull();
+      expect(await prisma.permission.findUnique({ where: { key: createKey } })).toBeNull();
+
+      const updateRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM002 Update Rollback ${ctx.suffix}`, permissions: ["users.view"],
+      });
+      try {
+        await expect(RoleService.updateRole(ctx.tenantAId, updateRole.id, {
+          name: `IAM002 Update Rollback Changed ${ctx.suffix}`,
+          permissions: ["users.create", "users.create"],
+        })).rejects.toThrow("RBAC_ROLE_UPDATE_FAILED");
+
+        const stored = await prisma.customRole.findUnique({
+          where: { id_tenantId: { id: updateRole.id, tenantId: ctx.tenantAId } },
+          include: { permissions: { include: { permission: true } } },
+        });
+        expect(stored?.name).toBe(`IAM002 Update Rollback ${ctx.suffix}`);
+        expect(stored?.permissions.map((entry: any) => entry.permission.key)).toEqual(["users.view"]);
+      } finally {
+        await prisma.customRole.deleteMany({ where: { id: updateRole.id, tenantId: ctx.tenantAId } });
+      }
+    });
+
+    it("rejects tenant wildcard permission grants through RoleService", async () => {
+      await expect(RoleService.createRole(ctx.tenantAId, {
+        name: `IAM002 Wildcard ${ctx.suffix}`, permissions: ["*"],
+      })).rejects.toThrow("RBAC_TENANT_WILDCARD_FORBIDDEN");
     });
 
     it("uses TenantUser.role per tenant and refreshes cached permissions after role change", async () => {

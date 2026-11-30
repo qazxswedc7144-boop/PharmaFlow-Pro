@@ -381,24 +381,34 @@ export class RoleService {
     effect: 'ALLOW' | 'DENY'
   ): Promise<void> {
     if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
+    if (!permissionKey || permissionKey === "*") throw new Error("RBAC_OVERRIDE_PERMISSION_INVALID");
     if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission) {
       throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
     try {
-      let perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
-      if (!perm) {
-        perm = await prisma.permission.create({
-          data: { key: permissionKey, module: permissionKey.split('.')[0] || 'general', action: permissionKey.split('.')[2] || 'custom' },
+      await prisma.$transaction(async (tx: any) => {
+        const membership = await tx.tenantUser.findFirst({
+          where: { tenantId, userId, user: { isActive: true } },
+          select: { userId: true },
         });
-      }
-      await prisma.userPermissionOverride.upsert({
-        where: { userId_permissionId_tenantId: { userId, permissionId: perm.id, tenantId } },
-        create: { userId, permissionId: perm.id, tenantId, effect },
-        update: { effect },
-      });
+        if (!membership) throw new Error("RBAC_TARGET_MEMBERSHIP_REQUIRED");
+
+        let perm = await tx.permission.findUnique({ where: { key: permissionKey } });
+        if (!perm) {
+          perm = await tx.permission.create({
+            data: { key: permissionKey, module: permissionKey.split('.')[0] || 'general', action: permissionKey.split('.')[2] || 'custom' },
+          });
+        }
+        await tx.userPermissionOverride.upsert({
+          where: { userId_permissionId_tenantId: { userId, permissionId: perm.id, tenantId } },
+          create: { userId, permissionId: perm.id, tenantId, effect },
+          update: { effect },
+        });
+      }, { isolationLevel: "Serializable" });
       PermissionService.invalidateUserCache(tenantId, userId);
     } catch (err) {
       console.error("[RoleService] Override write failed:", err);
+      if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
       throw new Error("RBAC_OVERRIDE_WRITE_FAILED");
     }
   }
@@ -413,25 +423,40 @@ export class RoleService {
       throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
     try {
-      const perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
-      if (perm) {
-        await prisma.userPermissionOverride.deleteMany({
-          where: { userId, permissionId: perm.id, tenantId },
+      await prisma.$transaction(async (tx: any) => {
+        const membership = await tx.tenantUser.findFirst({
+          where: { tenantId, userId, user: { isActive: true } },
+          select: { userId: true },
         });
-      }
+        if (!membership) throw new Error("RBAC_TARGET_MEMBERSHIP_REQUIRED");
+
+        const perm = await tx.permission.findUnique({ where: { key: permissionKey } });
+        if (perm) {
+          await tx.userPermissionOverride.deleteMany({
+            where: { userId, permissionId: perm.id, tenantId },
+          });
+        }
+      }, { isolationLevel: "Serializable" });
       PermissionService.invalidateUserCache(tenantId, userId);
     } catch (err) {
       console.error("[RoleService] Override deletion failed:", err);
+      if (err instanceof Error && err.message.startsWith("RBAC_")) throw err;
       throw new Error("RBAC_OVERRIDE_DELETE_FAILED");
     }
   }
 
   static async getUserPermissionOverrides(tenantId: string, userId: string): Promise<UserPermissionOverrideItem[]> {
     if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
-    if (!prisma.isConnected?.() || !prisma.userPermissionOverride) {
+    if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.tenantUser) {
       throw new Error("RBAC_OVERRIDE_DATA_UNAVAILABLE");
     }
     try {
+      const membership = await prisma.tenantUser.findFirst({
+        where: { tenantId, userId, user: { isActive: true } },
+        select: { userId: true },
+      });
+      if (!membership) throw new Error("RBAC_TARGET_MEMBERSHIP_REQUIRED");
+
       const records = await prisma.userPermissionOverride.findMany({
         where: { userId, tenantId },
         include: { permission: true },
@@ -450,4 +475,5 @@ export class RoleService {
       throw new Error("RBAC_OVERRIDE_DATA_UNAVAILABLE");
     }
   }
+
 }
