@@ -114,14 +114,15 @@ definePostgresHttpSuite(
       expect(result.body.data.effectivePermissions).not.toContain("users.create");
     });
 
-    it("IAM-003 reproduces assigning a Tenant A role to a Tenant B user without Tenant A membership", async () => {
+    it("IAM-003 rejects assigning a Tenant A role to a Tenant B user without Tenant A membership", async () => {
       const role = await prisma.customRole.create({
         data: { tenantId: ctx.tenantAId, name: `CI IAM003 ${ctx.suffix}`, isSystemRole: false },
       });
       createdRoleIds.push(role.id);
 
       const { RoleService } = await import("../services/rbac/role.service.js");
-      await RoleService.assignUserRoles(ctx.tenantAId, ctx.userBId, [role.id]);
+      await expect(RoleService.assignUserRoles(ctx.tenantAId, ctx.userBId, [role.id]))
+        .rejects.toThrow("RBAC_TARGET_MEMBERSHIP_REQUIRED");
 
       const targetMembership = await prisma.tenantUser.findFirst({
         where: { tenantId: ctx.tenantAId, userId: ctx.userBId },
@@ -131,36 +132,40 @@ definePostgresHttpSuite(
       });
 
       expect(targetMembership).toBeNull();
-      expect(illegalBinding).not.toBeNull();
+      expect(illegalBinding).toBeNull();
     });
 
-    it("IAM-004 reproduces 201 with synthetic ID/placeholder hash and missing tenant membership", async () => {
+    it("IAM-004 creates a real user and tenant/branch membership atomically", async () => {
       const username = `ci_iam004_user_${ctx.suffix}`;
       createdUsernames.push(username);
       const result = await http("/api/organization/users", {
         method: "POST",
-        body: { username, role: "CASHIER", branchId: ctx.branchAId, isActive: true },
+        body: { username, password: "CI-only-password-2026", role: "CASHIER", branchId: ctx.branchAId, isActive: true },
       });
 
       expect(result.status, JSON.stringify(result.body)).toBe(201);
       const persisted = await prisma.user.findUnique({ where: { username } });
       expect(persisted).not.toBeNull();
-      expect(result.body.data.id).not.toBe(persisted?.id);
-      expect(persisted?.passwordHash).toBe("secure_placeholder_hash");
+      expect(result.body.data.id).toBe(persisted?.id);
+      expect(persisted?.passwordHash).not.toBe("secure_placeholder_hash");
       const membership = await prisma.tenantUser.findFirst({
         where: { tenantId: ctx.tenantAId, userId: persisted!.id },
       });
-      expect(membership).toBeNull();
+      const branchMembership = await prisma.branchUser.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: persisted!.id, branchId: ctx.branchAId },
+      });
+      expect(membership?.role).toBe("STAFF");
+      expect(branchMembership).not.toBeNull();
     });
 
-    it("IAM-004 reproduces a success response when database user creation fails on duplicate username", async () => {
+    it("IAM-004 rejects duplicate usernames without returning a false success", async () => {
       const result = await http("/api/organization/users", {
         method: "POST",
-        body: { username: ctx.usernameA, role: "CASHIER", branchId: ctx.branchAId, isActive: true },
+        body: { username: ctx.usernameA, password: "CI-only-password-2026", role: "CASHIER", branchId: ctx.branchAId, isActive: true },
       });
 
-      expect(result.status).toBe(201);
-      expect(result.body?.success).toBe(true);
+      expect(result.status).toBe(409);
+      expect(result.body?.success).toBe(false);
     });
   }
 );

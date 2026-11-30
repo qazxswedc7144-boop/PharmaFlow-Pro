@@ -1,5 +1,7 @@
 // server/routes/organization.routes.ts
 import { Router, Response } from "express";
+import bcrypt from "bcryptjs";
+import { Role } from "@prisma/client";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
@@ -20,7 +22,8 @@ router.use(tenantContextMiddleware);
 router.get("/dashboard", requirePermission("organization.view"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = authReq.user?.tenantId || (req as any).tenantId;
+    if (!tenantId) return res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
 
     const roles = await RoleService.getRoles(tenantId);
     
@@ -33,7 +36,7 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
     if (prisma.isConnected && prisma.isConnected()) {
       try {
         if ((prisma as any).user) {
-          userCount = await (prisma as any).user.count();
+          userCount = await (prisma as any).user.count({ where: { tenantUsers: { some: { tenantId } } } });
         }
         if ((prisma as any).branch) {
           branchCount = await (prisma as any).branch.count({ where: { tenantId } });
@@ -144,46 +147,99 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
 router.post("/users", requirePermission("users.create"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
-    const { username, role = "CASHIER", branchId, isActive = true } = req.body;
-
-    if (!username || !username.trim()) {
-      res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
-      return;
+    const tenantId = authReq.user?.tenantId || (req as any).tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
     }
 
-    const newUser = {
-      id: `usr-${Date.now()}`,
-      username: username.trim(),
-      role,
-      branchId: branchId || null,
-      isActive,
-      createdAt: new Date()
-    };
+    const { username, password, role = Role.CASHIER, branchId, isActive = true, roleIds } = req.body || {};
+    if (typeof username !== "string" || username.trim().length < 3) {
+      return res.status(400).json({ success: false, error: "INVALID_USERNAME" });
+    }
+    if (typeof password !== "string" || password.length < 6) {
+      return res.status(400).json({ success: false, error: "PASSWORD_REQUIRED" });
+    }
+    const assignableRoles = [Role.ACCOUNTANT, Role.PHARMACIST, Role.CASHIER, Role.AUDITOR, Role.INVENTORY_MANAGER];
+    if (!assignableRoles.includes(role as Role)) {
+      return res.status(403).json({ success: false, error: "PRIVILEGED_GLOBAL_ROLE_FORBIDDEN" });
+    }
+    if (typeof isActive !== "boolean") {
+      return res.status(400).json({ success: false, error: "INVALID_ACTIVE_STATE" });
+    }
+    if (branchId !== undefined && (typeof branchId !== "string" || !branchId.trim())) {
+      return res.status(400).json({ success: false, error: "INVALID_BRANCH_ID" });
+    }
+    if (roleIds !== undefined && !Array.isArray(roleIds)) {
+      return res.status(400).json({ success: false, error: "INVALID_ROLE_IDS" });
+    }
+    if (!prisma.isConnected?.() || !prisma.user || !prisma.tenantUser) {
+      return res.status(503).json({ success: false, error: "DATABASE_UNAVAILABLE" });
+    }
 
-    if (prisma.isConnected && prisma.isConnected() && (prisma as any).user) {
-      try {
-        await (prisma as any).user.create({
-          data: {
-            username: newUser.username,
-            passwordHash: "secure_placeholder_hash",
-            role: newUser.role as any,
-            isActive: newUser.isActive
-          }
+    const passwordHash = await bcrypt.hash(password, 10);
+    const created = await prisma.$transaction(async (tx: any) => {
+      if (branchId) {
+        const branch = await tx.branch.findFirst({
+          where: { id: branchId, tenantId, isActive: true },
+          select: { id: true },
         });
-      } catch (err) {
-        console.warn('[OrgRoutes] DB user create fallback:', (err as Error).message);
+        if (!branch) throw new Error("BRANCH_NOT_IN_TENANT");
       }
-    }
 
-    // Assign initial role if specified
-    if (req.body.roleIds && Array.isArray(req.body.roleIds)) {
-      await RoleService.assignUserRoles(tenantId, newUser.id, req.body.roleIds, branchId);
-    }
+      const user = await tx.user.create({
+        data: {
+          username: username.trim(),
+          passwordHash,
+          role: role as Role,
+          isActive,
+        },
+        select: { id: true, username: true, role: true, isActive: true, createdAt: true },
+      });
 
-    res.status(201).json({ success: true, data: newUser, message: "تم إنشاء المستخدم بنجاح" });
+      await tx.tenantUser.create({
+        data: { tenantId, userId: user.id, role: "STAFF" },
+      });
+
+      if (branchId) {
+        await tx.branchUser.create({
+          data: { tenantId, userId: user.id, branchId, isDefault: true },
+        });
+      }
+
+      if (roleIds !== undefined) {
+        await RoleService.assignUserRolesInTransaction(tx, tenantId, user.id, roleIds, branchId || null);
+      }
+
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          userId: authReq.user?.userId || null,
+          action: "USER_CREATE",
+          entity: "User",
+          entityId: user.id,
+          before: null,
+          after: JSON.stringify({ id: user.id, username: user.username, role: user.role, branchId: branchId || null }),
+          ipAddress: req.ip,
+        },
+      });
+
+      return { ...user, branchId: branchId || null };
+    }, { isolationLevel: "Serializable" });
+
+    PermissionService.invalidateUserCache(tenantId, created.id);
+    return res.status(201).json({ success: true, data: created, message: "تم إنشاء المستخدم بنجاح" });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    if (error?.code === "P2002") {
+      return res.status(409).json({ success: false, error: "USER_ALREADY_EXISTS" });
+    }
+    if (error?.message === "BRANCH_NOT_IN_TENANT") {
+      return res.status(400).json({ success: false, error: "BRANCH_NOT_IN_TENANT" });
+    }
+    if (error?.message?.startsWith("RBAC_")) {
+      return res.status(400).json({ success: false, error: error.message });
+    }
+    console.error("[OrgRoutes] User creation failed closed:", error);
+    return res.status(500).json({ success: false, error: "USER_CREATION_FAILED" });
   }
 });
 
@@ -254,7 +310,8 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
 router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = authReq.user?.tenantId || (req as any).tenantId;
+    if (!tenantId) return res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
     const { id } = req.params;
     const { roleIds, branchId } = req.body;
 
