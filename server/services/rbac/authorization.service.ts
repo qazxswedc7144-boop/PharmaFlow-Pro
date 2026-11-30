@@ -22,7 +22,8 @@ export class AuthorizationService {
   static async getUserEffectivePermissions(
     tenantId: string,
     userId: string,
-    _untrustedBaseRole?: string | null
+    _untrustedBaseRole?: string | null,
+    branchId?: string | null
   ): Promise<Set<string>> {
     // TenantUser.role is the authoritative role inside this tenant.
     // User.role is a global account attribute and must not cross tenant boundaries.
@@ -45,7 +46,7 @@ export class AuthorizationService {
 
       const baseRole = membership.role.toUpperCase().trim();
       const version = `${membership.user.version}:${membership.updatedAt.getTime()}`;
-      const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version);
+      const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version, branchId);
       if (cached) return new Set(cached.permissions);
 
       const effectivePermissions = new Set<string>();
@@ -57,7 +58,11 @@ export class AuthorizationService {
       // Read all permission inputs directly from PostgreSQL. RoleService has
       // legacy in-memory fallbacks; those are intentionally bypassed here.
       const userRoles = await prisma.userRole.findMany({
-        where: { tenantId, userId },
+        where: {
+          tenantId,
+          userId,
+          ...(branchId ? { OR: [{ branchId: null }, { branchId }] } : { branchId: null }),
+        },
         include: {
           role: {
             include: { permissions: { include: { permission: true } } },
@@ -96,6 +101,7 @@ export class AuthorizationService {
         [],
         baseRole,
         version,
+        branchId,
       );
       return new Set(effectivePermissions);
     } catch (error) {
@@ -161,7 +167,7 @@ export class AuthorizationService {
     let effective: Set<string>;
     try {
       overrides = await RoleService.getUserPermissionOverrides(tenantId, user.userId);
-      effective = await this.getUserEffectivePermissions(tenantId, user.userId);
+      effective = await this.getUserEffectivePermissions(tenantId, user.userId, undefined, context?.branchId);
     } catch (error) {
       console.error("[AuthService] Authorization data unavailable; denying:", error);
       return { allowed: false, reason: "RBAC_PERMISSION_DATA_UNAVAILABLE" };
