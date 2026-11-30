@@ -196,6 +196,9 @@ export class RoleService {
     if ((data.permissions || []).includes("*")) {
       throw new Error("RBAC_TENANT_WILDCARD_FORBIDDEN");
     }
+    if ((data.permissions || []).some((key) => key.startsWith("platform.") || key === "system.admin_reset")) {
+      throw new Error("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
+    }
 
     try {
       const updatedRole = await prisma.$transaction(async (tx: any) => {
