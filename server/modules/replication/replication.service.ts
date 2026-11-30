@@ -171,11 +171,15 @@ export class ReplicationService {
   /**
    * Check total event logs and sync status metrics.
    */
-  static async getReplicationMetrics(): Promise<{
+  static async getReplicationMetrics(scope: {
+    branchId?: string | null;
+    includeAllBranches?: boolean;
+  } = {}): Promise<{
     redisConnected: boolean;
     syncEventsCount: number;
     auditLogsEventsCount: number;
   }> {
+    const branchFilter = scope.includeAllBranches ? {} : (scope.branchId ? { branchId: scope.branchId } : { branchId: "__NO_TRUSTED_BRANCH__" });
     const redis = RedisConnectionManager.getClient();
     const redisConnected = redis !== null && !(RedisConnectionManager as any).isMemoryFallback;
     
@@ -183,9 +187,10 @@ export class ReplicationService {
     let auditLogsEventsCount = 0;
     
     try {
-      syncEventsCount = await tenantPrisma.syncEvent.count();
+      syncEventsCount = await tenantPrisma.syncEvent.count({ where: branchFilter });
       auditLogsEventsCount = await tenantPrisma.auditLog.count({
         where: {
+          ...branchFilter,
           action: {
             in: ["REPLICATION_PUBLISHED", "REPLICATION_RECEIVED", "REPLICATION_REPLAYED", "REPLICATION_RECOVERED"]
           }
