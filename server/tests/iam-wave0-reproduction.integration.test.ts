@@ -962,6 +962,61 @@ definePostgresHttpSuite(
       expect(movement?.branchId).toBe(ctx.branchAId);
     });
 
+    it("allows inventory adjustment only in the branch carrying the user's grant", async () => {
+      const username = `ci_iam_inventory_branch_scope_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-INVENTORY-B-${ctx.suffix}`, name: "IAM Inventory Branch B", isActive: true },
+      });
+      createdBranchIds.push(branchB.id);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
+        ],
+      });
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Inventory Branch A Only ${ctx.suffix}`,
+        permissions: ["inventory.adjust"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
+
+      const body = {
+        productId: ctx.productAId,
+        qty: 1,
+        batchNumber: `IAM-BRANCH-ADJ-${ctx.suffix}`,
+        cost: 2,
+        expiryDate: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString(),
+        reason: `IAM branch-only inventory adjustment ${ctx.suffix}`,
+      };
+      const tokenA = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
+      const tokenB = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, branchB.id);
+
+      const allowed = await http("/api/inventory/move", { method: "POST", token: tokenA, body });
+      expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+      const denied = await http("/api/inventory/move", { method: "POST", token: tokenB, body });
+      expect(denied.status, JSON.stringify(denied.body)).toBe(403);
+      expect(denied.body.error).toBe("PERMISSION_DENIED");
+
+      const movement = await prisma.inventoryMovement.findFirst({
+        where: {
+          tenantId: ctx.tenantAId,
+          productId: ctx.productAId,
+          referenceType: "ADJUSTMENT",
+          reason: body.reason,
+        },
+        select: { branchId: true },
+      });
+      expect(movement?.branchId).toBe(ctx.branchAId);
+    });
+
     it("enforces tenant-wide inventory permissions and does not accept branch-only grants", async () => {
       const username = `ci_iam005_inventory_staff_${ctx.suffix}`;
       createdUsernames.push(username);
