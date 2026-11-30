@@ -232,41 +232,6 @@ export const DEV_PREVIEW_PERMISSION_KEYS = Array.from(new Set(
 ));
 
 /**
- * Checks if a role has a specific permission (Alias of can)
- */
-export function hasPermission(role: string | null | undefined, permission: Permission | string, customPermissions?: string[]): boolean {
-  return can(role, permission, customPermissions);
-}
-
-/**
- * Checks if a role has ANY of the specified permissions.
- */
-export function canAny(role: string | null | undefined, permissions: (Permission | string)[], customPermissions?: string[]): boolean {
-  return permissions.some(p => can(role, p, customPermissions));
-}
-
-/**
- * Alias for canAny
- */
-export function hasAnyPermission(role: string | null | undefined, permissions: (Permission | string)[], customPermissions?: string[]): boolean {
-  return canAny(role, permissions, customPermissions);
-}
-
-/**
- * Checks if a role has ALL of the specified permissions.
- */
-export function canAll(role: string | null | undefined, permissions: (Permission | string)[], customPermissions?: string[]): boolean {
-  return permissions.every(p => can(role, p, customPermissions));
-}
-
-/**
- * Alias for canAll
- */
-export function hasAllPermissions(role: string | null | undefined, permissions: (Permission | string)[], customPermissions?: string[]): boolean {
-  return canAll(role, permissions, customPermissions);
-}
-
-/**
  * Checks if a user's role matches any of the target roles (case-insensitive & normalization aware).
  */
 export function hasRole(userRole: string | null | undefined, targetRoles: string | string[]): boolean {

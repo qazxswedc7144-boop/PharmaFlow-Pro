@@ -54,7 +54,7 @@ const AccordionSection = ({ title, icon: Icon, children, defaultOpen = false }: 
 export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNavigate }) => {
   const { resolvedTheme, setThemeMode } = useTheme();
   const { currency, setCurrency } = useUI();
-  const { signOut, profile } = useAuth();
+  const { signOut } = useAuth();
   const trustedPermissions = useAuthStore((state) => state.permissions);
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const isDarkMode = resolvedTheme === 'dark';

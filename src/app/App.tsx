@@ -22,7 +22,6 @@ import { CurrencyService } from '@/services/localization/CurrencyService';
 import { SafeModePanel } from '@/layouts/SafeModePanel';
 import { FinancialDefenseSystem } from '@/services/integrity/FinancialDefenseSystem';
 import { RealtimeReplicationService } from '@features/replication/services/RealtimeReplicationService';
-import { Permission } from '@/types';
 import RoleGuard from '@/components/shared/RoleGuard';
 import { IS_PREVIEW } from '@/constants';
 import { 
