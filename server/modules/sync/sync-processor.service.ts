@@ -140,17 +140,23 @@ export class SyncProcessorService {
       effectivePermissions = await AuthorizationService.getUserEffectivePermissions(
         tenantId,
         authenticatedUserId,
-        authenticatedUserRole
+        authenticatedUserRole,
+        targetBranchId
       );
     } catch (err: any) {
       console.error(`[SyncProcessor] Failed to fetch permissions for user ${authenticatedUserId}:`, err);
+      const branchFailure = err?.message === "RBAC_BRANCH_NOT_IN_TENANT"
+        ? { code: "BRANCH_NOT_IN_TENANT", message: "الفرع المطلوب لا ينتمي للمؤسسة الموثقة." }
+        : err?.message === "RBAC_BRANCH_MEMBERSHIP_REQUIRED"
+          ? { code: "BRANCH_MEMBERSHIP_REQUIRED", message: "لا توجد عضوية موثقة للمستخدم في الفرع المطلوب." }
+          : null;
       await SyncAuditService.logEvent({
-        tenantId, userId: authenticatedUserId, deviceId: envelope.deviceId,
+        tenantId, branchId: targetBranchId, userId: authenticatedUserId, deviceId: envelope.deviceId,
         operation: "PERMISSION_DENIED", result: "FAILURE", error: err.message
       });
       return this.buildRejectResponse(
-        "PERMISSION_FETCH_FAILED",
-        "تعذر التحقق من صلاحيات المستخدم. تم رفض الطلب للأمان.",
+        branchFailure?.code || "PERMISSION_FETCH_FAILED",
+        branchFailure?.message || "تعذر التحقق من صلاحيات المستخدم. تم رفض الطلب للأمان.",
         tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary
       );
     }

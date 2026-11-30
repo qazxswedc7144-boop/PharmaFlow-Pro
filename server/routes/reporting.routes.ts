@@ -9,6 +9,7 @@ import { ReportAuditService } from "../services/reporting/report-audit.service.j
 import { authenticateToken } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { subscriptionGuard } from "../middleware/subscription.middleware.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
 
 export const reportingRouter = Router();
 
@@ -126,6 +127,14 @@ reportingRouter.get("/audit-logs", (req, res) => {
     }
 
     const { reportType, userId, branchId, limit } = req.query;
+    const actorId = user?.userId;
+    const canView = await AuthorizationService.can(
+      { userId: actorId, tenantId, role: user?.role },
+      "reports.view",
+      { tenantId, ...(typeof branchId === "string" && branchId ? { branchId } : {}) }
+    );
+    if (!canView) return res.status(403).json({ success: false, error: "REPORT_AUDIT_ACCESS_DENIED" });
+
     const logs = ReportAuditService.getAuditLogs(tenantId, {
       reportType: reportType as ReportType,
       userId: userId as string,
@@ -190,6 +199,13 @@ reportingRouter.post("/cache/clear", (req, res) => {
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context is required" });
     }
+
+    const canManageCache = await AuthorizationService.can(
+      { userId: user?.userId, tenantId, role: user?.role },
+      "reports.view",
+      { tenantId }
+    );
+    if (!canManageCache) return res.status(403).json({ success: false, error: "REPORT_CACHE_ACCESS_DENIED" });
 
     const { reportType } = req.body;
     let count = 0;

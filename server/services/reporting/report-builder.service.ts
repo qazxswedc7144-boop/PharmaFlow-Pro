@@ -56,18 +56,16 @@ export class ReportBuilderService {
     tenantId: string,
     userId: string,
     userRole: string | undefined,
-    reportType: ReportType
+    reportType: ReportType,
+    branchId?: string | null
   ): Promise<boolean> {
-    if (userRole === "PLATFORM_OWNER" || userRole === "TENANT_ADMIN" || userRole === "ADMIN") {
-      return true;
-    }
-
+    if (!tenantId || !userId) return false;
     const requiredKeys = this.REPORT_PERMISSIONS[reportType] || ["reports.view"];
-    
+
     return AuthorizationService.canAny(
       { userId, tenantId, role: userRole },
       requiredKeys,
-      { tenantId }
+      { tenantId, ...(branchId ? { branchId } : {}) }
     );
   }
 
@@ -87,7 +85,8 @@ export class ReportBuilderService {
       request.tenantId,
       request.userId,
       request.userRole,
-      request.reportType
+      request.reportType,
+      request.branchId || request.filters.branchId
     );
 
     if (!isAuthorized) {
@@ -189,13 +188,16 @@ export class ReportBuilderService {
 
     // Check export permissions
     const userContext = { userId: request.userId, tenantId: request.tenantId, role: request.userRole };
+    const permissionContext = {
+      tenantId: request.tenantId,
+      ...(request.branchId || request.filters.branchId
+        ? { branchId: request.branchId || request.filters.branchId }
+        : {}),
+    };
     const hasExportPerm =
-      request.userRole === "PLATFORM_OWNER" ||
-      request.userRole === "TENANT_ADMIN" ||
-      request.userRole === "ADMIN" ||
-      (await AuthorizationService.can(userContext, "reports.export", { tenantId: request.tenantId })) ||
-      (request.exportFormat === "PDF" && (await AuthorizationService.can(userContext, "reports.export.pdf", { tenantId: request.tenantId }))) ||
-      (request.exportFormat === "EXCEL" && (await AuthorizationService.can(userContext, "reports.export.excel", { tenantId: request.tenantId })));
+      (await AuthorizationService.can(userContext, "reports.export", permissionContext)) ||
+      (request.exportFormat === "PDF" && (await AuthorizationService.can(userContext, "reports.export.pdf", permissionContext))) ||
+      (request.exportFormat === "EXCEL" && (await AuthorizationService.can(userContext, "reports.export.excel", permissionContext)));
 
     if (!hasExportPerm) {
       throw new Error(`Unauthorized: User lacks permission to export reports as [${request.exportFormat}]`);
