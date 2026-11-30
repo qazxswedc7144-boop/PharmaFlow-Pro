@@ -59,13 +59,38 @@ export class DeviceService {
     if (!data.deviceId || !data.tenantId || !data.branchId) {
       throw new Error("DEVICE_TENANT_AND_BRANCH_REQUIRED");
     }
-    if (!prisma.isConnected || !prisma.isConnected()) {
-      throw new Error("DEVICE_REGISTRATION_DATABASE_UNAVAILABLE");
-    }
-
+    const databaseConnected = Boolean(prisma.isConnected && prisma.isConnected());
     const now = new Date();
     const cacheKey = this.getCacheKey(data.tenantId, data.deviceId);
     const cached = this.deviceCache.get(cacheKey);
+
+    if (!databaseConnected) {
+      if (process.env.NODE_ENV === "production") throw new Error("DEVICE_REGISTRATION_DATABASE_UNAVAILABLE");
+      if (cached?.status === "REVOKED") throw new Error("DEVICE_REVOKED");
+      if (cached?.status === "SUSPENDED") throw new Error("DEVICE_SUSPENDED");
+      const memoryRecord: DeviceIdentity = {
+        deviceId: data.deviceId,
+        installationId: data.installationId || cached?.installationId || "INST-" + data.deviceId,
+        deviceName: data.deviceName || "Unidentified POS Device",
+        tenantId: data.tenantId,
+        branchId: data.branchId,
+        userId: data.userId,
+        lastSeenAt: now.toISOString(),
+        appVersion: data.appVersion || "1.0.0",
+        schemaVersion: data.schemaVersion || cached?.schemaVersion || SYNC_PROTOCOL_VERSION,
+        status: "ACTIVE",
+        syncHealth: "HEALTHY",
+        lastSyncedSequence: data.initialSequence || cached?.lastSyncedSequence || 0,
+        lastAcknowledgedSequence: data.initialSequence || cached?.lastAcknowledgedSequence || 0,
+        versionVector: data.initialVector || cached?.versionVector || { [data.deviceId]: 0 },
+        registeredAt: cached?.registeredAt || now.toISOString(),
+        revokedAt: cached?.revokedAt || null,
+        revocationReason: cached?.revocationReason || null,
+      };
+      this.deviceCache.set(cacheKey, memoryRecord);
+      return memoryRecord;
+    }
+
     const existing = await prisma.deviceRegistration.findUnique({ where: { deviceId: data.deviceId } });
 
     if (existing && existing.tenantId !== data.tenantId) {
@@ -179,7 +204,15 @@ export class DeviceService {
       return { allowed: false, status: "UNKNOWN", reason: "TRUSTED_DEVICE_ID_REQUIRED" };
     }
     if (!prisma.isConnected || !prisma.isConnected()) {
-      return { allowed: false, status: "UNKNOWN", reason: "DEVICE_AUTHORITY_UNAVAILABLE" };
+      if (process.env.NODE_ENV === "production") {
+        return { allowed: false, status: "UNKNOWN", reason: "DEVICE_AUTHORITY_UNAVAILABLE" };
+      }
+      const cached = this.deviceCache.get(this.getCacheKey(tenantId, deviceId));
+      if (!cached) return { allowed: true, status: "UNKNOWN" };
+      if (cached.status === "REVOKED" || cached.status === "SUSPENDED") {
+        return { allowed: false, status: cached.status, reason: cached.revocationReason, device: cached };
+      }
+      return { allowed: true, status: cached.status, device: cached };
     }
 
     try {
@@ -255,7 +288,15 @@ export class DeviceService {
       throw new Error("INVALID_DEVICE_STATUS");
     }
     if (!prisma.isConnected || !prisma.isConnected()) {
-      throw new Error("DEVICE_AUTHORITY_UNAVAILABLE");
+      if (process.env.NODE_ENV === "production") throw new Error("DEVICE_AUTHORITY_UNAVAILABLE");
+      const cacheKey = this.getCacheKey(tenantId, deviceId);
+      const cached = this.deviceCache.get(cacheKey);
+      if (!cached || (branchId && cached.branchId !== branchId)) return null;
+      cached.status = status;
+      cached.revokedAt = status === "REVOKED" ? new Date().toISOString() : null;
+      cached.revocationReason = status === "ACTIVE" ? null : (reason || "Security Policy");
+      this.deviceCache.set(cacheKey, cached);
+      return cached;
     }
 
     const existing = await prisma.deviceRegistration.findFirst({
@@ -301,7 +342,10 @@ export class DeviceService {
   static async getTenantDevices(tenantId: string, branchId?: string): Promise<DeviceIdentity[]> {
     if (!tenantId) throw new Error("TENANT_SCOPED_DEVICE_LIST_REQUIRED");
     if (!prisma.isConnected || !prisma.isConnected()) {
-      throw new Error("DEVICE_AUTHORITY_UNAVAILABLE");
+      if (process.env.NODE_ENV === "production") throw new Error("DEVICE_AUTHORITY_UNAVAILABLE");
+      return Array.from(this.deviceCache.values()).filter((device) =>
+        (tenantId === "*" || device.tenantId === tenantId) && (!branchId || device.branchId === branchId)
+      );
     }
     const platformWide = tenantId === "*";
     const rows = await prisma.deviceRegistration.findMany({
