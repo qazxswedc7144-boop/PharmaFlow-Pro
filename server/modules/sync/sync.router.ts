@@ -13,6 +13,7 @@ import { SyncFinancialIntegrityService } from "./sync-financial-integrity.servic
 import { CompensatingTransactionService } from "./compensating-transaction.service.js";
 import { SyncEnvelope, SyncPullRequest, SYNC_PROTOCOL_VERSION } from "./sync.types.js";
 import { prisma } from "../../database/prisma.js";
+import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 
 export const syncRouter = Router();
 
@@ -20,11 +21,47 @@ export const syncRouter = Router();
 syncRouter.use(authenticateToken);
 syncRouter.use(tenantContextMiddleware);
 
+const resolveExplicitBranchId = (req: Request): string | undefined => {
+  const candidate = req.body?.branchId ?? req.query?.branchId ?? req.headers["x-branch-id"];
+  return typeof candidate === "string" && candidate.trim() ? candidate.trim() : undefined;
+};
+
+const requireSyncPermission = (
+  permissionKey: string,
+  options: { tenantWidePermissionKey?: string; requireBranch?: boolean } = {}
+) => async (req: Request, res: Response, next: () => void): Promise<void> => {
+  const actor = (req as AuthenticatedRequest).user;
+  if (!actor?.userId || !actor.tenantId || actor.tenantId === "default-tenant" || actor.tenantId === "TEN-DEV-001") {
+    res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    return;
+  }
+  const branchId = resolveExplicitBranchId(req);
+  if (options.requireBranch && !branchId) {
+    res.status(400).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+    return;
+  }
+  const selectedPermission = branchId ? permissionKey : (options.tenantWidePermissionKey || permissionKey);
+  try {
+    const allowed = await AuthorizationService.can(
+      { userId: actor.userId, tenantId: actor.tenantId, role: actor.role },
+      selectedPermission,
+      { tenantId: actor.tenantId, ...(branchId ? { branchId } : {}) }
+    );
+    if (!allowed) {
+      res.status(403).json({ success: false, error: "SYNC_PERMISSION_DENIED", requiredPermission: selectedPermission });
+      return;
+    }
+    next();
+  } catch {
+    res.status(503).json({ success: false, error: "SYNC_AUTHORIZATION_UNAVAILABLE" });
+  }
+};
+
 /**
  * GET /status (or /api/v1/sync/status)
  * Dynamic health and pipeline diagnostics for the synchronization engine.
  */
-syncRouter.get("/status", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/status", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -65,7 +102,7 @@ syncRouter.get("/status", async (req: Request, res: Response): Promise<void> => 
  * GET /metrics
  * Structured synchronization metrics and observability
  */
-syncRouter.get("/metrics", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/metrics", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -304,14 +341,14 @@ const handlePull = async (req: Request, res: Response): Promise<void> => {
   }
 };
 
-syncRouter.post("/pull", handlePull);
-syncRouter.get("/pull", handlePull);
+syncRouter.post("/pull", requireSyncPermission("sync.view", { tenantWidePermissionKey: "sync.all_branches" }), handlePull);
+syncRouter.get("/pull", requireSyncPermission("sync.view", { tenantWidePermissionKey: "sync.all_branches" }), handlePull);
 
 /**
  * POST /device/register
  * Secure Device Registration Endpoint
  */
-syncRouter.post("/device/register", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/register", requireSyncPermission("sync.configure", { requireBranch: true }), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -361,7 +398,7 @@ syncRouter.post("/device/register", async (req: Request, res: Response): Promise
  * POST /device/revoke
  * Endpoint to revoke or disable a compromised/lost device
  */
-syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/revoke", requireSyncPermission("sync.configure"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -407,7 +444,7 @@ syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<v
  * GET /device/:deviceId/status
  * Check device registration and authorization status
  */
-syncRouter.get("/device/:deviceId/status", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/device/:deviceId/status", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -431,7 +468,7 @@ syncRouter.get("/device/:deviceId/status", async (req: Request, res: Response): 
  * POST /device/:deviceId/status
  * Security admin action to update status of a device (ACTIVE / REVOKED / SUSPENDED)
  */
-syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/:deviceId/status", requireSyncPermission("sync.configure"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -472,7 +509,7 @@ syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response):
  * GET /conflicts
  * Retrieve open conflicts for the tenant and branch
  */
-syncRouter.get("/conflicts", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/conflicts", requireSyncPermission("sync.view", { tenantWidePermissionKey: "sync.all_branches" }), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -507,10 +544,26 @@ syncRouter.post("/conflicts/:conflictId/resolve", async (req: Request, res: Resp
     const conflictId = req.params.conflictId || "";
     const { strategy } = req.body;
 
+    const conflict = SyncConflictService.getConflicts(tenantId).find((entry) => entry.id === conflictId);
+    if (!conflict) {
+      res.status(404).json({ success: false, error: "Conflict record not found." });
+      return;
+    }
+    const canResolve = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
+      "sync.trigger",
+      { tenantId, ...(conflict.branchId ? { branchId: conflict.branchId } : {}) }
+    );
+    if (!canResolve) {
+      res.status(403).json({ success: false, error: "SYNC_CONFLICT_RESOLUTION_FORBIDDEN" });
+      return;
+    }
+
     const resolved = SyncConflictService.resolveConflict(
       conflictId,
       strategy || "MANUAL_MERGE",
-      authReq.user?.username || "admin"
+      authReq.user?.username || "admin",
+      tenantId
     );
 
     if (!resolved) {
@@ -531,7 +584,7 @@ syncRouter.post("/conflicts/:conflictId/resolve", async (req: Request, res: Resp
  * GET /audit-logs
  * Query synchronization security audit records
  */
-syncRouter.get("/audit-logs", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/audit-logs", requireSyncPermission("sync.view", { tenantWidePermissionKey: "sync.all_branches" }), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -556,7 +609,7 @@ syncRouter.get("/audit-logs", async (req: Request, res: Response): Promise<void>
  * POST /ack
  * Acknowledge receipt of pull deltas
  */
-syncRouter.post("/ack", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/ack", requireSyncPermission("sync.trigger"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -583,7 +636,7 @@ syncRouter.post("/ack", async (req: Request, res: Response): Promise<void> => {
  * GET /devices
  * List all registered devices for the authenticated tenant (Multi-Device Fleet)
  */
-syncRouter.get("/devices", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/devices", requireSyncPermission("sync.view"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -606,7 +659,7 @@ syncRouter.get("/devices", async (req: Request, res: Response): Promise<void> =>
  * POST /device/:deviceId/sequence
  * Update cursor sequence and version vector for a device
  */
-syncRouter.post("/device/:deviceId/sequence", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/:deviceId/sequence", requireSyncPermission("sync.configure"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -647,7 +700,7 @@ syncRouter.post("/device/:deviceId/sequence", async (req: Request, res: Response
  * POST /integrity-check
  * Verifies financial ledger integrity and accounting invariants
  */
-syncRouter.post("/integrity-check", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/integrity-check", requireSyncPermission("accounting.journal.view"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const authenticatedTenantId = authReq.user?.tenantId;
@@ -688,6 +741,27 @@ syncRouter.post("/compensating-transaction", async (req: Request, res: Response)
 
     if (!type || !payload) {
       res.status(400).json({ success: false, error: "type and payload are required." });
+      return;
+    }
+
+    const requiredPermission =
+      type === "REVERSING_JOURNAL_ENTRY" ? "accounting.journal.post" :
+      type === "INVENTORY_RECONCILIATION" ? "inventory.adjust" :
+      type === "CREDIT_NOTE" && payload.invoiceType === "SALE" ? "sales.refund" :
+      type === "CREDIT_NOTE" && payload.invoiceType === "PURCHASE" ? "purchases.invoice.approve" :
+      null;
+    if (!requiredPermission) {
+      res.status(400).json({ success: false, error: "COMPENSATING_TRANSACTION_TYPE_OR_SCOPE_INVALID" });
+      return;
+    }
+    const branchId = typeof payload.branchId === "string" ? payload.branchId : undefined;
+    const authorized = await AuthorizationService.can(
+      { userId: authenticatedUserId, tenantId: authenticatedTenantId, role: authReq.user?.role },
+      requiredPermission,
+      { tenantId: authenticatedTenantId, ...(branchId ? { branchId } : {}) }
+    );
+    if (!authorized) {
+      res.status(403).json({ success: false, error: "COMPENSATING_TRANSACTION_FORBIDDEN" });
       return;
     }
 

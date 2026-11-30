@@ -429,9 +429,11 @@ export class SyncConflictService {
   static resolveConflict(
     conflictId: string,
     resolutionStrategy: string,
-    resolvedBy: string
+    resolvedBy: string,
+    tenantId: string
   ): ConflictRecord | null {
-    const conflict = this.conflicts.find((c) => c.id === conflictId);
+    if (!tenantId) return null;
+    const conflict = this.conflicts.find((c) => c.id === conflictId && c.tenantId === tenantId);
     if (conflict) {
       conflict.status = "RESOLVED";
       conflict.resolutionStrategy = resolutionStrategy;
