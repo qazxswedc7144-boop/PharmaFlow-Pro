@@ -64,6 +64,7 @@ definePostgresHttpSuite(
       const { inventoryRouter } = await import("../routes/inventory.routes.js");
       const { accountingRouter } = await import("../routes/accounting.routes.js");
       const { default: securityRouter } = await import("../routes/security.routes.js");
+      const { default: replicationRouter } = await import("../modules/replication/replication.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
@@ -78,6 +79,7 @@ definePostgresHttpSuite(
       app.use("/api/inventory", inventoryRouter);
       app.use("/api/accounting", accountingRouter);
       app.use("/api/security", securityRouter);
+      app.use("/api/replication", replicationRouter);
 
       // Test-only probe through the real production permission middleware.
       app.get(
@@ -100,6 +102,12 @@ definePostgresHttpSuite(
       ReplicationGateway.close();
       if (createdInvoiceIds.length) {
         await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds }, tenantId: ctx.tenantAId } });
+      }
+      if (createdSyncEventIds.length) {
+        await prisma.syncEvent.deleteMany({ where: { eventId: { in: createdSyncEventIds }, tenantId: ctx.tenantAId } });
+      }
+      if (createdReplicationAuditIds.length) {
+        await prisma.auditLog.deleteMany({ where: { entityId: { in: createdReplicationAuditIds }, tenantId: ctx.tenantAId } });
       }
       if (createdBranchIds.length) {
         await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantAId, branchId: { in: createdBranchIds } } });
