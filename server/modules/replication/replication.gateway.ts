@@ -55,6 +55,7 @@ export class ReplicationGateway {
   private static heartbeatInterval: NodeJS.Timeout | null = null;
   private static activeSockets = new Map<string, CustomWebSocket>();
   private static sessionsByUser = new Map<string, Set<string>>();
+  private static replicationMessageHandler: ((channel: string, event: ReplicationEvent) => void) | null = null;
 
   static init(server: HttpServer): void {
     if (this.wss) {
@@ -66,9 +67,10 @@ export class ReplicationGateway {
 
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD_BYTES });
 
-    ReplicationSubscriber.addMessageHandler((channel, event) => {
+    this.replicationMessageHandler = (channel, event) => {
       void this.routeEventToClients(event, channel);
-    });
+    };
+    ReplicationSubscriber.addMessageHandler(this.replicationMessageHandler);
 
     server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
       void this.handleUpgrade(request, socket, head);
@@ -84,6 +86,10 @@ export class ReplicationGateway {
   }
 
   static close(): void {
+    if (this.replicationMessageHandler) {
+      ReplicationSubscriber.removeMessageHandler(this.replicationMessageHandler);
+      this.replicationMessageHandler = null;
+    }
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
       this.heartbeatInterval = null;

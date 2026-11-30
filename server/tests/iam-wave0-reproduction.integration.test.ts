@@ -1,5 +1,6 @@
 import express from "express";
 import jwt from "jsonwebtoken";
+import WebSocket from "ws";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Server } from "node:http";
 import { AddressInfo } from "node:net";
@@ -13,6 +14,8 @@ import { getJwtSecret } from "../security/jwtSecrets.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { FinancialTransactionService } from "../modules/accounting/services/financialTransaction.service.js";
+import { ReplicationGateway } from "../modules/replication/replication.gateway.js";
+import { PermissionService } from "../services/rbac/permission.service.js";
 
 definePostgresHttpSuite(
   "Wave 0 IAM reproduction — PostgreSQL + production HTTP routes",
@@ -25,8 +28,8 @@ definePostgresHttpSuite(
     const createdInvoiceIds: string[] = [];
     const createdBranchIds: string[] = [];
 
-    function tokenFor(userId: string, username: string, role: string, tenantId: string, branchId?: string) {
-      return jwt.sign({ userId, username, role, tenantId, branchId: branchId || null }, getJwtSecret(), {
+    function tokenFor(userId: string, username: string, role: string, tenantId: string, branchId?: string, extra: Record<string, unknown> = {}) {
+      return jwt.sign({ userId, username, role, tenantId, branchId: branchId || null, ...extra }, getJwtSecret(), {
         algorithm: "HS256", expiresIn: "1h",
       });
     }
@@ -80,9 +83,11 @@ definePostgresHttpSuite(
       });
       const address = server.address() as AddressInfo;
       baseUrl = `http://127.0.0.1:${address.port}`;
+      ReplicationGateway.init(server);
     });
 
     afterAll(async () => {
+      ReplicationGateway.close();
       if (createdInvoiceIds.length) {
         await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds }, tenantId: ctx.tenantAId } });
       }
@@ -321,6 +326,134 @@ definePostgresHttpSuite(
       const unchanged = await prisma.invoice.findFirst({ where: { id: invoiceA.id, tenantId: ctx.tenantAId } });
       expect(unchanged?.documentStatus).toBe("ACTIVE");
       expect(await prisma.journalEntry.count({ where: { tenantId: ctx.tenantAId, sourceId: invoiceA.id } })).toBe(0);
+    });
+
+    it("IAM-WS-001 ignores forged role claims and isolates WebSocket replication by branch", async () => {
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAMWS-B-${ctx.suffix}`, name: "IAM-WS Branch B", isActive: true },
+      });
+      createdBranchIds.push(branchB.id);
+
+      const forgedUsername = `ci_iamws_forged_${ctx.suffix}`;
+      createdUsernames.push(forgedUsername);
+      const forgedUser = await prisma.user.create({
+        data: { username: forgedUsername, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: forgedUser.id, role: "STAFF" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: forgedUser.id, branchId: ctx.branchAId, isDefault: true } });
+
+      const forgedToken = tokenFor(
+        forgedUser.id, forgedUsername, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId,
+        { permissions: ["*"], roles: ["PLATFORM_OWNER"] },
+      );
+      const port = (server.address() as any).port;
+      const deniedStatus = await new Promise<number>((resolve) => {
+        const deniedSocket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(forgedToken)}`);
+        deniedSocket.on("unexpected-response", (_request, response) => {
+          resolve(response.statusCode || 0);
+          deniedSocket.terminate();
+        });
+        deniedSocket.on("open", () => {
+          resolve(200);
+          deniedSocket.close();
+        });
+        deniedSocket.on("error", () => resolve(0));
+      });
+      expect(deniedStatus).toBe(403);
+
+      const username = `ci_iamws_branch_user_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" } });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
+        ],
+      });
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM-WS Branch A Sync View ${ctx.suffix}`,
+        permissions: ["sync.view"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
+
+      const tokenA = tokenFor(user.id, username, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId, {
+        permissions: ["*"], roles: ["PLATFORM_OWNER"],
+      });
+      const tokenB = tokenFor(user.id, username, "PLATFORM_OWNER", ctx.tenantAId, branchB.id, {
+        permissions: ["*"], roles: ["PLATFORM_OWNER"],
+      });
+
+      const connect = (token: string) => new Promise<{ socket: WebSocket; ack: any }>((resolve, reject) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+        socket.on("message", (raw) => {
+          const message = JSON.parse(raw.toString());
+          if (message.type === "HandshakeAck") resolve({ socket, ack: message });
+        });
+        socket.on("unexpected-response", (_request, response) => reject(new Error(`unexpected HTTP ${response.statusCode}`)));
+        socket.on("error", reject);
+      });
+      const { socket, ack } = await connect(tokenA);
+      expect(ack.session.role).toBe("ACCOUNTANT");
+      expect(ack.session.branchId).toBe(ctx.branchAId);
+      expect(ack.session.canViewAllBranches).toBe(false);
+
+      const deniedBranchB = await new Promise<number>((resolve) => {
+        const branchSocket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(tokenB)}`);
+        branchSocket.on("unexpected-response", (_request, response) => {
+          resolve(response.statusCode || 0);
+          branchSocket.terminate();
+        });
+        branchSocket.on("open", () => {
+          resolve(200);
+          branchSocket.close();
+        });
+        branchSocket.on("error", () => resolve(0));
+      });
+      expect(deniedBranchB).toBe(403);
+
+      const receiveMessage = (timeoutMs = 150) => new Promise<any>((resolve) => {
+        const handler = (raw: any) => {
+          clearTimeout(timer);
+          socket.off("message", handler);
+          resolve(JSON.parse(raw.toString()));
+        };
+        const timer = setTimeout(() => {
+          socket.off("message", handler);
+          resolve(null);
+        }, timeoutMs);
+        socket.on("message", handler);
+      });
+      const event = {
+        id: `iamws-${ctx.suffix}`, type: "InventoryUpdated", tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId, timestamp: new Date().toISOString(), payload: { safe: true },
+        sequence: 1, vectorClock: {}, scope: "SAME_BRANCH",
+      };
+
+      const wrongBranchMessage = receiveMessage();
+      await (ReplicationGateway as any).routeEventToClients(event, `branch:${branchB.id}`);
+      expect(await wrongBranchMessage).toBeNull();
+
+      const sameBranchMessage = receiveMessage(500);
+      await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
+      expect((await sameBranchMessage)?.type).toBe("ReplicationEvent");
+
+      const switchMessage = receiveMessage(500);
+      socket.send(JSON.stringify({ type: "ChangeBranch", branchId: branchB.id }));
+      expect((await switchMessage)?.type).toBe("Error");
+
+      await prisma.userRole.deleteMany({
+        where: { tenantId: ctx.tenantAId, userId: user.id, roleId: role.id, branchId: ctx.branchAId },
+      });
+      PermissionService.invalidateUserCache(ctx.tenantAId, user.id);
+      const serverSocket = (ReplicationGateway as any).activeSockets.get(ack.session.sessionId);
+      serverSocket.session.authorizationCheckedAt = 0;
+      const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
+      await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
+      expect(await closed).toBe(4403);
     });
 
     it("IAM-004 rejects duplicate usernames without returning a false success", async () => {
