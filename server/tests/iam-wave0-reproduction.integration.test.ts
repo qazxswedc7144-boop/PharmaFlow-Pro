@@ -570,6 +570,45 @@ definePostgresHttpSuite(
       expect(result.body?.error).toBe("PRIVILEGE_ESCALATION_FORBIDDEN");
     });
 
+    it("requires a verified session branch for inventory adjustments and records the movement under that branch", async () => {
+      const reason = `IAM verified branch adjustment ${ctx.suffix}`;
+      const body = {
+        productId: ctx.productAId,
+        qty: 1,
+        batchNumber: `IAM-ADJ-${ctx.suffix}`,
+        cost: 3,
+        expiryDate: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString(),
+        reason,
+      };
+      const noBranchToken = tokenFor(ctx.userAId, ctx.usernameA, "TENANT_ADMIN", ctx.tenantAId);
+
+      const denied = await http("/api/inventory/move", {
+        method: "POST",
+        token: noBranchToken,
+        body,
+      });
+      expect(denied.status, JSON.stringify(denied.body)).toBe(403);
+      expect(denied.body.error).toBe("TRUSTED_BRANCH_CONTEXT_REQUIRED");
+
+      const accepted = await http("/api/inventory/move", {
+        method: "POST",
+        token: ctx.tokenA,
+        body,
+      });
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+
+      const movement = await prisma.inventoryMovement.findFirst({
+        where: {
+          tenantId: ctx.tenantAId,
+          productId: ctx.productAId,
+          referenceType: "ADJUSTMENT",
+          reason,
+        },
+        select: { branchId: true },
+      });
+      expect(movement?.branchId).toBe(ctx.branchAId);
+    });
+
     it("enforces tenant-wide inventory permissions and does not accept branch-only grants", async () => {
       const username = `ci_iam005_inventory_staff_${ctx.suffix}`;
       createdUsernames.push(username);
