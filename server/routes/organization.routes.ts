@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import { Role } from "@prisma/client";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
-import { requirePermission } from "../middleware/permission.middleware.js";
+import { requirePermission, requireTenantPermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { prisma } from "../database/prisma.js";
 import { RoleService } from "../services/rbac/role.service.js";
@@ -20,7 +20,7 @@ router.use(tenantContextMiddleware);
  * GET /api/organization/dashboard
  * Summary stats for organization management
  */
-router.get("/dashboard", requirePermission("organization.view"), async (req, res: Response) => {
+router.get("/dashboard", requireTenantPermission("organization.view"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -84,7 +84,7 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
  * GET /api/organization/users
  * List users for tenant
  */
-router.get("/users", requirePermission("users.view"), async (req, res: Response) => {
+router.get("/users", requireTenantPermission("users.view"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
@@ -270,7 +270,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
  * PUT /api/organization/users/:id/status
  * Toggle user active/deactivated
  */
-router.put("/users/:id/status", requirePermission("users.update"), async (req, res: Response) => {
+router.put("/users/:id/status", requireTenantPermission("users.update"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
@@ -346,6 +346,26 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
     if (!Array.isArray(roleIds)) {
       res.status(400).json({ success: false, error: "قائمة الأدوار غير صالحة" });
       return;
+    }
+
+    // An omitted branch means a tenant-wide role binding (branchId = null).
+    // A branch-scoped users.roles.manage grant must never be upgraded to that
+    // tenant-wide operation just because the session branch passed middleware.
+    if (!branchId) {
+      const canManageTenantRoles = await AuthorizationService.can(
+        {
+          userId: authReq.user?.userId || "",
+          tenantId,
+          role: authReq.user?.role,
+          branchId: authReq.user?.branchId,
+        },
+        "users.roles.manage",
+        { tenantId },
+      );
+      if (!canManageTenantRoles) {
+        res.status(403).json({ success: false, error: "TENANT_WIDE_ROLE_ASSIGNMENT_FORBIDDEN" });
+        return;
+      }
     }
 
     await RoleService.assignUserRoles(tenantId, id, roleIds, branchId);
