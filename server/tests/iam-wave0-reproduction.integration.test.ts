@@ -70,6 +70,7 @@ definePostgresHttpSuite(
       const { authV1Router } = await import("../../../apps/api/src/modules/auth/auth.routes.js");
       const { invoiceRouter } = await import("../routes/invoice.routes.js");
       const { inventoryRouter } = await import("../routes/inventory.routes.js");
+      const { accountingRouter } = await import("../routes/accounting.routes.js");
       const { default: securityRouter } = await import("../routes/security.routes.js");
       const { default: replicationRouter } = await import("../modules/replication/replication.router.js");
       const { syncRouter } = await import("../modules/sync/sync.router.js");
@@ -92,7 +93,6 @@ definePostgresHttpSuite(
       app.use("/api/replication", replicationRouter);
       app.use("/api/v1/sync", syncRouter);
       app.use("/api/sync", syncRouter);
-      app.use("/api/accounting", accountingRouter);
       app.use("/api/saas", saasRouter);
 
       // Test-only probe through the real production permission middleware.
