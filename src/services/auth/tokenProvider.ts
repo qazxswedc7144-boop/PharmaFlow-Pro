@@ -1,5 +1,6 @@
 // src/services/auth/tokenProvider.ts
 import { useAuthStore } from '@/store/authStore';
+import { IS_PREVIEW } from '@/constants';
 import { User, AuthSession, AuthHeaders, TenantAuthContext } from '@/types/auth.types';
 
 export class TokenProvider {
@@ -136,6 +137,11 @@ export class TokenProvider {
     refreshTokenOrContext?: string | TenantAuthContext | null, 
     context?: TenantAuthContext
   ): void {
+    const localAdminSession = user?.id === 'local-admin' || accessToken === 'local-admin-token' || refreshTokenOrContext === 'local-admin-refresh-token';
+    if (localAdminSession && !(import.meta.env.DEV || IS_PREVIEW)) {
+      this.clearSession();
+      throw new Error('LOCAL_ADMIN_DISABLED_IN_PRODUCTION');
+    }
     let refreshToken: string | null = null;
     let tenantContext: TenantAuthContext | undefined = context;
 
