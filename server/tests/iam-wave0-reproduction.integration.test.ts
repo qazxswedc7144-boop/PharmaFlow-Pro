@@ -29,6 +29,7 @@ definePostgresHttpSuite(
     const createdRoleIds: string[] = [];
     const createdInvoiceIds: string[] = [];
     const createdBranchIds: string[] = [];
+    const createdDeviceIds: string[] = [];
     const createdSyncEventIds: string[] = [];
     const createdReplicationAuditIds: string[] = [];
 
@@ -106,6 +107,9 @@ definePostgresHttpSuite(
       ReplicationGateway.close();
       if (createdInvoiceIds.length) {
         await prisma.invoice.deleteMany({ where: { id: { in: createdInvoiceIds }, tenantId: ctx.tenantAId } });
+      }
+      if (createdDeviceIds.length) {
+        await prisma.deviceRegistration.deleteMany({ where: { tenantId: ctx.tenantAId, deviceId: { in: createdDeviceIds } } });
       }
       if (createdSyncEventIds.length) {
         await prisma.syncEvent.deleteMany({ where: { eventId: { in: createdSyncEventIds }, tenantId: ctx.tenantAId } });
@@ -1179,6 +1183,54 @@ definePostgresHttpSuite(
       const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
       await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
       expect(await closed).toBe(4403);
+    });
+
+    it("enforces branch-scoped sync.configure on the security device registration endpoint", async () => {
+      const username = `ci_iam_security_device_branch_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const branchB = await prisma.branch.create({
+        data: { tenantId: ctx.tenantAId, code: `IAM-SEC-DEVICE-B-${ctx.suffix}`, name: "IAM Security Device Branch B", isActive: true },
+      });
+      createdBranchIds.push(branchB.id);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "AUDITOR", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+      });
+      await prisma.branchUser.createMany({
+        data: [
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
+        ],
+      });
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `IAM Device Configure Branch A ${ctx.suffix}`,
+        permissions: ["sync.configure"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
+
+      const tokenA = tokenFor(user.id, username, "AUDITOR", ctx.tenantAId, ctx.branchAId);
+      const tokenB = tokenFor(user.id, username, "AUDITOR", ctx.tenantAId, branchB.id);
+      const deviceA = `IAM-SEC-DEVICE-A-${ctx.suffix}`;
+      const deviceB = `IAM-SEC-DEVICE-B-${ctx.suffix}`;
+
+      const allowed = await http("/api/security/device/register", {
+        method: "POST",
+        token: tokenA,
+        body: { deviceId: deviceA, branchId: ctx.branchAId, deviceName: "Branch A Device" },
+      });
+      expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+      createdDeviceIds.push(deviceA);
+
+      const denied = await http("/api/security/device/register", {
+        method: "POST",
+        token: tokenB,
+        body: { deviceId: deviceB, branchId: branchB.id, deviceName: "Branch B Device" },
+      });
+      expect(denied.status, JSON.stringify(denied.body)).toBe(403);
+      expect(denied.body.error).toBe("PERMISSION_DENIED");
     });
 
     it("denies tenant administrators from platform SaaS metrics, plan seeding, and other-tenant subscription status", async () => {
