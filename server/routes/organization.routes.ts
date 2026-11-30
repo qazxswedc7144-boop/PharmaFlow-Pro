@@ -5,6 +5,7 @@ import { Role } from "@prisma/client";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { prisma } from "../database/prisma.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
@@ -171,6 +172,28 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     }
     if (roleIds !== undefined && !Array.isArray(roleIds)) {
       return res.status(400).json({ success: false, error: "INVALID_ROLE_IDS" });
+    }
+    // Creating a user does not implicitly grant the ability to assign custom
+    // roles. Role assignments require the separate users.roles.manage grant
+    // and an explicit branch scope; otherwise a branch creator could create
+    // tenant-wide (branchId=null) role bindings for the new account.
+    if (Array.isArray(roleIds) && roleIds.length > 0) {
+      if (!branchId) {
+        return res.status(403).json({ success: false, error: "ROLE_ASSIGNMENT_REQUIRES_BRANCH_SCOPE" });
+      }
+      const canManageRoles = await AuthorizationService.can(
+        {
+          userId: authReq.user?.userId || "",
+          tenantId,
+          role: authReq.user?.role,
+          branchId: authReq.user?.branchId,
+        },
+        "users.roles.manage",
+        { tenantId, branchId },
+      );
+      if (!canManageRoles) {
+        return res.status(403).json({ success: false, error: "ROLE_ASSIGNMENT_FORBIDDEN" });
+      }
     }
     if (!prisma.isConnected?.() || !prisma.user || !prisma.tenantUser) {
       return res.status(503).json({ success: false, error: "DATABASE_UNAVAILABLE" });
