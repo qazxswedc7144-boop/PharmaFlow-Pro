@@ -25,8 +25,14 @@ inventoryRouter.post("/move", authenticateToken, requireTenantPermission("invent
       message: "A trusted tenant context is required for inventory mutations."
     });
   }
+  // Inventory adjustments are attributed to the branch already verified
+  // from the signed session by tenantContextMiddleware. Do not invent a
+  // static branch when the request has no trusted branch context.
+  const branchId = req.user?.branchId?.trim();
+  if (!branchId) {
+    return res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+  }
   const key = `inventory:${data.productId}`;
-  const branchId = data.branchId || "BRH-MAIN-001";
   const userId = req.user?.userId || "SYSTEM";
 
   // Acquire Redis lock
@@ -61,7 +67,8 @@ inventoryRouter.post("/move", authenticateToken, requireTenantPermission("invent
           refId,
           "ADJUSTMENT",
           data.reason || "Manual Stock Intake Adjustment",
-          tenantId
+          tenantId,
+          branchId
         );
       } else {
         // Stock depletion / write off
@@ -72,7 +79,9 @@ inventoryRouter.post("/move", authenticateToken, requireTenantPermission("invent
           refId,
           "ADJUSTMENT",
           data.reason || "Manual Stock Depletion Adjustment",
-          tenantId
+          tenantId,
+          undefined,
+          branchId
         );
       }
 
