@@ -155,19 +155,28 @@ export class AuthorizationService {
       return { allowed: false, reason: `Branch access violation for branch ${context.branchId}` };
     }
 
-    // 5. Check user-level overrides first
-    const overrides = await RoleService.getUserPermissionOverrides(tenantId, user.userId);
-    const specificOverride = overrides.find(o => o.permissionKey === permissionKey);
-    if (specificOverride) {
-      if (specificOverride.effect === 'DENY') {
-        return { allowed: false, reason: `Explicit DENY override for ${permissionKey}` };
-      }
-      if (specificOverride.effect === 'ALLOW') {
-        return { allowed: true, reason: `Explicit User Override (ALLOW) for ${permissionKey}` };
-      }
+    // 5. Resolve all database-backed permission sources before considering claims.
+    // Any lookup failure is a denial; claims must not bypass unavailable RBAC data.
+    let overrides: Awaited<ReturnType<typeof RoleService.getUserPermissionOverrides>>;
+    let effective: Set<string>;
+    try {
+      overrides = await RoleService.getUserPermissionOverrides(tenantId, user.userId);
+      effective = await this.getUserEffectivePermissions(tenantId, user.userId);
+    } catch (error) {
+      console.error("[AuthService] Authorization data unavailable; denying:", error);
+      return { allowed: false, reason: "RBAC_PERMISSION_DATA_UNAVAILABLE" };
     }
 
-    // 6. Explicit user permissions array if already attached
+    const specificOverride = overrides.find(o => o.permissionKey === permissionKey);
+    if (specificOverride?.effect === 'DENY') {
+      return { allowed: false, reason: `Explicit DENY override for ${permissionKey}` };
+    }
+    if (specificOverride?.effect === 'ALLOW') {
+      return { allowed: true, reason: `Explicit User Override (ALLOW) for ${permissionKey}` };
+    }
+
+    // 6. Explicit user permissions array if already attached. Database RBAC
+    // sources above have already been verified successfully.
     if (user.permissions && Array.isArray(user.permissions)) {
       if (user.permissions.includes('*') || user.permissions.includes(permissionKey)) {
         return { allowed: true, reason: "Permission present in user claims token" };
@@ -175,7 +184,6 @@ export class AuthorizationService {
     }
 
     // 7. Compute effective permissions from roles
-    const effective = await this.getUserEffectivePermissions(tenantId, user.userId);
     if (effective.has('*') || effective.has(permissionKey)) {
       return { allowed: true, reason: `Permission granted via role matrix for ${permissionKey}` };
     }
