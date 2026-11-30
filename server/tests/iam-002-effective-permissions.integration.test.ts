@@ -747,6 +747,13 @@ definePostgresHttpSuite(
       expect(await prisma.user.findUnique({ where: { username: foreignBranchUsername } })).toBeNull();
     });
 
+    it("requires an active tenant member with users.permissions.override to write a user override", async () => {
+      await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "sales.invoice.view", "ALLOW", ctx.userBId))
+        .rejects.toThrow("RBAC_OVERRIDE_ACTOR_MEMBERSHIP_REQUIRED");
+      await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "sales.invoice.view", "ALLOW", cashierId))
+        .rejects.toThrow("RBAC_OVERRIDE_ACTOR_FORBIDDEN");
+    });
+
     it("replaces permission overrides atomically through GET/PUT and rejects cross-tenant targets", async () => {
       const username = `ci_u1_override_target_${ctx.suffix}`;
       const target = await prisma.user.create({ data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true } });
@@ -784,6 +791,27 @@ definePostgresHttpSuite(
           .map((x) => [x.permissionKey, x.effect])
           .sort((left, right) => String(left[0]).localeCompare(String(right[0])));
         expect(preserved).toEqual([
+          ["sales.invoice.approve", "DENY"], ["sales.invoice.view", "ALLOW"],
+        ]);
+
+        const duplicate = await fetch(endpoint, {
+          method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+          body: JSON.stringify({ overrides: [
+            { permissionKey: "sales.invoice.view", effect: "ALLOW" },
+            { permissionKey: "sales.invoice.view", effect: "DENY" },
+          ] }),
+        });
+        expect(duplicate.status).toBe(400);
+
+        const invalidEffect = await fetch(endpoint, {
+          method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+          body: JSON.stringify({ overrides: [{ permissionKey: "sales.invoice.view", effect: "INHERIT" }] }),
+        });
+        expect(invalidEffect.status).toBe(400);
+        const stillPreserved = (await RoleService.getUserPermissionOverrides(ctx.tenantAId, target.id))
+          .map((x) => [x.permissionKey, x.effect])
+          .sort((left, right) => String(left[0]).localeCompare(String(right[0])));
+        expect(stillPreserved).toEqual([
           ["sales.invoice.approve", "DENY"], ["sales.invoice.view", "ALLOW"],
         ]);
 
