@@ -23,7 +23,9 @@ syncRouter.use(tenantContextMiddleware);
 
 const resolveExplicitBranchId = (req: Request): string | undefined => {
   const candidate = req.body?.branchId ?? req.query?.branchId ?? req.headers["x-branch-id"];
-  return typeof candidate === "string" && candidate.trim() ? candidate.trim() : undefined;
+  if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  // The branch claim was already validated by tenantContextMiddleware.
+  return (req as AuthenticatedRequest).user?.branchId?.trim() || undefined;
 };
 
 const requireSyncPermission = (
@@ -40,15 +42,20 @@ const requireSyncPermission = (
     res.status(400).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
     return;
   }
-  const selectedPermission = branchId ? permissionKey : (options.tenantWidePermissionKey || permissionKey);
   try {
-    const allowed = await AuthorizationService.can(
-      { userId: actor.userId, tenantId: actor.tenantId, role: actor.role },
-      selectedPermission,
-      { tenantId: actor.tenantId, ...(branchId ? { branchId } : {}) }
-    );
+    const userContext = { userId: actor.userId, tenantId: actor.tenantId, role: actor.role };
+    let allowed = branchId
+      ? await AuthorizationService.can(userContext, permissionKey, { tenantId: actor.tenantId, branchId })
+      : await AuthorizationService.can(userContext, options.tenantWidePermissionKey || permissionKey, { tenantId: actor.tenantId });
+    if (!allowed && branchId && options.tenantWidePermissionKey) {
+      allowed = await AuthorizationService.can(userContext, options.tenantWidePermissionKey, { tenantId: actor.tenantId });
+    }
     if (!allowed) {
-      res.status(403).json({ success: false, error: "SYNC_PERMISSION_DENIED", requiredPermission: selectedPermission });
+      res.status(403).json({
+        success: false,
+        error: "SYNC_PERMISSION_DENIED",
+        requiredPermission: branchId ? permissionKey : (options.tenantWidePermissionKey || permissionKey),
+      });
       return;
     }
     next();
