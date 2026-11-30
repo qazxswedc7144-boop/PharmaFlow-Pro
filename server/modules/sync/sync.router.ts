@@ -470,7 +470,8 @@ syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<v
       authenticatedTenantId,
       deviceId,
       "REVOKED",
-      reason || "Security Revocation"
+      reason || "Security Revocation",
+      device.branchId,
     );
 
     await SyncAuditService.logEvent({
@@ -573,7 +574,7 @@ syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response):
       return;
     }
 
-    const updated = await DeviceService.updateDeviceStatus(authenticatedTenantId, deviceId, status, reason);
+    const updated = await DeviceService.updateDeviceStatus(authenticatedTenantId, deviceId, status, reason, device.branchId);
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
@@ -757,7 +758,7 @@ syncRouter.get("/devices", requireSyncPermission("sync.view"), async (req: Reque
       "sync.all_branches",
       { tenantId: authenticatedTenantId },
     );
-    const devices = DeviceService.getTenantDevices(authenticatedTenantId, canViewAllBranches ? undefined : branchId);
+    const devices = await DeviceService.getTenantDevices(authenticatedTenantId, canViewAllBranches ? undefined : branchId);
 
     res.status(200).json({
       success: true,
