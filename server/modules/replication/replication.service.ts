@@ -44,7 +44,7 @@ export class ReplicationService {
             select: { entityId: true, after: true },
           })
         : [];
-      const publicationMetadata = new Map(publicationAudits.map((audit) => {
+      const publicationMetadata = new Map<string, any>(publicationAudits.map((audit) => {
         let parsed: any = {};
         try {
           parsed = typeof audit.after === "string" ? JSON.parse(audit.after) : {};
