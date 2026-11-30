@@ -308,7 +308,9 @@ export class RoleService {
       : [];
     if (roles.length !== uniqueRoleIds.length) throw new Error("RBAC_ROLE_NOT_IN_TENANT");
 
-    await tx.userRole.deleteMany({ where: { userId, tenantId } });
+    // Replace assignments only inside the selected scope. Tenant-wide and
+    // branch-specific bindings must coexist and must not erase each other.
+    await tx.userRole.deleteMany({ where: { userId, tenantId, branchId: branchId || null } });
     for (const assignedRole of roles) {
       if (assignedRole.tenantId !== tenantId) throw new Error("RBAC_CROSS_TENANT_ROLE_FORBIDDEN");
       await tx.userRole.create({
@@ -360,6 +362,12 @@ export class RoleService {
       throw new Error("RBAC_ROLE_DATA_UNAVAILABLE");
     }
     try {
+      const membership = await prisma.tenantUser.findFirst({
+        where: { tenantId, userId, user: { isActive: true } },
+        select: { userId: true },
+      });
+      if (!membership) throw new Error("RBAC_TARGET_MEMBERSHIP_REQUIRED");
+
       const records = await prisma.userRole.findMany({
         where: { userId, tenantId },
         include: { role: true },

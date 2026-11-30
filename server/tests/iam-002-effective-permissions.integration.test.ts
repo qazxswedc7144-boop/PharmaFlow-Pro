@@ -318,12 +318,8 @@ definePostgresHttpSuite(
             { roleId: branchRole.id, permissionId: branchPermission.id },
           ],
         });
-        await prisma.userRole.createMany({
-          data: [
-            { tenantId: ctx.tenantAId, userId: cashierId, roleId: generalRole.id, branchId: null },
-            { tenantId: ctx.tenantAId, userId: cashierId, roleId: branchRole.id, branchId: ctx.branchAId },
-          ],
-        });
+        await RoleService.assignUserRoles(ctx.tenantAId, cashierId, [generalRole.id]);
+        await RoleService.assignUserRoles(ctx.tenantAId, cashierId, [branchRole.id], ctx.branchAId);
         PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
 
         const branchA = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId, undefined, ctx.branchAId);

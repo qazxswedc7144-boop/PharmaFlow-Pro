@@ -1,6 +1,7 @@
 // server/middleware/permission.middleware.ts
 import { Request, Response, NextFunction } from "express";
-import { AuthenticatedRequest } from "./auth.middleware.js";
+import { AuthenticatedRequest, requireRoles } from "./auth.middleware.js";
+import { Role } from "@prisma/client";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { UserIdentityContext } from "../services/rbac/types.js";
 import { PolicyEngine } from "../services/rbac/policy.engine.js";
@@ -293,59 +294,5 @@ export function requireBranchAccess(branchIdExtractor?: (req: Request) => string
 }
 
 export function requireRole(roleName: string) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    const authReq = req as AuthenticatedRequest;
-    if (!authReq.user) {
-      res.status(401).json({
-        error: "UNAUTHORIZED",
-        message: "يتطلب هذا الإجراء تسجيل الدخول أولاً."
-      });
-      return;
-    }
-
-    const userContext: UserIdentityContext = {
-      userId: authReq.user.userId,
-      username: authReq.user.username,
-      role: authReq.user.role,
-      tenantId: authReq.user.tenantId
-    };
-
-    if (!AuthorizationService.hasRole(userContext, roleName)) {
-      res.status(403).json({
-        error: "ROLE_DENIED",
-        message: `يتطلب هذا الإجراء دور (${roleName}).`,
-        requiredRole: roleName
-      });
-      return;
-    }
-
-    next();
-  };
-}
-
-
-export function requireTenantPermission(permission: string) {
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = authReq.user?.tenantId;
-    if (!authReq.user?.userId || !tenantId || tenantId === "default-tenant" || tenantId === "TEN-DEV-001") {
-      res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-      return;
-    }
-    try {
-      const allowed = await AuthorizationService.can(
-        { userId: authReq.user.userId, tenantId, role: authReq.user.role },
-        permission,
-        { tenantId }
-      );
-      if (!allowed) {
-        denyPermission(res, permission);
-        return;
-      }
-      next();
-    } catch (error) {
-      console.error("[RBAC] Tenant-wide authorization failed closed:", error);
-      res.status(503).json({ error: "AUTHORIZATION_UNAVAILABLE", requiredPermission: permission });
-    }
-  };
+  return requireRoles([roleName as Role]);
 }
