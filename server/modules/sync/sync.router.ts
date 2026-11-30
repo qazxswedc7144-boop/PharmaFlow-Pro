@@ -390,7 +390,10 @@ syncRouter.post("/device/register", requireSyncPermission("sync.configure", { re
     }
     const authenticatedUserId = authReq.user?.userId || "system";
 
-    const { deviceId, deviceName, branchId, appVersion, schemaVersion } = req.body;
+    const { deviceId, deviceName, appVersion, schemaVersion } = req.body;
+    const branchId = typeof req.body?.branchId === "string" && req.body.branchId.trim()
+      ? req.body.branchId.trim()
+      : authReq.user?.branchId?.trim();
 
     if (!deviceId) {
       res.status(400).json({ success: false, error: "deviceId is required for device registration." });
@@ -707,6 +710,23 @@ syncRouter.post("/ack", requireSyncPermission("sync.trigger"), async (req: Reque
     const { ackId, deviceId, sequence } = req.body;
 
     if (deviceId && sequence !== undefined) {
+      const device = await prisma.deviceRegistration.findFirst({
+        where: { tenantId: authenticatedTenantId, deviceId },
+        select: { branchId: true },
+      });
+      if (!device) {
+        res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+        return;
+      }
+      const canAcknowledgeDevice = await AuthorizationService.can(
+        { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
+        "sync.trigger",
+        { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+      );
+      if (!canAcknowledgeDevice) {
+        res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
+        return;
+      }
       DeviceService.updateDeviceSequence(authenticatedTenantId, deviceId, { ackSequence: Number(sequence) });
     }
 
@@ -765,6 +785,24 @@ syncRouter.post("/device/:deviceId/sequence", requireSyncPermission("sync.config
 
     if (!deviceId) {
       res.status(400).json({ success: false, error: "deviceId parameter is required" });
+      return;
+    }
+
+    const device = await prisma.deviceRegistration.findFirst({
+      where: { tenantId: authenticatedTenantId, deviceId },
+      select: { branchId: true },
+    });
+    if (!device) {
+      res.status(404).json({ success: false, error: "DEVICE_NOT_FOUND" });
+      return;
+    }
+    const canManageDevice = await AuthorizationService.can(
+      { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
+      "sync.configure",
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+    );
+    if (!canManageDevice) {
+      res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
       return;
     }
 
@@ -875,12 +913,14 @@ syncRouter.post("/compensating-transaction", async (req: Request, res: Response)
       result = CompensatingTransactionService.generateCreditNote({
         ...payload,
         tenantId: authenticatedTenantId,
+        branchId,
         actorId: authenticatedUserId
       });
     } else if (type === "INVENTORY_RECONCILIATION") {
       result = CompensatingTransactionService.generateInventoryReconciliation({
         ...payload,
         tenantId: authenticatedTenantId,
+        branchId,
         actorId: authenticatedUserId
       });
     } else {
