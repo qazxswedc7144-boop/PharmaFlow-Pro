@@ -7,6 +7,56 @@ import { AuditService } from "../audit/audit.service.js";
 import { prisma } from "../../../../../server/database/prisma.js";
 import { LoginAttemptAuditError, LoginAttemptStoreError, recordFailedLoginAttempt, releaseLoginAttempt } from "../../../../../server/security/loginAttemptGuard.js";
 
+type BranchResolution =
+  | { branchId: string }
+  | { status: number; error: string };
+
+async function resolveActiveBranchMembership(
+  userId: string,
+  tenantId: string,
+  requestedBranchId?: string | null,
+): Promise<BranchResolution> {
+  const selectedBranchId = requestedBranchId?.trim();
+  if (selectedBranchId) {
+    const membership = await prisma.branchUser.findFirst({
+      where: { userId, tenantId, branchId: selectedBranchId },
+      select: { branchId: true },
+    });
+    if (!membership) return { status: 403, error: "BRANCH_MEMBERSHIP_REQUIRED" };
+
+    const branch = await prisma.branch.findFirst({
+      where: { id: membership.branchId, tenantId, isActive: true },
+      select: { id: true },
+    });
+    if (!branch) return { status: 403, error: "BRANCH_INACTIVE" };
+    return { branchId: branch.id };
+  }
+
+  const memberships = await prisma.branchUser.findMany({
+    where: { userId, tenantId },
+    select: { branchId: true, isDefault: true },
+  });
+  const branchIds = [...new Set(memberships.map((membership) => membership.branchId))];
+  const activeBranches = branchIds.length
+    ? await prisma.branch.findMany({
+        where: { id: { in: branchIds }, tenantId, isActive: true },
+        select: { id: true },
+      })
+    : [];
+  const activeBranchIds = new Set(activeBranches.map((branch) => branch.id));
+  const activeMemberships = memberships.filter((membership) => activeBranchIds.has(membership.branchId));
+  const defaults = activeMemberships.filter((membership) => membership.isDefault);
+
+  if (defaults.length === 1) return { branchId: defaults[0]!.branchId };
+  if (defaults.length === 0 && activeMemberships.length === 1) {
+    return { branchId: activeMemberships[0]!.branchId };
+  }
+  if (activeMemberships.length > 1 || defaults.length > 1) {
+    return { status: 409, error: "BRANCH_SELECTION_REQUIRED" };
+  }
+  return { status: 403, error: "BRANCH_MEMBERSHIP_REQUIRED" };
+}
+
 export class AuthController {
   /**
    * Safe login execution with tenant isolation and audit logging.
@@ -45,30 +95,39 @@ export class AuthController {
         return res.status(403).json({ error: "ACCOUNT_SUSPENDED", message: "حساب المستخدم معطل حالياً." });
       }
 
-      // 🚨 إصلاح جوهري: تحديد المؤسسة (Tenant) التي سيدخل بها المستخدم
+      // Resolve tenant explicitly. A multi-tenant account must select its tenant;
+      // never silently bind a login to the first database row.
+      const activeTenantMemberships = user.tenantUsers.filter((membership) => membership.tenant.isActive);
       let activeTenantId: string | undefined;
       if (requestedTenantId) {
-        // التحقق أن المستخدم فعلاً عضو في المؤسسة المطلوبة
-        const membership = user.tenantUsers.find(tu => tu.tenantId === requestedTenantId && tu.tenant.isActive);
+        const membership = activeTenantMemberships.find((entry) => entry.tenantId === requestedTenantId);
         if (!membership) {
           return res.status(403).json({ error: "TENANT_ACCESS_DENIED", message: "لا تملك صلاحية الوصول لهذه المؤسسة." });
         }
         activeTenantId = membership.tenantId;
-      } else {
-        // إذا لم يحدد، نستخدم أول مؤسسة نشطة
-        activeTenantId = user.tenantUsers.find(tu => tu.tenant.isActive)?.tenantId;
+      } else if (activeTenantMemberships.length === 1) {
+        activeTenantId = activeTenantMemberships[0]!.tenantId;
+      } else if (activeTenantMemberships.length > 1) {
+        return res.status(409).json({ error: "TENANT_SELECTION_REQUIRED" });
       }
 
       if (!activeTenantId) {
         return res.status(403).json({ error: "NO_ACTIVE_TENANT", message: "لا يوجد حساب مؤسسة نشط لهذا المستخدم." });
       }
 
-      // 🚨 SECURITY FIX: Explicit payload to prevent passwordHash leakage into JWT
+      const branchResolution = await resolveActiveBranchMembership(user.id, activeTenantId, req.body.branchId);
+      if (!("branchId" in branchResolution)) {
+        return res.status(branchResolution.status).json({ error: branchResolution.error });
+      }
+      const branchId = branchResolution.branchId;
+
+      // Explicit payload prevents passwordHash leakage and binds both tenant and branch.
       const tokenPayload = {
         userId: user.id,
         username: user.username,
         role: user.role,
-        tenantId: activeTenantId
+        tenantId: activeTenantId,
+        branchId
       };
 
       const accessToken = AuthService.generateAccessToken(tokenPayload);
@@ -89,7 +148,8 @@ export class AuthController {
           id: user.id,
           username: user.username,
           role: user.role,
-          tenantId: activeTenantId // ✅ مهم جداً للـ frontend
+          tenantId: activeTenantId,
+          branchId
         }
       });
     } catch (err: any) {
@@ -135,8 +195,10 @@ export class AuthController {
       if (!record || record.revoked || record.expiresAt < new Date()) {
         return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "رمز التحديث تالف أو ملغى أو منتهي الصلاحية." });
       }
+      if (typeof decoded.userId !== "string" || !decoded.userId || record.userId !== decoded.userId) {
+        return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "مالك رمز التحديث غير مطابق للسجل المحفوظ." });
+      }
 
-      // جلب المستخدم مع مؤسساته
       const user = await prisma.user.findUnique({
         where: { id: decoded.userId },
         include: { tenantUsers: { include: { tenant: true } } }
@@ -146,19 +208,32 @@ export class AuthController {
         return res.status(401).json({ error: "USER_INACTIVE", message: "لم يعد حساب المستخدم المرتبط نشطاً." });
       }
 
-      // استخراج tenantId من التوكن القديم أو من أول مؤسسة نشطة
-      const activeTenantId = (decoded as any).tenantId || user.tenantUsers.find(tu => tu.tenant.isActive)?.tenantId;
-
+      const activeTenantMemberships = user.tenantUsers.filter((membership) => membership.tenant.isActive);
+      const tokenTenantId = typeof decoded.tenantId === "string" ? decoded.tenantId.trim() : "";
+      let activeTenantId: string | undefined;
+      if (tokenTenantId) {
+        activeTenantId = activeTenantMemberships.find((membership) => membership.tenantId === tokenTenantId)?.tenantId;
+      } else if (activeTenantMemberships.length === 1) {
+        // Legacy refresh tokens without tenantId are safe only for single-tenant accounts.
+        activeTenantId = activeTenantMemberships[0]!.tenantId;
+      }
       if (!activeTenantId) {
-        return res.status(403).json({ error: "NO_ACTIVE_TENANT", message: "لا يوجد حساب مؤسسة نشط." });
+        return res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
       }
 
-      // 🚨 SECURITY FIX: Explicit payload to prevent passwordHash leakage into JWT
+      const requestedBranchId = String(req.headers["x-branch-id"] || decoded.branchId || "").trim() || null;
+      const branchResolution = await resolveActiveBranchMembership(user.id, activeTenantId, requestedBranchId);
+      if (!("branchId" in branchResolution)) {
+        return res.status(branchResolution.status).json({ error: branchResolution.error });
+      }
+      const branchId = branchResolution.branchId;
+
       const tokenPayload = {
         userId: user.id,
         username: user.username,
         role: user.role,
-        tenantId: activeTenantId
+        tenantId: activeTenantId,
+        branchId
       };
 
       const newAccessToken = AuthService.generateAccessToken(tokenPayload);
@@ -191,7 +266,8 @@ export class AuthController {
       return res.json({
         success: true,
         accessToken: newAccessToken,
-        refreshToken: newRefreshToken // ✅ تم عكس الرمز
+        refreshToken: newRefreshToken,
+        user: { id: user.id, username: user.username, role: user.role, tenantId: activeTenantId, branchId }
       });
     } catch (err: any) {
       console.error("[AUTH] Refresh operation failed:", err);
