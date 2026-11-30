@@ -13,6 +13,8 @@ const replicationRouter = Router();
 
 // Authorized roles
 const REPLICATION_ROLES = [
+  Role.PLATFORM_OWNER,
+  Role.TENANT_ADMIN,
   Role.ADMIN,
   Role.ACCOUNTANT,
   Role.PHARMACIST,
