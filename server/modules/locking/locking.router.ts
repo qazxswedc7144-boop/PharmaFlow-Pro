@@ -119,8 +119,14 @@ lockingRouter.get("/check/:key", async (req: AuthenticatedRequest, res: Response
  */
 lockingRouter.get("/active", async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { branchId } = req.query;
-    const locks = await LockingService.getActiveLocks(branchId ? String(branchId) : undefined);
+    const requestedBranchId = typeof req.query.branchId === "string" ? req.query.branchId.trim() : "";
+    const branchId = requestedBranchId || req.user?.branchId?.trim();
+    if (!branchId) {
+      return res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+    }
+    // Never omit the branch filter: getActiveLocks(undefined) enumerates every
+    // lock key across every tenant and branch in the Redis namespace.
+    const locks = await LockingService.getActiveLocks(branchId);
     return res.status(200).json({ locks });
   } catch (err: any) {
     return res.status(500).json({ error: "INTERNAL_SERVER_ERROR", message: err.message });
