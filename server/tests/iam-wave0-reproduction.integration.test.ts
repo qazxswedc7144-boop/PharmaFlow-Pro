@@ -60,6 +60,7 @@ definePostgresHttpSuite(
       const { authRouter } = await import("../routes/auth.routes.js");
       const { invoiceRouter } = await import("../routes/invoice.routes.js");
       const { inventoryRouter } = await import("../routes/inventory.routes.js");
+      const { accountingRouter } = await import("../routes/accounting.routes.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
@@ -71,6 +72,7 @@ definePostgresHttpSuite(
       app.use("/api/rbac", rbacRouter);
       app.use("/api/invoices", invoiceRouter);
       app.use("/api/inventory", inventoryRouter);
+      app.use("/api/accounting", accountingRouter);
 
       // Test-only probe through the real production permission middleware.
       app.get(
@@ -254,6 +256,31 @@ definePostgresHttpSuite(
       expect(response.status, JSON.stringify(body)).toBe(200);
       expect(body.user?.permissions).not.toContain("users.create");
       expect(body.user?.permissions).not.toContain("*");
+    });
+
+    it("enforces accounting permission overrides on chart, trial-balance and journal routes", async () => {
+      const username = `ci_iam_accounting_deny_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "ACCOUNTANT" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.account.view", "DENY");
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.journal.post", "DENY");
+
+      const token = tokenFor(user.id, username, "ACCOUNTANT", ctx.tenantAId, ctx.branchAId);
+      const accounts = await http("/api/accounting/accounts", { token });
+      const trialBalance = await http("/api/accounting/reports/trial-balance", { token });
+      const journal = await http("/api/accounting/journal", { method: "POST", body: {}, token });
+
+      expect(accounts.status, JSON.stringify(accounts.body)).toBe(403);
+      expect(trialBalance.status, JSON.stringify(trialBalance.body)).toBe(403);
+      expect(journal.status, JSON.stringify(journal.body)).toBe(403);
     });
 
     it("denies tenant administrators from creating global PLATFORM_OWNER accounts", async () => {
