@@ -151,10 +151,9 @@ export function requireRoles(allowedRoles: Role[]) {
         }
       }
 
-      const effectiveRoleAliases = new Set([effectiveRole]);
-      if (effectiveRole === "TENANT_ADMIN") effectiveRoleAliases.add("ADMIN");
-      if (effectiveRole === "ADMIN") effectiveRoleAliases.add("TENANT_ADMIN");
-      if (![...effectiveRoleAliases].some((candidate) => allowedRolesUpper.includes(candidate))) {
+      // ADMIN and TENANT_ADMIN are distinct tenant roles. Do not alias
+      // ADMIN into the tenant-wide administrator boundary.
+      if (!allowedRolesUpper.includes(effectiveRole)) {
         res.status(403).json({
           error: "ACCESS_DENIED",
           message: "The current tenant role is not authorized for this resource."
