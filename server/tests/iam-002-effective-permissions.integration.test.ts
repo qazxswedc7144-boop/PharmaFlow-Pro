@@ -137,6 +137,7 @@ definePostgresHttpSuite(
       const role = await prisma.customRole.create({
         data: { tenantId: ctx.tenantAId, name: `IAM002 Branch Role ${ctx.suffix}`, isSystemRole: false },
       });
+      PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
       try {
         const permission = await prisma.permission.create({
           data: { key: branchScopedPermission, module: "iam002", action: "branch_scope" },
@@ -159,6 +160,7 @@ definePostgresHttpSuite(
     });
 
     it("denies AuthorizationService.evaluate when override loading fails, even if claims contain permission", async () => {
+      PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
       const spy = vi.spyOn(prisma.userPermissionOverride, "findMany").mockRejectedValueOnce(new Error("simulated override DB failure"));
       try {
         const decision = await AuthorizationService.evaluate({
@@ -177,6 +179,7 @@ definePostgresHttpSuite(
     });
 
     it("denies AuthorizationService.evaluate when role loading fails, even if claims contain permission", async () => {
+      PermissionService.invalidateUserCache(ctx.tenantAId, cashierId);
       const spy = vi.spyOn(prisma.userRole, "findMany").mockRejectedValueOnce(new Error("simulated role DB failure"));
       try {
         const decision = await AuthorizationService.evaluate({
