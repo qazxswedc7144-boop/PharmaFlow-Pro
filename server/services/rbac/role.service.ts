@@ -283,11 +283,11 @@ export class RoleService {
       throw new Error("RBAC_ROLE_WRITE_UNAVAILABLE");
     }
 
-    const bindings: UserRoleBinding[] = roleIds.map((roleId, index) => ({
+    const bindings: UserRoleBinding[] = roles.map(role => ({
       userId,
       tenantId,
-      roleId,
-      roleName: roles[index].name,
+      roleId: role.id,
+      roleName: role.name,
       branchId: branchId || null
     }));
 
