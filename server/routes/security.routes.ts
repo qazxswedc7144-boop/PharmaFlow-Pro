@@ -186,10 +186,18 @@ router.post('/device/register', authenticateToken, requirePermission('sync.confi
           throw new Error(`DEVICE_COUNT_EXCEEDED:${maxDevices}`);
         }
 
-        return tx.deviceRegistration.upsert({
-          where: { deviceId },
-          update: { deviceName, androidVersion, appVersion, lastSync: new Date() },
-          create: { deviceId, tenantId, branchId, deviceName, androidVersion, appVersion, lastSync: new Date() }
+        const existingInTransaction = await tx.deviceRegistration.findUnique({ where: { deviceId } });
+        if (existingInTransaction) {
+          if (existingInTransaction.tenantId !== tenantId) throw new Error("CROSS_TENANT_DEVICE_FORBIDDEN");
+          if (existingInTransaction.branchId !== branchId) throw new Error("DEVICE_BRANCH_CONFLICT");
+          if (existingInTransaction.status !== "ACTIVE") throw new Error(existingInTransaction.status === "REVOKED" ? "DEVICE_REVOKED" : "DEVICE_SUSPENDED");
+          return tx.deviceRegistration.update({
+            where: { deviceId },
+            data: { deviceName, androidVersion, appVersion, lastSync: new Date() },
+          });
+        }
+        return tx.deviceRegistration.create({
+          data: { deviceId, tenantId, branchId, deviceName, androidVersion, appVersion, status: "ACTIVE", lastSync: new Date() },
         });
       });
     } catch (txError: any) {
@@ -202,7 +210,20 @@ router.post('/device/register', authenticateToken, requirePermission('sync.confi
 
     return res.json({ status: 'success', data: registered });
   } catch (error: any) {
-    return res.status(500).json({ status: 'error', code: 'DEVICE_REG_FAILURE', message: 'Failed to process device registration.' });
+    const code = String(error?.message || "DEVICE_REG_FAILURE");
+    if (code === "CROSS_TENANT_DEVICE_FORBIDDEN") {
+      return res.status(403).json({ status: "error", code, message: "هذا الجهاز مسجل لمؤسسة أخرى." });
+    }
+    if (code === "DEVICE_BRANCH_CONFLICT") {
+      return res.status(409).json({ status: "error", code, message: "هذا الجهاز مسجل لفرع آخر." });
+    }
+    if (code === "DEVICE_REVOKED" || code === "DEVICE_SUSPENDED") {
+      return res.status(403).json({ status: "error", code, message: "الجهاز موقوف ولا يمكن إعادة تسجيله." });
+    }
+    if (error?.code === "P2002") {
+      return res.status(409).json({ status: "error", code: "DEVICE_ID_CONFLICT", message: "تعارض في تسجيل معرف الجهاز." });
+    }
+    return res.status(500).json({ status: "error", code: "DEVICE_REG_FAILURE", message: "Failed to process device registration." });
   }
 });
 
