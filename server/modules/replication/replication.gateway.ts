@@ -452,8 +452,20 @@ export class ReplicationGateway {
   // Helpers
   // -------------------------------------------------------------------------
 
-  static getActiveSessions(): ClientConnectionInfo[] {
-    return Array.from(this.activeSockets.values()).filter(ws => ws.session).map(ws => ({ ...ws.session! }));
+  static getActiveSessions(
+    tenantId: string,
+    branchId: string | null,
+    includeAllBranches = false,
+  ): ClientConnectionInfo[] {
+    if (!tenantId) return [];
+    return Array.from(this.activeSockets.values())
+      .filter((ws) => {
+        const session = ws.session;
+        if (!session || session.tenantId !== tenantId) return false;
+        if (includeAllBranches) return true;
+        return Boolean(branchId && session.branchId === branchId);
+      })
+      .map((ws) => ({ ...ws.session! }));
   }
 
   static getSessionsForUser(userId: string): ClientConnectionInfo[] {
