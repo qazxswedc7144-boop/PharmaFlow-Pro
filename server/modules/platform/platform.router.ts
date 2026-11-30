@@ -270,7 +270,7 @@ platformRouter.get('/users', requirePermission('platform.users.read'), async (re
 platformRouter.get('/devices', requirePermission('platform.devices.read'), async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = (req.query.tenantId as string) || '*';
-    const devices = DeviceService.getTenantDevices(tenantId);
+    const devices = await DeviceService.getTenantDevices(tenantId);
     res.json({
       success: true,
       data: devices,
