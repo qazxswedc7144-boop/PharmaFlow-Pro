@@ -77,6 +77,7 @@ definePostgresHttpSuite(
       const { saasRouter } = await import("../modules/saas/saas.router.js");
       const { consolidationRouter } = await import("../modules/consolidation/consolidation.router.js");
       const { lockingRouter } = await import("../modules/locking/locking.router.js");
+      const { platformRouter } = await import("../modules/platform/platform.router.js");
 
       // Auth routes own their authentication requirements: login and refresh stay public,
       // while register and branch-context enforce authenticateToken themselves.
@@ -98,6 +99,7 @@ definePostgresHttpSuite(
       app.use("/api/saas", saasRouter);
       app.use("/api/consolidation", consolidationRouter);
       app.use("/api/locks", lockingRouter);
+      app.use("/api/platform", platformRouter);
 
       // Test-only probe through the real production permission middleware.
       app.get(
@@ -1678,6 +1680,15 @@ definePostgresHttpSuite(
       await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
       expect((await sameBranchMessage)?.type).toBe("ReplicationEvent");
 
+      const crossTenantMessage = receiveMessage();
+      await (ReplicationGateway as any).routeEventToClients({
+        ...event,
+        id: `iamws-cross-tenant-${ctx.suffix}`,
+        tenantId: ctx.tenantBId,
+        branchId: ctx.branchBId,
+      }, `branch:${ctx.branchBId}`);
+      expect(await crossTenantMessage).toBeNull();
+
       const switchMessage = receiveMessage(500);
       socket.send(JSON.stringify({ type: "ChangeBranch", branchId: branchB.id }));
       expect((await switchMessage)?.type).toBe("Error");
@@ -1691,6 +1702,73 @@ definePostgresHttpSuite(
       const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
       await (ReplicationGateway as any).routeEventToClients(event, `branch:${ctx.branchAId}`);
       expect(await closed).toBe(4403);
+    });
+
+    it("closes WebSocket sessions after tenant membership revocation, account deactivation, or database failure", async () => {
+      const port = (server.address() as any).port;
+      const createSession = async (label: string) => {
+        const username = `ci_iamws_revalidate_${label}_${ctx.suffix}`;
+        createdUsernames.push(username);
+        const user = await prisma.user.create({
+          data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+        });
+        await prisma.tenantUser.create({
+          data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
+        });
+        await prisma.branchUser.create({
+          data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+        });
+        const role = await RoleService.createRole(ctx.tenantAId, {
+          name: `IAM-WS Revalidate ${label} ${ctx.suffix}`,
+          permissions: ["sync.view"],
+        });
+        createdRoleIds.push(role.id);
+        await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
+        const token = tokenFor(user.id, username, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId, {
+          permissions: ["*"], roles: ["PLATFORM_OWNER"],
+        });
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+        const ack = await new Promise<any>((resolve, reject) => {
+          socket.on("message", (raw) => {
+            const message = JSON.parse(raw.toString());
+            if (message.type === "HandshakeAck") resolve(message);
+          });
+          socket.on("unexpected-response", (_request, response) => reject(new Error(`unexpected HTTP ${response.statusCode}`)));
+          socket.on("error", reject);
+        });
+        return { user, socket, ack };
+      };
+
+      const expectRevoked = async (session: { socket: WebSocket; ack: any }) => {
+        const serverSocket = (ReplicationGateway as any).activeSockets.get(session.ack.session.sessionId);
+        expect(serverSocket).toBeDefined();
+        serverSocket.session.authorizationCheckedAt = 0;
+        const closed = new Promise<number>((resolve) => session.socket.once("close", (code) => resolve(code)));
+        const valid = await (ReplicationGateway as any).revalidateSession(serverSocket);
+        expect(valid).toBe(false);
+        expect(await closed).toBe(4403);
+      };
+
+      const membershipSession = await createSession("membership");
+      await prisma.tenantUser.deleteMany({
+        where: { tenantId: ctx.tenantAId, userId: membershipSession.user.id },
+      });
+      await expectRevoked(membershipSession);
+
+      const disabledSession = await createSession("disabled");
+      await prisma.user.update({
+        where: { id: disabledSession.user.id },
+        data: { isActive: false },
+      });
+      await expectRevoked(disabledSession);
+
+      const unavailableSession = await createSession("database");
+      const dbSpy = vi.spyOn(prisma.user, "findFirst").mockRejectedValueOnce(new Error("simulated PostgreSQL outage"));
+      try {
+        await expectRevoked(unavailableSession);
+      } finally {
+        dbSpy.mockRestore();
+      }
     });
 
     it("requires branch-scoped journal permission and persists manual journal entries to the verified branch", async () => {
@@ -1999,6 +2077,67 @@ definePostgresHttpSuite(
       expect(result.status, JSON.stringify(result.body)).toBe(403);
       expect(result.body.success).toBe(false);
       expect(result.body.errorCode).toBe("DEVICE_BRANCH_MISMATCH");
+    });
+
+    it("limits PLATFORM_OWNER authority to the active PostgreSQL identity and preserves explicit cross-tenant targets", async () => {
+      const forgedUsername = `ci_platform_forged_${ctx.suffix}`;
+      createdUsernames.push(forgedUsername);
+      const forgedUser = await prisma.user.create({
+        data: { username: forgedUsername, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: forgedUser.id, role: "STAFF" },
+      });
+      const forgedToken = tokenFor(forgedUser.id, forgedUsername, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId, {
+        permissions: ["*"], roles: ["PLATFORM_OWNER"],
+      });
+      const forgedAccess = await http(`/api/platform/tenants/${ctx.tenantBId}`, { token: forgedToken });
+      expect(forgedAccess.status, JSON.stringify(forgedAccess.body)).toBe(403);
+
+      const ownerUsername = `ci_platform_owner_verified_${ctx.suffix}`;
+      createdUsernames.push(ownerUsername);
+      const owner = await prisma.user.create({
+        data: { username: ownerUsername, passwordHash: "ci-only-not-used", role: "PLATFORM_OWNER", isActive: true },
+      });
+      // No Tenant B membership is created. The JWT deliberately carries a
+      // non-platform role; PostgreSQL alone establishes platform authority.
+      const ownerToken = tokenFor(owner.id, ownerUsername, "STAFF", ctx.tenantAId, undefined, {
+        permissions: ["*"], roles: ["PLATFORM_OWNER"],
+      });
+      const originalTenant = await prisma.tenant.findUnique({
+        where: { id: ctx.tenantBId },
+        select: { isActive: true },
+      });
+      try {
+        const read = await http(`/api/platform/tenants/${ctx.tenantBId}`, { token: ownerToken });
+        expect(read.status, JSON.stringify(read.body)).toBe(200);
+        expect(read.body.data.tenant.id).toBe(ctx.tenantBId);
+
+        const suspend = await http(`/api/platform/tenants/${ctx.tenantBId}/status`, {
+          method: "PUT",
+          token: ownerToken,
+          body: { status: "SUSPENDED", reason: "Isolated IAM platform-owner boundary test" },
+        });
+        expect(suspend.status, JSON.stringify(suspend.body)).toBe(200);
+        const suspended = await prisma.tenant.findUnique({
+          where: { id: ctx.tenantBId },
+          select: { isActive: true },
+        });
+        expect(suspended?.isActive).toBe(false);
+      } finally {
+        await prisma.tenant.update({
+          where: { id: ctx.tenantBId },
+          data: { isActive: originalTenant?.isActive ?? true },
+        });
+      }
+
+      await prisma.user.update({ where: { id: owner.id }, data: { role: "ACCOUNTANT" } });
+      const staleRole = await http(`/api/platform/tenants/${ctx.tenantBId}`, { token: ownerToken });
+      expect(staleRole.status).toBe(403);
+
+      await prisma.user.update({ where: { id: owner.id }, data: { role: "PLATFORM_OWNER", isActive: false } });
+      const inactiveOwner = await http(`/api/platform/tenants/${ctx.tenantBId}`, { token: ownerToken });
+      expect(inactiveOwner.status).toBe(401);
     });
 
     it("IAM-004 rejects duplicate usernames without returning a false success", async () => {
