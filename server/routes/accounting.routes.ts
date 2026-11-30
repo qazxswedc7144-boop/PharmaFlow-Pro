@@ -4,7 +4,7 @@ import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { requireTenantPermission } from "../middleware/permission.middleware.js";
+import { requireTenantPermission, requirePermission } from "../middleware/permission.middleware.js";
 import { Prisma } from "@prisma/client";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { AccountingEntrySchema } from "../../src/shared/validation/accounting.schema.js";
@@ -279,7 +279,7 @@ accountingRouter.patch("/periods/:clientId/unlock", authenticateToken,
  * Manually posts a multi-line general journal entry directly to the Ledger.
  * Uses Row-Level Locking, version checks, and Double-entry balancing enforcement.
  */
-accountingRouter.post("/journal", authenticateToken, requireTenantPermission("accounting.journal.post"), validateRequestBody(AccountingEntrySchema), async (req: AuthenticatedRequest, res: Response) => {
+accountingRouter.post("/journal", authenticateToken, requirePermission("accounting.journal.post"), validateRequestBody(AccountingEntrySchema), async (req: AuthenticatedRequest, res: Response) => {
   const tenantId = req.user?.tenantId?.trim();
   const requestTenantId = (req as any).tenantId;
   if (!tenantId || (requestTenantId && requestTenantId !== tenantId)) {
@@ -385,6 +385,7 @@ accountingRouter.post("/journal", authenticateToken, requireTenantPermission("ac
       const entry = await tx.journalEntry.create({
         data: {
           tenantId,
+          branchId,
           date: journalDate,
           sourceType: "MANUAL",
           status: "POSTED",
@@ -430,6 +431,7 @@ accountingRouter.post("/journal", authenticateToken, requireTenantPermission("ac
       await tx.auditLog.create({
         data: {
           tenantId,
+          branchId,
           userId: req.user?.userId || null,
           action: "POST_JOURNAL",
           entity: "JournalEntry",
