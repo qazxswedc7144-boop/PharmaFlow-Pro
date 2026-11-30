@@ -79,24 +79,25 @@ export class DeviceService {
     if (existingDevice?.status === "REVOKED") throw new Error("DEVICE_REVOKED");
     if (existingDevice?.status === "SUSPENDED") throw new Error("DEVICE_SUSPENDED");
 
-    const persisted = await prisma.deviceRegistration.upsert({
-      where: { deviceId: data.deviceId },
-      update: {
-        deviceName: data.deviceName,
-        appVersion: data.appVersion,
-        lastSync: now,
-      },
-      create: {
-        deviceId: data.deviceId,
-        deviceName: data.deviceName,
-        tenantId: data.tenantId,
-        branchId: data.branchId,
-        appVersion: data.appVersion,
-        status: "ACTIVE",
-        lastSync: now,
-        createdAt: now,
-      },
-    });
+    // Use CREATE for first registration so a concurrent request from another
+    // tenant cannot turn an upsert into a cross-tenant metadata update.
+    const persisted = existing
+      ? await prisma.deviceRegistration.update({
+          where: { deviceId: data.deviceId },
+          data: { deviceName: data.deviceName, appVersion: data.appVersion, lastSync: now },
+        })
+      : await prisma.deviceRegistration.create({
+          data: {
+            deviceId: data.deviceId,
+            deviceName: data.deviceName,
+            tenantId: data.tenantId,
+            branchId: data.branchId,
+            appVersion: data.appVersion,
+            status: "ACTIVE",
+            lastSync: now,
+            createdAt: now,
+          },
+        });
 
     const record: DeviceIdentity = {
       deviceId: persisted.deviceId,
