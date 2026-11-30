@@ -271,7 +271,7 @@ definePostgresHttpSuite(
       });
 
       expect(result.status, JSON.stringify(result.body)).toBe(403);
-      expect(result.body.code).toBe("BRANCH_CONTEXT_MISMATCH");
+      expect(result.body.error).toBe("BRANCH_NOT_IN_TENANT");
     });
 
     it("enforces accounting permission overrides on chart, trial-balance and journal routes", async () => {
