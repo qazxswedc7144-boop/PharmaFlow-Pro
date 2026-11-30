@@ -18,7 +18,7 @@ lockingRouter.use(authenticateToken);
  */
 lockingRouter.post(
   "/acquire",
-  requireRoles([Role.ADMIN, Role.INVENTORY_MANAGER, Role.ACCOUNTANT]),
+  requireRoles(LOCK_OPERATION_ROLES),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { key, branchId, ttl, lockType, idempotencyKey } = req.body;
