@@ -184,13 +184,13 @@ definePostgresHttpSuite(
     it("refreshes effective-permission cache for ALLOW → DENY and DENY → ALLOW overrides", async () => {
       const permissionKey = "users.create";
       try {
-        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "ALLOW");
+        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "ALLOW", ctx.userAId);
         expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(permissionKey)).toBe(true);
 
-        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "DENY");
+        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "DENY", ctx.userAId);
         expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(permissionKey)).toBe(false);
 
-        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "ALLOW");
+        await RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey, "ALLOW", ctx.userAId);
         expect((await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId)).has(permissionKey)).toBe(true);
       } finally {
         await RoleService.removeUserPermissionOverride(ctx.tenantAId, cashierId, permissionKey);
@@ -276,7 +276,7 @@ definePostgresHttpSuite(
 
     it("does not report override save success when PostgreSQL write fails", async () => {
       await withUnavailableTable("user_permission_overrides", async () => {
-        await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW"))
+        await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW", ctx.userAId))
           .rejects.toThrow("RBAC_OVERRIDE_WRITE_FAILED");
       });
     });
@@ -555,7 +555,7 @@ definePostgresHttpSuite(
       ).rejects.toThrow("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
 
       await expect(
-        RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, platformPermission, "ALLOW")
+        RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, platformPermission, "ALLOW", ctx.userAId)
       ).rejects.toThrow("RBAC_PLATFORM_PERMISSION_FORBIDDEN");
 
       const createdRole = await prisma.customRole.findFirst({

@@ -407,20 +407,30 @@ export class RoleService {
     tenantId: string,
     userId: string,
     permissionKey: string,
-    effect: 'ALLOW' | 'DENY'
+    effect: 'ALLOW' | 'DENY',
+    actorUserId: string,
   ): Promise<void> {
     if (!tenantId) throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
     if (!["ALLOW", "DENY"].includes(effect)) throw new Error("RBAC_OVERRIDE_EFFECT_INVALID");
     PermissionService.assertTenantAssignablePermissionKeys([permissionKey]);
-    if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission) {
+    if (!actorUserId) throw new Error("RBAC_OVERRIDE_ACTOR_REQUIRED");
+    if (!prisma.isConnected?.() || !prisma.userPermissionOverride || !prisma.permission || !prisma.tenantUser) {
       throw new Error("RBAC_OVERRIDE_WRITE_UNAVAILABLE");
     }
+    const { AuthorizationService } = await import("./authorization.service.js");
+    const actorAllowed = await AuthorizationService.can(
+      { userId: actorUserId, tenantId },
+      "users.permissions.override",
+      { tenantId },
+    );
+    if (!actorAllowed) throw new Error("RBAC_OVERRIDE_ACTOR_FORBIDDEN");
     try {
       await prisma.$transaction(async (tx: any) => {
-        const membership = await tx.tenantUser.findFirst({
-          where: { tenantId, userId, user: { isActive: true } },
-          select: { userId: true },
-        });
+        const [actorMembership, membership] = await Promise.all([
+          tx.tenantUser.findFirst({ where: { tenantId, userId: actorUserId, user: { isActive: true } }, select: { userId: true } }),
+          tx.tenantUser.findFirst({ where: { tenantId, userId, user: { isActive: true } }, select: { userId: true } }),
+        ]);
+        if (!actorMembership) throw new Error("RBAC_OVERRIDE_ACTOR_MEMBERSHIP_REQUIRED");
         if (!membership) throw new Error("RBAC_TARGET_MEMBERSHIP_REQUIRED");
 
         let perm = await tx.permission.findUnique({ where: { key: permissionKey } });

@@ -298,7 +298,7 @@ router.post("/users/:id/overrides", requireTenantPermission("users.permissions.o
       return;
     }
 
-    await RoleService.setUserPermissionOverride(tenantId, id, permissionKey, effect);
+    await RoleService.setUserPermissionOverride(tenantId, id, permissionKey, effect, authReq.user?.userId || "");
 
     res.json({
       success: true,
