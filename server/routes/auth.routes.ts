@@ -590,7 +590,7 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
     });
 
     // Fetch user permissions using AuthorizationService and PermissionService
-    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, user.role).catch(() => new Set<string>());
+    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, user.role, branchId).catch(() => new Set<string>());
     let permissionCodes = Array.from(permissionCodesSet);
     if (permissionCodes.length === 0) {
       const fallbackPerms = PermissionService.getSystemRolePermissions(user.role);

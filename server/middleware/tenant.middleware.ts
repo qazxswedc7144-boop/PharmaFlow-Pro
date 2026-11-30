@@ -27,91 +27,150 @@ export async function tenantContextMiddleware(
   next: NextFunction
 ): Promise<void> {
   const scopedReq = req as TenantScopedRequest;
-  
-  // 1. Extract tenantId from multiple possible sources
-  let extractedTenantId: string | null = null;
-  let extractedBranchId: string | null = null;
-  let extractedUserId: string | null = null;
-  let extractedUsername: string | null = null;
-  let extractedRole: string | null = null;
+  let tokenTenantId = scopedReq.user?.tenantId || null;
+  let extractedUserId = scopedReq.user?.userId || null;
+  let extractedUsername = scopedReq.user?.username || null;
+  let tokenRole = scopedReq.user?.role || null;
+  let tokenBranchId = scopedReq.user?.branchId || null;
 
-  // Check authenticated user object first (if authenticateToken has already run)
-  if (scopedReq.user) {
-    extractedTenantId = scopedReq.user.tenantId || null;
-    extractedUserId = scopedReq.user.userId || null;
-    extractedUsername = scopedReq.user.username || null;
-    extractedRole = scopedReq.user.role || null;
-  }
-
-  // Check request headers
-  const headerTenantId = req.headers["x-tenant-id"] || req.headers["tenant-id"];
-  if (typeof headerTenantId === "string" && headerTenantId.trim()) {
-    extractedTenantId = extractedTenantId || headerTenantId.trim();
-  }
-
-  const headerBranchId = req.headers["x-branch-id"] || req.headers["branch-id"];
-  if (typeof headerBranchId === "string" && headerBranchId.trim()) {
-    extractedBranchId = headerBranchId.trim();
-  }
-
-  // Check body for sync or post envelopes
-  if (req.body && typeof req.body === "object") {
-    if (typeof req.body.tenantId === "string" && req.body.tenantId.trim()) {
-      extractedTenantId = extractedTenantId || req.body.tenantId.trim();
-    }
-    if (typeof req.body.branchId === "string" && req.body.branchId.trim()) {
-      extractedBranchId = extractedBranchId || req.body.branchId.trim();
-    }
-  }
-
-  // Fallback: peek at Authorization header if not decoded yet
-  if (!extractedTenantId) {
+  if (!extractedUserId) {
     const authHeader = req.headers["authorization"];
     const token = authHeader && authHeader.split(" ")[1];
-    if (token) {
-      if (isDevLocalTokenAllowed() && (token === "local-admin-token" || token.startsWith("local-"))) {
-        extractedTenantId = "local-tenant-01";
-        extractedUserId = "local-admin";
-        extractedUsername = "Administrator";
-        extractedRole = "ADMIN";
-      } else {
-        try {
-          const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
-          if (decoded) {
-            extractedTenantId = decoded.tenantId || null;
-            extractedUserId = decoded.userId || null;
-            extractedUsername = decoded.username || null;
-            extractedRole = decoded.role || null;
-          }
-        } catch {
-          // Token verification failure handled by auth middleware when required
-        }
+    if (token && isDevLocalTokenAllowed() && (token === "local-admin-token" || token.startsWith("local-"))) {
+      tokenTenantId = "local-tenant-01";
+      extractedUserId = "local-admin";
+      extractedUsername = "Administrator";
+      tokenRole = "ADMIN";
+    } else if (token) {
+      try {
+        const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
+        tokenTenantId = decoded?.tenantId || null;
+        extractedUserId = decoded?.userId || null;
+        extractedUsername = decoded?.username || null;
+        tokenRole = decoded?.role || null;
+        tokenBranchId = decoded?.branchId || null;
+      } catch {
+        // Authentication middleware owns token errors; this middleware still fails closed below.
       }
     }
   }
 
-  // Fail closed: a tenant context must be present and verified against the database.
-  const finalTenantId = extractedTenantId;
-  if (!finalTenantId) {
+  if (!extractedUserId || !tokenTenantId) {
+    res.status(403).json({ error: "TRUSTED_IDENTITY_REQUIRED" });
+    return;
+  }
+
+  const requestedTenantValues = [
+    req.headers["x-tenant-id"],
+    req.headers["tenant-id"],
+    req.query?.tenantId,
+    req.body?.tenantId,
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map((value) => value.trim());
+  const distinctTenantValues = [...new Set(requestedTenantValues)];
+  if (distinctTenantValues.length > 1) {
+    res.status(403).json({ error: "TENANT_CONTEXT_CONFLICT" });
+    return;
+  }
+  const requestedTenantId = distinctTenantValues[0] || null;
+
+  const requestedBranchValues = [
+    req.headers["x-branch-id"],
+    req.headers["branch-id"],
+    req.query?.branchId,
+    req.params?.branchId,
+    req.body?.branchId,
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map((value) => value.trim());
+  const distinctBranchValues = [...new Set(requestedBranchValues)];
+  if (distinctBranchValues.length > 1) {
+    res.status(403).json({ error: "BRANCH_CONTEXT_CONFLICT" });
+    return;
+  }
+  let extractedBranchId = distinctBranchValues[0] || tokenBranchId || null;
+
+  if (!prisma.isConnected || !prisma.isConnected()) {
     res.status(503).json({ error: "TENANT_UNAVAILABLE" });
+    return;
+  }
+
+  const isLocalDevUser = isDevLocalTokenAllowed() && extractedUserId === "local-admin";
+  let currentRole = String(tokenRole || "").toUpperCase();
+  let isPlatformOwner = false;
+  let tenantMembership: { role: string } | null = null;
+  let finalTenantId = tokenTenantId;
+
+  try {
+    if (!isLocalDevUser) {
+      const currentUser = await prisma.user.findFirst({
+        where: { id: extractedUserId, isActive: true },
+        select: { role: true },
+      });
+      if (!currentUser) {
+        res.status(401).json({ error: "ACCOUNT_INACTIVE_OR_NOT_FOUND" });
+        return;
+      }
+      currentRole = String(currentUser.role).toUpperCase();
+      isPlatformOwner = currentUser.role === "PLATFORM_OWNER";
+
+      if (requestedTenantId && requestedTenantId !== tokenTenantId && !isPlatformOwner) {
+        res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
+        return;
+      }
+      if (isPlatformOwner && requestedTenantId) finalTenantId = requestedTenantId;
+
+      tenantMembership = await prisma.tenantUser.findFirst({
+        where: { tenantId: finalTenantId, userId: extractedUserId, user: { isActive: true } },
+        select: { role: true },
+      });
+      if (!tenantMembership && !isPlatformOwner) {
+        res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
+        return;
+      }
+
+      if (extractedBranchId) {
+        const branch = await prisma.branch.findFirst({
+          where: { id: extractedBranchId, tenantId: finalTenantId, isActive: true },
+          select: { id: true },
+        });
+        if (!branch) {
+          res.status(403).json({ error: "BRANCH_NOT_IN_TENANT" });
+          return;
+        }
+
+        const tenantRole = String(tenantMembership?.role || "").toUpperCase();
+        if (!isPlatformOwner && tenantRole !== "TENANT_ADMIN" && tenantRole !== "OWNER") {
+          const branchMembership = await prisma.branchUser.findFirst({
+            where: { tenantId: finalTenantId, userId: extractedUserId, branchId: extractedBranchId },
+            select: { id: true },
+          });
+          if (!branchMembership) {
+            res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+            return;
+          }
+        }
+      }
+    } else if (requestedTenantId && requestedTenantId !== tokenTenantId) {
+      res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
+      return;
+    }
+  } catch (error) {
+    console.error("[TenantContext] Identity or scope verification failed closed:", error);
+    res.status(503).json({ error: "TENANT_AUTHORIZATION_UNAVAILABLE" });
     return;
   }
 
   let tenantRecord: any;
   try {
-    if (!prisma.isConnected || !prisma.isConnected()) {
-      throw new Error("TENANT_DATABASE_DISCONNECTED");
-    }
-
     tenantRecord = await prisma.tenant.findUnique({
       where: { id: finalTenantId },
       include: {
         subscriptions: {
           where: { isActive: true },
           include: { plan: true },
-          orderBy: { endDate: "desc" }
-        }
-      }
+          orderBy: { endDate: "desc" },
+        },
+      },
     });
   } catch {
     res.status(503).json({ error: "TENANT_UNAVAILABLE" });
@@ -123,44 +182,38 @@ export async function tenantContextMiddleware(
     return;
   }
 
-  let tenantName = tenantRecord.name;
   let isActive = tenantRecord.isActive;
   let subscriptionPlan = "ENTERPRISE";
-
   if (tenantRecord.subscriptions && tenantRecord.subscriptions.length > 0) {
     const activeSub = tenantRecord.subscriptions[0];
     subscriptionPlan = activeSub.plan?.code || "ENTERPRISE";
-
-    // Check if subscription has expired, preserving the existing 3-day grace period.
     if (activeSub.endDate && new Date(activeSub.endDate).getTime() < Date.now()) {
       const graceExpiry = new Date(activeSub.endDate).getTime() + (3 * 24 * 60 * 60 * 1000);
-      if (Date.now() > graceExpiry) {
-        isActive = false;
-      }
+      if (Date.now() > graceExpiry) isActive = false;
     }
   }
 
-  const safeTenantId = finalTenantId;
+  if (scopedReq.user) {
+    scopedReq.user.tenantId = finalTenantId;
+    scopedReq.user.branchId = extractedBranchId;
+    if (!isLocalDevUser) scopedReq.user.role = currentRole as any;
+  }
 
   const context: TenantContext = {
-    tenantId: safeTenantId,
-    tenantName,
+    tenantId: finalTenantId,
+    tenantName: tenantRecord.name,
     branchId: extractedBranchId,
     userId: extractedUserId,
     username: extractedUsername,
-    role: extractedRole,
+    role: currentRole,
     subscriptionPlan,
-    isActive
+    isActive,
   };
 
-  // Attach context to request
   scopedReq.tenantContext = context;
-  scopedReq.tenantId = safeTenantId;
+  scopedReq.tenantId = finalTenantId;
 
-  // Run downstream handlers inside AsyncLocalStorage context
-  runWithTenantContext(context, () => {
-    next();
-  });
+  runWithTenantContext(context, () => next());
 }
 
 /**

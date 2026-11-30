@@ -126,6 +126,24 @@ export function requireRoles(allowedRoles: Role[]) {
         });
         return;
       }
+
+      if (currentRole !== "PLATFORM_OWNER") {
+        const tenantId = authenticatedReq.user.tenantId;
+        if (!tenantId) {
+          res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+          return;
+        }
+        const membership = await prisma.tenantUser.findFirst({
+          where: { tenantId, userId: authenticatedReq.user.userId, user: { isActive: true } },
+          select: { userId: true },
+        });
+        if (!membership) {
+          res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
+          return;
+        }
+      }
+
+      authenticatedReq.user.role = currentUser.role;
       next();
     } catch (error) {
       console.error("[Auth] Role verification failed closed:", error);
