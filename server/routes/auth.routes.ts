@@ -726,17 +726,17 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
     // user has exactly one active tenant membership; never choose findFirst().
     const tokenTenantId = typeof decoded.tenantId === "string" ? decoded.tenantId.trim() : "";
     let tUser = tokenTenantId
-      ? await prisma.tenantUser.findFirst({ where: { userId: user.id, tenantId: tokenTenantId } })
+      ? await prisma.tenantUser.findFirst({ where: { userId: user.id, tenantId: tokenTenantId, tenant: { isActive: true } } })
       : null;
     if (!tokenTenantId) {
       const memberships = await prisma.tenantUser.findMany({
-        where: { userId: user.id },
+        where: { userId: user.id, tenant: { isActive: true } },
         select: { tenantId: true },
         take: 2,
       });
       if (memberships.length === 1) {
         tUser = await prisma.tenantUser.findFirst({
-          where: { userId: user.id, tenantId: memberships[0]!.tenantId },
+          where: { userId: user.id, tenantId: memberships[0]!.tenantId, tenant: { isActive: true } },
         });
       }
     }
