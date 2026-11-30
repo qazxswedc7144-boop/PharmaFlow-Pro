@@ -304,6 +304,20 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.T
       });
     }
 
+    // Tenant users may create operational staff roles only. Elevated tenant
+    // and platform roles must be granted through the separately audited role
+    // administration workflow, never by a client-supplied register field.
+    const tenantAssignableRoles: Role[] = [
+      Role.ACCOUNTANT,
+      Role.PHARMACIST,
+      Role.CASHIER,
+      Role.AUDITOR,
+      Role.INVENTORY_MANAGER,
+    ];
+    if (!isPlatformOwner && !tenantAssignableRoles.includes(role as Role)) {
+      return res.status(403).json({ error: "ROLE_ASSIGNMENT_FORBIDDEN" });
+    }
+
     if (!branchId || typeof branchId !== "string" || branchId.trim() === "") {
       return res.status(400).json({
         error: "INVALID_INPUT",
