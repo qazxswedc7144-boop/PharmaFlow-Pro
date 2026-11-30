@@ -613,12 +613,10 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
     });
 
     // Fetch user permissions using AuthorizationService and PermissionService
-    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, user.role, branchId).catch(() => new Set<string>());
-    let permissionCodes = Array.from(permissionCodesSet);
-    if (permissionCodes.length === 0) {
-      const fallbackPerms = PermissionService.getSystemRolePermissions(user.role);
-      for (const p of fallbackPerms) permissionCodes.push(p);
-    }
+    // Return only permissions resolved from this user's verified tenant and branch context.
+    // An empty set is valid; never replace it with the global User.role permissions.
+    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, user.role, branchId);
+    const permissionCodes = Array.from(permissionCodesSet);
     const allPerms = PermissionService.getAllPermissions();
     const permissions = allPerms.filter(p => permissionCodes.includes(p.key) || permissionCodes.includes('*'));
 
