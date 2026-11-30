@@ -299,6 +299,35 @@ definePostgresHttpSuite(
       expect(journal.status, JSON.stringify(journal.body)).toBe(403);
     });
 
+    it("enforces the accounting period management DENY override on period creation", async () => {
+      const username = `ci_iam_period_deny_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ADMIN", isActive: true },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, role: "ADMIN" },
+      });
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+      });
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.period.manage", "DENY");
+
+      const token = tokenFor(user.id, username, "ADMIN", ctx.tenantAId, ctx.branchAId);
+      const result = await http("/api/accounting/periods", {
+        method: "POST",
+        token,
+        body: {
+          clientId: `IAM-PERIOD-DENY-${ctx.suffix}`,
+          startDate: "2026-01-01T00:00:00.000Z",
+          endDate: "2026-12-31T23:59:59.999Z",
+          isLocked: false,
+        },
+      });
+
+      expect(result.status, JSON.stringify(result.body)).toBe(403);
+    });
+
     it("denies tenant administrators from creating global PLATFORM_OWNER accounts", async () => {
       const result = await http("/api/auth/register", {
         method: "POST",
