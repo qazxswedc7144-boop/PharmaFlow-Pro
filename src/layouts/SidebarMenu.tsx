@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useUI } from '@/contexts/AppContext';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { can } from '@/utils/permissions';
+import { useAuthStore } from '@/store/authStore';
 
 interface SidebarMenuProps {
   isOpen: boolean;
@@ -54,6 +55,8 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
   const { resolvedTheme, setThemeMode } = useTheme();
   const { currency, setCurrency } = useUI();
   const { signOut, profile } = useAuth();
+  const trustedPermissions = useAuthStore((state) => state.permissions);
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const isDarkMode = resolvedTheme === 'dark';
 
   const handleNavClick = (view: string, params?: any) => {
@@ -240,7 +243,7 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
               </AccordionSection>
 
               {/* 7️⃣ Settings */}
-              {(!profile?.role || can(profile?.role, 'MANAGE_SYSTEM')) && (
+              {can('settings.view', trustedPermissions, permissionsLoaded) && (
                 <AccordionSection title="إعدادات المنظومة" icon={Settings}>
                   <div className="space-y-1">
                     <button 

@@ -7,6 +7,7 @@ import { Logo, BrandName, Tagline } from '@/components/shared/Logo';
 import { useUI } from '@/contexts/AppContext';
 import Header from '@/layouts/Header';
 import { useUIStore } from '@/store/useUIStore';
+import { useAuthStore } from '@/store/authStore';
 import { useSalesStore } from '@/store/useSalesStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
@@ -121,6 +122,7 @@ const ReportsModule = lazyWithRetry(() => import('@features/reports/pages/Report
 const AdvancedReportsModule = lazyWithRetry(() => import('@features/reports/pages/AdvancedReportsModule'));
 const PartnersModule = lazyWithRetry(() => import('@features/partners/pages/PartnersModule'));
 const SaaSModule = lazyWithRetry(() => import('@features/saas/pages/SaaSModule'));
+const OrganizationModule = lazyWithRetry(() => import('@features/organization/pages/OrganizationModule'));
 
 // Multi-branch module views
 const BranchesList = lazyWithRetry(() => import('@features/branches/pages/BranchesList').then(m => ({ default: m.BranchesList })));
@@ -161,7 +163,9 @@ import { IntegritySweepService } from '@/services/integrity/IntegritySweepServic
 function MainLayout() {
   useAutoBackup();
   const { animationsEnabled, bgSyncInterval } = useAdaptivePerformance();
-  const { profile, user, accessToken, loading, signOut } = useAuth(); 
+  const { profile, user, accessToken, loading, signOut } = useAuth();
+  const trustedPermissions = useAuthStore((state) => state.permissions);
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded); 
   const [currentView, setCurrentView] = useState<string>('dashboard');
 
   useEffect(() => {
@@ -293,24 +297,18 @@ function MainLayout() {
         }
         configurationService.set('pharmaflow_auth_enabled', authEnabled ? 'true' : 'false').catch(() => {});
         
-        if (!authEnabled) {
-          // 2. IF FALSE: Bypass all network checks, initialize local administrator mocks, and resolve <MainApplication />
+        if (!authEnabled && (import.meta.env.DEV || IS_PREVIEW)) {
+          // Explicit local-only preview bypass. Production never creates local-admin sessions.
           const BYPASS_USER: User = {
-            id: "local-admin",
-            user_id: "local-admin",
-            Role: "Admin" as UserRole,
-            User_Name: "Administrator",
-            User_Email: "admin@admin.com",
-            tenant_id: "local-tenant-01",
-            Is_Active: true
+            id: "local-admin", user_id: "local-admin", Role: "Admin" as UserRole,
+            User_Name: "Administrator", User_Email: "admin@admin.com", tenant_id: "local-tenant-01", Is_Active: true
           };
-          
           TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
-          
           const currentHash = window.location.hash;
-          if (currentHash === '#/login' || !currentHash) {
-            window.location.hash = '#/dashboard';
-          }
+          if (currentHash === '#/login' || !currentHash) window.location.hash = '#/dashboard';
+        } else if (!authEnabled) {
+          TokenProvider.clearSession();
+          window.location.hash = '#/login';
         } else {
           // 3. IF TRUE: Evaluate the validity of the current JWT session storage / TokenProvider state
           const token = TokenProvider.getAccessToken();
@@ -536,7 +534,7 @@ function MainLayout() {
       'adjustments-archive', 'supplier-payment', 'customer-receipt', 'vouchers',
       'aging-report', 'partners', 'privacy', 'terms', 'reports', 'advanced-reports',
       'login', '403', 'backup', 'saas-portal', 'security-audit', 'fifo-audit-temp',
-      'branches', 'branch-transfers', 'branch-reports', 'consolidation',
+      'branches', 'branch-transfers', 'branch-reports', 'consolidation', 'organization',
       'reports/remaining-stock', 'reports/item-profits', 'reports/customer-profit', 
       'reports/supplier-profit', 'reports/account-movement', 'reports/purchases-by-item',
       'reports/sales-by-item', 'reports/item-movement-details', 'reports/expiry-items',
@@ -544,16 +542,21 @@ function MainLayout() {
     ];
 
     // Map views to required permissions
-    const getViewPermission = (v: string): Permission | undefined => {
+    const getViewPermission = (v: string): string | undefined => {
       if (v === 'sales') return 'POS_ACCESS';
       if (v === 'purchases') return 'PURCHASE_ACCESS';
       if (v === 'accounting' || v === 'cashboxes' || v === 'reconciliation' || v === 'adjustments-registry' || v === 'consolidation') return 'FINANCIAL_ACCESS';
       if (v === 'reports' || v === 'financial-dashboard' || v === 'advanced-reports' || v.startsWith('reports/')) return 'VIEW_REPORTS';
-      if (v === 'settings' || v === 'backup' || v === 'system-health' || v === 'audit-history' || v === 'invoice-history' || v === 'fifo-audit-temp') return 'MANAGE_SYSTEM';
+      if (v === 'settings') return 'settings.view';
+      if (v === 'backup') return 'settings.backup.manage';
+      if (v === 'system-health') return 'settings.security.view';
+      if (v === 'audit-history' || v === 'invoice-history') return 'settings.audit.view';
+      if (v === 'fifo-audit-temp') return 'inventory.audit.view';
+      if (v === 'organization') return 'users.view';
       if (v === 'partners') return 'MANAGE_PARTNERS';
       if (v === 'branches') return 'BRANCH_VIEW';
-      if (v === 'branch-transfers') return 'BRANCH_TRANSFER';
-      if (v === 'branch-reports') return 'BRANCH_REPORT';
+      if (v === 'branch-transfers') return 'inventory.transfer.create';
+      if (v === 'branch-reports') return 'reports.branch.view';
       return undefined;
     };
 
@@ -566,7 +569,7 @@ function MainLayout() {
         view = 'login';
       } else {
         const requiredPermission = getViewPermission(view);
-        if (requiredPermission && !can(profile?.role, requiredPermission)) {
+        if (requiredPermission && !can(requiredPermission, trustedPermissions, permissionsLoaded)) {
           window.location.hash = '#/403';
           view = '403';
         }
@@ -578,7 +581,7 @@ function MainLayout() {
       if (!authed) {
         window.location.hash = '#/login';
         view = 'login';
-      } else if (!can(profile?.role, 'MANAGE_SYSTEM')) {
+      } else if (!can('settings.view', trustedPermissions, permissionsLoaded)) {
         window.location.hash = '#/403';
         view = '403';
       } else {
@@ -772,6 +775,7 @@ function MainLayout() {
     if (currentView === 'cashboxes') return 'إدارة الصناديق';
     if (currentView === 'consolidation') return 'الاندماج المالي الموحد';
     if (currentView === 'branches') return 'إدارة الفروع والصيدليات';
+    if (currentView === 'organization') return 'المستخدمون والصلاحيات';
     if (currentView === 'branch-transfers') return 'التحويل الدوائي البيني';
     if (currentView === 'branch-reports') return 'تقرير تحليلات الفروع الذكي';
     if (currentView === 'settings') return 'مركز الإدارة والإعدادات';
@@ -851,7 +855,7 @@ function MainLayout() {
                 قسم إدارة العملاء والشركاء
               </p>
               <div className="space-y-1">
-                {can(profile?.role, 'MANAGE_PARTNERS') && (
+                {can('partners.manage', trustedPermissions, permissionsLoaded) && (
                   <button 
                     onClick={() => handleNav('partners')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'partners' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-900/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -872,7 +876,7 @@ function MainLayout() {
                 قسم إدارة الفروع والإمداد
               </p>
               <div className="space-y-1">
-                {can(profile?.role, 'BRANCH_VIEW') && (
+                {can('branches.view', trustedPermissions, permissionsLoaded) && (
                   <button 
                     onClick={() => handleNav('branches')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'branches' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-950/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -887,8 +891,18 @@ function MainLayout() {
               </div>
             </div>
 
+            {can('users.view', trustedPermissions, permissionsLoaded) && (
+              <div>
+                <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">إدارة المؤسسة والمستخدمين</p>
+                <button onClick={() => handleNav('organization')} className={`w-full min-h-[44px] flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all ${currentView === 'organization' ? 'bg-[#1E4D4D] text-white' : 'text-slate-500 hover:bg-slate-50'}`}>
+                  <span className="flex items-center gap-3"><Users size={15} /><span>المستخدمون والصلاحيات</span></span>
+                  {currentView === 'organization' && <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />}
+                </button>
+              </div>
+            )}
+
             {/* 3. قسم والتكامل المالي الموحد */}
-            {can(profile?.role, 'FINANCIAL_ACCESS') && (
+            {can('accounting.journal.view', trustedPermissions, permissionsLoaded) && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم والتكامل المالي الموحد
@@ -934,7 +948,7 @@ function MainLayout() {
             )}
 
             {/* 4. قسم تحليلات الفروع الذكية */}
-            {can(profile?.role, 'BRANCH_REPORT') && (
+            {can('reports.branch.view', trustedPermissions, permissionsLoaded) && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم تحليلات الفروع الذكية
@@ -955,7 +969,7 @@ function MainLayout() {
             )}
 
             {/* 5. قسم التحويل الدوائي بين الفروع */}
-            {can(profile?.role, 'BRANCH_TRANSFER') && (
+            {can('inventory.transfer.create', trustedPermissions, permissionsLoaded) && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم التحويل الدوائي بين الفروع
@@ -976,7 +990,7 @@ function MainLayout() {
             )}
 
             {/* 6. قسم إعدادات المنظومة */}
-            {can(profile?.role, 'MANAGE_SYSTEM') && (
+            {can('settings.view', trustedPermissions, permissionsLoaded) && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   إعدادات المنظومة
@@ -1089,6 +1103,7 @@ function MainLayout() {
                   case 'reports': return <ProtectedRoute permission="VIEW_REPORTS"><ReportsModule onNavigate={handleNav} /></ProtectedRoute>;
                   case 'partners': return <RoleGuard permission="MANAGE_PARTNERS"><PartnersModule onNavigate={handleNav} /></RoleGuard>;
                   case 'saas-portal': return <SaaSModule onNavigate={handleNav} />;
+                  case 'organization': return <ProtectedRoute permission="users.view"><OrganizationModule /></ProtectedRoute>;
                   case 'advanced-reports': return <RoleGuard permission="VIEW_REPORTS"><AdvancedReportsModule onBack={() => handleNav('dashboard')} /></RoleGuard>;
                   
                   // Multi-branch module routing definitions
