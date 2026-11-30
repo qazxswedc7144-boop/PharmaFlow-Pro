@@ -7,6 +7,8 @@ import { User } from '@/types/auth.types';
 import { db, upgradeOwnLegacyPassword } from '@/core/db';
 import { hashLocalPassword, verifyLocalPassword } from '@features/auth/services/localPasswordService';
 import { cleanupLegacyLocalSyncRecords } from '@features/sync/legacySyncCleanup';
+import { IS_PREVIEW } from '@/constants';
+import { DEV_PREVIEW_PERMISSION_KEYS } from '@/utils/permissions';
 
 interface AuthContextType {
   user: User | null;
@@ -16,6 +18,8 @@ interface AuthContextType {
     role: string;
     email: string;
     tenantId: string | null;
+    permissions: string[];
+    permissionsLoaded: boolean;
   } | null;
   accessToken: string | null;
   refreshTokenState: string | null;
@@ -31,6 +35,7 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+const SAFE_PREVIEW_RUNTIME = import.meta.env.DEV || IS_PREVIEW;
 
 const BYPASS_USER: User = {
   id: "local-admin",
@@ -49,26 +54,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [user, setUser] = useState<User | null>(() => {
     if (!TokenProvider.isAuthEnabled()) {
-      return BYPASS_USER;
+      return SAFE_PREVIEW_RUNTIME ? BYPASS_USER : null;
     }
     return useAuthStore.getState().user || TokenProvider.getCurrentSession().user;
   });
 
   const [accessToken, setAccessToken] = useState<string | null>(() => {
     if (!TokenProvider.isAuthEnabled()) {
-      return 'local-admin-token';
+      return SAFE_PREVIEW_RUNTIME ? 'local-admin-token' : null;
     }
     return TokenProvider.getAccessToken();
   });
 
   const [refreshTokenState, setRefreshTokenState] = useState<string | null>(() => {
     if (!TokenProvider.isAuthEnabled()) {
-      return 'local-admin-refresh-token';
+      return SAFE_PREVIEW_RUNTIME ? 'local-admin-refresh-token' : null;
     }
     return TokenProvider.getRefreshToken();
   });
 
   const [loading, setLoading] = useState(false);
+  const serverPermissions = useAuthStore((state) => state.permissions);
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
 
   // Sync state when authStore changes
   useEffect(() => {
@@ -92,10 +99,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           configurationService.set('pharmaflow_auth_enabled', isEnabled ? 'true' : 'false').catch(() => {});
           
           if (!isEnabled) {
-            setUser(BYPASS_USER);
-            setAccessToken('local-admin-token');
-            setRefreshTokenState('local-admin-refresh-token');
-            TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
+            if (SAFE_PREVIEW_RUNTIME) {
+              setUser(BYPASS_USER);
+              setAccessToken('local-admin-token');
+              setRefreshTokenState('local-admin-refresh-token');
+              TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
+              useAuthStore.getState().setServerPermissions(DEV_PREVIEW_PERMISSION_KEYS, true);
+            } else {
+              setUser(null);
+              setAccessToken(null);
+              setRefreshTokenState(null);
+              TokenProvider.clearSession();
+              useAuthStore.getState().setServerPermissions([], false);
+            }
           }
         }
       } catch (e) {
@@ -105,6 +121,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     syncConfig();
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const loadEffectivePermissions = async () => {
+      const userId = user?.id || (user as any)?.user_id;
+      const offlineOnly = Boolean((user as any)?.offlineOnly) || Boolean(accessToken?.startsWith('offline-local-'));
+      if (!authenticationEnabled && SAFE_PREVIEW_RUNTIME && accessToken === 'local-admin-token') {
+        useAuthStore.getState().setServerPermissions(DEV_PREVIEW_PERMISSION_KEYS, true);
+        return;
+      }
+      useAuthStore.getState().setServerPermissions([], false);
+      if (!authenticationEnabled || !userId || !accessToken || offlineOnly || accessToken === 'local-admin-token') return;
+      try {
+        const response: any = await unifiedTransport.get('/api/rbac/users/' + encodeURIComponent(String(userId)) + '/effective-permissions');
+        const effective = response?.data?.effectivePermissions;
+        if (!Array.isArray(effective)) throw new Error('INVALID_EFFECTIVE_PERMISSION_PAYLOAD');
+        if (!cancelled) useAuthStore.getState().setServerPermissions(effective, true);
+      } catch (error) {
+        console.warn('[Auth] Server permissions unavailable; UI access remains closed:', error);
+        if (!cancelled) useAuthStore.getState().setServerPermissions([], false);
+      }
+    };
+    void loadEffectivePermissions();
+    return () => { cancelled = true; };
+  }, [user?.id, (user as any)?.user_id, user?.tenantId, user?.tenant_id, accessToken, authenticationEnabled]);
+
   const logout = useCallback(async () => {
     setLoading(true);
     try {
@@ -113,6 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAccessToken(null);
       setRefreshTokenState(null);
       setUser(null);
+      useAuthStore.getState().setServerPermissions([], false);
       setLoading(false);
     }
   }, []);
@@ -124,6 +166,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAccessToken(newAccess);
       setRefreshTokenState(session.refreshToken);
       setUser(session.user);
+      useAuthStore.getState().setServerPermissions([], false);
       return newAccess;
     } catch (err) {
       await logout();
@@ -156,6 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAccessToken(access);
       setRefreshTokenState(refresh);
       setUser(authenticatedUser);
+      useAuthStore.getState().setServerPermissions([], false);
 
       return { user: authenticatedUser, accessToken: access };
     } catch (err: any) {
@@ -223,6 +267,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setAccessToken(offlineToken);
               setRefreshTokenState(null);
               setUser(offlineUser);
+              useAuthStore.getState().setServerPermissions([], false);
               setAuthenticationEnabledState(true);
               configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
               return { user: offlineUser, accessToken: offlineToken };
@@ -257,14 +302,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (!enabled) {
-      setUser(BYPASS_USER);
-      setAccessToken('local-admin-token');
-      setRefreshTokenState('local-admin-refresh-token');
-      TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
+      if (SAFE_PREVIEW_RUNTIME) {
+        setUser(BYPASS_USER);
+        setAccessToken('local-admin-token');
+        setRefreshTokenState('local-admin-refresh-token');
+        TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
+        useAuthStore.getState().setServerPermissions(DEV_PREVIEW_PERMISSION_KEYS, true);
+      } else {
+        setUser(null);
+        setAccessToken(null);
+        setRefreshTokenState(null);
+        TokenProvider.clearSession();
+        useAuthStore.getState().setServerPermissions([], false);
+      }
     } else {
       setUser(null);
       setAccessToken(null);
       setRefreshTokenState(null);
+      useAuthStore.getState().setServerPermissions([], false);
       TokenProvider.clearSession();
     }
   }, []);
@@ -275,7 +330,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     name: user.User_Name || user.fullName || user.username || (user as any).name || '',
     role: user.Role || user.role || (user as any).Role_Type || 'USER',
     email: user.User_Email || user.email || '',
-    tenantId: user.tenant_id || user.tenantId || null
+    tenantId: user.tenant_id || user.tenantId || null,
+    permissions: serverPermissions,
+    permissionsLoaded
   } : null;
 
   return (
