@@ -394,8 +394,15 @@ accountingRouter.post("/journal", authenticateToken, requirePermission("accounti
           creditTotal: sumCredits,
           lines: {
             create: data.lines.map((line: any) => ({
-              tenantId,
-              accountId: line.accountId,
+              // The parent JournalEntry relation supplies tenantId to the
+              // composite JournalLine.entry foreign key. Connect the account
+              // through its (id, tenantId) unique key to preserve tenant
+              // integrity without writing the relation scalar twice.
+              account: {
+                connect: {
+                  id_tenantId: { id: line.accountId, tenantId },
+                },
+              },
               debit: line.debit,
               credit: line.credit,
               description: line.description
