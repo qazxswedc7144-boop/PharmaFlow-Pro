@@ -196,7 +196,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
               {/* Lazy Section Tab Component */}
               <div className="w-full box-border">
                 <Suspense fallback={<LoadingSkeleton />}>
-                  <ActiveComponent activeTab={activeTab} />
+                  <ActiveComponent activeTab={activeTab} onNavigate={onNavigate} />
                 </Suspense>
               </div>
             </motion.div>
@@ -252,7 +252,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
             {/* Lazy Component Tab Body */}
             <div className="w-full box-border">
               <Suspense fallback={<LoadingSkeleton />}>
-                <ActiveComponent activeTab={activeTab} />
+                <ActiveComponent activeTab={activeTab} onNavigate={onNavigate} />
               </Suspense>
             </div>
           </main>

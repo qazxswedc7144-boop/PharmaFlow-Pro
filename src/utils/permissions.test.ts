@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { saveRolePermissions } from '@/features/organization/components/permissionMatrix.service';
 import { filterRolePermissions } from '@/features/organization/components/roleManagement.helpers';
 import { getVerifiedBranchMembers, hasVerifiedBranchMembership } from '@/features/organization/components/branchSecurity.helpers';
+import { fetchOrganizationUsers } from '@/features/settings/components/tabs/usersTab.data';
 import type { RoleItem } from '@/features/organization/types';
 import { can, canAny, canAll, hasPermission, resolveCanonicalPermission, DEV_PREVIEW_PERMISSION_KEYS } from './permissions';
 import { useAuthStore } from '@/store/authStore';
@@ -66,6 +67,21 @@ describe('Branch membership verification', () => {
     const otherBranch = { id: 'user-branch-b', branchUsers: [{ tenantId: 'tenant-a', branchId: 'branch-b', branch: { id: 'branch-b' } }] };
     const foreignTenant = { id: 'foreign', branchUsers: [{ tenantId: 'tenant-b', branchId: 'branch-a', branch: { id: 'branch-a' } }] };
     expect(getVerifiedBranchMembers([user, otherBranch, foreignTenant], 'tenant-a', 'branch-a').map((item) => item.id)).toEqual(['user-branch-a']);
+  });
+});
+
+describe('UsersTab server source of truth', () => {
+  it('loads tenant user records only from the organization users API', async () => {
+    const serverUsers = [{ id: 'u-1', username: 'pharmacist', role: 'PHARMACIST', isActive: true }];
+    const get = vi.fn().mockResolvedValue({ data: serverUsers });
+    await expect(fetchOrganizationUsers({ get })).resolves.toEqual(serverUsers);
+    expect(get).toHaveBeenCalledOnce();
+    expect(get).toHaveBeenCalledWith('/api/organization/users');
+  });
+  it('rejects malformed server user responses instead of falling back to local users', async () => {
+    const get = vi.fn().mockResolvedValue({ data: null });
+    await expect(fetchOrganizationUsers({ get })).rejects.toThrow('INVALID_ORGANIZATION_USERS_RESPONSE');
+    expect(get).toHaveBeenCalledOnce();
   });
 });
 
