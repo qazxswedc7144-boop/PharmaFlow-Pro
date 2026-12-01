@@ -1628,7 +1628,7 @@ definePostgresHttpSuite(
       });
 
       const connect = (token: string) => new Promise<{ socket: WebSocket; ack: any }>((resolve, reject) => {
-        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(ownerToken)}`);
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
         socket.on("message", (raw) => {
           const message = JSON.parse(raw.toString());
           if (message.type === "HandshakeAck") resolve({ socket, ack: message });
@@ -2180,7 +2180,7 @@ definePostgresHttpSuite(
       expect(await (ReplicationGateway as any).resolveSessionAuthorization(owner.id, ctx.tenantAId, ctx.branchAId)).toBeNull();
       const port = (server.address() as AddressInfo).port;
       const websocketStatus = await new Promise<number>((resolve) => {
-        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(ownerToken)}`);
         socket.on("unexpected-response", (_request, response) => {
           resolve(response.statusCode || 0);
           socket.terminate();
