@@ -251,7 +251,7 @@ authRouter.post("/bootstrap", async (req: Request, res: Response) => {
 
 /**
  * POST /api/auth/register
- * Only log-certified ADMIN can construct and register new users
+ * Tenant user creation requires an active TenantUser and database-backed users.create permission
  */
 authRouter.post("/register", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {

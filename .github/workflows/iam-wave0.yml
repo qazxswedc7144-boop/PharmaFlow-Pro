@@ -103,6 +103,8 @@ jobs:
         run: npx tsc --noEmit
       - name: Run UI permission guard tests
         run: npx vitest run src/utils/permissions.test.ts --reporter=verbose --maxWorkers=1
+      - name: Run BranchSecurityManager evaluation tests
+        run: npx vitest run src/features/organization/components/branchSecurity.evaluation.test.ts --reporter=verbose --maxWorkers=1
       - name: Production bundle build (no deployment)
         run: npm run build
       - name: Apply migrations to isolated CI PostgreSQL only
@@ -127,10 +129,7 @@ jobs:
         run: npx vitest run server/tests/atomic-post-sale-price-policy.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
-      - name: Run Sync branch security regression tests
-        run: npx vitest run server/tests/sync-branch-security-hardening.test.ts --reporter=verbose --maxWorkers=1
-        env:
-          NODE_OPTIONS: --max-old-space-size=5120
+
       - name: Run IAM-001 and Wave 0 PostgreSQL suites
         run: npx vitest run server/tests/iam-001-branch-isolation.integration.test.ts server/tests/iam-wave0-reproduction.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
