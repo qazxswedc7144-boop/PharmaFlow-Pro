@@ -7,7 +7,7 @@ import { prisma, OfflineDatabaseError } from "../database/prisma.js";
 import { Role } from "@prisma/client";
 import { LoginSchema } from "../../src/shared/validation/auth.schema.js";
 import { validateRequestBody } from "../middleware/validate.js";
-import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
