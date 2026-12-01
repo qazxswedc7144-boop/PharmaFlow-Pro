@@ -233,8 +233,9 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     expect(response.errorCode).toBe("BRANCH_MEMBERSHIP_REQUIRED");
   });
 
-  it("Scenario 7: DB Failure during branch verification -> FAIL (Fail-Closed)", async () => {
-    (prisma.branch.findFirst as any).mockRejectedValue(new Error("DB_DOWN"));
+  it("Scenario 7: PostgreSQL RBAC failure during branch evaluation fails closed", async () => {
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    (AuthorizationService.getUserEffectivePermissions as any).mockRejectedValue(new Error("RBAC_PERMISSION_DATA_UNAVAILABLE"));
 
     const response = await SyncProcessorService.processBatch({
       envelope: defaultEnvelope,
@@ -244,11 +245,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     });
 
     expect(response.success).toBe(false);
-    // processBatch catches errors and returns 500 equivalent structure usually, 
-    // but in processBatch it might be a direct throw or caught mutation.
-    // Looking at sync-processor.service.ts, the whole block is not in a try-catch for branch check, 
-    // it's caught in the router or by the caller.
-    // Wait, let's re-examine processBatch error handling.
+    expect(response.errorCode).toBe("PERMISSION_FETCH_FAILED");
   });
 
 
