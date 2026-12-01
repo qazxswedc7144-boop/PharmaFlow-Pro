@@ -123,7 +123,7 @@ export function resolveCanonicalPermission(permission: string): string {
  * Maps canonical roles to canonical permissions.
  */
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
-  platform_owner: ['*'],
+  platform_owner: [],
   owner: ['*'],
   tenant_admin: ['*'],
   admin: [

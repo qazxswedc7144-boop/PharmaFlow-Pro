@@ -123,7 +123,7 @@ assert(hasPermission('Accountant', 'sales.pos.access') === false, 'Accountant do
 assert(hasPermission('Admin', 'sales.invoice.create') === true, 'Admin has sales.invoice.create');
 assert(hasPermission('ADMIN', 'MANAGE_SYSTEM') === true, 'ADMIN has MANAGE_SYSTEM');
 assert(hasPermission('Owner', 'any.arbitrary.permission') === true, 'Owner has full system bypass');
-assert(hasPermission('platform_owner', 'settings.security.view') === true, 'platform_owner has full bypass');
+assert(hasPermission('platform_owner', 'settings.security.view') === false, 'platform_owner has no tenant-operational role preview');
 assert(hasPermission('tenant_admin', 'custom.wildcard.action') === true, 'tenant_admin has full bypass');
 
 // Custom Permissions Override

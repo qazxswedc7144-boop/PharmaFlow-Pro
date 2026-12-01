@@ -295,6 +295,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     expect(response.summary.conflicts).toContain("mutation-conflict-1");
     expect(response.success).toBe(false);
     expect(prisma.product.update).not.toHaveBeenCalled();
+    expect(SyncConflictService.evaluateConflict).toHaveBeenCalledWith(expect.objectContaining({ allowCrossBranch: false }));
   });
 
   it("Scenario 10: An idempotent DUPLICATE remains a successful batch result", async () => {
@@ -353,4 +354,32 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     expect(response.success).toBe(false);
     expect(response.errorCode).toBe("BRANCH_MEMBERSHIP_REQUIRED");
   });
+
+  it("passes cross-branch authority only from effective server permissions", async () => {
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    (AuthorizationService.getUserEffectivePermissions as any).mockResolvedValue(
+      new Set(["inventory.product.update", "sync.all_branches"])
+    );
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-1" });
+    (prisma.product.findFirst as any).mockResolvedValue({ id: "product-1", tenantId, branchId: "OTHER-BRANCH" });
+    const envelope = {
+      ...defaultEnvelope,
+      mutations: [{
+        id: "mutation-cross-branch-authorized",
+        entity: "PRODUCT",
+        entityId: "product-1",
+        operation: "UPDATE",
+        payload: { id: "product-1", userRole: "CASHIER" },
+        idempotencyKey: "idem-cross-branch-authorized",
+        version: 1,
+      }],
+    };
+    const response = await SyncProcessorService.processBatch({
+      envelope, authenticatedTenantId: tenantId, authenticatedUserId: userId, authenticatedUserRole: "CASHIER",
+    });
+    expect(response.success).toBe(true);
+    expect(SyncConflictService.evaluateConflict).toHaveBeenCalledWith(expect.objectContaining({ allowCrossBranch: true }));
+  });
+
 });

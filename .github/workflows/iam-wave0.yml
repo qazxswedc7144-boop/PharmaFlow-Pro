@@ -21,6 +21,12 @@ on:
       - 'server/routes/auth.routes.ts'
       - 'server/routes/admin.routes.ts'
       - 'server/tests/p0-02-tenant-autolink.test.ts'
+      - 'server/modules/sync/sync-conflict.service.ts'
+      - 'server/tests/sync-branch-security-hardening.test.ts'
+      - 'server/tests/atomic-post-sale-price-policy.test.ts'
+      - 'src/utils/permissions.ts'
+      - 'src/utils/permissions.test.ts'
+      - 'scripts/test-rbac-consolidation.ts'
       - 'server/routes/organization.routes.ts'
       - 'server/routes/invoice.routes.ts'
       - 'server/routes/inventory.routes.ts'
@@ -111,6 +117,14 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=5120
       - name: Run platform-owner tenant assignment PostgreSQL tests
         run: npx vitest run server/tests/p0-02-tenant-autolink.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+      - name: Run Sync branch security regression tests
+        run: npx vitest run server/tests/sync-branch-security-hardening.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+      - name: Run post-sale role policy regression
+        run: npx vitest run server/tests/atomic-post-sale-price-policy.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
       - name: Run IAM-001 and Wave 0 PostgreSQL suites

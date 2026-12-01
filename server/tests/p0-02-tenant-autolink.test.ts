@@ -239,4 +239,12 @@ describe.skipIf(!enabled)("P0-02 tenant Auto-Link removal and admin reassignment
     expect(await prisma.user.count()).toBe(before.users);
     expect(await prisma.tenant.count()).toBe(before.tenants);
   });
+
+  it("rejects a forged PLATFORM_OWNER JWT role on the platform admin endpoint", async () => {
+    const spoofedToken = tokenFor(ordinaryUserId, "PLATFORM_OWNER");
+    const response = await post("/api/admin/users/" + targetUserId + "/assign-tenant", { tenantId, branchId }, spoofedToken);
+    expect(response.status).toBe(403);
+    expect(response.body.error).toBe("ACCESS_DENIED");
+  });
+
 });

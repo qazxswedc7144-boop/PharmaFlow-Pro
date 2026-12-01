@@ -128,5 +128,6 @@ describe('UI permission guards', () => {
     expect(canAny(['users.view', 'reports.view'], ['reports.view'], true)).toBe(true);
     expect(canAll(['users.view', 'reports.view'], ['reports.view'], true)).toBe(false);
     expect(hasPermission('TENANT_ADMIN', 'users.view')).toBe(true); // read-only role-template preview only
+    expect(hasPermission('PLATFORM_OWNER', 'sales.invoice.create')).toBe(false); // platform role is not a tenant-operational role
   });
 });
