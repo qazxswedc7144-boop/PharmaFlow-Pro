@@ -256,7 +256,7 @@ export class SyncProcessorService {
       try {
         const fullResult = await prisma.$transaction(async (tx) => {
           const mutationResult = await this.executeEntityMutation({
-            mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, deviceId: envelope.deviceId, version: version || 1, tx
+            mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, effectivePermissions, deviceId: envelope.deviceId, version: version || 1, tx
           });
 
           const result: PerMutationResult = { ...mutationResult, id: mutationId, mutationId };
@@ -336,9 +336,9 @@ export class SyncProcessorService {
   }
 
   private static async executeEntityMutation(params: {
-    mutation: SyncMutation; tenantId: string; branchId: string | null; userId: string; userRole?: string; deviceId: string; version: number; tx: any;
+    mutation: SyncMutation; tenantId: string; branchId: string | null; userId: string; userRole?: string; effectivePermissions: ReadonlySet<string>; deviceId: string; version: number; tx: any;
   }): Promise<PerMutationResult> {
-    const { mutation, tenantId, branchId, version, tx, userRole } = params;
+    const { mutation, tenantId, branchId, version, tx, userRole, effectivePermissions } = params;
     const { id: mutationId, entity, payload } = mutation;
     const data = payload || {};
     const entityId = mutation.entityId || data.id || mutationId;
@@ -408,7 +408,7 @@ export class SyncProcessorService {
         if (!branchId) throw new Error("SALE_BRANCH_CONTEXT_REQUIRED");
         const { AtomicPostSaleService } = await import("../accounting/services/atomicPostSale.service.js");
         const postResult = await AtomicPostSaleService.executePostSaleCommand({
-          payload: data, tenantId, userId: params.userId, userRole, branchId, ipAddress: "127.0.0.1", tx
+          payload: data, tenantId, userId: params.userId, userRole, branchId, effectivePermissions, ipAddress: "127.0.0.1", tx
         });
         return { id: mutationId, mutationId, status: "SUCCESS", success: true, serverVersion: version + 1, processedAt: new Date().toISOString(), details: postResult, effects: postResult.effects };
       } catch (err: any) {

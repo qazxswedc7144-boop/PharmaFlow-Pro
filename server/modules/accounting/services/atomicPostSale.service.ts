@@ -25,10 +25,11 @@ export class AtomicPostSaleService {
     userId: string;
     userRole?: string;
     branchId: string;
+    effectivePermissions?: ReadonlySet<string>;
     ipAddress: string;
     tx?: any;
   }) {
-    const { payload, tenantId, userId, userRole, branchId, ipAddress, tx: providedTx } = params;
+    const { payload, tenantId, userId, userRole, branchId, effectivePermissions, ipAddress, tx: providedTx } = params;
 
     // 0. Sanitize input (Handle 'عميل نقدي' case)
     const sanitizedPayload = { ...payload };
@@ -69,11 +70,17 @@ export class AtomicPostSaleService {
 
     const manualPriceOverrideRequested = pricingItems.some(item => !item.price.equals(item.catalogPrice));
     if (manualPriceOverrideRequested) {
-      const canOverridePrice = await AuthorizationService.can(
-        { userId, role: userRole, tenantId },
-        "sales.price.override",
-        { tenantId, branchId }
-      );
+      // SyncProcessor passes a permission snapshot loaded by AuthorizationService.
+      // For a cross-branch Sync request, getUserEffectivePermissions only bypasses
+      // BranchUser when sync.all_branches is present; this still requires the
+      // independent sales.price.override permission in that trusted snapshot.
+      const canOverridePrice = effectivePermissions
+        ? effectivePermissions.has("sales.price.override")
+        : await AuthorizationService.can(
+            { userId, role: userRole, tenantId },
+            "sales.price.override",
+            { tenantId, branchId }
+          );
       if (!canOverridePrice) {
         const error: any = new Error("PRICE_OVERRIDE_FORBIDDEN");
         error.code = "PRICE_OVERRIDE_FORBIDDEN";
