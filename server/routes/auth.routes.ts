@@ -7,7 +7,7 @@ import { prisma, OfflineDatabaseError } from "../database/prisma.js";
 import { Role } from "@prisma/client";
 import { LoginSchema } from "../../src/shared/validation/auth.schema.js";
 import { validateRequestBody } from "../middleware/validate.js";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
@@ -253,7 +253,7 @@ authRouter.post("/bootstrap", async (req: Request, res: Response) => {
  * POST /api/auth/register
  * Only log-certified ADMIN can construct and register new users
  */
-authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.TENANT_ADMIN, Role.PLATFORM_OWNER]), requirePermission("users.create"), async (req: AuthenticatedRequest, res: Response) => {
+authRouter.post("/register", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { username, password, role, branchId } = req.body;
     // The authenticated token is the sole source of tenant authority.
@@ -283,17 +283,14 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.T
 
     const actorIdentity = await prisma.user.findFirst({
       where: { id: req.user?.userId, isActive: true },
-      select: { role: true },
+      select: { id: true },
     });
     if (!actorIdentity) return res.status(401).json({ error: "ACCOUNT_INACTIVE_OR_NOT_FOUND" });
-    const isPlatformOwner = actorIdentity.role === Role.PLATFORM_OWNER;
     if (String(role).toUpperCase() === "PLATFORM_OWNER" || String(role).toUpperCase() === "SUPER_ADMIN") {
-      if (!isPlatformOwner) {
-        return res.status(403).json({
-          error: "PRIVILEGE_ESCALATION_FORBIDDEN",
-          message: "Only a database-verified Platform Owner can create platform-level accounts."
-        });
-      }
+      return res.status(403).json({
+        error: "PRIVILEGE_ESCALATION_FORBIDDEN",
+        message: "Platform-level accounts must be created through the dedicated platform administration workflow."
+      });
     }
 
     const validRoles = Object.values(Role);
@@ -314,7 +311,7 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.T
       Role.AUDITOR,
       Role.INVENTORY_MANAGER,
     ];
-    if (!isPlatformOwner && !tenantAssignableRoles.includes(role as Role)) {
+    if (!tenantAssignableRoles.includes(role as Role)) {
       return res.status(403).json({ error: "ROLE_ASSIGNMENT_FORBIDDEN" });
     }
 
@@ -340,26 +337,35 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN, Role.T
       where: { id: branchId, tenantId: targetTenantId, isActive: true }
     });
     if (!branchExists) {
-      return res.status(400).json({
-        error: "BRANCH_NOT_FOUND",
-        message: "The specified Branch ID does not exist in the authenticated tenant."
+      return res.status(403).json({
+        error: "BRANCH_SCOPE_FORBIDDEN",
+        message: "The requested branch is not available in the authenticated tenant."
       });
     }
 
-    if (!isPlatformOwner) {
-      const actorMembership = await prisma.tenantUser.findFirst({
-        where: { tenantId: targetTenantId, userId: req.user!.userId, user: { isActive: true } },
-        select: { role: true },
-      });
-      if (!actorMembership) return res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
-      const actorTenantRole = String(actorMembership.role || "").toUpperCase();
-      if (actorTenantRole !== "TENANT_ADMIN" && actorTenantRole !== "OWNER") {
-        const actorBranchMembership = await prisma.branchUser.findFirst({
-          where: { tenantId: targetTenantId, userId: req.user!.userId, branchId },
-          select: { id: true },
-        });
-        if (!actorBranchMembership) return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
-      }
+    const actorMembership = await prisma.tenantUser.findFirst({
+      where: { tenantId: targetTenantId, userId: req.user!.userId, user: { isActive: true } },
+      select: { role: true },
+    });
+    if (!actorMembership) return res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
+
+    const actorContext = {
+      userId: req.user!.userId,
+      tenantId: targetTenantId,
+      role: actorMembership.role,
+    };
+    const canCreateTenantWide = await AuthorizationService.can(
+      actorContext,
+      "users.create",
+      { tenantId: targetTenantId, bypassCache: true },
+    );
+    const canCreateInTargetBranch = await AuthorizationService.can(
+      actorContext,
+      "users.create",
+      { tenantId: targetTenantId, branchId, bypassCache: true },
+    );
+    if (!canCreateTenantWide && !canCreateInTargetBranch) {
+      return res.status(403).json({ error: "USER_CREATE_FORBIDDEN" });
     }
 
     // 3. Hash the password

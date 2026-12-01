@@ -27,15 +27,17 @@ replicationRouter.get(
       }
 
       const userContext = { userId, tenantId, role: req.user?.role };
-      const canViewAllBranches = await AuthorizationService.can(
+      const hasAllBranchScope = await AuthorizationService.can(
         userContext,
         "sync.all_branches",
         { tenantId, bypassCache: true },
       );
+      const canViewTenantSync = await AuthorizationService.can(userContext, "sync.view", { tenantId, bypassCache: true });
       const canViewBranch = branchId
         ? await AuthorizationService.can(userContext, "sync.view", { tenantId, branchId, allowCrossBranchSync: true, bypassCache: true })
-        : false;
-      if (!canViewAllBranches && !canViewBranch) {
+        : canViewTenantSync;
+      const canViewAllBranches = hasAllBranchScope && canViewTenantSync;
+      if (branchId ? !canViewBranch : !canViewAllBranches) {
         return res.status(403).json({ success: false, error: "SYNC_VIEW_FORBIDDEN" });
       }
 
@@ -137,33 +139,25 @@ replicationRouter.get(
       }
 
       const userContext = { userId, tenantId, role: req.user?.role };
-      const canViewAllBranches = await AuthorizationService.can(
+      const hasAllBranchScope = await AuthorizationService.can(
         userContext,
         "sync.all_branches",
         { tenantId, bypassCache: true },
       );
+      const canViewTenantSync = await AuthorizationService.can(userContext, "sync.view", { tenantId, bypassCache: true });
+      const canViewAllBranches = hasAllBranchScope && canViewTenantSync;
       const selectedBranchId = requestedOriginBranchId || sessionBranchId;
-      if (!canViewAllBranches) {
-        if (!selectedBranchId) {
-          return res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
-        }
+      if (selectedBranchId) {
         const canViewSelectedBranch = await AuthorizationService.can(
           userContext,
           "sync.view",
-          { tenantId, branchId: selectedBranchId },
+          { tenantId, branchId: selectedBranchId, allowCrossBranchSync: true, bypassCache: true },
         );
         if (!canViewSelectedBranch) {
           return res.status(403).json({ success: false, error: "SYNC_VIEW_FORBIDDEN" });
         }
-      } else if (requestedOriginBranchId) {
-        const branchExistsInTenant = await AuthorizationService.can(
-          userContext,
-          "sync.view",
-          { tenantId, branchId: requestedOriginBranchId, allowCrossBranchSync: true, bypassCache: true },
-        );
-        if (!branchExistsInTenant) {
-          return res.status(403).json({ success: false, error: "SYNC_BRANCH_NOT_ACCESSIBLE" });
-        }
+      } else if (!canViewAllBranches) {
+        return res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
       }
 
       const type = req.query.type as BusinessEventType | undefined;
@@ -241,7 +235,12 @@ replicationRouter.post(
           "sync.all_branches",
           { tenantId, bypassCache: true },
         );
-        if (!canBroadcastAllBranches) {
+        const canTriggerTenantSync = await AuthorizationService.can(
+          userContext,
+          "sync.trigger",
+          { tenantId, bypassCache: true },
+        );
+        if (!canBroadcastAllBranches || !canTriggerTenantSync) {
           // Branch-scoped trigger grants must never become tenant-wide broadcasts.
           effectiveTargetBranchId = String(branchId);
         }

@@ -2467,6 +2467,13 @@ definePostgresHttpSuite(
         `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sync.trigger`,
       );
       expect(missingSyncPermission.body.data).toMatchObject({ outcome: "PERMISSION_DENIED", allowed: false });
+      const missingSyncView = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sync.view`,
+      );
+      expect(missingSyncView.body.data).toMatchObject({ outcome: "PERMISSION_DENIED", allowed: false });
+      const syncOnlyToken = tokenFor(target.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
+      expect((await http("/api/replication/status", { token: syncOnlyToken })).status).toBe(403);
+      expect(await (ReplicationGateway as any).resolveSessionAuthorization(target.id, ctx.tenantAId, ctx.branchAId)).toBeNull();
 
       const operational = await http(
         `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
@@ -2619,7 +2626,7 @@ definePostgresHttpSuite(
 
       const syncRole = await RoleService.createRole(ctx.tenantAId, {
         name: `U6 explicit sync all ${ctx.suffix}`,
-        permissions: ["sync.all_branches"],
+        permissions: ["sync.all_branches", "sync.view"],
       });
       createdRoleIds.push(syncRole.id);
       await RoleService.assignUserRoles(ctx.tenantAId, target.id, [syncRole.id]);

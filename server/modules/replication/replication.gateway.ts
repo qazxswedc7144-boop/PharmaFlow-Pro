@@ -198,11 +198,17 @@ export class ReplicationGateway {
     }
 
     const userContext = { userId, tenantId, role: effectiveRole };
-    const canViewAllBranches = await AuthorizationService.can(
+    const hasAllBranchScope = await AuthorizationService.can(
       userContext,
       "sync.all_branches",
       { tenantId, bypassCache: true }
     );
+    const canViewTenantSync = await AuthorizationService.can(
+      userContext,
+      "sync.view",
+      { tenantId, bypassCache: true }
+    );
+    const canViewAllBranches = hasAllBranchScope && canViewTenantSync;
 
     if (branchId) {
       const branch = await prisma.branch.findFirst({
@@ -215,16 +221,15 @@ export class ReplicationGateway {
         where: { tenantId, userId, branchId },
         select: { id: true },
       });
-      if (!branchMembership && !canViewAllBranches) return null;
+      if (!branchMembership && !hasAllBranchScope) return null;
+
+      const canViewBranch = await AuthorizationService.can(userContext, "sync.view", {
+        tenantId, branchId, allowCrossBranchSync: true, bypassCache: true,
+      });
+      if (!canViewBranch) return null;
+    } else if (!canViewAllBranches) {
+      return null;
     }
-
-    const canViewBranch = branchId
-      ? await AuthorizationService.can(userContext, "sync.view", {
-          tenantId, branchId, allowCrossBranchSync: true, bypassCache: true,
-        })
-      : false;
-
-    if (branchId ? (!canViewBranch && !canViewAllBranches) : !canViewAllBranches) return null;
     return { role: effectiveRole, canViewAllBranches };
   }
 

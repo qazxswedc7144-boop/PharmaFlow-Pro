@@ -103,7 +103,8 @@ export class SyncConflictService {
     existingServerRecord: Record<string, any> | null;
     tenantId: string;
     branchId?: string | null;
-    allowCrossBranch?: boolean;
+    /** @deprecated Ignored. Entity branch conflicts cannot be bypassed by sync.all_branches. */
+  allowCrossBranch?: boolean;
     currentStock?: number;
     requiredStock?: number;
     isPeriodClosed?: boolean;

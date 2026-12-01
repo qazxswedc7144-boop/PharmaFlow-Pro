@@ -393,7 +393,7 @@ definePostgresHttpSuite(
 
         await expect(
           AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, cashierId, undefined, ctx.branchBId),
-        ).rejects.toThrow("RBAC_PERMISSION_DATA_UNAVAILABLE");
+        ).rejects.toThrow("RBAC_BRANCH_NOT_IN_TENANT");
         await expect(
           AuthorizationService.getUserEffectivePermissions(ctx.tenantBId, cashierId),
         ).rejects.toThrow("RBAC_PERMISSION_DATA_UNAVAILABLE");
@@ -469,7 +469,7 @@ definePostgresHttpSuite(
 
         await expect(
           AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, forged.id),
-        ).rejects.toThrow("RBAC_PERMISSION_DATA_UNAVAILABLE");
+        ).rejects.toThrow("RBAC_PLATFORM_ROLE_NOT_TENANT_ROLE");
       } finally {
         PermissionService.invalidateUser(owner.id);
         PermissionService.invalidateUser(forged.id);

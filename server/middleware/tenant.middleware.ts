@@ -76,7 +76,8 @@ export async function tenantContextMiddleware(
   const requestedTenantId = distinctTenantValues[0] || null;
 
   const originalPath = String(req.originalUrl || req.path || "").split("?")[0] || "";
-  const isTenantManagementRoute = /^\/api\/(?:organization|rbac)(?:\/|$)/.test(originalPath);
+  const isTenantManagementRoute = /^\/api\/(?:organization|rbac)(?:\/|$)/.test(originalPath) ||
+    /^\/api\/auth\/register(?:\/|$)/.test(originalPath);
   const isSyncReplicationRoute = /^\/api\/(?:v1\/)?sync(?:\/|$)/.test(originalPath) ||
     /^\/api\/replication(?:\/|$)/.test(originalPath);
   const requestedBranchValues: string[] = [];

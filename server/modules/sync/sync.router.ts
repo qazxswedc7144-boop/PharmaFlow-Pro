@@ -44,17 +44,26 @@ const requireSyncPermission = (
   }
   try {
     const userContext = { userId: actor.userId, tenantId: actor.tenantId, role: actor.role };
-    let allowed = branchId
-      ? await AuthorizationService.can(userContext, permissionKey, { tenantId: actor.tenantId, branchId, allowCrossBranchSync: true, bypassCache: true })
-      : await AuthorizationService.can(userContext, options.tenantWidePermissionKey || permissionKey, { tenantId: actor.tenantId, bypassCache: true });
-    if (!allowed && branchId && options.tenantWidePermissionKey) {
-      allowed = await AuthorizationService.can(userContext, options.tenantWidePermissionKey, { tenantId: actor.tenantId, bypassCache: true });
+    const permissionContext = branchId
+      ? { tenantId: actor.tenantId, branchId, allowCrossBranchSync: true, bypassCache: true }
+      : { tenantId: actor.tenantId, bypassCache: true };
+    const permissionAllowed = await AuthorizationService.can(userContext, permissionKey, permissionContext);
+    let scopeAllowed = true;
+    if (!branchId && options.tenantWidePermissionKey) {
+      scopeAllowed = await AuthorizationService.can(
+        userContext,
+        options.tenantWidePermissionKey,
+        { tenantId: actor.tenantId, bypassCache: true },
+      );
     }
+    const allowed = permissionAllowed && scopeAllowed;
     if (!allowed) {
       res.status(403).json({
         success: false,
         error: "SYNC_PERMISSION_DENIED",
-        requiredPermission: branchId ? permissionKey : (options.tenantWidePermissionKey || permissionKey),
+        requiredPermission: !branchId && options.tenantWidePermissionKey
+          ? `${permissionKey} + ${options.tenantWidePermissionKey}`
+          : permissionKey,
       });
       return;
     }
