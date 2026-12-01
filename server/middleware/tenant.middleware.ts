@@ -86,9 +86,9 @@ export async function tenantContextMiddleware(
       requestedBranchValues.push(value.trim());
     }
   };
-  addBranchCandidate(req.headers["x-branch-id"]);
-  addBranchCandidate(req.headers["branch-id"]);
   if (!isTenantManagementRoute) {
+    addBranchCandidate(req.headers["x-branch-id"]);
+    addBranchCandidate(req.headers["branch-id"]);
     addBranchCandidate(req.query?.branchId);
     addBranchCandidate(req.params?.branchId);
     addBranchCandidate(req.body?.branchId);
@@ -170,12 +170,16 @@ export async function tenantContextMiddleware(
           });
           if (!branchMembership) {
             if (isSyncReplicationRoute) {
-              const canSyncAllBranches = await AuthorizationService.can(
+              const syncScopeDecision = await AuthorizationService.evaluate(
                 { userId: extractedUserId, tenantId: finalTenantId, role: tenantMembership?.role, isActive: true },
                 "sync.all_branches",
                 { tenantId: finalTenantId, bypassCache: true },
               );
-              if (!canSyncAllBranches) {
+              if (!syncScopeDecision.allowed) {
+                if (syncScopeDecision.reason === "RBAC_PERMISSION_DATA_UNAVAILABLE" || syncScopeDecision.reason === "PLATFORM_IDENTITY_UNAVAILABLE") {
+                  res.status(503).json({ error: "RBAC_DATA_UNAVAILABLE", reasonCode: syncScopeDecision.reason });
+                  return;
+                }
                 res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
                 return;
               }
