@@ -106,19 +106,16 @@ async function resolveBranchContext(
   });
 
   const tenantRole = String(tenantMembership?.role || "").toUpperCase();
-  const isTenantWideAdmin =
-    !isPlatformOwner && (tenantRole === "TENANT_ADMIN" || tenantRole === "OWNER");
 
-  // ADMIN is deliberately not a tenant-wide bypass. Ordinary users must
-  // possess an actual BranchUser row for the selected branch.
-  if (!isTenantWideAdmin && !targetMembership) return null;
+  // Operational branch access always requires a real BranchUser row.
+  // Tenant administrators manage organization resources through tenant-scoped
+  // permission checks, not through an operational branch bypass.
+  if (!targetMembership) return null;
 
-  // For a multi-branch user, the target is placed in the policy context only
-  // after the matching BranchUser membership has been verified in PostgreSQL.
   const policyContext: UserIdentityContext = {
     ...userContext,
-    role: isTenantWideAdmin ? "TENANT_ADMIN" : (isPlatformOwner ? "STAFF" : (tenantRole || actor.role)),
-    branchId: isTenantWideAdmin ? trustedBranchId : targetMembership!.branchId,
+    role: isPlatformOwner ? "STAFF" : (tenantRole || actor.role),
+    branchId: targetMembership.branchId,
   };
 
   if (!PolicyEngine.canAccessBranchInTenant(policyContext, targetBranch.id, targetBranch.tenantId)) {
@@ -146,6 +143,10 @@ function requestedBranchId(req: Request): string | undefined | null {
   // authorize one while the route handler consumes the other.
   if (new Set(candidates).size > 1) return null;
   return candidates[0];
+}
+
+function requiresOperationalBranch(permissionKey: string): boolean {
+  return /^(sales|purchases|inventory|accounting)\./.test(permissionKey);
 }
 
 function denyPermission(res: Response, permission?: string, permissions?: string[]): void {
@@ -181,6 +182,10 @@ export function requirePermission(permission: string) {
         return;
       }
 
+      if (requiresOperationalBranch(permission) && !resolved.targetBranchId) {
+        denyPermission(res, permission);
+        return;
+      }
       const hasAccess = await AuthorizationService.can(resolved.userContext, permission, {
         tenantId: resolved.tenantId,
         ...(resolved.targetBranchId ? { branchId: resolved.targetBranchId } : {}),
@@ -224,6 +229,10 @@ export function requireAnyPermission(permissions: string[]) {
         return;
       }
 
+      if (permissions.some(requiresOperationalBranch) && !resolved.targetBranchId) {
+        denyPermission(res, undefined, permissions);
+        return;
+      }
       const hasAccess = await AuthorizationService.canAny(resolved.userContext, permissions, {
         tenantId: resolved.tenantId,
         ...(resolved.targetBranchId ? { branchId: resolved.targetBranchId } : {}),

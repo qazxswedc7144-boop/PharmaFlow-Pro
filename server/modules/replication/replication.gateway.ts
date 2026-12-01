@@ -197,6 +197,13 @@ export class ReplicationGateway {
       if (membershipCount === 1 && !isPlatformOwner) effectiveRole = String(user.role).toUpperCase();
     }
 
+    const userContext = { userId, tenantId, role: effectiveRole };
+    const canViewAllBranches = await AuthorizationService.can(
+      userContext,
+      "sync.all_branches",
+      { tenantId, bypassCache: true }
+    );
+
     if (branchId) {
       const branch = await prisma.branch.findFirst({
         where: { id: branchId, tenantId, isActive: true },
@@ -204,23 +211,17 @@ export class ReplicationGateway {
       });
       if (!branch) return null;
 
-      if (isPlatformOwner || (effectiveRole !== "TENANT_ADMIN" && effectiveRole !== "OWNER")) {
-        const branchMembership = await prisma.branchUser.findFirst({
-          where: { tenantId, userId, branchId },
-          select: { id: true },
-        });
-        if (!branchMembership) return null;
-      }
+      const branchMembership = await prisma.branchUser.findFirst({
+        where: { tenantId, userId, branchId },
+        select: { id: true },
+      });
+      if (!branchMembership && !canViewAllBranches) return null;
     }
 
-    const userContext = { userId, tenantId, role: effectiveRole };
-    const canViewAllBranches = await AuthorizationService.can(
-      userContext,
-      "sync.all_branches",
-      { tenantId }
-    );
     const canViewBranch = branchId
-      ? await AuthorizationService.can(userContext, "sync.view", { tenantId, branchId })
+      ? await AuthorizationService.can(userContext, "sync.view", {
+          tenantId, branchId, allowCrossBranchSync: true, bypassCache: true,
+        })
       : false;
 
     if (branchId ? (!canViewBranch && !canViewAllBranches) : !canViewAllBranches) return null;

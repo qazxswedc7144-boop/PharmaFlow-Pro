@@ -45,10 +45,10 @@ const requireSyncPermission = (
   try {
     const userContext = { userId: actor.userId, tenantId: actor.tenantId, role: actor.role };
     let allowed = branchId
-      ? await AuthorizationService.can(userContext, permissionKey, { tenantId: actor.tenantId, branchId })
-      : await AuthorizationService.can(userContext, options.tenantWidePermissionKey || permissionKey, { tenantId: actor.tenantId });
+      ? await AuthorizationService.can(userContext, permissionKey, { tenantId: actor.tenantId, branchId, allowCrossBranchSync: true, bypassCache: true })
+      : await AuthorizationService.can(userContext, options.tenantWidePermissionKey || permissionKey, { tenantId: actor.tenantId, bypassCache: true });
     if (!allowed && branchId && options.tenantWidePermissionKey) {
-      allowed = await AuthorizationService.can(userContext, options.tenantWidePermissionKey, { tenantId: actor.tenantId });
+      allowed = await AuthorizationService.can(userContext, options.tenantWidePermissionKey, { tenantId: actor.tenantId, bypassCache: true });
     }
     if (!allowed) {
       res.status(403).json({
@@ -80,7 +80,7 @@ syncRouter.get("/status", requireSyncPermission("sync.view", { tenantWidePermiss
     const canViewAllBranches = await AuthorizationService.can(
       { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
       "sync.all_branches",
-      { tenantId },
+      { tenantId, bypassCache: true },
     );
     if (!branchId && !canViewAllBranches) {
       res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
@@ -132,7 +132,7 @@ syncRouter.get("/metrics", requireSyncPermission("sync.view", { tenantWidePermis
     const canViewAllBranches = await AuthorizationService.can(
       { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
       "sync.all_branches",
-      { tenantId },
+      { tenantId, bypassCache: true },
     );
     if (!branchId && !canViewAllBranches) {
       res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
@@ -466,7 +466,7 @@ syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<v
     const canRevokeDevice = await AuthorizationService.can(
       { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
       "sync.configure",
-      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}), allowCrossBranchSync: true, bypassCache: true },
     );
     if (!canRevokeDevice) {
       res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
@@ -530,7 +530,7 @@ syncRouter.get("/device/:deviceId/status", async (req: Request, res: Response): 
     const canViewDevice = await AuthorizationService.can(
       { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
       "sync.view",
-      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}), allowCrossBranchSync: true, bypassCache: true },
     );
     if (!canViewDevice) {
       res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
@@ -578,7 +578,7 @@ syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response):
     const canManageDevice = await AuthorizationService.can(
       { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
       "sync.configure",
-      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}), allowCrossBranchSync: true, bypassCache: true },
     );
     if (!canManageDevice) {
       res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
@@ -658,7 +658,7 @@ syncRouter.post("/conflicts/:conflictId/resolve", async (req: Request, res: Resp
     const canResolve = await AuthorizationService.can(
       { userId: authReq.user?.userId || "", tenantId, role: authReq.user?.role },
       "sync.trigger",
-      { tenantId, ...(conflict.branchId ? { branchId: conflict.branchId } : {}) }
+      { tenantId, ...(conflict.branchId ? { branchId: conflict.branchId } : {}), allowCrossBranchSync: true, bypassCache: true }
     );
     if (!canResolve) {
       res.status(403).json({ success: false, error: "SYNC_CONFLICT_RESOLUTION_FORBIDDEN" });
@@ -737,7 +737,7 @@ syncRouter.post("/ack", requireSyncPermission("sync.trigger"), async (req: Reque
       const canAcknowledgeDevice = await AuthorizationService.can(
         { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
         "sync.trigger",
-        { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+        { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}), allowCrossBranchSync: true, bypassCache: true },
       );
       if (!canAcknowledgeDevice) {
         res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
@@ -819,7 +819,7 @@ syncRouter.post("/device/:deviceId/sequence", requireSyncPermission("sync.config
     const canManageDevice = await AuthorizationService.can(
       { userId: authReq.user?.userId || "", tenantId: authenticatedTenantId, role: authReq.user?.role },
       "sync.configure",
-      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}) },
+      { tenantId: authenticatedTenantId, ...(device.branchId ? { branchId: device.branchId } : {}), allowCrossBranchSync: true, bypassCache: true },
     );
     if (!canManageDevice) {
       res.status(403).json({ success: false, error: "SYNC_DEVICE_BRANCH_FORBIDDEN" });
@@ -913,7 +913,7 @@ syncRouter.post("/compensating-transaction", async (req: Request, res: Response)
     const authorized = await AuthorizationService.can(
       { userId: authenticatedUserId, tenantId: authenticatedTenantId, role: authReq.user?.role },
       requiredPermission,
-      { tenantId: authenticatedTenantId, ...(branchId ? { branchId } : {}) }
+      { tenantId: authenticatedTenantId, ...(branchId ? { branchId } : {}), allowCrossBranchSync: true, bypassCache: true }
     );
     if (!authorized) {
       res.status(403).json({ success: false, error: "COMPENSATING_TRANSACTION_FORBIDDEN" });

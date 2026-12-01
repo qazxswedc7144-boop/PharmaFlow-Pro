@@ -141,7 +141,8 @@ export class SyncProcessorService {
         tenantId,
         authenticatedUserId,
         authenticatedUserRole,
-        targetBranchId
+        targetBranchId,
+        { allowCrossBranchSync: true, bypassCache: true }
       );
     } catch (err: any) {
       console.error(`[SyncProcessor] Failed to fetch permissions for user ${authenticatedUserId}:`, err);
@@ -162,45 +163,9 @@ export class SyncProcessorService {
     }
 
     try {
-      if (targetBranchId) {
-        const branchInTenant = await prisma.branch.findFirst({
-          where: { id: targetBranchId, tenantId },
-          select: { id: true }
-        });
-
-        if (!branchInTenant) {
-          await SyncAuditService.logEvent({
-            tenantId, branchId: targetBranchId, userId: authenticatedUserId, deviceId: envelope.deviceId,
-            operation: "BRANCH_MISMATCH", result: "FAILURE",
-            error: "Requested branch does not belong to the authenticated tenant context",
-            metadata: { requestedBranch: targetBranchId }
-          });
-          return this.buildRejectResponse(
-            "BRANCH_NOT_IN_TENANT",
-            `انتهاك أمني: الفرع [${targetBranchId}] لا ينتمي لهذه المنشأة.`,
-            tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary
-          );
-        }
-
-        const branchMembership = await prisma.branchUser.findFirst({
-          where: { userId: authenticatedUserId, branchId: targetBranchId, tenantId },
-          select: { id: true }
-        });
-
-        if (!branchMembership) {
-          await SyncAuditService.logEvent({
-            tenantId, branchId: targetBranchId, userId: authenticatedUserId, deviceId: envelope.deviceId,
-            operation: "PERMISSION_DENIED", result: "FAILURE",
-            error: "User attempted to sync a branch without branchUser membership",
-            metadata: { requestedBranch: targetBranchId, requiredPermission: "branch.membership" }
-          });
-          return this.buildRejectResponse(
-            "BRANCH_MEMBERSHIP_REQUIRED",
-            "لا يمكن مزامنة بيانات هذا الفرع دون عضوية فرعية صريحة.",
-            tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary
-          );
-        }
-      } else if (!effectivePermissions.has("sync.all_branches")) {
+      // Active branch, tenant ownership, BranchUser membership, and the narrowly
+      // scoped sync.all_branches exception are checked centrally by AuthorizationService.
+      if (!targetBranchId && !effectivePermissions.has("sync.all_branches")) {
         await SyncAuditService.logEvent({
           tenantId, userId: authenticatedUserId, deviceId: envelope.deviceId,
           operation: "PERMISSION_DENIED", result: "FAILURE",
@@ -291,7 +256,7 @@ export class SyncProcessorService {
       try {
         const fullResult = await prisma.$transaction(async (tx) => {
           const mutationResult = await this.executeEntityMutation({
-            mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, allowCrossBranch: effectivePermissions.has("sync.all_branches"), deviceId: envelope.deviceId, version: version || 1, tx
+            mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, deviceId: envelope.deviceId, version: version || 1, tx
           });
 
           const result: PerMutationResult = { ...mutationResult, id: mutationId, mutationId };
@@ -371,9 +336,9 @@ export class SyncProcessorService {
   }
 
   private static async executeEntityMutation(params: {
-    mutation: SyncMutation; tenantId: string; branchId: string | null; userId: string; userRole?: string; allowCrossBranch: boolean; deviceId: string; version: number; tx: any;
+    mutation: SyncMutation; tenantId: string; branchId: string | null; userId: string; userRole?: string; deviceId: string; version: number; tx: any;
   }): Promise<PerMutationResult> {
-    const { mutation, tenantId, branchId, version, tx, userRole, allowCrossBranch } = params;
+    const { mutation, tenantId, branchId, version, tx, userRole } = params;
     const { id: mutationId, entity, payload } = mutation;
     const data = payload || {};
     const entityId = mutation.entityId || data.id || mutationId;
@@ -560,7 +525,7 @@ export class SyncProcessorService {
         return { id: mutationId, mutationId, status: "REJECTED", success: false, errorCode: "POSTED_INVOICE_IMMUTABLE", message: "Cannot update posted invoice via raw sync" };
       }
 
-      const conflictCheck = SyncConflictService.evaluateConflict({ mutation, existingServerRecord: existingAny, tenantId, branchId, allowCrossBranch });
+      const conflictCheck = SyncConflictService.evaluateConflict({ mutation, existingServerRecord: existingAny, tenantId, branchId });
       if (conflictCheck.hasConflict) {
         return { id: mutationId, mutationId, status: "CONFLICT", success: false, errorCode: conflictCheck.category!, conflict: { category: conflictCheck.category!, message: conflictCheck.message!, serverRecord: existingAny, clientRecord: data, resolutionStrategy: conflictCheck.resolutionStrategy } };
       }
@@ -575,7 +540,7 @@ export class SyncProcessorService {
         return { id: mutationId, mutationId, status: "REJECTED", success: false, errorCode: "POSTED_INVOICE_IMMUTABLE", message: "Cannot update posted invoice via raw sync" };
       }
 
-      const conflictCheck = SyncConflictService.evaluateConflict({ mutation, existingServerRecord: existingAny, tenantId, branchId, allowCrossBranch });
+      const conflictCheck = SyncConflictService.evaluateConflict({ mutation, existingServerRecord: existingAny, tenantId, branchId });
       if (conflictCheck.hasConflict) {
         return { id: mutationId, mutationId, status: "CONFLICT", success: false, errorCode: conflictCheck.category!, conflict: { category: conflictCheck.category!, message: conflictCheck.message!, serverRecord: existingAny, clientRecord: data, resolutionStrategy: conflictCheck.resolutionStrategy } };
       }

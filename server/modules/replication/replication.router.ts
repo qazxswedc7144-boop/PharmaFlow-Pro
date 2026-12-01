@@ -1,8 +1,7 @@
 // server/modules/replication/replication.router.ts
 
 import { Router, Response } from "express";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
-import { Role } from "@prisma/client";
+import { authenticateToken, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
 import { ReplicationService } from "./replication.service.js";
 import { ReplicationPublisher } from "./replication.publisher.js";
 import { ReplicationGateway } from "./replication.gateway.js";
@@ -11,15 +10,6 @@ import { AuthorizationService } from "../../services/rbac/authorization.service.
 
 const replicationRouter = Router();
 
-// Authorized roles
-const REPLICATION_ROLES = [
-  Role.TENANT_ADMIN,
-  Role.ADMIN,
-  Role.ACCOUNTANT,
-  Role.PHARMACIST,
-  Role.INVENTORY_MANAGER,
-];
-
 /**
  * GET /api/replication/status
  * Fetches real-time status and telemetry variables
@@ -27,7 +17,6 @@ const REPLICATION_ROLES = [
 replicationRouter.get(
   "/status",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId?.trim();
@@ -41,10 +30,10 @@ replicationRouter.get(
       const canViewAllBranches = await AuthorizationService.can(
         userContext,
         "sync.all_branches",
-        { tenantId },
+        { tenantId, bypassCache: true },
       );
       const canViewBranch = branchId
-        ? await AuthorizationService.can(userContext, "sync.view", { tenantId, branchId })
+        ? await AuthorizationService.can(userContext, "sync.view", { tenantId, branchId, allowCrossBranchSync: true, bypassCache: true })
         : false;
       if (!canViewAllBranches && !canViewBranch) {
         return res.status(403).json({ success: false, error: "SYNC_VIEW_FORBIDDEN" });
@@ -78,7 +67,6 @@ replicationRouter.get(
 replicationRouter.post(
   "/recover",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { branchId, lastKnownSequence, vectorClock } = req.body;
@@ -99,7 +87,7 @@ replicationRouter.post(
       const canTrigger = await AuthorizationService.can(
         { userId, tenantId, role: req.user?.role },
         "sync.trigger",
-        { tenantId, branchId: String(branchId) },
+        { tenantId, branchId: String(branchId), allowCrossBranchSync: true, bypassCache: true },
       );
       if (!canTrigger) {
         return res.status(403).json({ success: false, error: "SYNC_TRIGGER_FORBIDDEN" });
@@ -136,7 +124,6 @@ replicationRouter.post(
 replicationRouter.get(
   "/replay",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId?.trim();
@@ -153,7 +140,7 @@ replicationRouter.get(
       const canViewAllBranches = await AuthorizationService.can(
         userContext,
         "sync.all_branches",
-        { tenantId },
+        { tenantId, bypassCache: true },
       );
       const selectedBranchId = requestedOriginBranchId || sessionBranchId;
       if (!canViewAllBranches) {
@@ -172,7 +159,7 @@ replicationRouter.get(
         const branchExistsInTenant = await AuthorizationService.can(
           userContext,
           "sync.view",
-          { tenantId, branchId: requestedOriginBranchId },
+          { tenantId, branchId: requestedOriginBranchId, allowCrossBranchSync: true, bypassCache: true },
         );
         if (!branchExistsInTenant) {
           return res.status(403).json({ success: false, error: "SYNC_BRANCH_NOT_ACCESSIBLE" });
@@ -211,7 +198,6 @@ replicationRouter.get(
 replicationRouter.post(
   "/test-publish",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { type, branchId, payload, targetBranchId } = req.body;
@@ -233,7 +219,7 @@ replicationRouter.post(
       const canTriggerOrigin = await AuthorizationService.can(
         userContext,
         "sync.trigger",
-        { tenantId, branchId: String(branchId) },
+        { tenantId, branchId: String(branchId), allowCrossBranchSync: true, bypassCache: true },
       );
       if (!canTriggerOrigin) {
         return res.status(403).json({ success: false, error: "SYNC_TRIGGER_FORBIDDEN" });
@@ -244,7 +230,7 @@ replicationRouter.post(
         const canTriggerTarget = await AuthorizationService.can(
           userContext,
           "sync.trigger",
-          { tenantId, branchId: effectiveTargetBranchId },
+          { tenantId, branchId: effectiveTargetBranchId, allowCrossBranchSync: true, bypassCache: true },
         );
         if (!canTriggerTarget) {
           return res.status(403).json({ success: false, error: "SYNC_TARGET_BRANCH_FORBIDDEN" });
@@ -253,7 +239,7 @@ replicationRouter.post(
         const canBroadcastAllBranches = await AuthorizationService.can(
           userContext,
           "sync.all_branches",
-          { tenantId },
+          { tenantId, bypassCache: true },
         );
         if (!canBroadcastAllBranches) {
           // Branch-scoped trigger grants must never become tenant-wide broadcasts.

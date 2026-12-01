@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import { Role } from "@prisma/client";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
-import { requirePermission, requireTenantPermission } from "../middleware/permission.middleware.js";
+import { requireTenantPermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { prisma } from "../database/prisma.js";
 import { RoleService } from "../services/rbac/role.service.js";
@@ -93,9 +93,9 @@ router.get("/branches", async (req, res: Response) => {
   }
   try {
     const allowed = await AuthorizationService.canAny(
-      { userId: authReq.user.userId, tenantId, role: authReq.user.role, branchId: authReq.user.branchId },
+      { userId: authReq.user.userId, tenantId, role: authReq.user.role },
       ["branches.view", "users.view"],
-      { tenantId, branchId: authReq.user.branchId },
+      { tenantId },
     );
     if (!allowed) {
       res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
@@ -185,7 +185,7 @@ router.get("/users", requireTenantPermission("users.view"), async (req, res: Res
  * POST /api/organization/users
  * Create user
  */
-router.post("/users", requirePermission("users.create"), async (req, res: Response) => {
+router.post("/users", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -194,6 +194,18 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     }
 
     const { username, password, role = Role.CASHIER, branchId, isActive = true, roleIds } = req.body || {};
+    const actorContext = {
+      userId: authReq.user?.userId || "",
+      tenantId,
+      role: authReq.user?.role,
+    };
+    const canCreateTenantWide = await AuthorizationService.can(actorContext, "users.create", { tenantId, bypassCache: true });
+    const canCreateInBranch = branchId
+      ? await AuthorizationService.can(actorContext, "users.create", { tenantId, branchId, bypassCache: true })
+      : false;
+    if (!canCreateTenantWide && !canCreateInBranch) {
+      return res.status(403).json({ success: false, error: "USER_CREATE_FORBIDDEN" });
+    }
     if (typeof username !== "string" || username.trim().length < 3) {
       return res.status(400).json({ success: false, error: "INVALID_USERNAME" });
     }
@@ -221,17 +233,9 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       if (!branchId) {
         return res.status(403).json({ success: false, error: "ROLE_ASSIGNMENT_REQUIRES_BRANCH_SCOPE" });
       }
-      const canManageRoles = await AuthorizationService.can(
-        {
-          userId: authReq.user?.userId || "",
-          tenantId,
-          role: authReq.user?.role,
-          branchId: authReq.user?.branchId,
-        },
-        "users.roles.manage",
-        { tenantId, branchId },
-      );
-      if (!canManageRoles) {
+      const canManageTenantRoles = await AuthorizationService.can(actorContext, "users.roles.manage", { tenantId, bypassCache: true });
+      const canManageBranchRoles = await AuthorizationService.can(actorContext, "users.roles.manage", { tenantId, branchId, bypassCache: true });
+      if (!canManageTenantRoles && !canManageBranchRoles) {
         return res.status(403).json({ success: false, error: "ROLE_ASSIGNMENT_FORBIDDEN" });
       }
     }
@@ -371,7 +375,7 @@ router.put("/users/:id/status", requireTenantPermission("users.update"), async (
  * POST /api/organization/users/:id/roles
  * Assign roles to user
  */
-router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.post("/users/:id/roles", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId || (req as any).tenantId;
@@ -389,24 +393,20 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
       return;
     }
 
-    // An omitted branch means a tenant-wide role binding (branchId = null).
-    // A branch-scoped users.roles.manage grant must never be upgraded to that
-    // tenant-wide operation just because the session branch passed middleware.
-    if (!branchId) {
-      const canManageTenantRoles = await AuthorizationService.can(
-        {
-          userId: authReq.user?.userId || "",
-          tenantId,
-          role: authReq.user?.role,
-          branchId: authReq.user?.branchId,
-        },
-        "users.roles.manage",
-        { tenantId },
-      );
-      if (!canManageTenantRoles) {
-        res.status(403).json({ success: false, error: "TENANT_WIDE_ROLE_ASSIGNMENT_FORBIDDEN" });
-        return;
-      }
+    // Tenant-wide grants can manage any branch. Branch-scoped grants can manage
+    // only a target branch for which the actor has a real BranchUser membership.
+    const actorContext = {
+      userId: authReq.user?.userId || "",
+      tenantId,
+      role: authReq.user?.role,
+    };
+    const canManageTenantRoles = await AuthorizationService.can(actorContext, "users.roles.manage", { tenantId, bypassCache: true });
+    const canManageTargetBranchRoles = branchId
+      ? await AuthorizationService.can(actorContext, "users.roles.manage", { tenantId, branchId, bypassCache: true })
+      : false;
+    if (!canManageTenantRoles && !canManageTargetBranchRoles) {
+      res.status(403).json({ success: false, error: branchId ? "ROLE_ASSIGNMENT_FORBIDDEN" : "TENANT_WIDE_ROLE_ASSIGNMENT_FORBIDDEN" });
+      return;
     }
 
     await RoleService.assignUserRoles(tenantId, id, roleIds, branchId);

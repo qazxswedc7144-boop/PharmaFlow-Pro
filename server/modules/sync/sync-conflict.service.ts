@@ -134,8 +134,7 @@ export class SyncConflictService {
       existingServerRecord &&
       existingServerRecord.branchId &&
       params.branchId &&
-      existingServerRecord.branchId !== params.branchId &&
-      !params.allowCrossBranch
+      existingServerRecord.branchId !== params.branchId
     ) {
       return {
         hasConflict: true,

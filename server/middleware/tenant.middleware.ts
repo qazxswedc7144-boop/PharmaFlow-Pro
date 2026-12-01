@@ -5,6 +5,7 @@ import { prisma } from "../database/prisma.js";
 import { runWithTenantContext, TenantContext } from "../context/tenantContext.js";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { getJwtSecret, isProductionRuntime } from "../security/jwtSecrets.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
 
 export interface TenantScopedRequest extends AuthenticatedRequest {
   tenantContext?: TenantContext;
@@ -74,12 +75,16 @@ export async function tenantContextMiddleware(
   }
   const requestedTenantId = distinctTenantValues[0] || null;
 
+  const originalPath = req.originalUrl.split("?")[0];
+  const isTenantManagementRoute = /^\/api\/(?:organization|rbac)(?:\/|$)/.test(originalPath);
+  const isSyncReplicationRoute = /^\/api\/(?:v1\/)?sync(?:\/|$)/.test(originalPath) ||
+    /^\/api\/replication(?:\/|$)/.test(originalPath);
   const requestedBranchValues = [
     req.headers["x-branch-id"],
     req.headers["branch-id"],
-    req.query?.branchId,
-    req.params?.branchId,
-    req.body?.branchId,
+    isTenantManagementRoute ? undefined : req.query?.branchId,
+    isTenantManagementRoute ? undefined : req.params?.branchId,
+    isTenantManagementRoute ? undefined : req.body?.branchId,
   ].filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .map((value) => value.trim());
   const distinctBranchValues = [...new Set(requestedBranchValues)];
@@ -87,7 +92,7 @@ export async function tenantContextMiddleware(
     res.status(403).json({ error: "BRANCH_CONTEXT_CONFLICT" });
     return;
   }
-  let extractedBranchId = distinctBranchValues[0] || tokenBranchId || null;
+  let extractedBranchId = distinctBranchValues[0] || (isTenantManagementRoute ? null : tokenBranchId) || null;
 
   if (!prisma.isConnected || !prisma.isConnected()) {
     res.status(503).json({ error: "TENANT_UNAVAILABLE" });
@@ -152,15 +157,26 @@ export async function tenantContextMiddleware(
           return;
         }
 
-        const tenantRole = String(tokenRole || tenantMembership?.role || "").toUpperCase();
-        if (!isPlatformControlRoute && (isPlatformOwner || (tenantRole !== "TENANT_ADMIN" && tenantRole !== "OWNER"))) {
+        if (!isPlatformControlRoute && !isTenantManagementRoute) {
           const branchMembership = await prisma.branchUser.findFirst({
             where: { tenantId: finalTenantId, userId: extractedUserId, branchId: extractedBranchId },
             select: { id: true },
           });
           if (!branchMembership) {
-            res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
-            return;
+            if (isSyncReplicationRoute) {
+              const canSyncAllBranches = await AuthorizationService.can(
+                { userId: extractedUserId, tenantId: finalTenantId, role: tenantMembership?.role, isActive: true },
+                "sync.all_branches",
+                { tenantId: finalTenantId, bypassCache: true },
+              );
+              if (!canSyncAllBranches) {
+                res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+                return;
+              }
+            } else {
+              res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+              return;
+            }
           }
         }
       }
