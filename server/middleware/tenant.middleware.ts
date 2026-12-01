@@ -79,14 +79,19 @@ export async function tenantContextMiddleware(
   const isTenantManagementRoute = /^\/api\/(?:organization|rbac)(?:\/|$)/.test(originalPath);
   const isSyncReplicationRoute = /^\/api\/(?:v1\/)?sync(?:\/|$)/.test(originalPath) ||
     /^\/api\/replication(?:\/|$)/.test(originalPath);
-  const requestedBranchValues = [
-    req.headers["x-branch-id"],
-    req.headers["branch-id"],
-    isTenantManagementRoute ? undefined : req.query?.branchId,
-    isTenantManagementRoute ? undefined : req.params?.branchId,
-    isTenantManagementRoute ? undefined : req.body?.branchId,
-  ].filter((value) => typeof value === "string" && value.trim().length > 0)
-    .map((value) => String(value).trim());
+  const requestedBranchValues: string[] = [];
+  const addBranchCandidate = (value: unknown) => {
+    if (typeof value === "string" && value.trim().length > 0) {
+      requestedBranchValues.push(value.trim());
+    }
+  };
+  addBranchCandidate(req.headers["x-branch-id"]);
+  addBranchCandidate(req.headers["branch-id"]);
+  if (!isTenantManagementRoute) {
+    addBranchCandidate(req.query?.branchId);
+    addBranchCandidate(req.params?.branchId);
+    addBranchCandidate(req.body?.branchId);
+  }
   const distinctBranchValues = [...new Set(requestedBranchValues)];
   if (distinctBranchValues.length > 1) {
     res.status(403).json({ error: "BRANCH_CONTEXT_CONFLICT" });
