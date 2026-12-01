@@ -2323,7 +2323,7 @@ definePostgresHttpSuite(
         "/api/__iam_wave0/accounting-post", "/api/__iam_wave0/inventory-create",
         "/api/__iam_wave0/sync-view", "/api/__iam_wave0/sync-trigger",
       ]) {
-        expect((await http(path, { token })).status).toBe(200);
+        expect((await http(path, { token })).status).toBe(403);
       }
       expect((await http("/api/__iam_wave0/sync-all-branches", { token })).status).toBe(403);
 
@@ -2375,10 +2375,10 @@ definePostgresHttpSuite(
       });
       expect(denied).toMatchObject({ hasConflict: true, category: "BRANCH_CONFLICT" });
 
-      const explicitlyAuthorized = SyncConflictService.evaluateConflict({
+      const syncAllDoesNotBypassBranchConflict = SyncConflictService.evaluateConflict({
         mutation, existingServerRecord, tenantId: ctx.tenantAId, branchId: ctx.branchAId, allowCrossBranch: true,
       });
-      expect(explicitlyAuthorized.hasConflict).toBe(false);
+      expect(syncAllDoesNotBypassBranchConflict).toMatchObject({ hasConflict: true, category: "BRANCH_CONFLICT" });
     });
 
 
@@ -2487,6 +2487,15 @@ definePostgresHttpSuite(
       });
       await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
 
+      const noMembership = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
+      );
+      expect(noMembership.body.data).toMatchObject({
+        outcome: "BRANCH_MEMBERSHIP_REQUIRED",
+        allowed: false,
+        reasonCode: "BRANCH_MEMBERSHIP_REQUIRED",
+      });
+
       const foreignBranch = await http(
         `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchBId)}&permissionKey=sales.invoice.create`,
       );
@@ -2586,6 +2595,82 @@ definePostgresHttpSuite(
         expect(ownerPermissions.has(key), `OWNER unexpectedly has ${key}`).toBe(false);
       }
       expect((await http("/api/organization/branches", { token: ctx.tokenA })).status).toBe(200);
+      const ownerToken = tokenFor(owner.id, ownerName, "CASHIER", ctx.tenantAId);
+      expect((await http("/api/organization/branches", { token: ownerToken })).status).toBe(200);
+    });
+
+
+    it("Sync REST, Replication REST, and WebSocket honor explicit sync.all_branches without BranchUser", async () => {
+      const username = `ci_u6_sync_cross_branch_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const target = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+      const branch = await prisma.branch.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          code: `U6-SYNC-BRANCH-${ctx.suffix}`,
+          name: "U6 Sync Scope Branch",
+          isActive: true,
+        },
+      });
+      createdBranchIds.push(branch.id);
+
+      const syncRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `U6 explicit sync all ${ctx.suffix}`,
+        permissions: ["sync.all_branches"],
+      });
+      createdRoleIds.push(syncRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, target.id, [syncRole.id]);
+
+      const effective = await AuthorizationService.getUserEffectivePermissions(
+        ctx.tenantAId,
+        target.id,
+        "CASHIER",
+        branch.id,
+        { allowCrossBranchSync: true, bypassCache: true },
+      );
+      expect(effective.has("sync.all_branches")).toBe(true);
+      expect(effective.has("inventory.product.create")).toBe(false);
+      expect(await AuthorizationService.can(
+        { userId: target.id, tenantId: ctx.tenantAId, role: "CASHIER" },
+        "inventory.product.create",
+        { tenantId: ctx.tenantAId, branchId: branch.id },
+      )).toBe(false);
+
+      const deviceId = `U6-SYNC-DEVICE-${ctx.suffix}`;
+      createdDeviceIds.push(deviceId);
+      const { DeviceService } = await import("../modules/sync/device.service.js");
+      await DeviceService.registerDevice({
+        deviceId,
+        deviceName: "U6 cross-branch sync device",
+        tenantId: ctx.tenantAId,
+        branchId: branch.id,
+        userId: target.id,
+        appVersion: "iam-u6",
+      });
+      const token = tokenFor(target.id, username, "CASHIER", ctx.tenantAId, branch.id);
+
+      const push = await http("/api/v1/sync/push", {
+        method: "POST",
+        token,
+        body: { branchId: branch.id, deviceId, mutations: [] },
+      });
+      expect(push.status, JSON.stringify(push.body)).toBe(200);
+      expect(push.body.success).toBe(true);
+
+      const replicationStatus = await http("/api/replication/status", { token });
+      expect(replicationStatus.status, JSON.stringify(replicationStatus.body)).toBe(200);
+
+      const sessionAuthorization = await (ReplicationGateway as any).resolveSessionAuthorization(
+        target.id, ctx.tenantAId, branch.id,
+      );
+      expect(sessionAuthorization).not.toBeNull();
+      expect(sessionAuthorization?.canViewAllBranches).toBe(true);
+      expect(await prisma.branchUser.findFirst({
+        where: { tenantId: ctx.tenantAId, userId: target.id, branchId: branch.id },
+      })).toBeNull();
     });
 
   }
