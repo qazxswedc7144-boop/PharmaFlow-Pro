@@ -83,10 +83,10 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#F8FAFA] flex items-center justify-center p-4 relative overflow-hidden font-sans" dir="rtl">
+    <div className="min-h-screen w-full min-w-0 bg-[#F8FAFA] flex items-center justify-center p-3 sm:p-4 relative overflow-hidden font-sans" dir="rtl">
       {/* Visual background decor */}
-      <div className="absolute -top-40 -right-40 w-96 h-96 bg-emerald-50 rounded-full blur-3xl opacity-60 pointer-events-none select-none" />
-      <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-teal-50 rounded-full blur-3xl opacity-60 pointer-events-none select-none" />
+      <div className="absolute -top-40 -end-40 w-96 h-96 bg-emerald-50 rounded-full blur-3xl opacity-60 pointer-events-none select-none" />
+      <div className="absolute -bottom-40 -start-40 w-96 h-96 bg-teal-50 rounded-full blur-3xl opacity-60 pointer-events-none select-none" />
 
       <div className="w-full max-w-[460px] relative z-10">
         {/* Logo / Brand Header */}
@@ -94,8 +94,8 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
           <div className="w-16 h-16 bg-[#1E4D4D] text-white rounded-[22px] flex items-center justify-center mx-auto mb-4 shadow-xl border border-teal-800 shadow-teal-950/10">
             <Building2 size={32} className="text-emerald-400" />
           </div>
-          <h1 className="text-2xl font-black text-[#1E4D4D] tracking-tight mb-1">فارما فلو برو <span className="text-emerald-500 font-medium text-lg">ERP</span></h1>
-          <p className="text-xs font-bold text-slate-400 uppercase tracking-[2px]">منظومة إدارة المؤسسات الدوائية السيادية</p>
+          <h1 className="text-xl sm:text-2xl font-black text-[#1E4D4D] tracking-tight mb-1">فارما فلو برو <span className="text-emerald-500 font-medium text-lg">ERP</span></h1>
+          <p className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-[1.5px] sm:tracking-[2px] leading-5">منظومة إدارة المؤسسات الدوائية السيادية</p>
         </div>
 
         {/* Login Card Container */}
@@ -103,7 +103,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4 }}
-          className="bg-white border border-slate-100 rounded-[32px] shadow-2xl p-8 shadow-slate-200/50"
+          className="bg-white border border-slate-100 rounded-[28px] sm:rounded-[32px] shadow-2xl p-5 sm:p-8 shadow-slate-200/50"
         >
           <div className="mb-6 select-none">
             <h2 className="text-lg font-black text-[#1E4D4D] mb-1">تسجيل الدخول للمنظومة</h2>
@@ -113,9 +113,9 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
           <form onSubmit={handleSubmit} className="space-y-5">
             {/* Username Input */}
             <div>
-              <label className="block text-xs font-bold text-slate-500 mb-2 mr-1 select-none">اسم المستخدم</label>
+              <label className="block text-xs font-bold text-slate-500 mb-2 ms-1 select-none">اسم المستخدم</label>
               <div className="relative">
-                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+                <span className="absolute start-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
                   <User size={18} />
                 </span>
                 <input 
@@ -124,25 +124,25 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                   onChange={(e) => setUsername(e.target.value)}
                   disabled={errorStatus === 'LOADING'}
                   placeholder="أدخل اسم المستخدم"
-                  className="w-full bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-[#1E4D4D]/20 outline-none text-slate-700 text-sm font-semibold pr-11 pl-4 py-3.5 rounded-2xl transition-all select-text"
+                  className="w-full min-h-[44px] bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-[#1E4D4D]/20 outline-none text-slate-700 text-sm font-semibold ps-11 pe-4 py-3.5 rounded-2xl transition-all select-text"
                 />
               </div>
             </div>
 
             {/* Password Input */}
             <div>
-              <div className="flex justify-between items-center mb-2 mr-1">
+              <div className="flex justify-between items-center mb-2 ms-1">
                 <label className="text-xs font-bold text-slate-500 select-none">كلمة المرور</label>
                 <button 
                   type="button"
                   onClick={() => setShowForgotModal(true)}
-                  className="text-[11px] font-bold text-emerald-600 hover:text-[#1E4D4D] transition-colors select-none"
+                  className="min-h-[44px] px-2 inline-flex items-center text-[11px] font-bold text-emerald-600 hover:text-[#1E4D4D] transition-colors select-none"
                 >
                   نسيت كلمة المرور؟
                 </button>
               </div>
               <div className="relative">
-                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
+                <span className="absolute start-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
                   <Lock size={18} />
                 </span>
                 <input 
@@ -151,12 +151,12 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={errorStatus === 'LOADING'}
                   placeholder="أدخل كلمة المرور السرية"
-                  className="w-full bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-[#1E4D4D]/20 outline-none text-slate-700 text-sm font-semibold pr-11 pl-11 py-3.5 rounded-2xl transition-all select-text"
+                  className="w-full bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-[#1E4D4D]/20 outline-none text-slate-700 text-sm font-semibold ps-11 pe-11 py-3.5 rounded-2xl transition-all select-text"
                 />
                 <button 
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                  className="absolute end-1 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors"
                 >
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
@@ -164,20 +164,18 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
             </div>
 
             {/* Remember Me Option */}
-            <div className="flex items-center gap-2 mr-1 py-1">
-              <button 
+            <div className="flex items-center ms-1">
+              <button
                 type="button"
                 onClick={() => setIsRemembered(!isRemembered)}
-                className={`w-5 h-5 rounded-lg border flex items-center justify-center transition-all ${isRemembered ? 'bg-[#1E4D4D] border-[#1E4D4D] text-white' : 'bg-slate-50 border-slate-200 text-transparent hover:border-slate-300'}`}
+                aria-pressed={isRemembered}
+                className="min-h-[44px] inline-flex items-center gap-3 text-start text-xs font-bold text-slate-500 select-none"
               >
-                <Check size={12} strokeWidth={3} />
+                <span className={`w-5 h-5 shrink-0 rounded-lg border flex items-center justify-center transition-all ${isRemembered ? 'bg-[#1E4D4D] border-[#1E4D4D] text-white' : 'bg-slate-50 border-slate-200 text-transparent hover:border-slate-300'}`}>
+                  <Check size={12} strokeWidth={3} />
+                </span>
+                <span>تذكر هوية الدخول في هذا الجهاز</span>
               </button>
-              <span 
-                onClick={() => setIsRemembered(!isRemembered)}
-                className="text-xs font-bold text-slate-500 cursor-pointer select-none"
-              >
-                تذكر هوية الدخول في هذا الجهاز
-              </span>
             </div>
 
             {/* Error Message Notification */}
@@ -187,7 +185,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                   initial={{ opacity: 0, y: -8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
-                  className={`p-4 rounded-2xl flex gap-3 border text-right leading-relaxed ${
+                  className={`p-4 rounded-2xl flex gap-3 border text-start leading-relaxed ${
                     errorStatus === 'ERROR_DISABLED' 
                     ? 'bg-rose-50/40 border-rose-100/60 text-rose-700' 
                     : errorStatus === 'ERROR_SERVER'
@@ -209,7 +207,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
             <button 
               type="submit"
               disabled={errorStatus === 'LOADING'}
-              className="w-full bg-[#1E4D4D] hover:bg-teal-900 text-white font-black text-sm py-4 rounded-2xl flex items-center justify-center gap-2.5 transition-all shadow-lg shadow-teal-900/10 disabled:opacity-75 disabled:cursor-wait"
+              className="w-full min-h-[52px] bg-[#1E4D4D] hover:bg-teal-900 text-white font-black text-sm py-4 rounded-2xl flex items-center justify-center gap-2.5 transition-all shadow-lg shadow-teal-900/10 disabled:opacity-75 disabled:cursor-wait"
             >
               {errorStatus === 'LOADING' ? (
                 <>
@@ -246,7 +244,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
               initial={{ scale: 0.95, y: 15 }}
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.95, y: 15 }}
-              className="bg-white max-w-sm w-full rounded-[28px] border border-slate-100 shadow-2xl p-6 relative text-right"
+              className="bg-white max-w-sm w-full rounded-[28px] border border-slate-100 shadow-2xl p-5 sm:p-6 relative text-start"
             >
               <div className="w-12 h-12 bg-emerald-50 text-[#1E4D4D] rounded-2xl mb-4 flex items-center justify-center">
                 <HelpCircle size={24} />
@@ -259,7 +257,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
               </p>
               <button 
                 onClick={() => setShowForgotModal(false)}
-                className="w-full bg-[#1E4D4D] text-white py-3.5 rounded-xl font-bold text-xs"
+                className="w-full min-h-[44px] bg-[#1E4D4D] text-white py-3.5 rounded-xl font-bold text-xs"
               >
                 فهمت الأمر
               </button>
