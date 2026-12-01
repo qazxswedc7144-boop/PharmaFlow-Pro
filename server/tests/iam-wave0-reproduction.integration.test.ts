@@ -18,6 +18,7 @@ import { RoleService } from "../services/rbac/role.service.js";
 import { FinancialTransactionService } from "../modules/accounting/services/financialTransaction.service.js";
 import { ReplicationGateway } from "../modules/replication/replication.gateway.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
+import { SyncConflictService } from "../modules/sync/sync-conflict.service.js";
 
 definePostgresHttpSuite(
   "Wave 0 IAM reproduction — PostgreSQL + production HTTP routes",
@@ -2217,6 +2218,27 @@ definePostgresHttpSuite(
       expect(await AuthorizationService.can(
         { userId: disabled.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" }, "platform.tenants.read",
       )).toBe(false);
+    });
+
+
+    it("ignores client-supplied PLATFORM_OWNER when resolving cross-branch Sync conflicts", () => {
+      const mutation: any = {
+        id: "platform-owner-payload-spoof",
+        entity: "PRODUCT",
+        entityId: "cross-branch-product",
+        operation: "UPDATE",
+        payload: { userRole: "PLATFORM_OWNER" },
+      };
+      const existingServerRecord = { id: "cross-branch-product", tenantId: ctx.tenantAId, branchId: ctx.branchBId };
+      const denied = SyncConflictService.evaluateConflict({
+        mutation, existingServerRecord, tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+      });
+      expect(denied).toMatchObject({ hasConflict: true, category: "BRANCH_CONFLICT" });
+
+      const explicitlyAuthorized = SyncConflictService.evaluateConflict({
+        mutation, existingServerRecord, tenantId: ctx.tenantAId, branchId: ctx.branchAId, allowCrossBranch: true,
+      });
+      expect(explicitlyAuthorized.hasConflict).toBe(false);
     });
 
   }

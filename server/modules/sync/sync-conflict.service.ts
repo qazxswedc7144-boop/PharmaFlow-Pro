@@ -103,6 +103,7 @@ export class SyncConflictService {
     existingServerRecord: Record<string, any> | null;
     tenantId: string;
     branchId?: string | null;
+    allowCrossBranch?: boolean;
     currentStock?: number;
     requiredStock?: number;
     isPeriodClosed?: boolean;
@@ -134,7 +135,7 @@ export class SyncConflictService {
       existingServerRecord.branchId &&
       params.branchId &&
       existingServerRecord.branchId !== params.branchId &&
-      !["ADMIN", "PLATFORM_OWNER"].includes(mutation.payload?.userRole)
+      !params.allowCrossBranch
     ) {
       return {
         hasConflict: true,

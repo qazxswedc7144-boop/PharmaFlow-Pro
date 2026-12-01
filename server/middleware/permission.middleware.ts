@@ -169,12 +169,12 @@ export function requirePermission(permission: string) {
     }
 
     try {
-      const targetBranchId = requestedBranchId(req);
+      const isPlatformControl = permission.startsWith("platform.") || permission === "system.admin_reset";
+      const targetBranchId = isPlatformControl ? undefined : requestedBranchId(req);
       if (targetBranchId === null) {
         denyPermission(res, permission);
         return;
       }
-      const isPlatformControl = permission.startsWith("platform.") || permission === "system.admin_reset";
       const resolved = await resolveBranchContext(authReq, req, targetBranchId, isPlatformControl);
       if (!resolved) {
         denyPermission(res, permission);
@@ -212,12 +212,12 @@ export function requireAnyPermission(permissions: string[]) {
     }
 
     try {
-      const targetBranchId = requestedBranchId(req);
+      const isPlatformControl = permissions.length > 0 && permissions.every((key) => key.startsWith("platform.") || key === "system.admin_reset");
+      const targetBranchId = isPlatformControl ? undefined : requestedBranchId(req);
       if (targetBranchId === null) {
         denyPermission(res, undefined, permissions);
         return;
       }
-      const isPlatformControl = permissions.length > 0 && permissions.every((key) => key.startsWith("platform.") || key === "system.admin_reset");
       const resolved = await resolveBranchContext(authReq, req, targetBranchId, isPlatformControl);
       if (!resolved) {
         denyPermission(res, undefined, permissions);

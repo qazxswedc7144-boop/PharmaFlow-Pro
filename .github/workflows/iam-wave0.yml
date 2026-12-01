@@ -19,6 +19,8 @@ on:
       - 'server/middleware/auth.middleware.ts'
       - 'server/middleware/tenant.middleware.ts'
       - 'server/routes/auth.routes.ts'
+      - 'server/routes/admin.routes.ts'
+      - 'server/tests/p0-02-tenant-autolink.test.ts'
       - 'server/routes/organization.routes.ts'
       - 'server/routes/invoice.routes.ts'
       - 'server/routes/inventory.routes.ts'
@@ -105,6 +107,10 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=5120
       - name: Run complete IAM-002 PostgreSQL suite
         run: npx vitest run server/tests/iam-002-effective-permissions.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+      - name: Run platform-owner tenant assignment PostgreSQL tests
+        run: npx vitest run server/tests/p0-02-tenant-autolink.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
       - name: Run IAM-001 and Wave 0 PostgreSQL suites

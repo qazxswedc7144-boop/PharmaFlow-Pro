@@ -127,8 +127,21 @@ export function requireRoles(allowedRoles: Role[]) {
         return;
       }
 
-      // requireRoles protects tenant-operational routes. Platform ownership
-      // alone is never a tenant role and cannot bypass TenantUser membership.
+      // A route protected by PLATFORM_OWNER alone is a platform control-plane
+      // route. Verify this identity from PostgreSQL, never from JWT.
+      // Mixed role lists remain tenant-operational and require TenantUser.
+      if (allowedRolesUpper.length === 1 && allowedRolesUpper[0] === "PLATFORM_OWNER") {
+        if (currentRole !== "PLATFORM_OWNER") {
+          res.status(403).json({ error: "ACCESS_DENIED", message: "A verified platform owner identity is required." });
+          return;
+        }
+        authenticatedReq.user.role = Role.PLATFORM_OWNER;
+        next();
+        return;
+      }
+
+      // All other requireRoles guards protect tenant-operational routes.
+      // Platform ownership alone cannot bypass TenantUser membership.
       const tenantId = authenticatedReq.user.tenantId;
       if (!tenantId) {
         res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
