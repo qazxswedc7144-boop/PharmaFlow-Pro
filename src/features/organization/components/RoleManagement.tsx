@@ -64,6 +64,7 @@ export const RoleManagement: React.FC = () => {
       if (focusable.length === 0) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
+      if (!first || !last) return;
       if (!deleteDialogRef.current?.contains(document.activeElement)) {
         event.preventDefault();
         first.focus();
