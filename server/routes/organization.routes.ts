@@ -194,18 +194,6 @@ router.post("/users", async (req, res: Response) => {
     }
 
     const { username, password, role = Role.CASHIER, branchId, isActive = true, roleIds } = req.body || {};
-    const actorContext = {
-      userId: authReq.user?.userId || "",
-      tenantId,
-      role: authReq.user?.role,
-    };
-    const canCreateTenantWide = await AuthorizationService.can(actorContext, "users.create", { tenantId, bypassCache: true });
-    const canCreateInBranch = branchId
-      ? await AuthorizationService.can(actorContext, "users.create", { tenantId, branchId, bypassCache: true })
-      : false;
-    if (!canCreateTenantWide && !canCreateInBranch) {
-      return res.status(403).json({ success: false, error: "USER_CREATE_FORBIDDEN" });
-    }
     if (typeof username !== "string" || username.trim().length < 3) {
       return res.status(400).json({ success: false, error: "INVALID_USERNAME" });
     }
@@ -224,6 +212,27 @@ router.post("/users", async (req, res: Response) => {
     }
     if (roleIds !== undefined && (!Array.isArray(roleIds) || roleIds.some((id: unknown) => typeof id !== "string" || !id.trim()))) {
       return res.status(400).json({ success: false, error: "INVALID_ROLE_IDS" });
+    }
+    if (branchId) {
+      const targetBranch = await prisma.branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true },
+      });
+      if (!targetBranch) {
+        return res.status(403).json({ success: false, error: "BRANCH_SCOPE_FORBIDDEN" });
+      }
+    }
+    const actorContext = {
+      userId: authReq.user?.userId || "",
+      tenantId,
+      role: authReq.user?.role,
+    };
+    const canCreateTenantWide = await AuthorizationService.can(actorContext, "users.create", { tenantId, bypassCache: true });
+    const canCreateInBranch = branchId
+      ? await AuthorizationService.can(actorContext, "users.create", { tenantId, branchId, bypassCache: true })
+      : false;
+    if (!canCreateTenantWide && !canCreateInBranch) {
+      return res.status(403).json({ success: false, error: "USER_CREATE_FORBIDDEN" });
     }
     // Creating a user does not implicitly grant the ability to assign custom
     // roles. Role assignments require the separate users.roles.manage grant

@@ -312,6 +312,13 @@ export class AuthorizationService {
     }
     const tenantId = user.tenantId;
 
+    // Sales, purchasing, inventory, and accounting permissions are always
+    // branch-scoped. A tenant-wide grant or role claim cannot replace a verified
+    // branch context; Sync/Replication has its own narrow exception below.
+    if (/^(sales|purchases|inventory|accounting)\./.test(permissionKey) && !context?.branchId) {
+      return { allowed: false, reason: "RBAC_BRANCH_CONTEXT_REQUIRED" };
+    }
+
     // Branch ownership and BranchUser membership are revalidated by
     // getUserEffectivePermissions before branch-scoped assignments are read.
     // Without branch context, only tenant-wide role assignments are loaded.

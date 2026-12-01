@@ -2680,5 +2680,33 @@ definePostgresHttpSuite(
       })).toBeNull();
     });
 
+
+    it("requires verified branch context for operational permissions even for global ADMIN", async () => {
+      const username = `ci_u6_global_admin_scope_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const admin = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "ADMIN", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: admin.id, role: "STAFF" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: admin.id, branchId: ctx.branchAId } });
+
+      const identity = { userId: admin.id, tenantId: ctx.tenantAId, role: "ADMIN" };
+      const tenantWideDecision = await AuthorizationService.evaluate(
+        identity,
+        "sales.invoice.create",
+        { tenantId: ctx.tenantAId, bypassCache: true },
+      );
+      expect(tenantWideDecision).toMatchObject({
+        allowed: false,
+        reason: "RBAC_BRANCH_CONTEXT_REQUIRED",
+      });
+
+      expect(await AuthorizationService.can(identity, "sales.invoice.create", {
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        bypassCache: true,
+      })).toBe(true);
+    });
+
   }
 );

@@ -396,7 +396,7 @@ definePostgresHttpSuite(
         ).rejects.toThrow("RBAC_BRANCH_NOT_IN_TENANT");
         await expect(
           AuthorizationService.getUserEffectivePermissions(ctx.tenantBId, cashierId),
-        ).rejects.toThrow("RBAC_PERMISSION_DATA_UNAVAILABLE");
+        ).rejects.toThrow("RBAC_TARGET_MEMBERSHIP_MISSING_OR_INACTIVE");
       } finally {
         await prisma.userRole.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, roleId: { in: [generalRole.id, branchRole.id] } } });
         await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: cashierId, branchId: branchB.id } });
