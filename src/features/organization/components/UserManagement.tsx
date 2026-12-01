@@ -169,11 +169,16 @@ export const UserManagement: React.FC = () => {
     u.role.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (u.branchName && u.branchName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
+  const matchesPermissionSearch = (permission: PermissionDefinition) =>
+    [permission.key, permission.description, permission.module].some((value) => String(value || '').toLowerCase().includes(permissionSearch.toLowerCase()));
   const assignablePermissions = permissions.filter((permission) =>
     permission.key !== '*' && !permission.key.startsWith('platform.') && permission.key !== 'system.admin_reset'
   );
+  const protectedPermissions = permissions.filter((permission) =>
+    permission.key === '*' || permission.key.startsWith('platform.') || permission.key === 'system.admin_reset'
+  ).filter(matchesPermissionSearch);
   const filteredPermissionGroups = assignablePermissions
-    .filter((permission) => [permission.key, permission.description, permission.module].some((value) => String(value || '').toLowerCase().includes(permissionSearch.toLowerCase())))
+    .filter(matchesPermissionSearch)
     .reduce<Record<string, PermissionDefinition[]>>((groups, permission) => {
       const module = permission.module || 'general';
       (groups[module] ||= []).push(permission);
@@ -513,6 +518,22 @@ export const UserManagement: React.FC = () => {
                       })}
                     </section>
                   ))}
+                  {protectedPermissions.length > 0 && (
+                    <section className="space-y-1.5">
+                      <h5 className="sticky top-0 bg-amber-50 px-2 py-1 rounded-lg text-[11px] font-black text-amber-800">
+                        مفاتيح محمية — للعرض فقط وغير قابلة للإسناد
+                      </h5>
+                      {protectedPermissions.map((perm) => (
+                        <div key={perm.key} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 p-2.5 bg-amber-50/50 rounded-xl border border-amber-100 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-700 block break-words">{perm.description}</span>
+                            <span className="font-mono text-[10px] text-slate-500 break-all">{perm.key}</span>
+                          </div>
+                          <span className="text-[10px] font-bold text-amber-800">محمي</span>
+                        </div>
+                      ))}
+                    </section>
+                  )}
                 </div>
               </div>
             </div>
