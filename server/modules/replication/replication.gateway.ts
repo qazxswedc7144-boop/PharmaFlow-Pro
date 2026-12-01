@@ -24,7 +24,6 @@ const RATE_LIMIT_MAX_MESSAGES = 50;
 
 
 
-const AUTH_REVALIDATION_INTERVAL_MS = 5_000;
 
 // ---------------------------------------------------------------------------
 // الأنواع
@@ -395,11 +394,10 @@ export class ReplicationGateway {
       try {
         if (!ws.session || ws.readyState !== WebSocket.OPEN) return;
 
-        // Revalidate at most every five seconds, and always fail closed on DB/cache errors.
-        if (Date.now() - (ws.session.authorizationCheckedAt || 0) >= AUTH_REVALIDATION_INTERVAL_MS) {
-          const valid = await this.revalidateSession(ws);
-          if (!valid || ws.readyState !== WebSocket.OPEN || !ws.session) return;
-        }
+        // Membership revocation must take effect before the next event is delivered.
+        // Do not rely on a time-based authorization cache for outbound tenant data.
+        const valid = await this.revalidateSession(ws);
+        if (!valid || ws.readyState !== WebSocket.OPEN || !ws.session) return;
 
         if (ws.session.tenantId !== event.tenantId) return;
         if (originSessionId && ws.session.sessionId === originSessionId) return;
