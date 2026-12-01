@@ -23,7 +23,8 @@ export class AuthorizationService {
     tenantId: string,
     userId: string,
     _untrustedBaseRole?: string | null,
-    branchId?: string | null
+    branchId?: string | null,
+    options: { allowCrossBranchSync?: boolean; bypassCache?: boolean } = {},
   ): Promise<Set<string>> {
     // TenantUser.role is the authoritative role inside this tenant.
     // User.role is a global account attribute and must not cross tenant boundaries.
@@ -66,25 +67,30 @@ export class AuthorizationService {
       if (baseRole === "PLATFORM_OWNER" || baseRole === "SUPER_ADMIN") {
         throw new Error("RBAC_PLATFORM_ROLE_NOT_TENANT_ROLE");
       }
+      let hasBranchMembership = false;
       if (branchId) {
         const branch = await prisma.branch.findFirst({
           where: { id: branchId, tenantId, isActive: true },
           select: { id: true },
         });
         if (!branch) throw new Error("RBAC_BRANCH_NOT_IN_TENANT");
-        if (membership.user.role === "PLATFORM_OWNER" || (baseRole !== "TENANT_ADMIN" && baseRole !== "OWNER")) {
-          const branchMembership = await prisma.branchUser.findFirst({
-            where: { tenantId, userId, branchId },
-            select: { branchId: true },
-          });
-          if (!branchMembership) throw new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED");
+        const branchMembership = await prisma.branchUser.findFirst({
+          where: { tenantId, userId, branchId },
+          select: { branchId: true },
+        });
+        hasBranchMembership = Boolean(branchMembership);
+        if (!hasBranchMembership && !options.allowCrossBranchSync) {
+          throw new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED");
         }
       }
       // Tenant.updatedAt is bumped transactionally by every RBAC mutation.
       // Including it in the cache key invalidates warm-instance caches across
       // Vercel/serverless workers, not only the process that performed the write.
       const version = `${membership.user.version}:${membership.updatedAt.getTime()}:${membership.tenant.updatedAt.getTime()}`;
-      const cached = PermissionService.getCachedPermissions(tenantId, userId, baseRole, version, branchId);
+      const canUseCache = !options.bypassCache && (!branchId || hasBranchMembership);
+      const cached = canUseCache
+        ? PermissionService.getCachedPermissions(tenantId, userId, baseRole, version, branchId)
+        : null;
       if (cached) return new Set(cached.permissions);
 
       const effectivePermissions = new Set<string>();
@@ -99,7 +105,9 @@ export class AuthorizationService {
         where: {
           tenantId,
           userId,
-          ...(branchId ? { OR: [{ branchId: null }, { branchId }] } : { branchId: null }),
+          ...(branchId && hasBranchMembership
+            ? { OR: [{ branchId: null }, { branchId }] }
+            : { branchId: null }),
         },
         include: {
           role: {
@@ -131,26 +139,124 @@ export class AuthorizationService {
         else if (override.effect === "DENY") effectivePermissions.delete(permissionKey);
       }
 
-      if (membership.user.role === "PLATFORM_OWNER") {
-        // Even an explicitly assigned tenant role cannot turn platform ownership
-        // into implicit cross-branch Sync authority.
-        effectivePermissions.delete("sync.all_branches");
+      // A missing BranchUser may be bypassed only for an explicitly granted
+      // sync.all_branches permission, and only when the caller opted into the
+      // Sync/Replication authorization path. It never creates other grants.
+      if (branchId && !hasBranchMembership && !effectivePermissions.has("sync.all_branches")) {
+        throw new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED");
       }
 
-      PermissionService.setCachedPermissions(
-        tenantId,
-        userId,
-        effectivePermissions,
-        rolesCollected,
-        [],
-        baseRole,
-        version,
-        branchId,
-      );
+      if (canUseCache) {
+        PermissionService.setCachedPermissions(
+          tenantId,
+          userId,
+          effectivePermissions,
+          rolesCollected,
+          [],
+          baseRole,
+          version,
+          branchId,
+        );
+      }
       return new Set(effectivePermissions);
     } catch (error) {
-      // Never return partial permissions or use an in-memory fallback.
+      // Preserve explicit scope failures; all other database/RBAC failures fail closed.
       console.error("[AuthService] Effective permission resolution failed closed:", error);
+      if (error instanceof Error && [
+        "RBAC_BRANCH_NOT_IN_TENANT",
+        "RBAC_BRANCH_MEMBERSHIP_REQUIRED",
+        "RBAC_TARGET_MEMBERSHIP_MISSING_OR_INACTIVE",
+        "RBAC_PLATFORM_ROLE_NOT_TENANT_ROLE",
+      ].includes(error.message)) {
+        throw error;
+      }
+      throw new Error("RBAC_PERMISSION_DATA_UNAVAILABLE");
+    }
+  }
+
+  /**
+   * Resolve the database-backed source(s) for a permission without using the
+   * permission cache. DENY/ALLOW overrides take precedence over role grants.
+   */
+  static async getPermissionSources(
+    tenantId: string,
+    userId: string,
+    permissionKey: string,
+    branchId?: string | null,
+    allowCrossBranchSync = false,
+  ): Promise<Array<{ type: string; roleName?: string; roleId?: string; scope?: string; effect?: string }>> {
+    try {
+      const membership = await prisma.tenantUser.findFirst({
+        where: { tenantId, userId, user: { isActive: true } },
+        select: { role: true, user: { select: { role: true } } },
+      });
+      if (!membership || !membership.role?.trim()) throw new Error("RBAC_TARGET_MEMBERSHIP_MISSING_OR_INACTIVE");
+
+      let baseRole = membership.role.toUpperCase().trim();
+      if (baseRole === "STAFF") {
+        const activeMembershipCount = await prisma.tenantUser.count({
+          where: { userId, user: { isActive: true } },
+        });
+        const legacyRole = String(membership.user.role || "").toUpperCase().trim();
+        if (activeMembershipCount === 1 && legacyRole && legacyRole !== "PLATFORM_OWNER" && legacyRole !== "SUPER_ADMIN") {
+          baseRole = legacyRole;
+        }
+      }
+      if (baseRole === "PLATFORM_OWNER" || baseRole === "SUPER_ADMIN") {
+        throw new Error("RBAC_PLATFORM_ROLE_NOT_TENANT_ROLE");
+      }
+
+      let hasBranchMembership = false;
+      if (branchId) {
+        const branch = await prisma.branch.findFirst({
+          where: { id: branchId, tenantId, isActive: true },
+          select: { id: true },
+        });
+        if (!branch) throw new Error("RBAC_BRANCH_NOT_IN_TENANT");
+        hasBranchMembership = Boolean(await prisma.branchUser.findFirst({
+          where: { tenantId, userId, branchId },
+          select: { branchId: true },
+        }));
+        if (!hasBranchMembership && !allowCrossBranchSync) throw new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED");
+      }
+
+      const overrides = await prisma.userPermissionOverride.findMany({
+        where: { tenantId, userId },
+        include: { permission: true },
+      });
+      const override = overrides.find((item) => item.permission?.key === permissionKey);
+      if (override) return [{ type: "USER_OVERRIDE", effect: override.effect }];
+
+      const sources: Array<{ type: string; roleName?: string; roleId?: string; scope?: string }> = [];
+      if (PermissionService.getSystemRolePermissions(baseRole).includes(permissionKey)) {
+        sources.push({ type: "SYSTEM_ROLE", roleName: baseRole, scope: "TENANT" });
+      }
+
+      const bindings = await prisma.userRole.findMany({
+        where: {
+          tenantId,
+          userId,
+          ...(branchId && hasBranchMembership
+            ? { OR: [{ branchId: null }, { branchId }] }
+            : { branchId: null }),
+        },
+        include: { role: { include: { permissions: { include: { permission: true } } } } },
+      });
+      for (const binding of bindings) {
+        if (!binding.role || binding.role.tenantId !== tenantId) throw new Error("RBAC_ASSIGNED_ROLE_MISSING_OR_CROSS_TENANT");
+        const granted = binding.role.permissions.some((entry) => entry.permission?.key === permissionKey);
+        if (granted) {
+          sources.push({
+            type: "ASSIGNED_ROLE",
+            roleName: binding.role.name,
+            roleId: binding.roleId,
+            scope: binding.branchId ? "BRANCH" : "TENANT",
+          });
+        }
+      }
+      return sources;
+    } catch (error) {
+      console.error("[AuthService] Permission source lookup failed closed:", error);
       throw new Error("RBAC_PERMISSION_DATA_UNAVAILABLE");
     }
   }
@@ -216,9 +322,18 @@ export class AuthorizationService {
     let effective: Set<string>;
     try {
       overrides = await RoleService.getUserPermissionOverrides(tenantId, user.userId);
-      effective = await this.getUserEffectivePermissions(tenantId, user.userId, undefined, context?.branchId);
+      effective = await this.getUserEffectivePermissions(tenantId, user.userId, undefined, context?.branchId, {
+        allowCrossBranchSync: context?.allowCrossBranchSync === true && permissionKey.startsWith("sync."),
+        bypassCache: context?.bypassCache === true,
+      });
     } catch (error) {
       console.error("[AuthService] Authorization data unavailable; denying:", error);
+      if (error instanceof Error && error.message === "RBAC_BRANCH_MEMBERSHIP_REQUIRED") {
+        return { allowed: false, reason: "RBAC_BRANCH_MEMBERSHIP_REQUIRED" };
+      }
+      if (error instanceof Error && error.message === "RBAC_BRANCH_NOT_IN_TENANT") {
+        return { allowed: false, reason: "RBAC_BRANCH_NOT_IN_TENANT" };
+      }
       return { allowed: false, reason: "RBAC_PERMISSION_DATA_UNAVAILABLE" };
     }
 

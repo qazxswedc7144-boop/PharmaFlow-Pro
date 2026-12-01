@@ -67,6 +67,10 @@ export interface UserIdentityContext {
 export interface AuthorizationEvaluationContext {
   tenantId?: string | null;
   branchId?: string | null;
+  /** Server-only opt-in for explicit sync.all_branches authorization within Sync/Replication. */
+  allowCrossBranchSync?: boolean;
+  /** Bypass permission caches when a fresh PostgreSQL decision is required. */
+  bypassCache?: boolean;
   resourceOwnerId?: string | null;
   environment?: 'production' | 'preview' | 'development';
 }

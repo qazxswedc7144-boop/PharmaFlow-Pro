@@ -132,16 +132,15 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
   // Platform permissions are evaluated separately against the active PostgreSQL User row.
   // Platform ownership grants no tenant-operational permissions.
   PLATFORM_OWNER: [],
+  // Tenant administrators and owners receive organization-management grants only.
+  // Operational access remains explicit and branch-scoped.
   TENANT_ADMIN: [
-    'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
-    'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
-    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
-    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.account.view', 'accounting.account.manage', 'accounting.period.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
-    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.branch.view', 'reports.aging.view',
-    'settings.view', 'settings.update', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
     'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage', 'users.permissions.override',
-    'organization.view', 'organization.manage', 'branches.view', 'branches.manage',
-    'sync.view', 'sync.trigger', 'sync.configure', 'sync.all_branches', 'api.access', 'api.keys.manage'
+    'organization.view', 'organization.manage', 'branches.view', 'branches.manage'
+  ],
+  OWNER: [
+    'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage', 'users.permissions.override',
+    'organization.view', 'organization.manage', 'branches.view', 'branches.manage'
   ],
   ADMIN: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',

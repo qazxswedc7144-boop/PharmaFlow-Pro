@@ -368,8 +368,16 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
   try {
     const tenantId = actor.tenantId;
     const targetUserId = req.params.id;
+    const branchId = typeof req.query.branchId === "string" ? req.query.branchId.trim() : "";
+    const permissionKey = typeof req.query.permissionKey === "string" ? req.query.permissionKey.trim() : "";
+    const hasBranchEvaluation = Boolean(branchId || permissionKey);
+
     if (!tenantId || !targetUserId) {
       res.status(403).json({ success: false, error: "TENANT_CONTEXT_REQUIRED" });
+      return;
+    }
+    if (hasBranchEvaluation && (!branchId || !permissionKey || !PermissionService.isKnownPermissionKey(permissionKey))) {
+      res.status(400).json({ success: false, error: "BRANCH_PERMISSION_EVALUATION_INPUT_INVALID" });
       return;
     }
 
@@ -379,7 +387,7 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
         userId: actor.userId,
         user: { isActive: true },
       },
-      select: { userId: true },
+      select: { userId: true, role: true },
     });
     if (!actorMembership) {
       res.status(403).json({ success: false, error: "ACTOR_NOT_IN_TENANT" });
@@ -388,36 +396,130 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
 
     const isSelfRead = actor.userId === targetUserId;
     if (!isSelfRead) {
-      const canViewUsers = await AuthorizationService.can(
+      const actorDecision = await AuthorizationService.evaluate(
         {
           userId: actor.userId,
           username: actor.username,
-          role: actor.role,
+          role: actorMembership.role,
           tenantId,
-          branchId: actor.branchId,
+          isActive: true,
         },
         "users.view",
-        { tenantId },
+        { tenantId, bypassCache: true },
       );
-      if (!canViewUsers) {
-        res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+      if (!actorDecision.allowed) {
+        res.status(403).json({ success: false, error: "PERMISSION_DENIED", reasonCode: "ACTOR_USERS_VIEW_REQUIRED" });
         return;
       }
     }
 
-    // Resolve the target only inside the caller's tenant. No role or status
-    // from the caller's token is ever used to compute the target's permissions.
     const targetUser = await prisma.user.findFirst({
       where: {
         id: targetUserId,
         isActive: true,
         tenantUsers: { some: { tenantId } },
       },
-      select: { id: true },
+      select: {
+        id: true,
+        tenantUsers: { where: { tenantId }, select: { role: true } },
+      },
+    });
+
+    const resourceNotFound = () => res.json({
+      success: true,
+      data: {
+        userId: targetUserId,
+        branchId,
+        permissionKey,
+        outcome: "RESOURCE_NOT_FOUND",
+        allowed: false,
+        reasonCode: "RESOURCE_NOT_FOUND",
+        permissionSource: null,
+      },
     });
 
     if (!targetUser) {
+      if (hasBranchEvaluation) { resourceNotFound(); return; }
       res.status(404).json({ success: false, error: "USER_NOT_FOUND_IN_TENANT" });
+      return;
+    }
+
+    if (hasBranchEvaluation) {
+      const branch = await prisma.branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true },
+      });
+      if (!branch) { resourceNotFound(); return; }
+
+      const branchMembership = await prisma.branchUser.findFirst({
+        where: { tenantId, userId: targetUser.id, branchId },
+        select: { branchId: true },
+      });
+      const allowCrossBranchSync = permissionKey.startsWith("sync.");
+      if (!branchMembership && !allowCrossBranchSync) {
+        res.json({
+          success: true,
+          data: {
+            userId: targetUser.id,
+            branchId,
+            permissionKey,
+            outcome: "BRANCH_MEMBERSHIP_REQUIRED",
+            allowed: false,
+            reasonCode: "BRANCH_MEMBERSHIP_REQUIRED",
+            permissionSource: null,
+          },
+        });
+        return;
+      }
+
+      const targetRole = targetUser.tenantUsers[0]?.role;
+      if (!targetRole) { resourceNotFound(); return; }
+      const evaluationContext = {
+        tenantId,
+        branchId,
+        bypassCache: true,
+        ...(allowCrossBranchSync ? { allowCrossBranchSync: true } : {}),
+      };
+      const decision = await AuthorizationService.evaluate(
+        { userId: targetUser.id, tenantId, role: targetRole, isActive: true },
+        permissionKey,
+        evaluationContext,
+      );
+      const permissionSources = await AuthorizationService.getPermissionSources(
+        tenantId,
+        targetUser.id,
+        permissionKey,
+        branchId,
+        allowCrossBranchSync,
+      );
+      const outcome = decision.allowed
+        ? "ALLOWED"
+        : decision.reason === "RBAC_BRANCH_MEMBERSHIP_REQUIRED"
+          ? "BRANCH_MEMBERSHIP_REQUIRED"
+          : "PERMISSION_DENIED";
+      const reasonCode = outcome === "ALLOWED"
+        ? "PERMISSION_GRANTED"
+        : outcome === "BRANCH_MEMBERSHIP_REQUIRED"
+          ? "BRANCH_MEMBERSHIP_REQUIRED"
+          : permissionSources.some((source) => source.type === "USER_OVERRIDE" && source.effect === "DENY")
+            ? "EXPLICIT_DENY_OVERRIDE"
+            : decision.reason === "RBAC_PERMISSION_DATA_UNAVAILABLE"
+              ? "RBAC_PERMISSION_DATA_UNAVAILABLE"
+              : "PERMISSION_NOT_GRANTED";
+
+      res.json({
+        success: true,
+        data: {
+          userId: targetUser.id,
+          branchId,
+          permissionKey,
+          outcome,
+          allowed: decision.allowed,
+          reasonCode,
+          reason: decision.reason,
+          permissionSource: permissionSources.length ? permissionSources : null,
+        },
+      });
       return;
     }
 
@@ -435,8 +537,7 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
     });
   } catch (error) {
     console.error("[RBAC] Failed to resolve effective permissions:", error);
-    res.status(503).json({ success: false, error: "PERMISSIONS_UNAVAILABLE" });
+    res.status(503).json({ success: false, error: "PERMISSIONS_UNAVAILABLE", reasonCode: "RBAC_PERMISSION_DATA_UNAVAILABLE" });
   }
 });
-
 export default router;
