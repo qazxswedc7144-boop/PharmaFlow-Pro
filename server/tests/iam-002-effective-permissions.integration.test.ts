@@ -818,7 +818,7 @@ definePostgresHttpSuite(
         // Prove a real PostgreSQL write failure after the replacement transaction
         // starts cannot delete the previously committed override set.
         try {
-          await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION pharmaflow_fail_override_replace() RETURNS trigger AS $ BEGIN RAISE EXCEPTION 'simulated atomic override replacement failure'; END; $ LANGUAGE plpgsql`);
+          await prisma.$executeRawUnsafe("CREATE OR REPLACE FUNCTION pharmaflow_fail_override_replace() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''simulated atomic override replacement failure''; END;'");
           await prisma.$executeRawUnsafe(`CREATE TRIGGER pharmaflow_fail_override_replace_trigger BEFORE INSERT ON "user_permission_overrides" FOR EACH ROW EXECUTE FUNCTION pharmaflow_fail_override_replace()`);
           const failedReplacement = await fetch(endpoint, {
             method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
