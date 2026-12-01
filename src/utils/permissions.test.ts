@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { saveRolePermissions } from '@/features/organization/components/permissionMatrix.service';
 import { filterRolePermissions } from '@/features/organization/components/roleManagement.helpers';
+import { getVerifiedBranchMembers, hasVerifiedBranchMembership } from '@/features/organization/components/branchSecurity.helpers';
 import type { RoleItem } from '@/features/organization/types';
 import { can, canAny, canAll, hasPermission, resolveCanonicalPermission, DEV_PREVIEW_PERMISSION_KEYS } from './permissions';
 import { useAuthStore } from '@/store/authStore';
@@ -42,6 +43,29 @@ describe('Role management permission search', () => {
     expect(filterRolePermissions(catalog, 'فواتير').map((item) => item.key)).toEqual(['sales.invoice.view']);
     expect(filterRolePermissions(catalog, 'users').map((item) => item.key)).toEqual(['users.roles.manage']);
     expect(filterRolePermissions(catalog, '').map((item) => item.key)).toEqual(['sales.invoice.view', 'users.roles.manage']);
+  });
+});
+
+describe('Branch membership verification', () => {
+  const user = {
+    id: 'user-branch-a',
+    branchId: 'branch-a',
+    branchUsers: [
+      { tenantId: 'tenant-a', branchId: 'branch-a', branch: { id: 'branch-a' } },
+    ],
+  };
+  it('confirms only an exact tenant and branch BranchUser record', () => {
+    expect(hasVerifiedBranchMembership(user, 'tenant-a', 'branch-a')).toBe(true);
+    expect(hasVerifiedBranchMembership(user, 'tenant-a', 'branch-b')).toBe(false);
+    expect(hasVerifiedBranchMembership(user, 'tenant-b', 'branch-a')).toBe(false);
+  });
+  it('does not infer membership from the legacy branchId field alone', () => {
+    expect(hasVerifiedBranchMembership({ id: 'legacy', branchId: 'branch-a' }, 'tenant-a', 'branch-a')).toBe(false);
+  });
+  it('filters branch members using verified BranchUser rows only', () => {
+    const otherBranch = { id: 'user-branch-b', branchUsers: [{ tenantId: 'tenant-a', branchId: 'branch-b', branch: { id: 'branch-b' } }] };
+    const foreignTenant = { id: 'foreign', branchUsers: [{ tenantId: 'tenant-b', branchId: 'branch-a', branch: { id: 'branch-a' } }] };
+    expect(getVerifiedBranchMembers([user, otherBranch, foreignTenant], 'tenant-a', 'branch-a').map((item) => item.id)).toEqual(['user-branch-a']);
   });
 });
 

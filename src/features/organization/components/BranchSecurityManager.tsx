@@ -1,234 +1,157 @@
-// src/features/organization/components/BranchSecurityManager.tsx
-import React, { useState, useEffect } from 'react';
-import { 
-  Building2, ShieldCheck, AlertTriangle, 
-  CheckCircle2, Play, RefreshCw 
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Building2, CheckCircle2, RefreshCw, ShieldCheck, Users, XCircle } from 'lucide-react';
 import { useAuthStore } from '../../../store/authStore';
 import { TenantUserItem } from '../types';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
+import { getVerifiedBranchMembers, hasVerifiedBranchMembership } from './branchSecurity.helpers';
+
+interface BranchSecurityBranch {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+interface BranchMembershipRecord {
+  tenantId: string;
+  branchId: string;
+  branch?: { id: string; name: string } | null;
+}
+
+interface BranchSecurityUser extends TenantUserItem {
+  branchUsers?: BranchMembershipRecord[];
+}
 
 export const BranchSecurityManager: React.FC = () => {
-  const { tenantId } = useAuthStore();
-  const [users, setUsers] = useState<TenantUserItem[]>([]);
-  const branches = [
-    { id: 'branch-01', code: 'MAIN-01', name: 'الفرع الرئيسي (فرع الأمل)', isPrimary: true, usersCount: 3, status: 'ISOLATED' },
-    { id: 'branch-02', code: 'BR-02', name: 'فرع النور - حي الروضة', isPrimary: false, usersCount: 1, status: 'ISOLATED' }
-  ];
+  const tenantId = useAuthStore((state) => state.tenantId);
+  const [branches, setBranches] = useState<BranchSecurityBranch[]>([]);
+  const [users, setUsers] = useState<BranchSecurityUser[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState('');
+  const [selectedUserId, setSelectedUserId] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Simulation state
-  const [simUserId, setSimUserId] = useState('');
-  const [simTargetBranchId, setSimTargetBranchId] = useState('branch-01');
-  const [simAction, setSimAction] = useState('sales.invoice.create');
-  const [simResult, setSimResult] = useState<{
-    allowed: boolean;
-    reason: string;
-    details?: any;
-  } | null>(null);
-  const [isSimulating, setIsSimulating] = useState(false);
-
-  useEffect(() => {
-    const fetchUsers = async () => {
-      try {
-        const json: any = await unifiedTransport.get('/api/organization/users');
-        if (json && json.data && json.data.length > 0) {
-          setUsers(json.data);
-          setSimUserId(json.data[0].id);
-        }
-      } catch (e) {
-        console.warn('Could not load users for simulator:', e);
+  const fetchBranchSecurityData = useCallback(async () => {
+    if (!tenantId) {
+      setBranches([]);
+      setUsers([]);
+      setLoadError('سياق المؤسسة غير متوفر؛ لا يمكن تحميل عضويات الفروع بأمان.');
+      return;
+    }
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const [branchResponse, userResponse] = await Promise.all([
+        unifiedTransport.get<any>('/api/organization/branches'),
+        unifiedTransport.get<any>('/api/organization/users'),
+      ]);
+      if (!Array.isArray(branchResponse?.data) || !Array.isArray(userResponse?.data)) {
+        throw new Error('INVALID_BRANCH_SECURITY_RESPONSE');
       }
-    };
-    fetchUsers();
+      const activeBranches = (branchResponse.data as BranchSecurityBranch[]).filter((branch) => branch.isActive === true);
+      const tenantUsers = userResponse.data as BranchSecurityUser[];
+      setBranches(activeBranches);
+      setUsers(tenantUsers);
+      setSelectedBranchId((current) => current && activeBranches.some((branch) => branch.id === current) ? current : (activeBranches[0]?.id || ''));
+      setSelectedUserId((current) => current && tenantUsers.some((user) => user.id === current) ? current : (tenantUsers[0]?.id || ''));
+    } catch (error: any) {
+      setBranches([]);
+      setUsers([]);
+      setLoadError(error?.message || 'تعذر تحميل الفروع وعضويات المستخدمين من الخادم.');
+    } finally {
+      setIsLoading(false);
+    }
   }, [tenantId]);
 
-  const runSimulation = () => {
-    setIsSimulating(true);
-    const selectedUser = users.find(u => u.id === simUserId);
+  useEffect(() => { void fetchBranchSecurityData(); }, [fetchBranchSecurityData]);
 
-    setTimeout(() => {
-      if (!selectedUser) {
-        setSimResult({
-          allowed: false,
-          reason: 'المستخدم غير موجود'
-        });
-        setIsSimulating(false);
-        return;
-      }
-
-      if (!selectedUser.isActive) {
-        setSimResult({
-          allowed: false,
-          reason: 'الحساب معطل أمنياً (Deactivated). جميع العمليات محجوبة تلقائياً.'
-        });
-        setIsSimulating(false);
-        return;
-      }
-
-      const role = selectedUser.role.toUpperCase();
-      const isTenantAdmin = ['PLATFORM_OWNER', 'TENANT_ADMIN', 'ADMIN', 'OWNER'].includes(role);
-
-      // Branch check
-      if (!isTenantAdmin && selectedUser.branchId && selectedUser.branchId !== simTargetBranchId) {
-        setSimResult({
-          allowed: false,
-          reason: `مرفوض (403): المستخدم مقيد بالفرع (${selectedUser.branchName || selectedUser.branchId})، ولا يملك تصريحاً للعمليات في فرع آخر (${simTargetBranchId}).`
-        });
-        setIsSimulating(false);
-        return;
-      }
-
-      setSimResult({
-        allowed: true,
-        reason: `مسموح (200 OK): يملك المستخدم الصلاحية (${simAction}) ويطابق قيود نطاق الفرع (${simTargetBranchId}).`
-      });
-      setIsSimulating(false);
-    }, 200);
-  };
+  const selectedBranch = branches.find((branch) => branch.id === selectedBranchId) || null;
+  const selectedUser = users.find((user) => user.id === selectedUserId) || null;
+  const branchMembers = useMemo(
+    () => getVerifiedBranchMembers(users, tenantId || '', selectedBranchId),
+    [users, tenantId, selectedBranchId],
+  );
+  const hasMembership = !!selectedUser && !!tenantId && !!selectedBranchId &&
+    hasVerifiedBranchMembership(selectedUser, tenantId, selectedBranchId);
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner */}
+    <div className="space-y-6" dir="rtl">
       <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-emerald-700 bg-emerald-50 text-[10px] font-black px-2 py-0.5 rounded-full border border-emerald-200">
-              Branch Level Access Control (BLAC)
-            </span>
+            <span className="text-emerald-700 bg-emerald-50 text-[10px] font-black px-2 py-1 rounded-full border border-emerald-200">Branch Level Access Control (BLAC)</span>
           </div>
-          <h3 className="text-sm font-black text-slate-800">
-            أمان الفروع وضوابط النطاق الجغرافي والتشغيلي
-          </h3>
-          <p className="text-[11px] text-slate-400 font-medium mt-0.5">
-            حصر صلاحيات الكاشير وأمناء المستودعات على فروعهم المعينة ومنع التداخل بين الفروع.
-          </p>
+          <h3 className="text-sm font-black text-slate-800">أمان الفروع وضوابط النطاق الجغرافي والتشغيلي</h3>
+          <p className="text-[11px] text-slate-400 font-medium mt-1">عرض الفروع النشطة والتحقق من عضوية BranchUser المسجلة فعلياً في قاعدة البيانات.</p>
         </div>
-
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-600 bg-slate-50 px-3.5 py-2 rounded-2xl border border-slate-200/60">
-          <ShieldCheck size={16} className="text-emerald-600" />
-          <span>سياسة العزل الصارم: مفعلة 100%</span>
-        </div>
+        <button type="button" onClick={() => void fetchBranchSecurityData()} disabled={isLoading} aria-label="تحديث بيانات الفروع والعضويات" className="min-h-[44px] min-w-[44px] px-4 rounded-2xl border border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50">
+          <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} /> تحديث البيانات
+        </button>
       </div>
 
-      {/* Branches List */}
+      {loadError && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-xs font-bold text-red-800">{loadError}</div>}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {branches.map(branch => (
-          <div key={branch.id} className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                    <Building2 size={20} />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-black text-slate-800">{branch.name}</h4>
-                    <span className="text-[10px] font-mono text-slate-400">كود: {branch.code}</span>
-                  </div>
+        {branches.map((branch) => {
+          const memberCount = getVerifiedBranchMembers(users, tenantId || '', branch.id).length;
+          const selected = selectedBranchId === branch.id;
+          return (
+            <button key={branch.id} type="button" onClick={() => setSelectedBranchId(branch.id)} aria-pressed={selected} className={`min-h-[112px] text-right bg-white p-5 rounded-3xl border shadow-sm flex flex-col justify-between gap-3 transition-colors ${selected ? 'border-emerald-400 ring-2 ring-emerald-100' : 'border-slate-100 hover:border-emerald-200'}`}>
+              <div className="flex items-center justify-between gap-3 w-full">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 shrink-0 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center"><Building2 size={20}/></div>
+                  <div className="min-w-0"><span className="block text-xs font-black text-slate-800 break-words">{branch.name}</span><span className="block text-[10px] font-mono text-slate-400 break-all">{branch.id}</span></div>
                 </div>
-
-                <span className="bg-emerald-100 text-emerald-800 text-[10px] font-black px-2 py-0.5 rounded-full">
-                  معزول أمنياً
-                </span>
+                <span className="shrink-0 bg-emerald-100 text-emerald-800 text-[10px] font-black px-2 py-1 rounded-full">نشط</span>
               </div>
-
-              <div className="space-y-2 text-xs font-semibold text-slate-600 bg-slate-50 p-3 rounded-2xl border border-slate-100">
-                <div className="flex items-center justify-between">
-                  <span>المستخدمون المخصصون:</span>
-                  <span className="font-bold text-slate-800">{branch.usersCount} مستخدم</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>سجل الفواتير والمخزون:</span>
-                  <span className="text-emerald-700 font-bold">مستقل مع المزامنة الآمنة</span>
-                </div>
+              <div className="flex items-center justify-between w-full text-xs font-semibold text-slate-600 bg-slate-50 p-3 rounded-2xl border border-slate-100">
+                <span className="inline-flex items-center gap-1.5"><Users size={14}/> عضويات فعلية</span>
+                <span className="font-black text-slate-800 tabular-nums">{memberCount}</span>
               </div>
+            </button>
+          );
+        })}
+        {!isLoading && !loadError && branches.length === 0 && <div className="md:col-span-2 rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">لا توجد فروع نشطة متاحة في المؤسسة.</div>}
+      </div>
+
+      {selectedBranch && (
+        <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4">
+          <div className="flex items-start gap-2.5">
+            <div className="w-9 h-9 shrink-0 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center"><ShieldCheck size={17}/></div>
+            <div className="min-w-0"><h4 className="text-xs font-black text-slate-800">التحقق من عضوية المستخدم في الفرع</h4><p className="text-[11px] text-slate-400 mt-1">المصدر هو سجلات BranchUser التي يعيدها الخادم ضمن بيانات المؤسسة، وليس قيمة branchId منفردة أو صلاحيات JWT.</p></div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block text-[11px] font-bold text-slate-600">المستخدم
+              <select value={selectedUserId} onChange={(event) => setSelectedUserId(event.target.value)} className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+                {users.map((user) => <option key={user.id} value={user.id}>{user.username} ({user.role})</option>)}
+              </select>
+            </label>
+            <div className="flex flex-col justify-end">
+              <span className="text-[11px] font-bold text-slate-600 mb-1.5">الفرع المحدد</span>
+              <div className="min-h-[44px] px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 flex items-center">{selectedBranch.name}</div>
             </div>
           </div>
-        ))}
-      </div>
 
-      {/* Interactive Authorization Simulator */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-100 shadow-sm">
-        <div className="flex items-center gap-2.5 mb-4">
-          <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center">
-            <Play size={16} />
-          </div>
-          <div>
-            <h4 className="text-xs font-black text-slate-800">
-              محاكي واختبار سياسات الصلاحيات والفروع الحية (Access Policy Tester)
-            </h4>
-            <p className="text-[11px] text-slate-400 font-medium">
-              اختبر فورياً إذا كان مستخدم معين يملك حق تنفيذ إجراء محدد في فرع محدد.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">اختر المستخدم</label>
-            <select
-              value={simUserId}
-              onChange={(e) => setSimUserId(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-            >
-              {users.map(u => (
-                <option key={u.id} value={u.id}>
-                  {u.username} ({u.role}) - {u.branchName || 'كل الفروع'}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">الفرع المستهدف للعملية</label>
-            <select
-              value={simTargetBranchId}
-              onChange={(e) => setSimTargetBranchId(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-            >
-              <option value="branch-01">الفرع الرئيسي (فرع الأمل)</option>
-              <option value="branch-02">فرع النور</option>
-              <option value="branch-99">فرع وهمي آخر (اختبار الاختراق)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">الإجراء المطلوب تنفيذه</label>
-            <select
-              value={simAction}
-              onChange={(e) => setSimAction(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-            >
-              <option value="sales.invoice.create">إصدار فاتورة مبيعات (sales.invoice.create)</option>
-              <option value="inventory.adjust">تسوية وتعديل المخزون (inventory.adjust)</option>
-              <option value="accounting.voucher.create">إنشاء قيد محاسبي (accounting.voucher.create)</option>
-              <option value="reports.financial.view">عرض التقارير المالية (reports.financial.view)</option>
-              <option value="users.roles.manage">إدارة الأدوار والصلاحيات (users.roles.manage)</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-          <button
-            type="button"
-            disabled={isSimulating}
-            onClick={runSimulation}
-            className="px-6 py-2.5 bg-purple-700 hover:bg-purple-800 text-white rounded-2xl text-xs font-bold shadow-md shadow-purple-950/10 flex items-center gap-2 transition-all"
-          >
-            {isSimulating ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
-            <span>تنفيذ فحص السياسة (Evaluate Policy)</span>
-          </button>
-
-          {simResult && (
-            <div className={`flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-bold ${
-              simResult.allowed 
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' 
-                : 'bg-red-50 text-red-800 border border-red-200'
-            }`}>
-              {simResult.allowed ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-              <span>{simResult.reason}</span>
+          {selectedUser && (
+            <div role="status" className={`rounded-2xl border p-4 flex items-start gap-3 ${hasMembership ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900'}`}>
+              {hasMembership ? <CheckCircle2 size={18} className="shrink-0 mt-0.5"/> : <XCircle size={18} className="shrink-0 mt-0.5"/>}
+              <div><p className="text-xs font-black">{hasMembership ? 'عضوية الفرع مؤكدة من الخادم' : 'لا توجد عضوية مؤكدة لهذا المستخدم في الفرع المحدد'}</p><p className="mt-1 text-[11px] leading-5">{hasMembership ? 'يوجد سجل BranchUser يطابق المستخدم والمؤسسة والفرع المحدد.' : 'لم يتم العثور على سجل BranchUser مطابق؛ لا يُسمح باعتبار المستخدم عضواً اعتماداً على branchId أو الدور فقط.'}</p></div>
             </div>
           )}
+
+          <div className="border-t border-slate-100 pt-4">
+            <h5 className="text-xs font-black text-slate-700 mb-2">المستخدمون ذوو العضوية الفعلية في هذا الفرع ({branchMembers.length})</h5>
+            <div className="space-y-2">
+              {branchMembers.map((user) => <div key={user.id} className="min-h-[44px] flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2"><span className="text-xs font-bold text-slate-700 break-all">{user.username}</span><span className="text-[10px] font-mono text-slate-500">{user.role}</span></div>)}
+              {branchMembers.length === 0 && <p className="text-xs text-slate-400 py-3">لا توجد عضويات مستخدمين مؤكدة لهذا الفرع.</p>}
+            </div>
+          </div>
         </div>
+      )}
+
+      <div role="note" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900 flex items-start gap-2.5">
+        <AlertTriangle size={17} className="shrink-0 mt-0.5"/>
+        <div><p className="text-xs font-black">تقييم الصلاحية التشغيلية داخل الفرع متوقف مؤقتاً</p><p className="text-[11px] leading-5 mt-1">واجهة /api/rbac/users/:id/effective-permissions الحالية لا تقبل branchId ولا تحسب الأدوار المقيّدة بالفرع المستهدف. لذلك لا يصدر هذا القسم قرار سماح/رفض لأي عملية اعتماداً على صلاحيات المؤسسة العامة. يلزم دعم خلفي موثوق لتقييم الصلاحيات ضمن فرع محدد قبل إعادة تفعيل المحاكي.</p></div>
       </div>
     </div>
   );
