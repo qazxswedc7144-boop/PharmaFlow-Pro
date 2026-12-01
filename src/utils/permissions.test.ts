@@ -1,6 +1,34 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { saveRolePermissions } from '@/features/organization/components/permissionMatrix.service';
+import type { RoleItem } from '@/features/organization/types';
 import { can, canAny, canAll, hasPermission, resolveCanonicalPermission, DEV_PREVIEW_PERMISSION_KEYS } from './permissions';
 import { useAuthStore } from '@/store/authStore';
+
+describe('Permission matrix role updates', () => {
+  const role: RoleItem = { id: 'custom-role-1', tenantId: 'tenant-1', name: 'صيدلي فرع', description: 'صلاحيات الصيدلي', isSystemRole: false, permissions: ['sales.invoice.view'] };
+  const allowed = ['sales.invoice.view', 'sales.invoice.create', 'users.view'];
+  it('persists selected permissions using the existing role PUT endpoint', async () => {
+    const put = vi.fn().mockResolvedValue({ success: true });
+    await expect(saveRolePermissions(role, ['sales.invoice.view', 'users.view'], allowed, { put })).resolves.toBeUndefined();
+    expect(put).toHaveBeenCalledOnce();
+    expect(put).toHaveBeenCalledWith('/api/rbac/roles/custom-role-1', { name: 'صيدلي فرع', description: 'صلاحيات الصيدلي', permissions: ['sales.invoice.view', 'users.view'] });
+  });
+  it('surfaces save failures without treating them as success', async () => {
+    const put = vi.fn().mockRejectedValue(new Error('HTTP 503'));
+    await expect(saveRolePermissions(role, ['users.view'], allowed, { put })).rejects.toThrow('HTTP 503');
+    expect(put).toHaveBeenCalledOnce();
+  });
+  it('refuses protected system roles before calling the API', async () => {
+    const put = vi.fn();
+    await expect(saveRolePermissions({ ...role, isSystemRole: true }, ['users.view'], allowed, { put })).rejects.toThrow('SYSTEM_ROLE_PROTECTED');
+    expect(put).not.toHaveBeenCalled();
+  });
+  it.each(['platform.tenants.read', 'system.admin_reset', '*', 'unknown.permission'])('refuses non-assignable permission %s before calling the API', async (key) => {
+    const put = vi.fn();
+    await expect(saveRolePermissions(role, [key], allowed, { put })).rejects.toThrow('PERMISSION_NOT_ASSIGNABLE');
+    expect(put).not.toHaveBeenCalled();
+  });
+});
 
 describe('UI permission guards', () => {
   it('grants access only from a loaded server permission list', () => {
