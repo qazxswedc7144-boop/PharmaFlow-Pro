@@ -189,7 +189,7 @@ export const UserManagement: React.FC = () => {
             {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
             <span>{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-slate-600">
+          <button onClick={() => setFeedback(null)} className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
             <X size={15} />
           </button>
         </div>
@@ -212,7 +212,7 @@ export const UserManagement: React.FC = () => {
           <button
             onClick={fetchUsersAndRoles}
             disabled={isLoading}
-            className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-2xl border border-slate-200 transition-colors"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-2xl border border-slate-200 transition-colors"
             title="تحديث"
           >
             <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
@@ -283,7 +283,7 @@ export const UserManagement: React.FC = () => {
                 <div className="flex items-center gap-2 self-end sm:self-auto">
                   <button
                     onClick={() => openUserDrawer(user)}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-colors"
+                    className="min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-colors"
                   >
                     <Sliders size={13} />
                     <span>تخصيص الصلاحيات</span>
@@ -291,7 +291,7 @@ export const UserManagement: React.FC = () => {
 
                   {canUpdateUsers && <button
                     onClick={() => handleToggleActive(user)}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                    className={`min-h-[44px] px-3 py-2 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors ${
                       user.isActive 
                         ? 'bg-red-50 hover:bg-red-100 text-red-700' 
                         : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
@@ -313,7 +313,7 @@ export const UserManagement: React.FC = () => {
           <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl border border-slate-100">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-black text-slate-800">إضافة مستخدم جديد للنظام</h3>
-              <button onClick={() => setIsCreateModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setIsCreateModalOpen(false)} className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
                 <X size={18} />
               </button>
             </div>
@@ -341,7 +341,7 @@ export const UserManagement: React.FC = () => {
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value)}
-                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                  className="w-full min-h-[44px] px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
                   <option value="CASHIER">كاشير ونقطة بيع (CASHIER)</option>
                   <option value="PHARMACIST">صيدلي مسؤول (PHARMACIST)</option>
@@ -370,13 +370,13 @@ export const UserManagement: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/10 transition-colors"
+                  className="min-h-[44px] px-5 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/10 transition-colors"
                 >
                   حفظ المستخدم
                 </button>
@@ -389,7 +389,7 @@ export const UserManagement: React.FC = () => {
       {/* 5. User Permissions Customization Drawer / Modal */}
       {selectedUser && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col p-6 shadow-2xl border border-slate-100">
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[90dvh] flex flex-col p-4 sm:p-6 shadow-2xl border border-slate-100 overflow-x-hidden">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-black text-slate-800">
@@ -399,7 +399,7 @@ export const UserManagement: React.FC = () => {
                   يمكنك فرض استثناءات خاصة (السماح بالاستثناء ALLOW أو الحجب الصارم DENY)
                 </p>
               </div>
-              <button onClick={() => setSelectedUser(null)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setSelectedUser(null)} className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
                 <X size={20} />
               </button>
             </div>
@@ -423,7 +423,7 @@ export const UserManagement: React.FC = () => {
                             setSelectedUserRoles([...selectedUserRoles, r.id]);
                           }
                         }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
+                        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
                           isChecked 
                             ? 'bg-[#1E4D4D] text-white shadow-sm' 
                             : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
@@ -454,14 +454,14 @@ export const UserManagement: React.FC = () => {
                     return (
                       <div 
                         key={perm.key}
-                        className="flex items-center justify-between p-2.5 bg-white hover:bg-slate-50 rounded-xl border border-slate-100 text-xs"
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 p-2.5 bg-white hover:bg-slate-50 rounded-xl border border-slate-100 text-xs"
                       >
-                        <div>
-                          <span className="font-bold text-slate-700 block">{perm.description}</span>
-                          <span className="font-mono text-[10px] text-slate-400">{perm.key}</span>
+                        <div className="min-w-0 flex-1">
+                          <span className="font-bold text-slate-700 block break-words">{perm.description}</span>
+                          <span className="font-mono text-[10px] text-slate-400 break-all">{perm.key}</span>
                         </div>
 
-                        <div className="flex items-center gap-1 flex-wrap justify-end">
+                        <div className="w-full sm:w-auto flex items-center gap-1 flex-wrap justify-start sm:justify-end">
                           <button
                             type="button"
                             disabled={!canOverridePermissions || overridesLoading || !!overridesLoadError}
@@ -473,7 +473,7 @@ export const UserManagement: React.FC = () => {
                                 return next;
                               });
                             }}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
+                            className={`min-h-[44px] px-2.5 py-2 rounded-lg text-[10px] font-black transition-all ${
                               currentOverride === 'ALLOW' 
                                 ? 'bg-emerald-600 text-white' 
                                 : 'bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700'
@@ -486,7 +486,7 @@ export const UserManagement: React.FC = () => {
                             type="button"
                             disabled={!canOverridePermissions || overridesLoading || !!overridesLoadError}
                             onClick={() => setUserOverrides((prev) => { const next = { ...prev }; delete next[perm.key]; return next; })}
-                            className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${!currentOverride ? 'bg-[#1E4D4D] text-white' : 'bg-slate-100 text-slate-600'}`}
+                            className={`min-h-[44px] px-2.5 py-2 rounded-lg text-[10px] font-black transition-all ${!currentOverride ? 'bg-[#1E4D4D] text-white' : 'bg-slate-100 text-slate-600'}`}
                           >
                             موروث (INHERIT)
                           </button>
@@ -501,7 +501,7 @@ export const UserManagement: React.FC = () => {
                                 return next;
                               });
                             }}
-                            className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
+                            className={`min-h-[44px] px-2.5 py-2 rounded-lg text-[10px] font-black transition-all ${
                               currentOverride === 'DENY' ? 'bg-red-600 text-white' : 'bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700'
                             }`}
                           >
@@ -530,7 +530,7 @@ export const UserManagement: React.FC = () => {
                 type="button"
                 disabled={isSavingUser || overridesLoading || !!overridesLoadError || (!canManageRoles && !canOverridePermissions)}
                 onClick={handleSaveUserOverrides}
-                className="px-6 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/10 flex items-center gap-2 transition-colors"
+                className="min-h-[44px] px-6 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/10 flex items-center gap-2 transition-colors"
               >
                 {isSavingUser ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
                 <span>حفظ التغييرات الفورية</span>
