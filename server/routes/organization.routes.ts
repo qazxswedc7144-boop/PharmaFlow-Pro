@@ -231,6 +231,9 @@ router.post("/users", async (req, res: Response) => {
     const canCreateInBranch = branchId
       ? await AuthorizationService.can(actorContext, "users.create", { tenantId, branchId, bypassCache: true })
       : false;
+    if (!branchId && Array.isArray(roleIds) && roleIds.length > 0 && !canCreateTenantWide) {
+      return res.status(403).json({ success: false, error: "ROLE_ASSIGNMENT_REQUIRES_BRANCH_SCOPE" });
+    }
     if (!canCreateTenantWide && !canCreateInBranch) {
       return res.status(403).json({ success: false, error: "USER_CREATE_FORBIDDEN" });
     }

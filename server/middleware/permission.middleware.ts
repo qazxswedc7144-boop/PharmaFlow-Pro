@@ -183,7 +183,7 @@ export function requirePermission(permission: string) {
       }
 
       if (requiresOperationalBranch(permission) && !resolved.targetBranchId) {
-        denyPermission(res, permission);
+        res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", requiredPermission: permission });
         return;
       }
       const hasAccess = await AuthorizationService.can(resolved.userContext, permission, {
@@ -230,7 +230,7 @@ export function requireAnyPermission(permissions: string[]) {
       }
 
       if (permissions.some(requiresOperationalBranch) && !resolved.targetBranchId) {
-        denyPermission(res, undefined, permissions);
+        res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", requiredPermissions: permissions });
         return;
       }
       const hasAccess = await AuthorizationService.canAny(resolved.userContext, permissions, {

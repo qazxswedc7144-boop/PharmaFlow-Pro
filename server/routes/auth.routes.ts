@@ -266,6 +266,41 @@ authRouter.post("/register", authenticateToken, async (req: AuthenticatedRequest
       });
     }
 
+    const actorIdentity = await prisma.user.findFirst({
+      where: { id: req.user?.userId, isActive: true },
+      select: { id: true },
+    });
+    if (!actorIdentity) return res.status(401).json({ error: "ACCOUNT_INACTIVE_OR_NOT_FOUND" });
+    const actorMembership = await prisma.tenantUser.findFirst({
+      where: { tenantId: targetTenantId, userId: req.user!.userId, user: { isActive: true } },
+      select: { role: true },
+    });
+    if (!actorMembership) return res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
+
+    const actorContext = { userId: req.user!.userId, tenantId: targetTenantId, role: actorMembership.role };
+    const requestedBranchId = typeof branchId === "string" ? branchId.trim() : "";
+    let canCreateInTargetBranch = false;
+    if (requestedBranchId) {
+      const targetBranch = await prisma.branch.findFirst({
+        where: { id: requestedBranchId, tenantId: targetTenantId, isActive: true },
+        select: { id: true },
+      });
+      if (!targetBranch) return res.status(403).json({ error: "BRANCH_SCOPE_FORBIDDEN" });
+      canCreateInTargetBranch = await AuthorizationService.can(
+        actorContext,
+        "users.create",
+        { tenantId: targetTenantId, branchId: requestedBranchId, bypassCache: true },
+      );
+    }
+    const canCreateTenantWide = await AuthorizationService.can(
+      actorContext,
+      "users.create",
+      { tenantId: targetTenantId, bypassCache: true },
+    );
+    if (!canCreateTenantWide && !canCreateInTargetBranch) {
+      return res.status(403).json({ error: "PERMISSION_DENIED", requiredPermission: "users.create" });
+    }
+
     // 1. Validate inputs
     if (!username || typeof username !== "string" || username.trim().length < 3) {
       return res.status(400).json({
@@ -281,11 +316,6 @@ authRouter.post("/register", authenticateToken, async (req: AuthenticatedRequest
       });
     }
 
-    const actorIdentity = await prisma.user.findFirst({
-      where: { id: req.user?.userId, isActive: true },
-      select: { id: true },
-    });
-    if (!actorIdentity) return res.status(401).json({ error: "ACCOUNT_INACTIVE_OR_NOT_FOUND" });
     if (String(role).toUpperCase() === "PLATFORM_OWNER" || String(role).toUpperCase() === "SUPER_ADMIN") {
       return res.status(403).json({
         error: "PRIVILEGE_ESCALATION_FORBIDDEN",
@@ -333,39 +363,11 @@ authRouter.post("/register", authenticateToken, async (req: AuthenticatedRequest
       });
     }
 
-    const branchExists = await prisma.branch.findFirst({
-      where: { id: branchId, tenantId: targetTenantId, isActive: true }
-    });
-    if (!branchExists) {
-      return res.status(403).json({
-        error: "BRANCH_SCOPE_FORBIDDEN",
-        message: "The requested branch is not available in the authenticated tenant."
+    if (!requestedBranchId) {
+      return res.status(400).json({
+        error: "INVALID_INPUT",
+        message: "Branch ID is required and must be a non-empty string."
       });
-    }
-
-    const actorMembership = await prisma.tenantUser.findFirst({
-      where: { tenantId: targetTenantId, userId: req.user!.userId, user: { isActive: true } },
-      select: { role: true },
-    });
-    if (!actorMembership) return res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
-
-    const actorContext = {
-      userId: req.user!.userId,
-      tenantId: targetTenantId,
-      role: actorMembership.role,
-    };
-    const canCreateTenantWide = await AuthorizationService.can(
-      actorContext,
-      "users.create",
-      { tenantId: targetTenantId, bypassCache: true },
-    );
-    const canCreateInTargetBranch = await AuthorizationService.can(
-      actorContext,
-      "users.create",
-      { tenantId: targetTenantId, branchId, bypassCache: true },
-    );
-    if (!canCreateTenantWide && !canCreateInTargetBranch) {
-      return res.status(403).json({ error: "USER_CREATE_FORBIDDEN" });
     }
 
     // 3. Hash the password
@@ -399,7 +401,7 @@ authRouter.post("/register", authenticateToken, async (req: AuthenticatedRequest
       await tx.branchUser.create({
         data: {
           tenantId: targetTenantId,
-          branchId,
+          branchId: requestedBranchId,
           userId: newUser.id,
           isDefault: true
         }
@@ -418,7 +420,7 @@ authRouter.post("/register", authenticateToken, async (req: AuthenticatedRequest
             username: newUser.username,
             role: newUser.role,
             tenantId: targetTenantId,
-            branchId,
+            branchId: requestedBranchId,
             createdBy: req.user?.username || "SYSTEM"
           }),
           ipAddress: req.ip
