@@ -1,11 +1,13 @@
 // src/features/organization/components/RoleManagement.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   KeyRound, Plus, Copy, Trash2, Edit3, 
   Check, X, CheckCircle2, AlertCircle, RefreshCw 
 } from 'lucide-react';
 import { RoleItem, PermissionDefinition } from '../types';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
+import { filterRolePermissions } from './roleManagement.helpers';
+import { isProtectedPermissionKey } from './permissionMatrix.service';
 
 export const RoleManagement: React.FC = () => {
   const [roles, setRoles] = useState<RoleItem[]>([]);
@@ -20,6 +22,11 @@ export const RoleManagement: React.FC = () => {
   const [roleDescription, setRoleDescription] = useState('');
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [roleToDelete, setRoleToDelete] = useState<RoleItem | null>(null);
+  const [permissionSearch, setPermissionSearch] = useState('');
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+  const deleteCancelRef = useRef<HTMLButtonElement>(null);
+  const deleteConfirmRef = useRef<HTMLButtonElement>(null);
 
   const fetchRolesAndPermissions = async () => {
     setIsLoading(true);
@@ -42,6 +49,39 @@ export const RoleManagement: React.FC = () => {
     fetchRolesAndPermissions();
   }, []);
 
+  useEffect(() => {
+    if (!roleToDelete) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    deleteCancelRef.current?.focus();
+    const handleDialogKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setRoleToDelete(null);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = [deleteCancelRef.current, deleteConfirmRef.current].filter((item): item is HTMLButtonElement => !!item && !item.disabled);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!deleteDialogRef.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleDialogKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDialogKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [roleToDelete]);
+
   const handleOpenCreate = () => {
     setEditingRole(null);
     setRoleName('');
@@ -58,7 +98,7 @@ export const RoleManagement: React.FC = () => {
     setEditingRole(role);
     setRoleName(role.name);
     setRoleDescription(role.description || '');
-    setSelectedPermissions(role.permissions || []);
+    setSelectedPermissions((role.permissions || []).filter((key) => !isProtectedPermissionKey(key)));
     setIsModalOpen(true);
   };
 
@@ -79,14 +119,18 @@ export const RoleManagement: React.FC = () => {
       return;
     }
 
-    if (!confirm(`هل أنت متأكد من حذف الدور (${role.name}) نهائياً؟`)) return;
+    setRoleToDelete(role);
+  };
 
+  const confirmDeleteRole = async () => {
+    if (!roleToDelete || roleToDelete.isSystemRole) return;
     try {
-      await unifiedTransport.delete(`/api/rbac/roles/${role.id}`);
+      await unifiedTransport.delete(`/api/rbac/roles/${roleToDelete.id}`);
       setFeedback({ type: 'success', message: 'تم حذف الدور بنجاح.' });
-      fetchRolesAndPermissions();
-    } catch {
-      setFeedback({ type: 'error', message: 'فشل حذف الدور' });
+      setRoleToDelete(null);
+      void fetchRolesAndPermissions();
+    } catch (error: any) {
+      setFeedback({ type: 'error', message: error?.message || 'فشل حذف الدور. يمكنك إعادة المحاولة أو الإلغاء.' });
     }
   };
 
@@ -132,9 +176,9 @@ export const RoleManagement: React.FC = () => {
     }
   };
 
-  // Group permissions by module
+  const filteredPermissions = filterRolePermissions(permissions, permissionSearch);
   const modulesGrouped: Record<string, PermissionDefinition[]> = {};
-  for (const perm of permissions) {
+  for (const perm of filteredPermissions) {
     if (!modulesGrouped[perm.module]) {
       modulesGrouped[perm.module] = [];
     }
@@ -150,7 +194,7 @@ export const RoleManagement: React.FC = () => {
             {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
             <span>{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-slate-600">
+          <button onClick={() => setFeedback(null)} className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-600" aria-label="إغلاق الرسالة">
             <X size={15} />
           </button>
         </div>
@@ -167,7 +211,7 @@ export const RoleManagement: React.FC = () => {
           <button
             onClick={fetchRolesAndPermissions}
             disabled={isLoading}
-            className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-2xl border border-slate-200 transition-colors"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-2xl border border-slate-200 transition-colors"
             title="تحديث"
           >
             <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
@@ -175,7 +219,7 @@ export const RoleManagement: React.FC = () => {
           
           <button
             onClick={handleOpenCreate}
-            className="px-4 py-2.5 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-2xl text-xs font-bold shadow-lg shadow-emerald-950/15 flex items-center gap-2 transition-all"
+            className="min-h-[44px] px-4 py-2.5 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-2xl text-xs font-bold shadow-lg shadow-emerald-950/15 flex items-center gap-2 transition-all"
           >
             <Plus size={16} />
             <span>إنشاء دور مخصص</span>
@@ -209,7 +253,7 @@ export const RoleManagement: React.FC = () => {
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => handleDuplicate(role)}
-                    className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors"
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors"
                     title="استنساخ الدور"
                   >
                     <Copy size={14} />
@@ -219,15 +263,15 @@ export const RoleManagement: React.FC = () => {
                     <>
                       <button
                         onClick={() => handleOpenEdit(role)}
-                        className="p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-1.5 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors"
                         title="تعديل"
                       >
                         <Edit3 size={14} />
                       </button>
                       <button
                         onClick={() => handleDelete(role)}
-                        className="p-1.5 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded-lg transition-colors"
-                        title="حذف"
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-1.5 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded-lg transition-colors"
+                        title="حذف" aria-label={`حذف الدور ${role.name}`}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -274,7 +318,7 @@ export const RoleManagement: React.FC = () => {
               <h3 className="text-base font-black text-slate-800">
                 {editingRole ? `تعديل الدور: ${editingRole.name}` : 'إنشاء دور مخصص جديد'}
               </h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setIsModalOpen(false)} className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-600" aria-label="إغلاق نافذة الدور">
                 <X size={18} />
               </button>
             </div>
@@ -308,6 +352,7 @@ export const RoleManagement: React.FC = () => {
 
                 <div>
                   <h4 className="text-xs font-black text-slate-700 mb-2">تحديد الصلاحيات الممنوحة</h4>
+                  <input type="search" value={permissionSearch} onChange={(event) => setPermissionSearch(event.target.value)} placeholder="ابحث باسم الصلاحية أو المفتاح أو الوحدة..." aria-label="البحث عن صلاحية للدور" className="w-full min-h-[44px] mb-3 px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold" />
                   <div className="space-y-3">
                     {Object.entries(modulesGrouped).map(([modName, perms]) => (
                       <div key={modName} className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
@@ -327,7 +372,7 @@ export const RoleManagement: React.FC = () => {
                                 setSelectedPermissions(Array.from(newSet));
                               }
                             }}
-                            className="text-[10px] font-bold text-emerald-700 hover:underline"
+                            className="min-h-[44px] px-3 rounded-lg text-[10px] font-bold text-emerald-700 hover:bg-emerald-50"
                           >
                             تحديد/إلغاء الكل
                           </button>
@@ -337,10 +382,12 @@ export const RoleManagement: React.FC = () => {
                           {perms.map(p => {
                             const isChecked = selectedPermissions.includes(p.key);
                             return (
-                              <div
+                              <button
+                                type="button"
                                 key={p.key}
                                 onClick={() => togglePermission(p.key)}
-                                className={`p-2 rounded-xl text-xs cursor-pointer border transition-all flex items-center gap-2 ${
+                                aria-pressed={isChecked}
+                                className={`w-full min-h-[44px] text-right p-2 rounded-xl text-xs cursor-pointer border transition-all flex items-center gap-2 ${
                                   isChecked 
                                     ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-bold' 
                                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -355,7 +402,7 @@ export const RoleManagement: React.FC = () => {
                                   <span className="block text-[11px] font-bold">{p.description}</span>
                                   <span className="block text-[9px] font-mono text-slate-400">{p.key}</span>
                                 </div>
-                              </div>
+                              </button>
                             );
                           })}
                         </div>
@@ -369,20 +416,32 @@ export const RoleManagement: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-6 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/10 flex items-center gap-2 transition-colors"
+                  className="min-h-[44px] px-6 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-950/10 flex items-center gap-2 transition-colors"
                 >
                   {isSubmitting ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
                   <span>{editingRole ? 'حفظ التعديلات' : 'إنشاء الدور'}</span>
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {roleToDelete && (
+        <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div ref={deleteDialogRef} role="dialog" aria-modal="true" aria-labelledby="delete-role-dialog-title" aria-describedby="delete-role-dialog-description" tabIndex={-1} className="w-full max-w-md rounded-3xl bg-white p-5 sm:p-6 shadow-2xl border border-slate-100">
+            <h3 id="delete-role-dialog-title" className="text-base font-black text-slate-800">تأكيد حذف الدور</h3>
+            <p id="delete-role-dialog-description" className="mt-2 text-sm text-slate-600 leading-6">هل أنت متأكد من حذف الدور «{roleToDelete.name}» نهائياً؟ لا يمكن التراجع عن هذا الإجراء.</p>
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              <button ref={deleteCancelRef} type="button" onClick={() => setRoleToDelete(null)} className="min-h-[44px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">إلغاء</button>
+              <button ref={deleteConfirmRef} type="button" onClick={() => void confirmDeleteRole()} className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold">تأكيد الحذف</button>
+            </div>
           </div>
         </div>
       )}

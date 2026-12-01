@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { saveRolePermissions } from '@/features/organization/components/permissionMatrix.service';
+import { filterRolePermissions } from '@/features/organization/components/roleManagement.helpers';
 import type { RoleItem } from '@/features/organization/types';
 import { can, canAny, canAll, hasPermission, resolveCanonicalPermission, DEV_PREVIEW_PERMISSION_KEYS } from './permissions';
 import { useAuthStore } from '@/store/authStore';
@@ -27,6 +28,20 @@ describe('Permission matrix role updates', () => {
     const put = vi.fn();
     await expect(saveRolePermissions(role, [key], allowed, { put })).rejects.toThrow('PERMISSION_NOT_ASSIGNABLE');
     expect(put).not.toHaveBeenCalled();
+  });
+});
+
+describe('Role management permission search', () => {
+  const catalog = [
+    { key: 'sales.invoice.view', module: 'sales', action: 'view', description: 'عرض فواتير المبيعات' },
+    { key: 'users.roles.manage', module: 'users', action: 'manage', description: 'إدارة الأدوار' },
+    { key: 'platform.tenants.read', module: 'platform', action: 'view', description: 'منصة' },
+    { key: 'system.admin_reset', module: 'system', action: 'manage', description: 'إعادة ضبط' },
+  ];
+  it('searches description, key, and module while excluding protected platform permissions', () => {
+    expect(filterRolePermissions(catalog, 'فواتير').map((item) => item.key)).toEqual(['sales.invoice.view']);
+    expect(filterRolePermissions(catalog, 'users').map((item) => item.key)).toEqual(['users.roles.manage']);
+    expect(filterRolePermissions(catalog, '').map((item) => item.key)).toEqual(['sales.invoice.view', 'users.roles.manage']);
   });
 });
 
