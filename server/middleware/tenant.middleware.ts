@@ -95,6 +95,7 @@ export async function tenantContextMiddleware(
   }
 
   const isLocalDevUser = isDevLocalTokenAllowed() && extractedUserId === "local-admin";
+  const isPlatformControlRoute = req.path === "/platform" || req.path.startsWith("/platform/");
   let currentRole = String(tokenRole || "").toUpperCase();
   let isPlatformOwner = false;
   let tenantMembership: { role: string } | null = null;
@@ -123,12 +124,12 @@ export async function tenantContextMiddleware(
         where: { tenantId: finalTenantId, userId: extractedUserId, user: { isActive: true } },
         select: { role: true },
       });
-      if (!tenantMembership && !isPlatformOwner) {
+      if (!tenantMembership && !(isPlatformOwner && isPlatformControlRoute)) {
         res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
         return;
       }
 
-      if (isPlatformOwner) {
+      if (isPlatformOwner && isPlatformControlRoute) {
         tokenRole = "PLATFORM_OWNER";
       } else if (tenantMembership) {
         let effectiveTenantRole = String(tenantMembership.role || "").toUpperCase();
@@ -152,7 +153,7 @@ export async function tenantContextMiddleware(
         }
 
         const tenantRole = String(tokenRole || tenantMembership?.role || "").toUpperCase();
-        if (!isPlatformOwner && tenantRole !== "TENANT_ADMIN" && tenantRole !== "OWNER") {
+        if (!isPlatformControlRoute && (isPlatformOwner || (tenantRole !== "TENANT_ADMIN" && tenantRole !== "OWNER"))) {
           const branchMembership = await prisma.branchUser.findFirst({
             where: { tenantId: finalTenantId, userId: extractedUserId, branchId: extractedBranchId },
             select: { id: true },

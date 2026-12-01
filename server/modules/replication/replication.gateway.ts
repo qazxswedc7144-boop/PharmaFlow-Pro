@@ -184,20 +184,18 @@ export class ReplicationGateway {
     const isPlatformOwner = String(user.role).toUpperCase() === "PLATFORM_OWNER";
     let effectiveRole = String(user.role).toUpperCase();
 
-    if (!isPlatformOwner) {
-      const membership = await prisma.tenantUser.findFirst({
-        where: { tenantId, userId, user: { isActive: true } },
-        select: { role: true },
-      });
-      if (!membership) return null;
+    const membership = await prisma.tenantUser.findFirst({
+      where: { tenantId, userId, user: { isActive: true } },
+      select: { role: true },
+    });
+    if (!membership) return null;
 
-      effectiveRole = String(membership.role || "").toUpperCase();
-      if (effectiveRole === "STAFF") {
-        const membershipCount = await prisma.tenantUser.count({
-          where: { userId, user: { isActive: true } },
-        });
-        if (membershipCount === 1) effectiveRole = String(user.role).toUpperCase();
-      }
+    effectiveRole = String(membership.role || "").toUpperCase();
+    if (effectiveRole === "STAFF") {
+      const membershipCount = await prisma.tenantUser.count({
+        where: { userId, user: { isActive: true } },
+      });
+      if (membershipCount === 1 && !isPlatformOwner) effectiveRole = String(user.role).toUpperCase();
     }
 
     if (branchId) {
@@ -207,7 +205,7 @@ export class ReplicationGateway {
       });
       if (!branch) return null;
 
-      if (!isPlatformOwner && effectiveRole !== "TENANT_ADMIN" && effectiveRole !== "OWNER") {
+      if (isPlatformOwner || (effectiveRole !== "TENANT_ADMIN" && effectiveRole !== "OWNER")) {
         const branchMembership = await prisma.branchUser.findFirst({
           where: { tenantId, userId, branchId },
           select: { id: true },

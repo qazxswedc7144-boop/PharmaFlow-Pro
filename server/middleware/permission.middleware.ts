@@ -22,6 +22,7 @@ async function resolveBranchContext(
   authReq: AuthenticatedRequest,
   req: Request,
   targetBranchId?: string | null,
+  allowPlatformControl = false,
 ): Promise<ResolvedBranchContext | null> {
   const actor = authReq.user;
   if (!actor) return null;
@@ -52,7 +53,7 @@ async function resolveBranchContext(
     where: { tenantId, userId: actor.userId },
     select: { role: true },
   });
-  if (!tenantMembership && !isPlatformOwner) return null;
+  if (!tenantMembership && !(isPlatformOwner && allowPlatformControl)) return null;
 
   const claimedBranchId = actor.branchId || undefined;
   let trustedBranchId: string | undefined;
@@ -106,9 +107,7 @@ async function resolveBranchContext(
 
   const tenantRole = String(tenantMembership?.role || "").toUpperCase();
   const isTenantWideAdmin =
-    tenantRole === "TENANT_ADMIN" ||
-    tenantRole === "OWNER" ||
-    isPlatformOwner;
+    !isPlatformOwner && (tenantRole === "TENANT_ADMIN" || tenantRole === "OWNER");
 
   // ADMIN is deliberately not a tenant-wide bypass. Ordinary users must
   // possess an actual BranchUser row for the selected branch.
@@ -118,7 +117,7 @@ async function resolveBranchContext(
   // after the matching BranchUser membership has been verified in PostgreSQL.
   const policyContext: UserIdentityContext = {
     ...userContext,
-    role: isTenantWideAdmin ? "TENANT_ADMIN" : actor.role,
+    role: isTenantWideAdmin ? "TENANT_ADMIN" : (isPlatformOwner ? "STAFF" : (tenantRole || actor.role)),
     branchId: isTenantWideAdmin ? trustedBranchId : targetMembership!.branchId,
   };
 
@@ -175,7 +174,8 @@ export function requirePermission(permission: string) {
         denyPermission(res, permission);
         return;
       }
-      const resolved = await resolveBranchContext(authReq, req, targetBranchId);
+      const isPlatformControl = permission.startsWith("platform.") || permission === "system.admin_reset";
+      const resolved = await resolveBranchContext(authReq, req, targetBranchId, isPlatformControl);
       if (!resolved) {
         denyPermission(res, permission);
         return;
@@ -217,7 +217,8 @@ export function requireAnyPermission(permissions: string[]) {
         denyPermission(res, undefined, permissions);
         return;
       }
-      const resolved = await resolveBranchContext(authReq, req, targetBranchId);
+      const isPlatformControl = permissions.length > 0 && permissions.every((key) => key.startsWith("platform.") || key === "system.admin_reset");
+      const resolved = await resolveBranchContext(authReq, req, targetBranchId, isPlatformControl);
       if (!resolved) {
         denyPermission(res, undefined, permissions);
         return;

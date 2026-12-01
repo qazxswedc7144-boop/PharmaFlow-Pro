@@ -9,12 +9,6 @@ const TENANT_WIDE_ADMIN_ROLES = new Set<string>([
   'OWNER',
 ]);
 
-/**
- * الأدوار الوحيدة التي يُسمح لها بعبور حدود المؤسسات (tenants).
- * ⚠️ لا تضف أي دور آخر هنا إلا بمراجعة أمنية صريحة.
- */
-const PLATFORM_WIDE_ROLES = new Set<string>();
-
 export class PolicyEngine {
   /**
    * تقييم صلاحية المستخدم للوصول إلى فرع محدد.
@@ -61,8 +55,6 @@ export class PolicyEngine {
   ): boolean {
     // مورد بلا فرع — مسموح (سيُفحص على مستوى آخر إن لزم).
     if (!targetBranchId) return true;
-
-    const roleUpper = (user.role || '').toUpperCase();
 
     // Platform ownership does not create tenant membership or cross-tenant access.
     if (!user.tenantId || !targetBranchTenantId) return false;
@@ -138,9 +130,7 @@ export class PolicyEngine {
     targetRole: string | null | undefined,
     targetTenantId: string | null | undefined,
   ): boolean {
-    const actorRole = (actor.role || '').toUpperCase();
-
-    // غير ذلك: يجب أن يكون المستخدم الهدف في نفس المؤسسة.
+    // يجب أن يكون المستخدم الهدف في نفس المؤسسة.
     if (!actor.tenantId || !targetTenantId) return false;
     if (actor.tenantId !== targetTenantId) return false;
 

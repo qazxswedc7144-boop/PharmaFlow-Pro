@@ -72,7 +72,7 @@ export class AuthorizationService {
           select: { id: true },
         });
         if (!branch) throw new Error("RBAC_BRANCH_NOT_IN_TENANT");
-        if (baseRole !== "TENANT_ADMIN" && baseRole !== "OWNER") {
+        if (membership.user.role === "PLATFORM_OWNER" || (baseRole !== "TENANT_ADMIN" && baseRole !== "OWNER")) {
           const branchMembership = await prisma.branchUser.findFirst({
             where: { tenantId, userId, branchId },
             select: { branchId: true },
@@ -129,6 +129,12 @@ export class AuthorizationService {
         if (!permissionKey) throw new Error("RBAC_OVERRIDE_PERMISSION_DATA_INVALID");
         if (override.effect === "ALLOW") effectivePermissions.add(permissionKey);
         else if (override.effect === "DENY") effectivePermissions.delete(permissionKey);
+      }
+
+      if (membership.user.role === "PLATFORM_OWNER") {
+        // Even an explicitly assigned tenant role cannot turn platform ownership
+        // into implicit cross-branch Sync authority.
+        effectivePermissions.delete("sync.all_branches");
       }
 
       PermissionService.setCachedPermissions(

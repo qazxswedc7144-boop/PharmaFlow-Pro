@@ -127,27 +127,28 @@ export function requireRoles(allowedRoles: Role[]) {
         return;
       }
 
-      let effectiveRole = currentRole;
-      if (currentRole !== "PLATFORM_OWNER") {
-        const tenantId = authenticatedReq.user.tenantId;
-        if (!tenantId) {
-          res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-          return;
-        }
-        const membership = await prisma.tenantUser.findFirst({
-          where: { tenantId, userId: authenticatedReq.user.userId, user: { isActive: true } },
-          select: { role: true },
+      // requireRoles protects tenant-operational routes. Platform ownership
+      // alone is never a tenant role and cannot bypass TenantUser membership.
+      const tenantId = authenticatedReq.user.tenantId;
+      if (!tenantId) {
+        res.status(403).json({ error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+        return;
+      }
+      const membership = await prisma.tenantUser.findFirst({
+        where: { tenantId, userId: authenticatedReq.user.userId, user: { isActive: true } },
+        select: { role: true },
+      });
+      if (!membership) {
+        res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
+        return;
+      }
+      let effectiveRole = String(membership.role || "").toUpperCase();
+      if (effectiveRole === "STAFF") {
+        const membershipCount = await prisma.tenantUser.count({
+          where: { userId: authenticatedReq.user.userId, user: { isActive: true } },
         });
-        if (!membership) {
-          res.status(403).json({ error: "TENANT_MEMBERSHIP_REQUIRED" });
-          return;
-        }
-        effectiveRole = String(membership.role || "").toUpperCase();
-        if (effectiveRole === "STAFF") {
-          const membershipCount = await prisma.tenantUser.count({
-            where: { userId: authenticatedReq.user.userId, user: { isActive: true } },
-          });
-          if (membershipCount === 1) effectiveRole = currentRole;
+        if (membershipCount === 1 && currentRole !== "PLATFORM_OWNER" && currentRole !== "SUPER_ADMIN") {
+          effectiveRole = currentRole;
         }
       }
 
