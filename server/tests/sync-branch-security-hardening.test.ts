@@ -110,17 +110,16 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     });
 
     expect(response.success).toBe(true);
-    expect(prisma.branch.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: branchId, tenantId }
-    }));
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    expect(AuthorizationService.getUserEffectivePermissions).toHaveBeenCalledWith(
+      tenantId, userId, "CASHIER", branchId,
+      { allowCrossBranchSync: true, bypassCache: true },
+    );
   });
 
   it("Scenario 2: Unauthorized User (Member of tenant but not that branch) -> FAIL (403)", async () => {
-    // Branch exists in tenant
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
-    // User is NOT member of branch
-    (prisma.branchUser.findFirst as any).mockResolvedValue(null);
-    (prisma.userRole.findFirst as any).mockResolvedValue(null);
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    (AuthorizationService.getUserEffectivePermissions as any).mockRejectedValue(new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED"));
 
     const response = await SyncProcessorService.processBatch({
       envelope: defaultEnvelope,
@@ -131,12 +130,12 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
 
     expect(response.success).toBe(false);
     expect(response.errorCode).toBe("BRANCH_MEMBERSHIP_REQUIRED");
-    expect(response.error).toContain("دون عضوية فرعية صريحة");
+    expect(response.error).toContain("لا توجد عضوية موثقة");
   });
 
   it("Scenario 3: Cross-tenant branch (Branch exists but in another tenant) -> FAIL (BRANCH_NOT_IN_TENANT)", async () => {
-    // Branch DOES NOT exist in this tenant
-    (prisma.branch.findFirst as any).mockResolvedValue(null);
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    (AuthorizationService.getUserEffectivePermissions as any).mockRejectedValue(new Error("RBAC_BRANCH_NOT_IN_TENANT"));
 
     const response = await SyncProcessorService.processBatch({
       envelope: defaultEnvelope,
@@ -149,9 +148,9 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     expect(response.errorCode).toBe("BRANCH_NOT_IN_TENANT");
   });
 
-  it("Scenario 4: TENANT_ADMIN without branchUser membership is rejected", async () => {
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
-    (prisma.branchUser.findFirst as any).mockResolvedValue(null);
+  it("Scenario 4: TENANT_ADMIN without branchUser membership is rejected unless sync.all_branches is explicitly granted", async () => {
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    (AuthorizationService.getUserEffectivePermissions as any).mockRejectedValue(new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED"));
 
     const response = await SyncProcessorService.processBatch({
       envelope: defaultEnvelope,
@@ -162,9 +161,10 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
 
     expect(response.success).toBe(false);
     expect(response.errorCode).toBe("BRANCH_MEMBERSHIP_REQUIRED");
-    expect(prisma.branchUser.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { userId, branchId, tenantId }
-    }));
+    expect(AuthorizationService.getUserEffectivePermissions).toHaveBeenCalledWith(
+      tenantId, userId, "TENANT_ADMIN", branchId,
+      { allowCrossBranchSync: true, bypassCache: true },
+    );
   });
 
   it.each(["ADMIN", "PLATFORM_OWNER", "TENANT_ADMIN", "SUPER_ADMIN"])(
@@ -295,7 +295,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     expect(response.summary.conflicts).toContain("mutation-conflict-1");
     expect(response.success).toBe(false);
     expect(prisma.product.update).not.toHaveBeenCalled();
-    expect(SyncConflictService.evaluateConflict).toHaveBeenCalledWith(expect.objectContaining({ allowCrossBranch: false }));
+    expect((SyncConflictService.evaluateConflict as any).mock.calls[0][0]).not.toHaveProperty("allowCrossBranch");
   });
 
   it("Scenario 10: An idempotent DUPLICATE remains a successful batch result", async () => {
@@ -337,12 +337,8 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
   });
 
   it("Scenario 8: UserRole assignment alone does not replace branchUser membership", async () => {
-     // Branch exists in tenant
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
-    // User is NOT in branchUser
-    (prisma.branchUser.findFirst as any).mockResolvedValue(null);
-    // User IS in userRole for this branch
-    (prisma.userRole.findFirst as any).mockResolvedValue({ id: "role-assignment-1" });
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    (AuthorizationService.getUserEffectivePermissions as any).mockRejectedValue(new Error("RBAC_BRANCH_MEMBERSHIP_REQUIRED"));
 
     const response = await SyncProcessorService.processBatch({
       envelope: defaultEnvelope,
@@ -355,7 +351,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     expect(response.errorCode).toBe("BRANCH_MEMBERSHIP_REQUIRED");
   });
 
-  it("passes cross-branch authority only from effective server permissions", async () => {
+  it("sync.all_branches does not bypass entity-level branch conflict checks", async () => {
     const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
     (AuthorizationService.getUserEffectivePermissions as any).mockResolvedValue(
       new Set(["inventory.product.update", "sync.all_branches"])
@@ -386,7 +382,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     });
     expect(response.success).toBe(false);
     expect(response.summary.conflicts).toContain("mutation-cross-branch-authorized");
-    expect(SyncConflictService.evaluateConflict).toHaveBeenCalledWith(expect.objectContaining({ allowCrossBranch: true }));
+    expect((SyncConflictService.evaluateConflict as any).mock.calls[0][0]).not.toHaveProperty("allowCrossBranch");
   });
 
 });

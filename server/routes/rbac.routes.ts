@@ -408,6 +408,10 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
         { tenantId, bypassCache: true },
       );
       if (!actorDecision.allowed) {
+        if (actorDecision.reason === "RBAC_PERMISSION_DATA_UNAVAILABLE" || actorDecision.reason === "PLATFORM_IDENTITY_UNAVAILABLE") {
+          res.status(503).json({ success: false, error: "RBAC_DATA_UNAVAILABLE", reasonCode: actorDecision.reason });
+          return;
+        }
         res.status(403).json({ success: false, error: "PERMISSION_DENIED", reasonCode: "ACTOR_USERS_VIEW_REQUIRED" });
         return;
       }
@@ -485,6 +489,10 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
         permissionKey,
         evaluationContext,
       );
+      if (decision.reason === "RBAC_PERMISSION_DATA_UNAVAILABLE" || decision.reason === "PLATFORM_IDENTITY_UNAVAILABLE") {
+        res.status(503).json({ success: false, error: "RBAC_DATA_UNAVAILABLE", reasonCode: decision.reason });
+        return;
+      }
       const permissionSources = await AuthorizationService.getPermissionSources(
         tenantId,
         targetUser.id,

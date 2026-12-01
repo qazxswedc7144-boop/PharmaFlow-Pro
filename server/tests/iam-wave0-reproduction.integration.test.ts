@@ -2381,5 +2381,212 @@ definePostgresHttpSuite(
       expect(explicitlyAuthorized.hasConflict).toBe(false);
     });
 
+
+    it("U6 evaluates branch permission from PostgreSQL with role source and DENY precedence", async () => {
+      const username = `ci_u6_branch_eval_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const target = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, branchId: ctx.branchAId } });
+
+      const allowedRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `U6 allowed ${ctx.suffix}`,
+        permissions: ["inventory.adjust"],
+      });
+      createdRoleIds.push(allowedRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, target.id, [allowedRole.id], ctx.branchAId);
+
+      const allowed = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=inventory.adjust`,
+      );
+      expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
+      expect(allowed.body.data).toMatchObject({
+        userId: target.id,
+        branchId: ctx.branchAId,
+        permissionKey: "inventory.adjust",
+        outcome: "ALLOWED",
+        allowed: true,
+        reasonCode: "PERMISSION_GRANTED",
+      });
+      expect(allowed.body.data.permissionSource).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: "ASSIGNED_ROLE", roleId: allowedRole.id, scope: "BRANCH" }),
+      ]));
+
+      const denied = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=accounting.journal.post`,
+      );
+      expect(denied.status).toBe(200);
+      expect(denied.body.data.outcome).toBe("PERMISSION_DENIED");
+      expect(denied.body.data.allowed).toBe(false);
+
+      const denyRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `U6 deny precedence ${ctx.suffix}`,
+        permissions: ["accounting.journal.post"],
+      });
+      createdRoleIds.push(denyRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, target.id, [denyRole.id], ctx.branchAId);
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, target.id, "accounting.journal.post", "DENY", ctx.userAId);
+
+      const explicitDeny = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=accounting.journal.post`,
+      );
+      expect(explicitDeny.status).toBe(200);
+      expect(explicitDeny.body.data).toMatchObject({
+        outcome: "PERMISSION_DENIED",
+        allowed: false,
+        reasonCode: "EXPLICIT_DENY_OVERRIDE",
+      });
+      expect(explicitDeny.body.data.permissionSource).toEqual([
+        expect.objectContaining({ type: "USER_OVERRIDE", effect: "DENY" }),
+      ]);
+    });
+
+    it("U6 permits only the explicit Sync cross-branch exception and does not grant other operations", async () => {
+      const username = `ci_u6_sync_scope_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const target = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+      const syncRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `U6 sync all branches ${ctx.suffix}`,
+        permissions: ["sync.all_branches"],
+      });
+      createdRoleIds.push(syncRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, target.id, [syncRole.id]);
+
+      const allowed = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sync.all_branches`,
+      );
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.data).toMatchObject({ outcome: "ALLOWED", allowed: true });
+
+      const missingSyncPermission = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sync.trigger`,
+      );
+      expect(missingSyncPermission.body.data).toMatchObject({ outcome: "PERMISSION_DENIED", allowed: false });
+
+      const operational = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
+      );
+      expect(operational.status).toBe(200);
+      expect(operational.body.data).toMatchObject({
+        outcome: "BRANCH_MEMBERSHIP_REQUIRED",
+        allowed: false,
+        reasonCode: "BRANCH_MEMBERSHIP_REQUIRED",
+      });
+    });
+
+    it("U6 hides foreign, inactive, and non-member resources behind RESOURCE_NOT_FOUND", async () => {
+      const username = `ci_u6_resource_scope_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const target = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+
+      const foreignBranch = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchBId)}&permissionKey=sales.invoice.create`,
+      );
+      expect(foreignBranch.body.data).toMatchObject({ outcome: "RESOURCE_NOT_FOUND", allowed: false });
+
+      const foreignUser = await http(
+        `/api/rbac/users/${ctx.userBId}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
+      );
+      expect(foreignUser.body.data).toMatchObject({ outcome: "RESOURCE_NOT_FOUND", allowed: false });
+
+      await prisma.user.update({ where: { id: target.id }, data: { isActive: false } });
+      const inactiveUser = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
+      );
+      expect(inactiveUser.body.data).toMatchObject({ outcome: "RESOURCE_NOT_FOUND", allowed: false });
+    });
+
+    it("U6 requires actor tenant membership and users.view for another user's evaluation", async () => {
+      const targetName = `ci_u6_actor_target_${ctx.suffix}`;
+      const noViewName = `ci_u6_actor_no_view_${ctx.suffix}`;
+      const noMemberName = `ci_u6_actor_no_member_${ctx.suffix}`;
+      createdUsernames.push(targetName, noViewName, noMemberName);
+      const target = await prisma.user.create({
+        data: { username: targetName, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, branchId: ctx.branchAId } });
+
+      const noView = await prisma.user.create({
+        data: { username: noViewName, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: noView.id, role: "CASHIER" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: noView.id, branchId: ctx.branchAId } });
+      const noViewToken = tokenFor(noView.id, noViewName, "CASHIER", ctx.tenantAId, ctx.branchAId);
+
+      const noViewResponse = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
+        { token: noViewToken },
+      );
+      expect(noViewResponse.status).toBe(403);
+      expect(noViewResponse.body.error).toBe("PERMISSION_DENIED");
+
+      const noMember = await prisma.user.create({
+        data: { username: noMemberName, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      const noMemberToken = tokenFor(noMember.id, noMemberName, "CASHIER", ctx.tenantAId, ctx.branchAId);
+      const noMemberResponse = await http(
+        `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
+        { token: noMemberToken },
+      );
+      expect(noMemberResponse.status).toBe(403);
+      expect(noMemberResponse.body.error).toBe("TENANT_MEMBERSHIP_REQUIRED");
+    });
+
+    it("U6 returns a technical unavailable response when PostgreSQL RBAC data cannot be read", async () => {
+      const username = `ci_u6_db_failure_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const target = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, branchId: ctx.branchAId } });
+
+      await prisma.$executeRawUnsafe('ALTER TABLE "user_permission_overrides" RENAME TO "u6_user_permission_overrides_down"');
+      try {
+        const response = await http(
+          `/api/rbac/users/${target.id}/effective-permissions?branchId=${encodeURIComponent(ctx.branchAId)}&permissionKey=sales.invoice.create`,
+        );
+        expect(response.status).toBe(503);
+        expect(response.body.error).toBe("RBAC_DATA_UNAVAILABLE");
+      } finally {
+        await prisma.$executeRawUnsafe('ALTER TABLE "u6_user_permission_overrides_down" RENAME TO "user_permission_overrides"');
+      }
+    });
+
+    it("TENANT_ADMIN and OWNER share tenant-management permissions without operational defaults", async () => {
+      const tenantAdminPermissions = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, ctx.userAId);
+      const ownerName = `ci_u6_owner_role_${ctx.suffix}`;
+      createdUsernames.push(ownerName);
+      const owner = await prisma.user.create({
+        data: { username: ownerName, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, role: "OWNER" } });
+      const ownerPermissions = await AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, owner.id);
+
+      const managementKeys = [
+        "users.view", "users.create", "users.update", "users.delete",
+        "users.roles.manage", "users.permissions.override",
+        "organization.view", "organization.manage", "branches.view", "branches.manage",
+      ];
+      for (const key of managementKeys) {
+        expect(tenantAdminPermissions.has(key), `TENANT_ADMIN missing ${key}`).toBe(true);
+        expect(ownerPermissions.has(key), `OWNER missing ${key}`).toBe(true);
+      }
+      for (const key of ["sales.invoice.create", "purchases.invoice.create", "inventory.product.create", "accounting.journal.post", "sync.all_branches"]) {
+        expect(tenantAdminPermissions.has(key), `TENANT_ADMIN unexpectedly has ${key}`).toBe(false);
+        expect(ownerPermissions.has(key), `OWNER unexpectedly has ${key}`).toBe(false);
+      }
+      expect((await http("/api/organization/branches", { token: ctx.tokenA })).status).toBe(200);
+    });
+
   }
 );
