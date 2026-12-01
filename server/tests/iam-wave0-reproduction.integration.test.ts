@@ -261,7 +261,7 @@ definePostgresHttpSuite(
       const branchMembership = await prisma.branchUser.findFirst({
         where: { tenantId: ctx.tenantAId, userId: persisted!.id, branchId: ctx.branchAId },
       });
-      expect(membership?.role).toBe("STAFF");
+      expect(membership?.role).toBe("CASHIER");
       expect(branchMembership).not.toBeNull();
     });
 
@@ -603,7 +603,7 @@ definePostgresHttpSuite(
       await prisma.branchUser.create({
         data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
       });
-      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "reports.financial.view", "DENY");
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "reports.financial.view", "DENY", ctx.userAId);
       const token = tokenFor(user.id, username, "ACCOUNTANT", ctx.tenantAId, ctx.branchAId);
 
       const summary = await http("/api/consolidation/summary", { token });
@@ -1065,8 +1065,8 @@ definePostgresHttpSuite(
       await prisma.branchUser.create({
         data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
       });
-      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.account.view", "DENY");
-      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.journal.post", "DENY");
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.account.view", "DENY", ctx.userAId);
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.journal.post", "DENY", ctx.userAId);
 
       const token = tokenFor(user.id, username, "ACCOUNTANT", ctx.tenantAId, ctx.branchAId);
       const accounts = await http("/api/accounting/accounts", { token });
@@ -1090,7 +1090,7 @@ definePostgresHttpSuite(
       await prisma.branchUser.create({
         data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
       });
-      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "users.create", "DENY");
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "users.create", "DENY", ctx.userAId);
 
       const token = tokenFor(user.id, username, "ADMIN", ctx.tenantAId, ctx.branchAId);
       const result = await http("/api/auth/register", { method: "POST", body: {}, token });
@@ -1173,7 +1173,7 @@ definePostgresHttpSuite(
       await prisma.branchUser.create({
         data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
       });
-      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.period.manage", "DENY");
+      await RoleService.setUserPermissionOverride(ctx.tenantAId, user.id, "accounting.period.manage", "DENY", ctx.userAId);
 
       const token = tokenFor(user.id, username, "ADMIN", ctx.tenantAId, ctx.branchAId);
       const result = await http("/api/accounting/periods", {
