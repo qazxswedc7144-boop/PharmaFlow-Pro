@@ -275,7 +275,7 @@ definePostgresHttpSuite(
     });
 
     it("does not report override save success when PostgreSQL write fails", async () => {
-      await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION pharmaflow_fail_override_write() RETURNS trigger AS $ BEGIN RAISE EXCEPTION 'simulated PostgreSQL write failure'; END; $ LANGUAGE plpgsql`);
+      await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION pharmaflow_fail_override_write() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'simulated PostgreSQL write failure'; END; $$ LANGUAGE plpgsql`);
       await prisma.$executeRawUnsafe(`CREATE TRIGGER pharmaflow_fail_override_write_trigger BEFORE INSERT OR UPDATE ON "user_permission_overrides" FOR EACH ROW EXECUTE FUNCTION pharmaflow_fail_override_write()`);
       try {
         await expect(RoleService.setUserPermissionOverride(ctx.tenantAId, cashierId, "users.create", "ALLOW", ctx.userAId))
