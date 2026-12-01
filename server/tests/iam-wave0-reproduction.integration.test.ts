@@ -2228,6 +2228,10 @@ definePostgresHttpSuite(
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
       expect((await http("/api/v1/sync/status", { token })).status).toBe(403);
       expect((await http("/api/replication/status", { token })).status).toBe(403);
+      expect((await http("/api/v1/sync/push", { method: "POST", token, body: {} })).status).toBe(403);
+      expect((await http("/api/replication/recover", {
+        method: "POST", token, body: { branchId: ctx.branchAId, lastKnownSequence: 0 },
+      })).status).toBe(403);
       await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, branchId: ctx.branchAId } });
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
       const role = await RoleService.createRole(ctx.tenantAId, {
@@ -2258,6 +2262,10 @@ definePostgresHttpSuite(
         "inventory.product.view", { tenantId: ctx.tenantAId, branchId: ctx.branchAId },
       )).toBe(false);
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
+      expect((await http("/api/v1/sync/push", { method: "POST", token, body: {} })).status).toBe(403);
+      expect((await http("/api/replication/recover", {
+        method: "POST", token, body: { branchId: ctx.branchAId, lastKnownSequence: 0 },
+      })).status).toBe(403);
 
       await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, branchId: ctx.branchAId } });
       PermissionService.invalidateUserCache(ctx.tenantAId, owner.id);
