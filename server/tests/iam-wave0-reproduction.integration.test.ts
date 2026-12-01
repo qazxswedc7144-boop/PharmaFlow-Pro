@@ -1774,6 +1774,50 @@ definePostgresHttpSuite(
       });
       await expectRevoked(platformOwnerSession);
 
+
+      const branchMembershipSession = await createSession("branch-membership");
+      await prisma.branchUser.deleteMany({
+        where: {
+          tenantId: ctx.tenantAId,
+          userId: branchMembershipSession.user.id,
+          branchId: ctx.branchAId,
+        },
+      });
+      const branchServerSocket = (ReplicationGateway as any).activeSockets.get(
+        branchMembershipSession.ack.session.sessionId,
+      );
+      branchServerSocket.session.authorizationCheckedAt = Date.now();
+      const revokedEvent = {
+        id: `iamws-branch-revoked-${ctx.suffix}`,
+        type: "InventoryUpdated",
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        timestamp: new Date().toISOString(),
+        payload: { mustNotBeDelivered: true },
+        sequence: 1,
+        vectorClock: {},
+        scope: "SAME_BRANCH",
+      };
+      const receivedAfterRevocation = new Promise<any>((resolve) => {
+        const timer = setTimeout(() => resolve(null), 150);
+        branchMembershipSession.socket.once("message", (raw) => {
+          clearTimeout(timer);
+          resolve(JSON.parse(raw.toString()));
+        });
+      });
+      const branchRevokedClose = new Promise<number>((resolve) => {
+        branchMembershipSession.socket.once("close", (code) => resolve(code));
+      });
+      await (ReplicationGateway as any).routeEventToClients(revokedEvent, `branch:${ctx.branchAId}`);
+      const postRevocationMessage = await receivedAfterRevocation;
+      const branchRevokedCode = await Promise.race([
+        branchRevokedClose,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
+      ]);
+      if (branchRevokedCode === null) branchMembershipSession.socket.terminate();
+      expect(postRevocationMessage).toBeNull();
+      expect(branchRevokedCode).toBe(4403);
+
       const disabledSession = await createSession("disabled");
       await prisma.user.update({
         where: { id: disabledSession.user.id },
