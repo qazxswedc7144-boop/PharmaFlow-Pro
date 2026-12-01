@@ -7,14 +7,13 @@ import { UserIdentityContext } from './types.js';
 const TENANT_WIDE_ADMIN_ROLES = new Set<string>([
   'TENANT_ADMIN',
   'OWNER',
-  'PLATFORM_OWNER',
 ]);
 
 /**
  * الأدوار الوحيدة التي يُسمح لها بعبور حدود المؤسسات (tenants).
  * ⚠️ لا تضف أي دور آخر هنا إلا بمراجعة أمنية صريحة.
  */
-const PLATFORM_WIDE_ROLES = new Set<string>(['PLATFORM_OWNER']);
+const PLATFORM_WIDE_ROLES = new Set<string>();
 
 export class PolicyEngine {
   /**
@@ -32,12 +31,7 @@ export class PolicyEngine {
     const roleUpper = (user.role || '').toUpperCase();
     const rolesUpper = (user.roles || []).map((r) => r.toUpperCase());
 
-    const isPlatformWide =
-      PLATFORM_WIDE_ROLES.has(roleUpper) ||
-      rolesUpper.some((r) => PLATFORM_WIDE_ROLES.has(r));
-
     const isTenantWideAdmin =
-      isPlatformWide ||
       TENANT_WIDE_ADMIN_ROLES.has(roleUpper) ||
       rolesUpper.some((r) => TENANT_WIDE_ADMIN_ROLES.has(r));
 
@@ -70,11 +64,9 @@ export class PolicyEngine {
 
     const roleUpper = (user.role || '').toUpperCase();
 
-    // 1. عزل المؤسسات: لا يمكن لأي مستخدم (عدا PLATFORM_OWNER) عبور حدودها.
-    if (!PLATFORM_WIDE_ROLES.has(roleUpper)) {
-      if (!user.tenantId || !targetBranchTenantId) return false;
-      if (user.tenantId !== targetBranchTenantId) return false;
-    }
+    // Platform ownership does not create tenant membership or cross-tenant access.
+    if (!user.tenantId || !targetBranchTenantId) return false;
+    if (user.tenantId !== targetBranchTenantId) return false;
 
     // 2. بعد ضمان حدود المؤسسة، نتحقق من صلاحية الفرع نفسها.
     return this.canAccessBranch(user, targetBranchId);
@@ -93,7 +85,6 @@ export class PolicyEngine {
   ): boolean {
     const roleUpper = (role || '').toUpperCase();
 
-    if (PLATFORM_WIDE_ROLES.has(roleUpper)) return true;
     if (TENANT_WIDE_ADMIN_ROLES.has(roleUpper)) return true;
 
     // مورد بلا فرع — مسموح.
@@ -123,8 +114,6 @@ export class PolicyEngine {
     const actorRole = (actor.role || '').toUpperCase();
     const target = (targetRole || '').toUpperCase();
 
-    if (actorRole === 'PLATFORM_OWNER') return true;
-
     if (actorRole === 'TENANT_ADMIN' || actorRole === 'OWNER') {
       return target !== 'PLATFORM_OWNER';
     }
@@ -151,11 +140,6 @@ export class PolicyEngine {
   ): boolean {
     const actorRole = (actor.role || '').toUpperCase();
 
-    // PLATFORM_OWNER يعبر حدود المؤسسات.
-    if (actorRole === 'PLATFORM_OWNER') {
-      return this.canManageUser(actor, targetRole);
-    }
-
     // غير ذلك: يجب أن يكون المستخدم الهدف في نفس المؤسسة.
     if (!actor.tenantId || !targetTenantId) return false;
     if (actor.tenantId !== targetTenantId) return false;
@@ -169,7 +153,6 @@ export class PolicyEngine {
   static isTenantMatching(user: UserIdentityContext, targetTenantId?: string | null): boolean {
     // مورد بلا مؤسسة (مثل أدوار النظام العامة) — مسموح.
     if (!targetTenantId) return true;
-    if ((user.role || '').toUpperCase() === 'PLATFORM_OWNER') return true;
     if (!user.tenantId) return false;
     return user.tenantId === targetTenantId;
   }

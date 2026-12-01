@@ -61,11 +61,10 @@ export class AuthorizationService {
       }
       // Platform authority belongs to the global User record, never to a
       // tenant membership string.
-      if (baseRole === "PLATFORM_OWNER" && membership.user.role !== "PLATFORM_OWNER") {
-        throw new Error("RBAC_UNVERIFIED_PLATFORM_ROLE");
-      }
-      if (baseRole === "SUPER_ADMIN") {
-        throw new Error("RBAC_UNSUPPORTED_PLATFORM_ROLE");
+      // A platform identity is not a tenant role. Tenant operations require
+      // an explicit operational role recorded on TenantUser.
+      if (baseRole === "PLATFORM_OWNER" || baseRole === "SUPER_ADMIN") {
+        throw new Error("RBAC_PLATFORM_ROLE_NOT_TENANT_ROLE");
       }
       if (branchId) {
         const branch = await prisma.branch.findFirst({
@@ -191,12 +190,6 @@ export class AuthorizationService {
         : { allowed: false, reason: "PLATFORM_OWNER_REQUIRED" };
     }
 
-    // Preserve platform-owner administration, but only while the global
-    // database identity remains active and has the protected role.
-    if (verifiedPlatformOwner) {
-      return { allowed: true, reason: "Verified platform owner access" };
-    }
-
     // Tenant operations require a tenant claim that matches the explicit
     // request context. No default tenant and no claim-only cross-tenant path.
     if (!user.tenantId) {
@@ -293,6 +286,9 @@ export class AuthorizationService {
   static hasRole(user: UserIdentityContext | undefined | null, roleName: string): boolean {
     if (!user) return false;
     const target = roleName.toUpperCase();
+    // This synchronous helper cannot consult PostgreSQL and cannot prove
+    // privileged platform identity from JWT/identity claims.
+    if (target === "PLATFORM_OWNER") return false;
     if ((user.role || '').toUpperCase() === target) return true;
     if (user.roles && user.roles.some(r => r.toUpperCase() === target)) return true;
     return false;

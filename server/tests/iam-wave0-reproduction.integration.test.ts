@@ -2152,5 +2152,72 @@ definePostgresHttpSuite(
       expect(result.status).toBe(409);
       expect(result.body?.success).toBe(false);
     });
+
+    it("PLATFORM_OWNER platform authority does not grant tenant operational permissions", async () => {
+      const username = `ci_platform_separation_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const owner = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "PLATFORM_OWNER", isActive: true },
+      });
+      const context = { userId: owner.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" };
+      expect(await AuthorizationService.can(context, "platform.tenants.read")).toBe(true);
+      for (const permission of [
+        "sales.invoice.create", "purchases.invoice.create", "accounting.journal.create",
+        "inventory.product.view", "sync.view", "sync.trigger", "sync.all_branches",
+      ]) {
+        expect(await AuthorizationService.can(context, permission, { tenantId: ctx.tenantAId, branchId: ctx.branchAId })).toBe(false);
+      }
+      expect(await (ReplicationGateway as any).resolveSessionAuthorization(owner.id, ctx.tenantAId, ctx.branchAId)).toBeNull();
+    });
+
+    it("PLATFORM_OWNER requires TenantUser and BranchUser before branch-scoped operational access", async () => {
+      const username = `ci_platform_separation_membership_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const owner = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "PLATFORM_OWNER", isActive: true },
+      });
+      const token = tokenFor(owner.id, username, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId);
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, role: "STAFF" } });
+      expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, branchId: ctx.branchAId } });
+      expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
+      const role = await RoleService.createRole(ctx.tenantAId, {
+        name: `Platform separation inventory view ${ctx.suffix}`, permissions: ["inventory.product.view"],
+      });
+      createdRoleIds.push(role.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, owner.id, [role.id], ctx.branchAId);
+      PermissionService.invalidateUserCache(ctx.tenantAId, owner.id);
+      expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(200);
+      await prisma.tenantUser.delete({ where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: owner.id } } });
+      expect(await AuthorizationService.can(
+        { userId: owner.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" },
+        "inventory.product.view", { tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      )).toBe(false);
+    });
+
+    it("JWT role spoofing cannot gain platform authority and deactivation revokes it", async () => {
+      const username = `ci_platform_spoof_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const user = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: user.id, role: "CASHIER" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId } });
+      const token = tokenFor(user.id, username, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId);
+      expect(await AuthorizationService.can(
+        { userId: user.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" }, "platform.tenants.read",
+      )).toBe(false);
+      expect((await http("/api/platform/tenants", { token })).status).toBe(403);
+      const disabledName = `ci_platform_disabled_${ctx.suffix}`;
+      createdUsernames.push(disabledName);
+      const disabled = await prisma.user.create({
+        data: { username: disabledName, passwordHash: "ci-only-not-used", role: "PLATFORM_OWNER", isActive: true },
+      });
+      await prisma.user.update({ where: { id: disabled.id }, data: { isActive: false } });
+      expect(await AuthorizationService.can(
+        { userId: disabled.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" }, "platform.tenants.read",
+      )).toBe(false);
+    });
+
   }
 );

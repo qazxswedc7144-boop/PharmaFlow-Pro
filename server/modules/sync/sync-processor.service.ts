@@ -269,11 +269,9 @@ export class SyncProcessorService {
         continue;
       }
 
-      // Intentional PLATFORM_OWNER wildcard exception: the role's platform-level grant may satisfy
-      // per-operation permissions, but it never changes the authenticated tenant boundary.
-      // tenantId is derived only from the verified session (not the envelope); cross-tenant
-      // records are rejected before mutation, and writes are scoped to that authenticated tenant.
-      if (!effectivePermissions.has(requiredPermission) && !effectivePermissions.has("*")) {
+      // Tenant sync mutations require the exact permission granted by the
+      // authenticated TenantUser role; platform authority is not a wildcard.
+      if (!effectivePermissions.has(requiredPermission)) {
         results.push({
           id: mutationId, mutationId, status: "UNAUTHORIZED", success: false,
           errorCode: "PERMISSION_DENIED",
