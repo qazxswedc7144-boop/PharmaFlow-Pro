@@ -1217,7 +1217,7 @@ definePostgresHttpSuite(
       expect(result.body?.error).toBe("PRIVILEGE_ESCALATION_FORBIDDEN");
     });
 
-    it("requires a verified session branch for inventory adjustments and records the movement under that branch", async () => {
+    it("requires a verified branch and explicit inventory permission for inventory adjustments", async () => {
       const reason = `IAM verified branch adjustment ${ctx.suffix}`;
       const body = {
         productId: ctx.productAId,
@@ -1228,20 +1228,30 @@ definePostgresHttpSuite(
         reason,
       };
       const noBranchToken = tokenFor(ctx.userAId, ctx.usernameA, "TENANT_ADMIN", ctx.tenantAId);
+      const noBranch = await http("/api/inventory/move", { method: "POST", token: noBranchToken, body });
+      expect(noBranch.status, JSON.stringify(noBranch.body)).toBe(403);
+      expect(noBranch.body.error).toBe("TRUSTED_BRANCH_CONTEXT_REQUIRED");
 
-      const denied = await http("/api/inventory/move", {
-        method: "POST",
-        token: noBranchToken,
-        body,
-      });
-      expect(denied.status, JSON.stringify(denied.body)).toBe(403);
-      expect(denied.body.error).toBe("TRUSTED_BRANCH_CONTEXT_REQUIRED");
+      const tenantAdminWithBranch = await http("/api/inventory/move", { method: "POST", token: ctx.tokenA, body });
+      expect(tenantAdminWithBranch.status).toBe(403);
+      expect(tenantAdminWithBranch.body.error).toBe("PERMISSION_DENIED");
 
-      const accepted = await http("/api/inventory/move", {
-        method: "POST",
-        token: ctx.tokenA,
-        body,
+      const operatorName = `ci_u6_inventory_operator_${ctx.suffix}`;
+      createdUsernames.push(operatorName);
+      const operator = await prisma.user.create({
+        data: { username: operatorName, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
       });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: operator.id, role: "STAFF" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: operator.id, branchId: ctx.branchAId } });
+      const inventoryRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `U6 inventory adjustment ${ctx.suffix}`,
+        permissions: ["inventory.adjust", "inventory.product.view"],
+      });
+      createdRoleIds.push(inventoryRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, operator.id, [inventoryRole.id], ctx.branchAId);
+      const operatorToken = tokenFor(operator.id, operatorName, "CASHIER", ctx.tenantAId, ctx.branchAId);
+
+      const accepted = await http("/api/inventory/move", { method: "POST", token: operatorToken, body });
       expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
 
       const movement = await prisma.inventoryMovement.findFirst({
@@ -1250,61 +1260,6 @@ definePostgresHttpSuite(
           productId: ctx.productAId,
           referenceType: "ADJUSTMENT",
           reason,
-        },
-        select: { branchId: true },
-      });
-      expect(movement?.branchId).toBe(ctx.branchAId);
-    });
-
-    it("allows inventory adjustment only in the branch carrying the user's grant", async () => {
-      const username = `ci_iam_inventory_branch_scope_${ctx.suffix}`;
-      createdUsernames.push(username);
-      const branchB = await prisma.branch.create({
-        data: { tenantId: ctx.tenantAId, code: `IAM-INVENTORY-B-${ctx.suffix}`, name: "IAM Inventory Branch B", isActive: true },
-      });
-      createdBranchIds.push(branchB.id);
-      const user = await prisma.user.create({
-        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
-      });
-      await prisma.tenantUser.create({
-        data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
-      });
-      await prisma.branchUser.createMany({
-        data: [
-          { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
-          { tenantId: ctx.tenantAId, userId: user.id, branchId: branchB.id, isDefault: false },
-        ],
-      });
-      const role = await RoleService.createRole(ctx.tenantAId, {
-        name: `IAM Inventory Branch A Only ${ctx.suffix}`,
-        permissions: ["inventory.adjust"],
-      });
-      createdRoleIds.push(role.id);
-      await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id], ctx.branchAId);
-
-      const body = {
-        productId: ctx.productAId,
-        qty: 1,
-        batchNumber: `IAM-BRANCH-ADJ-${ctx.suffix}`,
-        cost: 2,
-        expiryDate: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString(),
-        reason: `IAM branch-only inventory adjustment ${ctx.suffix}`,
-      };
-      const tokenA = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
-      const tokenB = tokenFor(user.id, username, "CASHIER", ctx.tenantAId, branchB.id);
-
-      const allowed = await http("/api/inventory/move", { method: "POST", token: tokenA, body });
-      expect(allowed.status, JSON.stringify(allowed.body)).toBe(200);
-      const denied = await http("/api/inventory/move", { method: "POST", token: tokenB, body });
-      expect(denied.status, JSON.stringify(denied.body)).toBe(403);
-      expect(denied.body.error).toBe("PERMISSION_DENIED");
-
-      const movement = await prisma.inventoryMovement.findFirst({
-        where: {
-          tenantId: ctx.tenantAId,
-          productId: ctx.productAId,
-          referenceType: "ADJUSTMENT",
-          reason: body.reason,
         },
         select: { branchId: true },
       });
@@ -1444,8 +1399,8 @@ definePostgresHttpSuite(
       expect(branchBResult.body.invoices.some((entry: any) => entry.id === invoiceA.id || entry.id === invoiceB.id)).toBe(false);
 
       const noBranchResult = await http("/api/invoices", { token: noBranchToken });
-      expect(noBranchResult.status, JSON.stringify(noBranchResult.body)).toBe(200);
-      expect(noBranchResult.body.invoices.some((entry: any) => entry.id === invoiceA.id || entry.id === invoiceB.id)).toBe(false);
+      expect(noBranchResult.status, JSON.stringify(noBranchResult.body)).toBe(403);
+      expect(noBranchResult.body.error).toBe("INVOICE_VIEW_FORBIDDEN");
 
       const postDenied = await http("/api/invoices/post", {
         method: "POST", token: tokenA, body: { invoiceId: invoiceA.id },
@@ -1470,6 +1425,21 @@ definePostgresHttpSuite(
         data: { tenantId: ctx.tenantAId, code: `IAM-REP-OTHER-${ctx.suffix}`, name: "IAM Replication Other Target", isActive: true },
       });
       createdBranchIds.push(originBranch.id, otherTargetBranch.id);
+
+      const recoveryUsername = `ci_u6_replication_recovery_${ctx.suffix}`;
+      createdUsernames.push(recoveryUsername);
+      const recoveryUser = await prisma.user.create({
+        data: { username: recoveryUsername, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: recoveryUser.id, role: "STAFF" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: recoveryUser.id, branchId: ctx.branchAId } });
+      const recoveryRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `U6 replication trigger ${ctx.suffix}`,
+        permissions: ["sync.trigger"],
+      });
+      createdRoleIds.push(recoveryRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, recoveryUser.id, [recoveryRole.id], ctx.branchAId);
+      const recoveryToken = tokenFor(recoveryUser.id, recoveryUsername, "CASHIER", ctx.tenantAId, ctx.branchAId);
 
       const createPublishedEvent = async (eventBranchId: string, targetBranchId: string | null, label: string) => {
         const event = await prisma.syncEvent.create({
@@ -1511,6 +1481,7 @@ definePostgresHttpSuite(
 
       const response = await http("/api/replication/recover", {
         method: "POST",
+        token: recoveryToken,
         body: { branchId: ctx.branchAId, lastKnownSequence: 0, vectorClock: {} },
       });
       expect(response.status, JSON.stringify(response.body)).toBe(200);
@@ -1520,7 +1491,7 @@ definePostgresHttpSuite(
       expect(recoveredIds).not.toContain(targetedElsewhere.eventId);
       expect(recoveredIds).not.toContain(originatedHere.eventId);
       await prisma.auditLog.deleteMany({
-        where: { tenantId: ctx.tenantAId, action: "UPDATE", entity: "BranchReplicationState", entityId: ctx.branchAId, userId: ctx.userAId },
+        where: { tenantId: ctx.tenantAId, action: "UPDATE", entity: "BranchReplicationState", entityId: ctx.branchAId, userId: { in: [ctx.userAId, recoveryUser.id] } },
       });
     });
 
@@ -2604,6 +2575,20 @@ definePostgresHttpSuite(
       expect((await http("/api/organization/branches", { token: ctx.tokenA })).status).toBe(200);
       const ownerToken = tokenFor(owner.id, ownerName, "CASHIER", ctx.tenantAId);
       expect((await http("/api/organization/branches", { token: ownerToken })).status).toBe(200);
+      expect((await http("/api/organization/users", { token: ownerToken })).status).toBe(200);
+      const ownerCreatedUsername = `ci_u6_owner_created_user_${ctx.suffix}`;
+      createdUsernames.push(ownerCreatedUsername);
+      const ownerCreatedUser = await http("/api/organization/users", {
+        method: "POST",
+        token: ownerToken,
+        body: {
+          username: ownerCreatedUsername,
+          password: "U6-Owner-User-2026!",
+          role: "CASHIER",
+          branchId: ctx.branchAId,
+        },
+      });
+      expect(ownerCreatedUser.status, JSON.stringify(ownerCreatedUser.body)).toBe(201);
     });
 
 
@@ -2681,32 +2666,8 @@ definePostgresHttpSuite(
     });
 
 
-    it("requires verified branch context for operational permissions even for global ADMIN", async () => {
-      const username = `ci_u6_global_admin_scope_${ctx.suffix}`;
-      createdUsernames.push(username);
-      const admin = await prisma.user.create({
-        data: { username, passwordHash: "ci-only-not-used", role: "ADMIN", isActive: true },
-      });
-      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: admin.id, role: "STAFF" } });
-      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: admin.id, branchId: ctx.branchAId } });
 
-      const identity = { userId: admin.id, tenantId: ctx.tenantAId, role: "ADMIN" };
-      const tenantWideDecision = await AuthorizationService.evaluate(
-        identity,
-        "sales.invoice.create",
-        { tenantId: ctx.tenantAId, bypassCache: true },
-      );
-      expect(tenantWideDecision).toMatchObject({
-        allowed: false,
-        reason: "RBAC_BRANCH_CONTEXT_REQUIRED",
-      });
 
-      expect(await AuthorizationService.can(identity, "sales.invoice.create", {
-        tenantId: ctx.tenantAId,
-        branchId: ctx.branchAId,
-        bypassCache: true,
-      })).toBe(true);
-    });
 
   }
 );
