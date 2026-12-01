@@ -24,10 +24,11 @@ export class AtomicPostSaleService {
     tenantId: string;
     userId: string;
     userRole?: string;
+    branchId: string;
     ipAddress: string;
     tx?: any;
   }) {
-    const { payload, tenantId, userId, userRole, ipAddress, tx: providedTx } = params;
+    const { payload, tenantId, userId, userRole, branchId, ipAddress, tx: providedTx } = params;
 
     // 0. Sanitize input (Handle 'عميل نقدي' case)
     const sanitizedPayload = { ...payload };
@@ -71,7 +72,7 @@ export class AtomicPostSaleService {
       const canOverridePrice = await AuthorizationService.can(
         { userId, role: userRole, tenantId },
         "sales.price.override",
-        { tenantId }
+        { tenantId, branchId }
       );
       if (!canOverridePrice) {
         const error: any = new Error("PRICE_OVERRIDE_FORBIDDEN");

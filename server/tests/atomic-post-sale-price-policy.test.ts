@@ -51,8 +51,9 @@ function payload(price: number, totalAmount: number, discountPercent = 0, paymen
 }
 
 describe("AtomicPostSaleService manual price policy", () => {
-  it("exposes the override permission only to privileged built-in tenant roles", () => {
-    expect(SYSTEM_ROLE_PERMISSIONS.TENANT_ADMIN).toContain("sales.price.override");
+  it("keeps manual price override out of tenant-management and platform-owner roles", () => {
+    expect(SYSTEM_ROLE_PERMISSIONS.TENANT_ADMIN).not.toContain("sales.price.override");
+    expect(SYSTEM_ROLE_PERMISSIONS.OWNER || []).not.toContain("sales.price.override");
     expect(SYSTEM_ROLE_PERMISSIONS.ADMIN).toContain("sales.price.override");
     expect(SYSTEM_ROLE_PERMISSIONS.PLATFORM_OWNER).not.toContain("*");
     expect(SYSTEM_ROLE_PERMISSIONS.PLATFORM_OWNER || []).not.toContain("sales.price.override");
@@ -68,7 +69,7 @@ describe("AtomicPostSaleService manual price policy", () => {
   it("rejects a manual item price when the authenticated user lacks sales.price.override", async () => {
     const tx = createTx();
     await expect(AtomicPostSaleService.executePostSaleCommand({
-      payload: payload(27, 31.05), tenantId, userId, userRole: "CASHIER", ipAddress: "127.0.0.1", tx,
+      payload: payload(27, 31.05), tenantId, userId, userRole: "CASHIER", branchId: "branch-atomic-sale", ipAddress: "127.0.0.1", tx,
     })).rejects.toThrow("PRICE_OVERRIDE_FORBIDDEN");
     expect(tx.invoice.create).not.toHaveBeenCalled();
   });
@@ -77,7 +78,7 @@ describe("AtomicPostSaleService manual price policy", () => {
     mockAuthorization.can.mockResolvedValue(true);
     const tx = createTx();
     await AtomicPostSaleService.executePostSaleCommand({
-      payload: payload(27, 31.05), tenantId, userId, userRole: "ADMIN", ipAddress: "127.0.0.1", tx,
+      payload: payload(27, 31.05), tenantId, userId, userRole: "ADMIN", branchId: "branch-atomic-sale", ipAddress: "127.0.0.1", tx,
     });
     const createArgs = tx.invoice.create.mock.calls[0][0];
     expect(createArgs.data.items.create[0].price.toString()).toBe("27");
@@ -89,7 +90,7 @@ describe("AtomicPostSaleService manual price policy", () => {
     mockAuthorization.can.mockResolvedValue(true);
     const tx = createTx();
     await expect(AtomicPostSaleService.executePostSaleCommand({
-      payload: payload(26, 29.9), tenantId, userId, userRole: "ADMIN", ipAddress: "127.0.0.1", tx,
+      payload: payload(26, 29.9), tenantId, userId, userRole: "ADMIN", branchId: "branch-atomic-sale", ipAddress: "127.0.0.1", tx,
     })).rejects.toThrow("DISCOUNT_LIMIT_EXCEEDED");
     expect(tx.invoice.create).not.toHaveBeenCalled();
   });
@@ -98,7 +99,7 @@ describe("AtomicPostSaleService manual price policy", () => {
     mockAuthorization.can.mockResolvedValue(true);
     const tx = createTx();
     await expect(AtomicPostSaleService.executePostSaleCommand({
-      payload: payload(28.5, 1, 6), tenantId, userId, userRole: "ADMIN", ipAddress: "127.0.0.1", tx,
+      payload: payload(28.5, 1, 6), tenantId, userId, userRole: "ADMIN", branchId: "branch-atomic-sale", ipAddress: "127.0.0.1", tx,
     })).rejects.toThrow("DISCOUNT_LIMIT_EXCEEDED");
     expect(tx.invoice.create).not.toHaveBeenCalled();
   });
@@ -106,7 +107,7 @@ describe("AtomicPostSaleService manual price policy", () => {
   it("does not require override permission when submitted price matches the tenant catalog", async () => {
     const tx = createTx();
     await AtomicPostSaleService.executePostSaleCommand({
-      payload: payload(30, 34.5), tenantId, userId, userRole: "CASHIER", ipAddress: "127.0.0.1", tx,
+      payload: payload(30, 34.5), tenantId, userId, userRole: "CASHIER", branchId: "branch-atomic-sale", ipAddress: "127.0.0.1", tx,
     });
     expect(mockAuthorization.can).not.toHaveBeenCalled();
     expect(tx.invoice.create).toHaveBeenCalledTimes(1);
@@ -116,7 +117,7 @@ describe("AtomicPostSaleService manual price policy", () => {
     const tx = createTx();
     await AtomicPostSaleService.executePostSaleCommand({
       payload: payload(30, 34.5, 0, "PARTIALLY_PAID"),
-      tenantId, userId, userRole: "CASHIER", ipAddress: "127.0.0.1", tx,
+      tenantId, userId, userRole: "CASHIER", branchId: "branch-atomic-sale", ipAddress: "127.0.0.1", tx,
     });
     const createArgs = tx.invoice.create.mock.calls[0][0];
     expect(createArgs.data.paymentStatus).toBe("PARTIALLY_PAID");
