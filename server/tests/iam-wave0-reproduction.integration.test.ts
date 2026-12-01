@@ -1707,11 +1707,11 @@ definePostgresHttpSuite(
 
     it("closes WebSocket sessions after tenant membership revocation, account deactivation, or database failure", async () => {
       const port = (server.address() as any).port;
-      const createSession = async (label: string) => {
+      const createSession = async (label: string, globalRole = "ACCOUNTANT") => {
         const username = `ci_iamws_revalidate_${label}_${ctx.suffix}`;
         createdUsernames.push(username);
         const user = await prisma.user.create({
-          data: { username, passwordHash: "ci-only-not-used", role: "ACCOUNTANT", isActive: true },
+          data: { username, passwordHash: "ci-only-not-used", role: globalRole, isActive: true },
         });
         await prisma.tenantUser.create({
           data: { tenantId: ctx.tenantAId, userId: user.id, role: "STAFF" },
@@ -1755,6 +1755,12 @@ definePostgresHttpSuite(
         where: { tenantId: ctx.tenantAId, userId: membershipSession.user.id },
       });
       await expectRevoked(membershipSession);
+
+      const platformOwnerSession = await createSession("platform-owner", "PLATFORM_OWNER");
+      await prisma.tenantUser.deleteMany({
+        where: { tenantId: ctx.tenantAId, userId: platformOwnerSession.user.id },
+      });
+      await expectRevoked(platformOwnerSession);
 
       const disabledSession = await createSession("disabled");
       await prisma.user.update({
@@ -2163,12 +2169,28 @@ definePostgresHttpSuite(
       const context = { userId: owner.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" };
       expect(await AuthorizationService.can(context, "platform.tenants.read")).toBe(true);
       for (const permission of [
-        "sales.invoice.create", "purchases.invoice.create", "accounting.journal.create",
-        "inventory.product.view", "sync.view", "sync.trigger", "sync.all_branches",
+        "sales.invoice.view", "sales.invoice.create", "purchases.invoice.create",
+        "accounting.journal.create", "accounting.journal.post",
+        "inventory.product.view", "inventory.product.create", "inventory.product.update",
+        "sync.view", "sync.trigger", "sync.all_branches",
       ]) {
         expect(await AuthorizationService.can(context, permission, { tenantId: ctx.tenantAId, branchId: ctx.branchAId })).toBe(false);
       }
       expect(await (ReplicationGateway as any).resolveSessionAuthorization(owner.id, ctx.tenantAId, ctx.branchAId)).toBeNull();
+      const port = (server.address() as AddressInfo).port;
+      const websocketStatus = await new Promise<number>((resolve) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+        socket.on("unexpected-response", (_request, response) => {
+          resolve(response.statusCode || 0);
+          socket.terminate();
+        });
+        socket.on("open", () => {
+          resolve(200);
+          socket.close();
+        });
+        socket.on("error", () => resolve(0));
+      });
+      expect(websocketStatus).toBe(403);
     });
 
     it("PLATFORM_OWNER requires TenantUser and BranchUser before branch-scoped operational access", async () => {
@@ -2189,6 +2211,29 @@ definePostgresHttpSuite(
       await RoleService.assignUserRoles(ctx.tenantAId, owner.id, [role.id], ctx.branchAId);
       PermissionService.invalidateUserCache(ctx.tenantAId, owner.id);
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(200);
+
+      // Even an explicit tenant-wide role cannot let a platform owner skip
+      // BranchUser membership on an operational branch.
+      await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantAId, userId: owner.id, branchId: ctx.branchAId } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: owner.id } },
+        data: { role: "TENANT_ADMIN" },
+      });
+      PermissionService.invalidateUserCache(ctx.tenantAId, owner.id);
+      expect(await AuthorizationService.can(
+        { userId: owner.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" },
+        "inventory.product.view", { tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      )).toBe(false);
+      expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
+
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, branchId: ctx.branchAId } });
+      PermissionService.invalidateUserCache(ctx.tenantAId, owner.id);
+      const platformOwnerPermissions = await AuthorizationService.getUserEffectivePermissions(
+        owner.id, ctx.tenantAId, "PLATFORM_OWNER", ctx.branchAId,
+      );
+      expect(platformOwnerPermissions.has("sync.all_branches")).toBe(false);
+      expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(200);
+
       await prisma.tenantUser.delete({ where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: owner.id } } });
       expect(await AuthorizationService.can(
         { userId: owner.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" },
@@ -2218,6 +2263,8 @@ definePostgresHttpSuite(
       expect(await AuthorizationService.can(
         { userId: disabled.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" }, "platform.tenants.read",
       )).toBe(false);
+      const disabledToken = tokenFor(disabled.id, disabledName, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId);
+      expect((await http("/api/platform/tenants", { token: disabledToken })).status).toBe(401);
     });
 
 

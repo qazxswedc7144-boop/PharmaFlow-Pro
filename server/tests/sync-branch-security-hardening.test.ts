@@ -375,10 +375,17 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
         version: 1,
       }],
     };
+    (SyncConflictService.evaluateConflict as any).mockReturnValue({
+      hasConflict: true,
+      category: "BRANCH_CONFLICT",
+      message: "server-side branch conflict",
+      resolutionStrategy: "SERVER_WINS",
+    });
     const response = await SyncProcessorService.processBatch({
       envelope, authenticatedTenantId: tenantId, authenticatedUserId: userId, authenticatedUserRole: "CASHIER",
     });
-    expect(response.success).toBe(true);
+    expect(response.success).toBe(false);
+    expect(response.summary.conflicts).toContain("mutation-cross-branch-authorized");
     expect(SyncConflictService.evaluateConflict).toHaveBeenCalledWith(expect.objectContaining({ allowCrossBranch: true }));
   });
 
