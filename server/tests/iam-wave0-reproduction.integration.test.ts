@@ -1628,7 +1628,7 @@ definePostgresHttpSuite(
       });
 
       const connect = (token: string) => new Promise<{ socket: WebSocket; ack: any }>((resolve, reject) => {
-        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(ownerToken)}`);
         socket.on("message", (raw) => {
           const message = JSON.parse(raw.toString());
           if (message.type === "HandshakeAck") resolve({ socket, ack: message });
@@ -2166,6 +2166,7 @@ definePostgresHttpSuite(
       const owner = await prisma.user.create({
         data: { username, passwordHash: "ci-only-not-used", role: "PLATFORM_OWNER", isActive: true },
       });
+      const ownerToken = tokenFor(owner.id, username, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId);
       const context = { userId: owner.id, tenantId: ctx.tenantAId, role: "PLATFORM_OWNER" };
       expect(await AuthorizationService.can(context, "platform.tenants.read")).toBe(true);
       for (const permission of [
@@ -2229,7 +2230,7 @@ definePostgresHttpSuite(
       await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, branchId: ctx.branchAId } });
       PermissionService.invalidateUserCache(ctx.tenantAId, owner.id);
       const platformOwnerPermissions = await AuthorizationService.getUserEffectivePermissions(
-        owner.id, ctx.tenantAId, "PLATFORM_OWNER", ctx.branchAId,
+        ctx.tenantAId, owner.id, "PLATFORM_OWNER", ctx.branchAId,
       );
       expect(platformOwnerPermissions.has("sync.all_branches")).toBe(false);
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(200);
