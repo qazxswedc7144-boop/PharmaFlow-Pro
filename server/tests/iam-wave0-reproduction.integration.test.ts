@@ -108,6 +108,18 @@ definePostgresHttpSuite(
         requirePermission("inventory.product.view"),
         (req, res) => res.status(200).json({ ok: true, selectedBranch: req.headers["x-branch-id"] || null })
       );
+      const operationalPermissionProbes = [
+        ["sales-create", "sales.invoice.create"],
+        ["purchase-create", "purchases.invoice.create"],
+        ["accounting-post", "accounting.journal.post"],
+        ["inventory-create", "inventory.product.create"],
+        ["sync-view", "sync.view"],
+        ["sync-trigger", "sync.trigger"],
+        ["sync-all-branches", "sync.all_branches"],
+      ] as const;
+      for (const [slug, permission] of operationalPermissionProbes) {
+        app.get("/api/__iam_wave0/" + slug, requirePermission(permission), (_req, res) => res.status(200).json({ ok: true }));
+      }
 
       server = app.listen(0);
       await new Promise<void>((resolve, reject) => {
@@ -2192,6 +2204,17 @@ definePostgresHttpSuite(
         socket.on("error", () => resolve(0));
       });
       expect(websocketStatus).toBe(403);
+      for (const path of [
+        "/api/__iam_wave0/sales-create", "/api/__iam_wave0/purchase-create",
+        "/api/__iam_wave0/accounting-post", "/api/__iam_wave0/inventory-create",
+        "/api/__iam_wave0/sync-view", "/api/__iam_wave0/sync-trigger", "/api/__iam_wave0/sync-all-branches",
+      ]) {
+        expect((await http(path, { token: ownerToken })).status).toBe(403);
+      }
+      expect((await http("/api/v1/sync/push", { method: "POST", token: ownerToken, body: {} })).status).toBe(403);
+      expect((await http("/api/replication/recover", {
+        method: "POST", token: ownerToken, body: { branchId: ctx.branchAId, lastKnownSequence: 0 },
+      })).status).toBe(403);
     });
 
     it("PLATFORM_OWNER requires TenantUser and BranchUser before branch-scoped operational access", async () => {
@@ -2203,6 +2226,8 @@ definePostgresHttpSuite(
       const token = tokenFor(owner.id, username, "PLATFORM_OWNER", ctx.tenantAId, ctx.branchAId);
       await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, role: "STAFF" } });
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
+      expect((await http("/api/v1/sync/status", { token })).status).toBe(403);
+      expect((await http("/api/replication/status", { token })).status).toBe(403);
       await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, userId: owner.id, branchId: ctx.branchAId } });
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(403);
       const role = await RoleService.createRole(ctx.tenantAId, {
@@ -2212,6 +2237,13 @@ definePostgresHttpSuite(
       await RoleService.assignUserRoles(ctx.tenantAId, owner.id, [role.id], ctx.branchAId);
       PermissionService.invalidateUserCache(ctx.tenantAId, owner.id);
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(200);
+      for (const path of [
+        "/api/__iam_wave0/sales-create", "/api/__iam_wave0/purchase-create",
+        "/api/__iam_wave0/accounting-post", "/api/__iam_wave0/inventory-create",
+        "/api/__iam_wave0/sync-view", "/api/__iam_wave0/sync-trigger", "/api/__iam_wave0/sync-all-branches",
+      ]) {
+        expect((await http(path, { token })).status).toBe(403);
+      }
 
       // Even an explicit tenant-wide role cannot let a platform owner skip
       // BranchUser membership on an operational branch.
@@ -2234,6 +2266,14 @@ definePostgresHttpSuite(
       );
       expect(platformOwnerPermissions.has("sync.all_branches")).toBe(false);
       expect((await http("/api/__iam_wave0/branch-probe", { token })).status).toBe(200);
+      for (const path of [
+        "/api/__iam_wave0/sales-create", "/api/__iam_wave0/purchase-create",
+        "/api/__iam_wave0/accounting-post", "/api/__iam_wave0/inventory-create",
+        "/api/__iam_wave0/sync-view", "/api/__iam_wave0/sync-trigger",
+      ]) {
+        expect((await http(path, { token })).status).toBe(200);
+      }
+      expect((await http("/api/__iam_wave0/sync-all-branches", { token })).status).toBe(403);
 
       await prisma.tenantUser.delete({ where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: owner.id } } });
       expect(await AuthorizationService.can(
