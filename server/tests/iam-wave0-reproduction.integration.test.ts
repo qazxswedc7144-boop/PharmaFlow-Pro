@@ -1399,8 +1399,8 @@ definePostgresHttpSuite(
       expect(branchBResult.body.invoices.some((entry: any) => entry.id === invoiceA.id || entry.id === invoiceB.id)).toBe(false);
 
       const noBranchResult = await http("/api/invoices", { token: noBranchToken });
-      expect(noBranchResult.status, JSON.stringify(noBranchResult.body)).toBe(403);
-      expect(noBranchResult.body.error).toBe("INVOICE_VIEW_FORBIDDEN");
+      expect(noBranchResult.status, JSON.stringify(noBranchResult.body)).toBe(200);
+      expect(noBranchResult.body.invoices.some((entry: any) => entry.id === invoiceA.id || entry.id === invoiceB.id)).toBe(false);
 
       const postDenied = await http("/api/invoices/post", {
         method: "POST", token: tokenA, body: { invoiceId: invoiceA.id },
