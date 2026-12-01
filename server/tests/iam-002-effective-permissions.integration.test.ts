@@ -815,6 +815,27 @@ definePostgresHttpSuite(
           ["sales.invoice.approve", "DENY"], ["sales.invoice.view", "ALLOW"],
         ]);
 
+        // Prove a real PostgreSQL write failure after the replacement transaction
+        // starts cannot delete the previously committed override set.
+        try {
+          await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION pharmaflow_fail_override_replace() RETURNS trigger AS $ BEGIN RAISE EXCEPTION 'simulated atomic override replacement failure'; END; $ LANGUAGE plpgsql`);
+          await prisma.$executeRawUnsafe(`CREATE TRIGGER pharmaflow_fail_override_replace_trigger BEFORE INSERT ON "user_permission_overrides" FOR EACH ROW EXECUTE FUNCTION pharmaflow_fail_override_replace()`);
+          const failedReplacement = await fetch(endpoint, {
+            method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
+            body: JSON.stringify({ overrides: [{ permissionKey: "sales.invoice.create", effect: "ALLOW" }] }),
+          });
+          expect(failedReplacement.status).toBe(400);
+          const afterWriteFailure = (await RoleService.getUserPermissionOverrides(ctx.tenantAId, target.id))
+            .map((x) => [x.permissionKey, x.effect])
+            .sort((left, right) => String(left[0]).localeCompare(String(right[0])));
+          expect(afterWriteFailure).toEqual([
+            ["sales.invoice.approve", "DENY"], ["sales.invoice.view", "ALLOW"],
+          ]);
+        } finally {
+          await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS pharmaflow_fail_override_replace_trigger ON "user_permission_overrides"`);
+          await prisma.$executeRawUnsafe("DROP FUNCTION IF EXISTS pharmaflow_fail_override_replace()");
+        }
+
         const cleared = await fetch(endpoint, {
           method: "PUT", headers: { authorization: `Bearer ${ctx.tokenA}`, "content-type": "application/json" },
           body: JSON.stringify({ overrides: [] }),
