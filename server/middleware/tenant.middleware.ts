@@ -85,8 +85,8 @@ export async function tenantContextMiddleware(
     isTenantManagementRoute ? undefined : req.query?.branchId,
     isTenantManagementRoute ? undefined : req.params?.branchId,
     isTenantManagementRoute ? undefined : req.body?.branchId,
-  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.trim());
+  ].filter((value) => typeof value === "string" && value.trim().length > 0)
+    .map((value) => String(value).trim());
   const distinctBranchValues = [...new Set(requestedBranchValues)];
   if (distinctBranchValues.length > 1) {
     res.status(403).json({ error: "BRANCH_CONTEXT_CONFLICT" });
