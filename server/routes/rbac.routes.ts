@@ -493,26 +493,35 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
         res.status(503).json({ success: false, error: "RBAC_DATA_UNAVAILABLE", reasonCode: decision.reason });
         return;
       }
-      const permissionSources = await AuthorizationService.getPermissionSources(
-        tenantId,
-        targetUser.id,
-        permissionKey,
-        branchId,
-        allowCrossBranchSync,
-      );
+      const resourceMissing = [
+        "RBAC_BRANCH_NOT_IN_TENANT",
+        "RBAC_TARGET_MEMBERSHIP_REQUIRED",
+        "RBAC_TARGET_MEMBERSHIP_MISSING_OR_INACTIVE",
+      ].includes(decision.reason || "");
+      const permissionSources = resourceMissing
+        ? []
+        : await AuthorizationService.getPermissionSources(
+            tenantId,
+            targetUser.id,
+            permissionKey,
+            branchId,
+            allowCrossBranchSync,
+          );
       const outcome = decision.allowed
         ? "ALLOWED"
         : decision.reason === "RBAC_BRANCH_MEMBERSHIP_REQUIRED"
           ? "BRANCH_MEMBERSHIP_REQUIRED"
-          : "PERMISSION_DENIED";
+          : resourceMissing
+            ? "RESOURCE_NOT_FOUND"
+            : "PERMISSION_DENIED";
       const reasonCode = outcome === "ALLOWED"
         ? "PERMISSION_GRANTED"
         : outcome === "BRANCH_MEMBERSHIP_REQUIRED"
           ? "BRANCH_MEMBERSHIP_REQUIRED"
-          : permissionSources.some((source) => source.type === "USER_OVERRIDE" && source.effect === "DENY")
-            ? "EXPLICIT_DENY_OVERRIDE"
-            : decision.reason === "RBAC_PERMISSION_DATA_UNAVAILABLE"
-              ? "RBAC_PERMISSION_DATA_UNAVAILABLE"
+          : outcome === "RESOURCE_NOT_FOUND"
+            ? "RESOURCE_NOT_FOUND"
+            : permissionSources.some((source) => source.type === "USER_OVERRIDE" && source.effect === "DENY")
+              ? "EXPLICIT_DENY_OVERRIDE"
               : "PERMISSION_NOT_GRANTED";
 
       res.json({
