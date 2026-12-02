@@ -2693,21 +2693,85 @@ definePostgresHttpSuite(
 
       const token = tokenFor(target.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
       const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(token)}`);
-      const nextMessage = (expectedType: string) => new Promise<any>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`Timed out waiting for WebSocket ${expectedType}`)), 5000);
-        const onMessage = (raw: WebSocket.RawData) => {
-          let message: any;
-          try { message = JSON.parse(raw.toString()); } catch { return; }
-          if (message.type !== expectedType) return;
-          clearTimeout(timer);
-          socket.off("message", onMessage);
-          resolve(message);
-        };
-        socket.on("message", onMessage);
-      });
+
+      // Attach listeners immediately and buffer events: the server may send the
+      // handshake or close the socket before the test reaches its next await.
+      const messageQueue: any[] = [];
+      const messageWaiters: Array<{ type: string; resolve: (message: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }> = [];
+      let closeResult: { code: number; reason: Buffer } | null = null;
+      let closeWaiter: { resolve: (code: number) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+      let socketError: Error | null = null;
+
+      const onMessage = (raw: WebSocket.RawData) => {
+        let message: any;
+        try { message = JSON.parse(raw.toString()); } catch { return; }
+        const waiterIndex = messageWaiters.findIndex(waiter => waiter.type === message.type);
+        if (waiterIndex >= 0) {
+          const [waiter] = messageWaiters.splice(waiterIndex, 1);
+          clearTimeout(waiter.timer);
+          waiter.resolve(message);
+        } else {
+          messageQueue.push(message);
+        }
+      };
+      const onClose = (code: number, reason: Buffer) => {
+        closeResult = { code, reason };
+        if (closeWaiter) {
+          clearTimeout(closeWaiter.timer);
+          closeWaiter.resolve(code);
+          closeWaiter = null;
+        }
+        for (const waiter of messageWaiters.splice(0)) {
+          clearTimeout(waiter.timer);
+          waiter.reject(new Error(`WebSocket closed (${code}) before ${waiter.type}`));
+        }
+      };
+      const onError = (error: Error) => {
+        socketError = error;
+        for (const waiter of messageWaiters.splice(0)) {
+          clearTimeout(waiter.timer);
+          waiter.reject(error);
+        }
+        if (closeWaiter) {
+          clearTimeout(closeWaiter.timer);
+          closeWaiter.reject(error);
+          closeWaiter = null;
+        }
+      };
+      socket.on("message", onMessage);
+      socket.on("close", onClose);
+      socket.on("error", onError);
+
+      const nextMessage = (expectedType: string) => {
+        const queuedIndex = messageQueue.findIndex(message => message.type === expectedType);
+        if (queuedIndex >= 0) return Promise.resolve(messageQueue.splice(queuedIndex, 1)[0]);
+        if (closeResult) return Promise.reject(new Error(`WebSocket closed (${closeResult.code}) before ${expectedType}`));
+        if (socketError) return Promise.reject(socketError);
+        return new Promise<any>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            const index = messageWaiters.findIndex(waiter => waiter.resolve === resolve);
+            if (index >= 0) messageWaiters.splice(index, 1);
+            reject(new Error(`Timed out waiting for WebSocket ${expectedType}`));
+          }, 5000);
+          messageWaiters.push({ type: expectedType, resolve, reject, timer });
+        });
+      };
+      const waitForClose = () => {
+        if (closeResult) return Promise.resolve(closeResult.code);
+        if (socketError) return Promise.reject(socketError);
+        return new Promise<number>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            closeWaiter = null;
+            reject(new Error("WebSocket remained open after sync.view revocation"));
+          }, 5000);
+          closeWaiter = { resolve, reject, timer };
+        });
+      };
 
       try {
         await new Promise<void>((resolve, reject) => {
+          if (socket.readyState === WebSocket.OPEN) return resolve();
+          if (socket.readyState === WebSocket.CLOSED) return reject(new Error("WebSocket closed before open"));
           socket.once("open", resolve);
           socket.once("error", reject);
         });
@@ -2736,14 +2800,23 @@ definePostgresHttpSuite(
           ...event, id: randomUUID(), sequence: 2,
           vectorClock: { [remoteBranch.id]: 2 },
         }, `branch:${remoteBranch.id}`);
-        const closeCode = await new Promise<number>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error("WebSocket remained open after sync.view revocation")), 5000);
-          socket.once("close", (code) => { clearTimeout(timer); resolve(code); });
-        });
-        expect(closeCode).toBe(4403);
+        expect(await waitForClose()).toBe(4403);
       } finally {
+        for (const waiter of messageWaiters.splice(0)) {
+          clearTimeout(waiter.timer);
+          waiter.reject(new Error("U6 WebSocket test cleanup"));
+        }
+        if (closeWaiter) {
+          clearTimeout(closeWaiter.timer);
+          closeWaiter.reject(new Error("U6 WebSocket test cleanup"));
+          closeWaiter = null;
+        }
+        socket.off("message", onMessage);
+        socket.off("close", onClose);
+        socket.off("error", onError);
         if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close();
       }
+
     });
 
 
