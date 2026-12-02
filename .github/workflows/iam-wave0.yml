@@ -24,6 +24,9 @@ on:
       - 'server/modules/sync/sync-conflict.service.ts'
       - 'server/tests/sync-branch-security-hardening.test.ts'
       - 'server/tests/atomic-post-sale-price-policy.test.ts'
+      - 'server/tests/authorization-snapshot.test.ts'
+      - 'server/tests/sync-processor-atomic-rollback.test.ts'
+      - 'server/tests/sync-processor-atomic-post-sale.integration.test.ts'
       - 'src/utils/permissions.ts'
       - 'src/utils/permissions.test.ts'
       - 'scripts/test-rbac-consolidation.ts'
@@ -127,6 +130,16 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=5120
       - name: Run post-sale role policy regression
         run: npx vitest run server/tests/atomic-post-sale-price-policy.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+
+      - name: Run trusted authorization snapshot unit tests
+        run: npx vitest run server/tests/authorization-snapshot.test.ts server/tests/atomic-post-sale-price-policy.test.ts server/tests/sync-processor-atomic-rollback.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+
+      - name: Run PostgreSQL Sync atomic post-sale integration
+        run: npx vitest run server/tests/sync-processor-atomic-post-sale.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
 

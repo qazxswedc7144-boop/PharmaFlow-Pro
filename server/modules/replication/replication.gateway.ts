@@ -415,8 +415,8 @@ export class ReplicationGateway {
             if (!ws.session.canViewAllBranches) return;
             const canViewTargetBranch = await AuthorizationService.can(
               { userId: ws.session.userId, tenantId: ws.session.tenantId, role: ws.session.role },
-              "sync.all_branches",
-              { tenantId: ws.session.tenantId, branchId: targetBranchId }
+              "sync.view",
+              { tenantId: ws.session.tenantId, branchId: targetBranchId, allowCrossBranchSync: true, bypassCache: true }
             );
             if (!canViewTargetBranch) return;
           }
@@ -426,8 +426,8 @@ export class ReplicationGateway {
               if (!ws.session.canViewAllBranches) return;
               const canViewOriginBranch = await AuthorizationService.can(
                 { userId: ws.session.userId, tenantId: ws.session.tenantId, role: ws.session.role },
-                "sync.all_branches",
-                { tenantId: ws.session.tenantId, branchId: event.branchId }
+                "sync.view",
+                { tenantId: ws.session.tenantId, branchId: event.branchId, allowCrossBranchSync: true, bypassCache: true }
               );
               if (!canViewOriginBranch) return;
             }

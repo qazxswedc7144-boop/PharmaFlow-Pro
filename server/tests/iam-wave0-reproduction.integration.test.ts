@@ -2668,6 +2668,84 @@ definePostgresHttpSuite(
 
 
 
+    it("U6 delivers cross-branch replication only with sync.all_branches + sync.view and closes after revocation", async () => {
+      const username = `ci_u6_ws_scope_${ctx.suffix}`;
+      createdUsernames.push(username);
+      const target = await prisma.user.create({
+        data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+      });
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: target.id, role: "CASHIER" } });
+      const remoteBranch = await prisma.branch.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          code: `U6-WS-REMOTE-${ctx.suffix}`,
+          name: "U6 WebSocket Remote Branch",
+          isActive: true,
+        },
+      });
+      createdBranchIds.push(remoteBranch.id);
+      const syncRole = await RoleService.createRole(ctx.tenantAId, {
+        name: `U6 WebSocket scope ${ctx.suffix}`,
+        permissions: ["sync.all_branches", "sync.view"],
+      });
+      createdRoleIds.push(syncRole.id);
+      await RoleService.assignUserRoles(ctx.tenantAId, target.id, [syncRole.id]);
+
+      const token = tokenFor(target.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId);
+      const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(token)}`);
+      const nextMessage = (expectedType: string) => new Promise<any>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timed out waiting for WebSocket ${expectedType}`)), 5000);
+        const onMessage = (raw: WebSocket.RawData) => {
+          let message: any;
+          try { message = JSON.parse(raw.toString()); } catch { return; }
+          if (message.type !== expectedType) return;
+          clearTimeout(timer);
+          socket.off("message", onMessage);
+          resolve(message);
+        };
+        socket.on("message", onMessage);
+      });
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          socket.once("open", resolve);
+          socket.once("error", reject);
+        });
+        const handshake = await nextMessage("HandshakeAck");
+        expect(handshake.session.branchId).toBe(ctx.branchAId);
+
+        const event = {
+          id: randomUUID(),
+          type: "InventoryUpdated" as const,
+          tenantId: ctx.tenantAId,
+          branchId: remoteBranch.id,
+          timestamp: new Date().toISOString(),
+          payload: { productId: ctx.productAId, quantity: 1 },
+          sequence: 1,
+          vectorClock: { [remoteBranch.id]: 1 },
+          scope: "SAME_BRANCH" as const,
+        };
+        await (ReplicationGateway as any).routeEventToClients(event, `branch:${remoteBranch.id}`);
+        const delivered = await nextMessage("ReplicationEvent");
+        expect(delivered.event.id).toBe(event.id);
+
+        await RoleService.setUserPermissionOverride(
+          ctx.tenantAId, target.id, "sync.view", "DENY", ctx.userAId,
+        );
+        await (ReplicationGateway as any).routeEventToClients({
+          ...event, id: randomUUID(), sequence: 2,
+          vectorClock: { [remoteBranch.id]: 2 },
+        }, `branch:${remoteBranch.id}`);
+        const closeCode = await new Promise<number>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("WebSocket remained open after sync.view revocation")), 5000);
+          socket.once("close", (code) => { clearTimeout(timer); resolve(code); });
+        });
+        expect(closeCode).toBe(4403);
+      } finally {
+        if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close();
+      }
+    });
+
 
   }
 );
