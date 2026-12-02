@@ -12,7 +12,10 @@ import { SyncIdempotencyService } from "./sync-idempotency.service.js";
 import { SyncConflictService } from "./sync-conflict.service.js";
 import { SyncChangelogService } from "./sync-changelog.service.js";
 import { SyncAuditService } from "./sync-audit.service.js";
-import { AuthorizationService } from "../../services/rbac/authorization.service.js";
+import {
+  AuthorizationService,
+  type TrustedAuthorizationSnapshot,
+} from "../../services/rbac/authorization.service.js";
 import { FinancialTransactionService } from "../accounting/services/financialTransaction.service.js";
 
 const KNOWN_ENTITIES = new Set([
@@ -135,9 +138,9 @@ export class SyncProcessorService {
     const tenantId = authenticatedTenantId;
     const targetBranchId = envelope.branchId || null;
 
-    let effectivePermissions = new Set<string>();
+    let authorizationSnapshot: TrustedAuthorizationSnapshot;
     try {
-      effectivePermissions = await AuthorizationService.getUserEffectivePermissions(
+      authorizationSnapshot = await AuthorizationService.createTrustedAuthorizationSnapshot(
         tenantId,
         authenticatedUserId,
         authenticatedUserRole,
@@ -165,7 +168,11 @@ export class SyncProcessorService {
     try {
       // Active branch, tenant ownership, BranchUser membership, and the narrowly
       // scoped sync.all_branches exception are checked centrally by AuthorizationService.
-      if (!targetBranchId && !effectivePermissions.has("sync.all_branches")) {
+      if (!targetBranchId && !AuthorizationService.hasTrustedSnapshotPermission(
+        authorizationSnapshot,
+        { userId: authenticatedUserId, tenantId, branchId: targetBranchId },
+        "sync.all_branches",
+      )) {
         await SyncAuditService.logEvent({
           tenantId, userId: authenticatedUserId, deviceId: envelope.deviceId,
           operation: "PERMISSION_DENIED", result: "FAILURE",
@@ -236,7 +243,11 @@ export class SyncProcessorService {
 
       // Tenant sync mutations require the exact permission granted by the
       // authenticated TenantUser role; platform authority is not a wildcard.
-      if (!effectivePermissions.has(requiredPermission)) {
+      if (!AuthorizationService.hasTrustedSnapshotPermission(
+        authorizationSnapshot,
+        { userId: authenticatedUserId, tenantId, branchId: targetBranchId },
+        requiredPermission,
+      )) {
         results.push({
           id: mutationId, mutationId, status: "UNAUTHORIZED", success: false,
           errorCode: "PERMISSION_DENIED",
@@ -256,7 +267,7 @@ export class SyncProcessorService {
       try {
         const fullResult = await prisma.$transaction(async (tx) => {
           const mutationResult = await this.executeEntityMutation({
-            mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, effectivePermissions, deviceId: envelope.deviceId, version: version || 1, tx
+            mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, authorizationSnapshot, deviceId: envelope.deviceId, version: version || 1, tx
           });
 
           const result: PerMutationResult = { ...mutationResult, id: mutationId, mutationId };
@@ -336,9 +347,9 @@ export class SyncProcessorService {
   }
 
   private static async executeEntityMutation(params: {
-    mutation: SyncMutation; tenantId: string; branchId: string | null; userId: string; userRole?: string; effectivePermissions: ReadonlySet<string>; deviceId: string; version: number; tx: any;
+    mutation: SyncMutation; tenantId: string; branchId: string | null; userId: string; userRole?: string; authorizationSnapshot: TrustedAuthorizationSnapshot; deviceId: string; version: number; tx: any;
   }): Promise<PerMutationResult> {
-    const { mutation, tenantId, branchId, version, tx, userRole, effectivePermissions } = params;
+    const { mutation, tenantId, branchId, version, tx, userRole, authorizationSnapshot } = params;
     const { id: mutationId, entity, payload } = mutation;
     const data = payload || {};
     const entityId = mutation.entityId || data.id || mutationId;
@@ -408,7 +419,7 @@ export class SyncProcessorService {
         if (!branchId) throw new Error("SALE_BRANCH_CONTEXT_REQUIRED");
         const { AtomicPostSaleService } = await import("../accounting/services/atomicPostSale.service.js");
         const postResult = await AtomicPostSaleService.executePostSaleCommand({
-          payload: data, tenantId, userId: params.userId, userRole, branchId, effectivePermissions, ipAddress: "127.0.0.1", tx
+          payload: data, tenantId, userId: params.userId, userRole, branchId, authorizationSnapshot, ipAddress: "127.0.0.1", tx
         });
         return { id: mutationId, mutationId, status: "SUCCESS", success: true, serverVersion: version + 1, processedAt: new Date().toISOString(), details: postResult, effects: postResult.effects };
       } catch (err: any) {

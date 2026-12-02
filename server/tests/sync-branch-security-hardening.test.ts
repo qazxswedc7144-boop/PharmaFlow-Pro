@@ -4,6 +4,10 @@ import { prisma } from "../database/prisma.js";
 import { SyncConflictService } from "../modules/sync/sync-conflict.service.js";
 import { SyncIdempotencyService } from "../modules/sync/sync-idempotency.service.js";
 
+const mocks = vi.hoisted(() => ({
+  getUserEffectivePermissions: vi.fn(async () => new Set(["sales.invoice.create", "inventory.product.create", "inventory.product.update"])),
+}));
+
 vi.mock("../database/prisma.js", () => ({
   prisma: {
     branch: {
@@ -48,7 +52,17 @@ vi.mock("../modules/sync/sync-audit.service.js", () => ({
 
 vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: {
-    getUserEffectivePermissions: vi.fn(async () => new Set(["sales.invoice.create", "inventory.product.create", "inventory.product.update"])),
+    getUserEffectivePermissions: mocks.getUserEffectivePermissions,
+    createTrustedAuthorizationSnapshot: vi.fn(async (tenantId: string, userId: string, role: string, branchId: string | null, options: { allowCrossBranchSync?: boolean; bypassCache?: boolean }) => {
+      const permissions = await mocks.getUserEffectivePermissions(tenantId, userId, role, branchId, options);
+      return Object.freeze({
+        tenantId,
+        userId,
+        branchId,
+        permissions: Object.freeze(Array.from(permissions)),
+      });
+    }),
+    hasTrustedSnapshotPermission: vi.fn((snapshot: { permissions: readonly string[] }, _scope: unknown, permission: string) => snapshot.permissions.includes(permission)),
   },
 }));
 

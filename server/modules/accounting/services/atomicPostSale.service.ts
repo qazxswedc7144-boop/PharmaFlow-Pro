@@ -4,7 +4,10 @@ import { runInTransaction } from "../../../core/database/transactionGuard.js";
 import { FinancialTransactionService } from "./financialTransaction.service.js";
 import { InvoiceStatus, DocumentStatus, Prisma } from "@prisma/client";
 import { SalesPricingService } from "./salesPricing.service.js";
-import { AuthorizationService } from "../../../services/rbac/authorization.service.js";
+import {
+  AuthorizationService,
+  type TrustedAuthorizationSnapshot,
+} from "../../../services/rbac/authorization.service.js";
 import { InvoiceSchema } from "../../../../src/shared/validation/invoice.schema.js";
 import { SyncEffect } from "../../sync/sync.types.js";
 
@@ -25,11 +28,19 @@ export class AtomicPostSaleService {
     userId: string;
     userRole?: string;
     branchId: string;
-    effectivePermissions?: ReadonlySet<string>;
+    authorizationSnapshot?: TrustedAuthorizationSnapshot;
     ipAddress: string;
     tx?: any;
   }) {
-    const { payload, tenantId, userId, userRole, branchId, effectivePermissions, ipAddress, tx: providedTx } = params;
+    const { payload, tenantId, userId, userRole, branchId, authorizationSnapshot, ipAddress, tx: providedTx } = params;
+
+    if (authorizationSnapshot !== undefined) {
+      AuthorizationService.assertTrustedAuthorizationSnapshot(authorizationSnapshot, {
+        userId,
+        tenantId,
+        branchId,
+      });
+    }
 
     // 0. Sanitize input (Handle 'عميل نقدي' case)
     const sanitizedPayload = { ...payload };
@@ -70,12 +81,14 @@ export class AtomicPostSaleService {
 
     const manualPriceOverrideRequested = pricingItems.some(item => !item.price.equals(item.catalogPrice));
     if (manualPriceOverrideRequested) {
-      // SyncProcessor passes a permission snapshot loaded by AuthorizationService.
-      // For a cross-branch Sync request, getUserEffectivePermissions only bypasses
-      // BranchUser when sync.all_branches is present; this still requires the
-      // independent sales.price.override permission in that trusted snapshot.
-      const canOverridePrice = effectivePermissions
-        ? effectivePermissions.has("sales.price.override")
+      // Direct internal callers without a snapshot temporarily retain the existing
+      // database-backed authorization fallback. Sync always supplies a trusted snapshot.
+      const canOverridePrice = authorizationSnapshot
+        ? AuthorizationService.hasTrustedSnapshotPermission(authorizationSnapshot, {
+            userId,
+            tenantId,
+            branchId,
+          }, "sales.price.override")
         : await AuthorizationService.can(
             { userId, role: userRole, tenantId },
             "sales.price.override",

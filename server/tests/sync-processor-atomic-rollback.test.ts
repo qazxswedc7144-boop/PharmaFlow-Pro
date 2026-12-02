@@ -9,6 +9,16 @@ const mocks = vi.hoisted(() => ({
   recordChange: vi.fn(),
   logAudit: vi.fn(),
   getUserEffectivePermissions: vi.fn(),
+  createTrustedAuthorizationSnapshot: vi.fn(async (tenantId: string, userId: string, role: string, branchId: string | null, options: { allowCrossBranchSync?: boolean; bypassCache?: boolean }) => {
+    const permissions = await mocks.getUserEffectivePermissions(tenantId, userId, role, branchId, options);
+    return Object.freeze({
+      tenantId,
+      userId,
+      branchId,
+      permissions: Object.freeze(Array.from(permissions)),
+    });
+  }),
+  hasTrustedSnapshotPermission: vi.fn((snapshot: { permissions: readonly string[] }, _scope: unknown, permission: string) => snapshot.permissions.includes(permission)),
   executePostSaleCommand: vi.fn(),
   executeInvoiceLedgerPosting: vi.fn(),
   voucherCreate: vi.fn(),
@@ -58,6 +68,8 @@ vi.mock("../modules/sync/sync-audit.service.js", () => ({
 vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: {
     getUserEffectivePermissions: mocks.getUserEffectivePermissions,
+    createTrustedAuthorizationSnapshot: mocks.createTrustedAuthorizationSnapshot,
+    hasTrustedSnapshotPermission: mocks.hasTrustedSnapshotPermission,
   },
 }));
 
@@ -174,6 +186,19 @@ describe("SyncProcessorService — atomic transaction abort and ACCOUNTING_PERIO
     expect(rolledBackCount).toBe(1);
     expect(committedCount).toBe(0);
     expect(mocks.recordIdempotency).not.toHaveBeenCalled();
+    expect(mocks.createTrustedAuthorizationSnapshot).toHaveBeenCalledWith(
+      tenantId,
+      userId,
+      "ADMIN",
+      branchId,
+      { allowCrossBranchSync: true, bypassCache: true },
+    );
+    expect(mocks.executePostSaleCommand).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId,
+      userId,
+      branchId,
+      authorizationSnapshot: expect.objectContaining({ tenantId, userId, branchId }),
+    }));
     expect(response.success).toBe(false);
     expect(response.results[0]).toMatchObject({
       mutationId: "mut-sale-locked",

@@ -10,7 +10,97 @@ export interface AuthorizationDecision {
   reason: string;
 }
 
+export interface TrustedAuthorizationSnapshot {
+  readonly userId: string;
+  readonly tenantId: string;
+  readonly branchId: string | null;
+  readonly permissions: readonly string[];
+}
+
+interface TrustedAuthorizationSnapshotRecord {
+  userId: string;
+  tenantId: string;
+  branchId: string | null;
+  permissions: Set<string>;
+}
+
+const trustedAuthorizationSnapshots = new WeakMap<object, TrustedAuthorizationSnapshotRecord>();
+
+function getTrustedSnapshotRecord(
+  snapshot: unknown,
+  scope: { userId: string; tenantId: string; branchId?: string | null },
+): TrustedAuthorizationSnapshotRecord {
+  if (!snapshot || typeof snapshot !== "object") {
+    throw new Error("RBAC_AUTHORIZATION_SNAPSHOT_INVALID");
+  }
+  const record = trustedAuthorizationSnapshots.get(snapshot);
+  if (!record) throw new Error("RBAC_AUTHORIZATION_SNAPSHOT_INVALID");
+
+  const branchId = scope.branchId || null;
+  const issuedSnapshot = snapshot as TrustedAuthorizationSnapshot;
+  if (
+    record.userId !== scope.userId ||
+    record.tenantId !== scope.tenantId ||
+    record.branchId !== branchId ||
+    issuedSnapshot.userId !== record.userId ||
+    issuedSnapshot.tenantId !== record.tenantId ||
+    issuedSnapshot.branchId !== record.branchId
+  ) {
+    throw new Error("RBAC_AUTHORIZATION_SNAPSHOT_SCOPE_MISMATCH");
+  }
+  return record;
+}
+
 export class AuthorizationService {
+  /**
+   * Issues a process-local snapshot only after database-backed permission resolution succeeds.
+   * The existing Set API remains available to callers that do not need a trusted snapshot.
+   */
+  static async createTrustedAuthorizationSnapshot(
+    tenantId: string,
+    userId: string,
+    untrustedBaseRole?: string | null,
+    branchId?: string | null,
+    options: { allowCrossBranchSync?: boolean; bypassCache?: boolean } = {},
+  ): Promise<TrustedAuthorizationSnapshot> {
+    const permissions = await this.getUserEffectivePermissions(
+      tenantId,
+      userId,
+      untrustedBaseRole,
+      branchId,
+      options,
+    );
+    const normalizedBranchId = branchId || null;
+    const snapshot = Object.freeze({
+      userId,
+      tenantId,
+      branchId: normalizedBranchId,
+      permissions: Object.freeze(Array.from(permissions)),
+    });
+    trustedAuthorizationSnapshots.set(snapshot, {
+      userId,
+      tenantId,
+      branchId: normalizedBranchId,
+      permissions: new Set(permissions),
+    });
+    return snapshot;
+  }
+
+  static assertTrustedAuthorizationSnapshot(
+    snapshot: unknown,
+    scope: { userId: string; tenantId: string; branchId?: string | null },
+  ): void {
+    getTrustedSnapshotRecord(snapshot, scope);
+  }
+
+  static hasTrustedSnapshotPermission(
+    snapshot: unknown,
+    scope: { userId: string; tenantId: string; branchId?: string | null },
+    permission: string,
+  ): boolean {
+    return getTrustedSnapshotRecord(snapshot, scope).permissions.has(permission);
+  }
+
   /**
    * Resolves the full set of effective permissions for a user within a tenant.
    * Order of evaluation:
