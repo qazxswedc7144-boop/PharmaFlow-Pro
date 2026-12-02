@@ -2823,7 +2823,7 @@ definePostgresHttpSuite(
       const remoteBranch = await prisma.branch.create({
         data: {
           tenantId: ctx.tenantAId,
-          code: \`U6-NEGATIVE-REMOTE-\${ctx.suffix}\`,
+          code: `U6-NEGATIVE-REMOTE-${ctx.suffix}`,
           name: "U6 Negative Permission Remote Branch",
           isActive: true,
         },
@@ -2831,7 +2831,7 @@ definePostgresHttpSuite(
       createdBranchIds.push(remoteBranch.id);
 
       const connectDenied = async (token: string): Promise<number> => {
-        const deniedSocket = new WebSocket(\`\${baseUrl.replace(/^http/, "ws")}/ws?token=\${encodeURIComponent(token)}\`);
+        const deniedSocket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(token)}`);
         return await new Promise<number>((resolve, reject) => {
           const timer = setTimeout(() => {
             deniedSocket.terminate();
@@ -2856,7 +2856,7 @@ definePostgresHttpSuite(
       };
 
       const makeActor = async (label: string, permissions: string[]) => {
-        const username = \`ci_u6_negative_\${label}_\${ctx.suffix}\`;
+        const username = `ci_u6_negative_${label}_${ctx.suffix}`;
         createdUsernames.push(username);
         const user = await prisma.user.create({
           data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
@@ -2868,7 +2868,7 @@ definePostgresHttpSuite(
           data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
         });
         const role = await RoleService.createRole(ctx.tenantAId, {
-          name: \`U6 negative \${label} \${ctx.suffix}\`,
+          name: `U6 negative ${label} ${ctx.suffix}`,
           permissions,
         });
         createdRoleIds.push(role.id);
@@ -2888,7 +2888,7 @@ definePostgresHttpSuite(
       expect(noPermissionsStatus, "a branch member without either sync permission must fail the WebSocket upgrade").toBe(403);
 
       const branchViewOnly = await makeActor("branch-view-only", ["sync.view"]);
-      const socket = new WebSocket(\`\${baseUrl.replace(/^http/, "ws")}/ws?token=\${encodeURIComponent(branchViewOnly.token)}\`);
+      const socket = new WebSocket(`${baseUrl.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(branchViewOnly.token)}`);
       const received: any[] = [];
       let handshakeResolve!: (message: any) => void;
       let handshakeReject!: (error: Error) => void;
@@ -2945,7 +2945,7 @@ definePostgresHttpSuite(
         expect(handshake.session.branchId).toBe(ctx.branchAId);
         expect(handshake.session.canViewAllBranches).toBe(false);
 
-        await (ReplicationGateway as any).routeEventToClients(sameBranchEvent, \`branch:\${ctx.branchAId}\`);
+        await (ReplicationGateway as any).routeEventToClients(sameBranchEvent, `branch:${ctx.branchAId}`);
         sameBranchTimer = setTimeout(() => sameBranchReject(new Error("Timed out waiting for same-branch replication")), 5000);
         const sameBranchDelivery = await sameBranchPromise;
         expect(sameBranchDelivery.event.id).toBe(sameBranchEvent.id);
@@ -2957,7 +2957,7 @@ definePostgresHttpSuite(
           sequence: 12,
           vectorClock: { [remoteBranch.id]: 12 },
         };
-        await (ReplicationGateway as any).routeEventToClients(crossBranchEvent, \`branch:\${remoteBranch.id}\`);
+        await (ReplicationGateway as any).routeEventToClients(crossBranchEvent, `branch:${remoteBranch.id}`);
         await new Promise(resolve => setTimeout(resolve, 150));
 
         expect(received.some(message => message.type === "ReplicationEvent" && message.event?.id === crossBranchEvent.id)).toBe(false);
