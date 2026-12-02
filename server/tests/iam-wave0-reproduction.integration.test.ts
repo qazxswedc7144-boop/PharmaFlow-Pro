@@ -2945,8 +2945,8 @@ definePostgresHttpSuite(
         expect(handshake.session.branchId).toBe(ctx.branchAId);
         expect(handshake.session.canViewAllBranches).toBe(false);
 
-        await (ReplicationGateway as any).routeEventToClients(sameBranchEvent, `branch:${ctx.branchAId}`);
         sameBranchTimer = setTimeout(() => sameBranchReject(new Error("Timed out waiting for same-branch replication")), 5000);
+        await (ReplicationGateway as any).routeEventToClients(sameBranchEvent, `branch:${ctx.branchAId}`);
         const sameBranchDelivery = await sameBranchPromise;
         expect(sameBranchDelivery.event.id).toBe(sameBranchEvent.id);
 
