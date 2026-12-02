@@ -2819,6 +2819,169 @@ definePostgresHttpSuite(
 
     });
 
+    it("U6 denies WebSocket cross-branch access unless both sync permissions are granted", async () => {
+      const remoteBranch = await prisma.branch.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          code: \`U6-NEGATIVE-REMOTE-\${ctx.suffix}\`,
+          name: "U6 Negative Permission Remote Branch",
+          isActive: true,
+        },
+      });
+      createdBranchIds.push(remoteBranch.id);
+
+      const connectDenied = async (token: string): Promise<number> => {
+        const deniedSocket = new WebSocket(\`\${baseUrl.replace(/^http/, "ws")}/ws?token=\${encodeURIComponent(token)}\`);
+        return await new Promise<number>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            deniedSocket.terminate();
+            reject(new Error("Timed out waiting for WebSocket upgrade denial"));
+          }, 5000);
+          deniedSocket.once("unexpected-response", (_request, response) => {
+            clearTimeout(timer);
+            const status = response.statusCode || 0;
+            response.resume();
+            resolve(status);
+          });
+          deniedSocket.once("open", () => {
+            clearTimeout(timer);
+            deniedSocket.close();
+            reject(new Error("WebSocket unexpectedly accepted a user missing sync.view"));
+          });
+          deniedSocket.once("error", (error) => {
+            clearTimeout(timer);
+            reject(error);
+          });
+        });
+      };
+
+      const makeActor = async (label: string, permissions: string[]) => {
+        const username = \`ci_u6_negative_\${label}_\${ctx.suffix}\`;
+        createdUsernames.push(username);
+        const user = await prisma.user.create({
+          data: { username, passwordHash: "ci-only-not-used", role: "CASHIER", isActive: true },
+        });
+        await prisma.tenantUser.create({
+          data: { tenantId: ctx.tenantAId, userId: user.id, role: "CASHIER" },
+        });
+        await prisma.branchUser.create({
+          data: { tenantId: ctx.tenantAId, userId: user.id, branchId: ctx.branchAId, isDefault: true },
+        });
+        const role = await RoleService.createRole(ctx.tenantAId, {
+          name: \`U6 negative \${label} \${ctx.suffix}\`,
+          permissions,
+        });
+        createdRoleIds.push(role.id);
+        await RoleService.assignUserRoles(ctx.tenantAId, user.id, [role.id]);
+        return {
+          user,
+          token: tokenFor(user.id, username, "CASHIER", ctx.tenantAId, ctx.branchAId),
+        };
+      };
+
+      const allBranchesOnly = await makeActor("all-branches-only", ["sync.all_branches"]);
+      const allOnlyStatus = await connectDenied(allBranchesOnly.token);
+      expect(allOnlyStatus, "sync.all_branches without sync.view must fail the WebSocket upgrade").toBe(403);
+
+      const noSyncPermissions = await makeActor("no-sync-permissions", []);
+      const noPermissionsStatus = await connectDenied(noSyncPermissions.token);
+      expect(noPermissionsStatus, "a branch member without either sync permission must fail the WebSocket upgrade").toBe(403);
+
+      const branchViewOnly = await makeActor("branch-view-only", ["sync.view"]);
+      const socket = new WebSocket(\`\${baseUrl.replace(/^http/, "ws")}/ws?token=\${encodeURIComponent(branchViewOnly.token)}\`);
+      const received: any[] = [];
+      let handshakeResolve!: (message: any) => void;
+      let handshakeReject!: (error: Error) => void;
+      let sameBranchResolve!: (message: any) => void;
+      let sameBranchReject!: (error: Error) => void;
+      const handshakePromise = new Promise<any>((resolve, reject) => {
+        handshakeResolve = resolve;
+        handshakeReject = reject;
+      });
+      const sameBranchPromise = new Promise<any>((resolve, reject) => {
+        sameBranchResolve = resolve;
+        sameBranchReject = reject;
+      });
+      const handshakeTimer = setTimeout(() => handshakeReject(new Error("Timed out waiting for branch-scoped HandshakeAck")), 5000);
+      let sameBranchTimer: ReturnType<typeof setTimeout> | null = null;
+      const sameBranchEvent = {
+        id: crypto.randomUUID(),
+        type: "InventoryUpdated" as const,
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        timestamp: new Date().toISOString(),
+        payload: { productId: ctx.productAId, quantity: 2 },
+        sequence: 11,
+        vectorClock: { [ctx.branchAId]: 11 },
+        scope: "SAME_BRANCH" as const,
+      };
+      const onMessage = (raw: WebSocket.RawData) => {
+        let message: any;
+        try { message = JSON.parse(raw.toString()); } catch { return; }
+        received.push(message);
+        if (message.type === "HandshakeAck") {
+          clearTimeout(handshakeTimer);
+          handshakeResolve(message);
+        }
+        if (message.type === "ReplicationEvent" && message.event?.id === sameBranchEvent.id) {
+          if (sameBranchTimer) clearTimeout(sameBranchTimer);
+          sameBranchResolve(message);
+        }
+      };
+      const onSocketError = (error: Error) => {
+        handshakeReject(error);
+        sameBranchReject(error);
+      };
+
+      socket.on("message", onMessage);
+      socket.on("error", onSocketError);
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Timed out opening branch-scoped WebSocket")), 5000);
+          socket.once("open", () => { clearTimeout(timer); resolve(); });
+          socket.once("error", (error) => { clearTimeout(timer); reject(error); });
+        });
+        const handshake = await handshakePromise;
+        expect(handshake.session.branchId).toBe(ctx.branchAId);
+        expect(handshake.session.canViewAllBranches).toBe(false);
+
+        await (ReplicationGateway as any).routeEventToClients(sameBranchEvent, \`branch:\${ctx.branchAId}\`);
+        sameBranchTimer = setTimeout(() => sameBranchReject(new Error("Timed out waiting for same-branch replication")), 5000);
+        const sameBranchDelivery = await sameBranchPromise;
+        expect(sameBranchDelivery.event.id).toBe(sameBranchEvent.id);
+
+        const crossBranchEvent = {
+          ...sameBranchEvent,
+          id: crypto.randomUUID(),
+          branchId: remoteBranch.id,
+          sequence: 12,
+          vectorClock: { [remoteBranch.id]: 12 },
+        };
+        await (ReplicationGateway as any).routeEventToClients(crossBranchEvent, \`branch:\${remoteBranch.id}\`);
+        await new Promise(resolve => setTimeout(resolve, 150));
+
+        expect(received.some(message => message.type === "ReplicationEvent" && message.event?.id === crossBranchEvent.id)).toBe(false);
+        expect(socket.readyState, "sync.view-only connection must remain open in its own branch").toBe(WebSocket.OPEN);
+        expect(await prisma.branchUser.findFirst({
+          where: { tenantId: ctx.tenantAId, userId: branchViewOnly.user.id, branchId: ctx.branchAId },
+        })).not.toBeNull();
+      } finally {
+        clearTimeout(handshakeTimer);
+        if (sameBranchTimer) clearTimeout(sameBranchTimer);
+        socket.off("message", onMessage);
+        socket.off("error", onSocketError);
+        if (socket.readyState === WebSocket.OPEN) {
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 1000);
+            socket.once("close", () => { clearTimeout(timer); resolve(); });
+            socket.close();
+          });
+        } else if (socket.readyState === WebSocket.CONNECTING) {
+          socket.terminate();
+        }
+      }
+    });
+
 
   }
 );
