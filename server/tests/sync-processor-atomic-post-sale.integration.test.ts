@@ -12,7 +12,7 @@ definePostgresHttpSuite("Real PostgreSQL — Sync processor atomic post-sale aut
 
     const role = await RoleService.createRole(ctx.tenantAId, {
       name: `CI Atomic Sale Snapshot ${ctx.suffix}`,
-      permissions: ["sales.invoice.create", "sales.price.override"],
+      permissions: ["sales.invoice.create", "sales.invoice.approve", "sales.price.override"],
     });
     const deviceId = `ci-atomic-sale-snapshot-${ctx.suffix}`;
     const permission = await prisma.permission.findUnique({ where: { key: "sales.price.override" } });
