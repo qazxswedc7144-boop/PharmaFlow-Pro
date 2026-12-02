@@ -2779,7 +2779,7 @@ definePostgresHttpSuite(
         expect(handshake.session.branchId).toBe(ctx.branchAId);
 
         const event = {
-          id: randomUUID(),
+          id: crypto.randomUUID(),
           type: "InventoryUpdated" as const,
           tenantId: ctx.tenantAId,
           branchId: remoteBranch.id,
@@ -2797,7 +2797,7 @@ definePostgresHttpSuite(
           ctx.tenantAId, target.id, "sync.view", "DENY", ctx.userAId,
         );
         await (ReplicationGateway as any).routeEventToClients({
-          ...event, id: randomUUID(), sequence: 2,
+          ...event, id: crypto.randomUUID(), sequence: 2,
           vectorClock: { [remoteBranch.id]: 2 },
         }, `branch:${remoteBranch.id}`);
         expect(await waitForClose()).toBe(4403);
