@@ -17,7 +17,8 @@ export interface BuildReportRequest {
   tenantId: string;
   userId: string;
   userRole?: string;
-  branchId?: string | null;
+  /** Trusted branch scope supplied by tenantContextMiddleware; null is explicit tenant-wide scope. */
+  branchId: string | null;
   filters: ReportFilterParams;
   bypassCache?: boolean;
   ipAddress?: string;
@@ -27,6 +28,18 @@ export interface BuildReportRequest {
 export interface BuildExportRequest extends BuildReportRequest {
   exportFormat: ExportFormat;
   customTitle?: string;
+}
+
+function resolveBranchScope(request: BuildReportRequest): string | null {
+  if (!Object.prototype.hasOwnProperty.call(request, "branchId") ||
+      (request.branchId !== null && (typeof request.branchId !== "string" || request.branchId.trim().length === 0))) {
+    throw new Error("BRANCH_CONTEXT_REQUIRED");
+  }
+  const branchScope = request.branchId;
+  if (request.filters.branchId !== undefined && request.filters.branchId !== branchScope) {
+    throw new Error("BRANCH_CONTEXT_CONFLICT");
+  }
+  return branchScope;
 }
 
 export class ReportBuilderService {
@@ -57,7 +70,7 @@ export class ReportBuilderService {
     userId: string,
     userRole: string | undefined,
     reportType: ReportType,
-    branchId?: string | null
+    branchScope: string | null
   ): Promise<boolean> {
     if (!tenantId || !userId) return false;
     const requiredKeys = this.REPORT_PERMISSIONS[reportType] || ["reports.view"];
@@ -65,7 +78,7 @@ export class ReportBuilderService {
     return AuthorizationService.canAny(
       { userId, tenantId, role: userRole },
       requiredKeys,
-      { tenantId, ...(branchId ? { branchId } : {}) }
+      { tenantId, ...(branchScope !== null ? { branchId: branchScope } : {}) }
     );
   }
 
@@ -75,10 +88,16 @@ export class ReportBuilderService {
   public static async buildReport(request: BuildReportRequest): Promise<any> {
     const startTime = Date.now();
 
-    // 1. Enforce strict Tenant ID
+    // 1. Enforce trusted tenant and branch scope.
     if (!request.tenantId) {
       throw new Error("Tenant ID is required to generate enterprise reports");
     }
+    const branchScope = resolveBranchScope(request);
+    const scopedFilters: ReportFilterParams = {
+      ...request.filters,
+      tenantId: request.tenantId,
+      branchId: branchScope
+    };
 
     // 2. Validate RBAC Permissions
     const isAuthorized = await this.validatePermissions(
@@ -86,7 +105,7 @@ export class ReportBuilderService {
       request.userId,
       request.userRole,
       request.reportType,
-      request.branchId || request.filters.branchId
+      branchScope
     );
 
     if (!isAuthorized) {
@@ -98,7 +117,8 @@ export class ReportBuilderService {
       request.tenantId,
       request.userId,
       request.reportType,
-      request.filters
+      branchScope,
+      scopedFilters
     );
 
     if (!request.bypassCache) {
@@ -110,11 +130,7 @@ export class ReportBuilderService {
     }
 
     // 4. Generate report via FinancialReportEngine
-    const filters: ReportFilterParams = {
-      ...request.filters,
-      tenantId: request.tenantId,
-      branchId: request.branchId || request.filters.branchId
-    };
+    const filters = scopedFilters;
 
     let reportData: any;
 
@@ -167,10 +183,10 @@ export class ReportBuilderService {
     await ReportAuditService.logAction({
       tenantId: request.tenantId,
       userId: request.userId,
-      branchId: request.branchId,
+      branchId: branchScope,
       reportType: request.reportType,
       action: "REPORT_GENERATED",
-      filters: request.filters,
+      filters: scopedFilters,
       durationMs,
       recordsCount,
       ipAddress: request.ipAddress,
@@ -185,14 +201,18 @@ export class ReportBuilderService {
    */
   public static async exportReport(request: BuildExportRequest): Promise<{ content: string; contentType: string; filename: string }> {
     const startTime = Date.now();
+    const branchScope = resolveBranchScope(request);
+    const scopedRequest: BuildExportRequest = {
+      ...request,
+      branchId: branchScope,
+      filters: { ...request.filters, tenantId: request.tenantId, branchId: branchScope }
+    };
 
-    // Check export permissions
+    // Check export permissions against the exact same trusted branch scope.
     const userContext = { userId: request.userId, tenantId: request.tenantId, role: request.userRole };
     const permissionContext = {
       tenantId: request.tenantId,
-      ...(request.branchId || request.filters.branchId
-        ? { branchId: request.branchId || request.filters.branchId }
-        : {}),
+      ...(branchScope !== null ? { branchId: branchScope } : {}),
     };
     const hasExportPerm =
       (await AuthorizationService.can(userContext, "reports.export", permissionContext)) ||
@@ -203,8 +223,8 @@ export class ReportBuilderService {
       throw new Error(`Unauthorized: User lacks permission to export reports as [${request.exportFormat}]`);
     }
 
-    const reportData = await this.buildReport(request);
-    const exportOptions = this.mapReportToExportOptions(request.reportType, reportData, request);
+    const reportData = await this.buildReport(scopedRequest);
+    const exportOptions = this.mapReportToExportOptions(scopedRequest.reportType, reportData, scopedRequest);
 
     let content: string;
     let contentType: string;
@@ -228,11 +248,11 @@ export class ReportBuilderService {
     await ReportAuditService.logAction({
       tenantId: request.tenantId,
       userId: request.userId,
-      branchId: request.branchId,
+      branchId: branchScope,
       reportType: request.reportType,
       action: "REPORT_EXPORTED",
       exportFormat: request.exportFormat,
-      filters: request.filters,
+      filters: scopedRequest.filters,
       durationMs,
       recordsCount: exportOptions.data.length,
       ipAddress: request.ipAddress,

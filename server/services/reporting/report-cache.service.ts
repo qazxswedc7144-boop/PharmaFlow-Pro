@@ -46,6 +46,7 @@ export class ReportCacheService {
     tenantId: string,
     userId: string,
     reportType: string,
+    branchScope: string | null,
     filters: Record<string, any>
   ): string {
     const normalizedFilters = Object.keys(filters)
@@ -63,7 +64,10 @@ export class ReportCacheService {
       .digest("hex")
       .slice(0, 16);
 
-    return `report:${tenantId}:${userId}:${reportType}:${filterHash}`;
+    const scopeKey = branchScope === null
+      ? "tenant-wide"
+      : `branch:${encodeURIComponent(branchScope)}`;
+    return `report:${tenantId}:${scopeKey}:${userId}:${reportType}:${filterHash}`;
   }
 
   public get<T>(key: string): T | null {

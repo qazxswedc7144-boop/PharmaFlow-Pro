@@ -13,6 +13,33 @@ import { AuthorizationService } from "../services/rbac/authorization.service.js"
 
 export const reportingRouter = Router();
 
+function resolveRequestBranchScope(req: Request, filters?: Record<string, any>): string | null {
+  const context = (req as any).tenantContext;
+  if (!context || !Object.prototype.hasOwnProperty.call(context, "branchId")) {
+    throw new Error("BRANCH_CONTEXT_REQUIRED");
+  }
+  const scope = context.branchId;
+  if (scope !== null && (typeof scope !== "string" || scope.trim().length === 0)) {
+    throw new Error("BRANCH_CONTEXT_REQUIRED");
+  }
+  const candidates: unknown[] = [
+    req.headers["x-branch-id"], req.headers["branch-id"],
+    req.query?.branchId, req.params?.branchId, req.body?.branchId, filters?.branchId
+  ];
+  for (const candidate of candidates) {
+    if (candidate === undefined) continue;
+    if (candidate !== null && typeof candidate !== "string") throw new Error("BRANCH_CONTEXT_CONFLICT");
+    if (candidate !== scope) throw new Error("BRANCH_CONTEXT_CONFLICT");
+  }
+  return scope;
+}
+
+function branchScopeErrorStatus(error: any): number | null {
+  if (error?.message === "BRANCH_CONTEXT_CONFLICT") return 400;
+  if (error?.message === "BRANCH_CONTEXT_REQUIRED") return 403;
+  return null;
+}
+
 // Apply auth, tenant context, and subscription middleware to all report endpoints
 reportingRouter.use(authenticateToken);
 reportingRouter.use(tenantContextMiddleware);
@@ -28,17 +55,18 @@ async function handleReportGeneration(
 ) {
   try {
     const user = (req as any).user;
-    const tenantId = (req as any).tenantId || user?.tenantId;
+    const tenantContext = (req as any).tenantContext;
+    const tenantId = tenantContext?.tenantId || (req as any).tenantId || user?.tenantId;
 
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context is required" });
     }
 
+    const branchScope = resolveRequestBranchScope(req);
     const {
       startDate,
       endDate,
       asOfDate,
-      branchId,
       accountId,
       customerId,
       supplierId,
@@ -53,10 +81,10 @@ async function handleReportGeneration(
       tenantId,
       userId: user.id || user.userId || "system",
       userRole: user.role,
-      branchId: (branchId as string) || user.branchId || null,
+      branchId: branchScope,
       filters: {
         tenantId,
-        branchId: (branchId as string) || null,
+        branchId: branchScope,
         startDate: startDate as string,
         endDate: endDate as string,
         asOfDate: asOfDate as string,
@@ -78,7 +106,7 @@ async function handleReportGeneration(
     });
   } catch (error: any) {
     console.error(`[ReportingAPI] Error generating ${reportType}:`, error);
-    const status = error.message?.includes("Unauthorized") ? 403 : 500;
+    const status = branchScopeErrorStatus(error) || (error.message?.includes("Unauthorized") ? 403 : 500);
     return res.status(status).json({
       success: false,
       error: error.message || "Failed to generate financial report"
@@ -163,6 +191,10 @@ reportingRouter.post("/export", async (req, res) => {
     if (!reportType || !format) {
       return res.status(400).json({ error: "reportType and format are required" });
     }
+    if (filters !== undefined && (!filters || typeof filters !== "object" || Array.isArray(filters))) {
+      return res.status(400).json({ success: false, error: "REPORT_FILTERS_INVALID" });
+    }
+    const branchScope = resolveRequestBranchScope(req, filters);
 
     const result = await ReportBuilderService.exportReport({
       reportType: reportType as ReportType,
@@ -171,8 +203,8 @@ reportingRouter.post("/export", async (req, res) => {
       tenantId,
       userId: user.id || user.userId || "system",
       userRole: user.role,
-      branchId: filters?.branchId || user.branchId || null,
-      filters: filters || { tenantId },
+      branchId: branchScope,
+      filters: { ...(filters || {}), tenantId, branchId: branchScope },
       ipAddress: req.ip,
       userAgent: req.headers["user-agent"]
     });
@@ -182,7 +214,7 @@ reportingRouter.post("/export", async (req, res) => {
     return res.send(result.content);
   } catch (error: any) {
     console.error("[ReportingAPI] Export error:", error);
-    const status = error.message?.includes("Unauthorized") ? 403 : 500;
+    const status = branchScopeErrorStatus(error) || (error.message?.includes("Unauthorized") ? 403 : 500);
     return res.status(status).json({
       success: false,
       error: error.message || "Failed to export report"
