@@ -47,6 +47,7 @@ on:
       - 'server/services/reporting/report-builder.service.ts'
       - 'server/services/reporting/report-cache.service.ts'
       - 'server/tests/report-cache-branch-isolation.integration.test.ts'
+      - 'server/tests/report-cache-branch-isolation.http.integration.test.ts'
       - 'src/utils/permissions.ts'
       - 'src/utils/permissions.test.ts'
       - 'src/store/authStore.ts'
@@ -147,6 +148,10 @@ jobs:
 
       - name: Run Wave A Report Cache Branch Isolation PostgreSQL integration
         run: npx vitest run server/tests/report-cache-branch-isolation.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+      - name: Run Wave A supplemental reporting HTTP PostgreSQL integration
+        run: npx vitest run server/tests/report-cache-branch-isolation.http.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: --max-old-space-size=5120
       - name: Run IAM-001 and Wave 0 PostgreSQL suites
