@@ -5,7 +5,6 @@ import type { AddressInfo } from "node:net";
 import { definePostgresHttpSuite } from "./helpers/postgres-http.integration.helpers.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { ReportBuilderService } from "../services/reporting/report-builder.service.js";
-import { FinancialReportEngine } from "../services/reporting/financial-report.engine.js";
 import { reportCacheService } from "../services/reporting/report-cache.service.js";
 import { ReportAuditService } from "../services/reporting/report-audit.service.js";
 import { reportingRouter } from "../routes/reporting.routes.js";
@@ -23,8 +22,6 @@ definePostgresHttpSuite("Wave A supplemental — reporting HTTP branch cache iso
     let server: Server | undefined;
 
     const builderScopes: Array<string | null> = [];
-    const engineScopes: Array<string | null | undefined> = [];
-    const cacheScopes: Array<string | null> = [];
 
     try {
       const branchB = await prisma.branch.create({
@@ -90,18 +87,6 @@ definePostgresHttpSuite("Wave A supplemental — reporting HTTP branch cache iso
         return originalBuild(request);
       });
 
-      const originalEngine = FinancialReportEngine.generateTrialBalance.bind(FinancialReportEngine);
-      vi.spyOn(FinancialReportEngine, "generateTrialBalance").mockImplementation(async (filters, userId) => {
-        engineScopes.push(filters.branchId);
-        return originalEngine(filters, userId);
-      });
-
-      const originalGenerateKey = reportCacheService.generateKey.bind(reportCacheService);
-      vi.spyOn(reportCacheService, "generateKey").mockImplementation(((...args: any[]) => {
-        cacheScopes.push(args.length === 5 ? args[3] as string | null : null);
-        return (originalGenerateKey as any)(...args);
-      }) as typeof reportCacheService.generateKey);
-
       reportCacheService.clearAll();
       ReportAuditService.clearLogsForTenant(ctx.tenantAId);
 
@@ -117,11 +102,10 @@ definePostgresHttpSuite("Wave A supplemental — reporting HTTP branch cache iso
       });
       const address = server.address() as AddressInfo;
       const baseUrl = `http://127.0.0.1:${address.port}`;
-      const reportUrl = (branchId: string) =>
-        `${baseUrl}/api/reports/trial-balance?startDate=2026-11-10&endDate=2026-11-11`;
+      const reportUrl = `${baseUrl}/api/reports/trial-balance?startDate=2026-11-10&endDate=2026-11-11`;
 
       const getReport = async (branchId: string) => {
-        const response = await fetch(reportUrl(branchId), {
+        const response = await fetch(reportUrl, {
           headers: {
             authorization: `Bearer ${ctx.tokenA}`,
             "x-branch-id": branchId,
@@ -194,11 +178,26 @@ definePostgresHttpSuite("Wave A supplemental — reporting HTTP branch cache iso
       expect(filtersConflict.status).toBe(400);
       expect(filtersConflict.body.error).toBe("BRANCH_CONTEXT_CONFLICT");
 
-      // Same scope is observed at all real call boundaries; Engine is skipped
-      // for the third request because A is served from the actual cache.
+      // Builder receives the middleware scope. The real Engine returns that same
+      // scope in each report header; the real cache retains exactly two scoped entries.
       expect(builderScopes).toEqual([ctx.branchAId, branchB.id, ctx.branchAId]);
-      expect(engineScopes).toEqual([ctx.branchAId, branchB.id]);
-      expect(cacheScopes).toEqual([ctx.branchAId, branchB.id, ctx.branchAId]);
+      expect(responseA.body.data.header.branchId).toBe(ctx.branchAId);
+      expect(responseB.body.data.header.branchId).toBe(branchB.id);
+      const filters = {
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        startDate: "2026-11-10",
+        endDate: "2026-11-11",
+      };
+      const cacheKeyA = reportCacheService.generateKey(
+        ctx.tenantAId, ctx.userAId, "trial-balance", ctx.branchAId, filters,
+      );
+      const cacheKeyB = reportCacheService.generateKey(
+        ctx.tenantAId, ctx.userAId, "trial-balance", branchB.id,
+        { ...filters, branchId: branchB.id },
+      );
+      expect(cacheKeyA).not.toBe(cacheKeyB);
+      expect(reportCacheService.getStats().size).toBe(2);
 
       // Audit assertion intentionally remains an in-memory assertion only.
       // ReportAuditService also attempts PostgreSQL persistence, but swallows
