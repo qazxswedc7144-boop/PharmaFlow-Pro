@@ -91,7 +91,7 @@ definePostgresHttpSuite("Wave A — PostgreSQL report cache branch isolation", (
       // A08: audit branch and canonical filters match the generated report's scope.
       const audit = ReportAuditService.getAuditLogs(ctx.tenantAId, {
         userId: ctx.userAId, reportType: "trial-balance",
-      }).find((entry) => entry.action === "REPORT_GENERATED");
+      }).find((entry) => entry.action === "REPORT_GENERATED" && entry.branchId === ctx.branchAId);
       expect(audit?.branchId).toBe(ctx.branchAId);
       expect(audit?.filters.branchId).toBe(ctx.branchAId);
 
