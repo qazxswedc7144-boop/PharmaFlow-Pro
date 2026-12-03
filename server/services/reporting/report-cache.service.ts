@@ -42,13 +42,29 @@ export class ReportCacheService {
     return ReportCacheService.instance;
   }
 
+  /** Legacy callers are treated as tenant-wide; report generation must pass its trusted scope explicitly. */
+  public generateKey(
+    tenantId: string,
+    userId: string,
+    reportType: string,
+    filters: Record<string, any>
+  ): string;
   public generateKey(
     tenantId: string,
     userId: string,
     reportType: string,
     branchScope: string | null,
     filters: Record<string, any>
+  ): string;
+  public generateKey(
+    tenantId: string,
+    userId: string,
+    reportType: string,
+    branchScopeOrFilters: string | null | Record<string, any>,
+    explicitFilters?: Record<string, any>
   ): string {
+    const branchScope = explicitFilters === undefined ? null : branchScopeOrFilters as string | null;
+    const filters = explicitFilters ?? branchScopeOrFilters as Record<string, any>;
     const normalizedFilters = Object.keys(filters)
       .sort()
       .reduce((acc, k) => {

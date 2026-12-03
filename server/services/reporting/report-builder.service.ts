@@ -70,7 +70,7 @@ export class ReportBuilderService {
     userId: string,
     userRole: string | undefined,
     reportType: ReportType,
-    branchScope: string | null
+    branchScope?: string | null
   ): Promise<boolean> {
     if (!tenantId || !userId) return false;
     const requiredKeys = this.REPORT_PERMISSIONS[reportType] || ["reports.view"];
@@ -78,7 +78,7 @@ export class ReportBuilderService {
     return AuthorizationService.canAny(
       { userId, tenantId, role: userRole },
       requiredKeys,
-      { tenantId, ...(branchScope !== null ? { branchId: branchScope } : {}) }
+      { tenantId, ...(branchScope != null ? { branchId: branchScope } : {}) }
     );
   }
 
