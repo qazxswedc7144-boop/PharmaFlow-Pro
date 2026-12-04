@@ -1057,7 +1057,7 @@ function MainLayout() {
 
         <main ref={mainContentRef} className={`flex-1 min-h-0 relative ${
           ['sales', 'purchases'].includes(currentView)
-            ? 'h-full overflow-hidden p-0 w-full max-w-[540px] md:max-w-xl mx-auto flex flex-col bg-white'
+            ? 'h-full overflow-hidden p-0 w-full max-w-7xl mx-auto flex flex-col bg-white'
             : 'overflow-y-auto overflow-x-hidden bg-[#F8FAFA] custom-scrollbar w-full max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-6'
         }`}>
           <div className={`w-full mx-auto ${
