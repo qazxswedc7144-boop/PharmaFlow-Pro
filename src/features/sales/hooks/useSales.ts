@@ -25,6 +25,7 @@ import { TenantSalesPolicyService, type CachedTenantSalesPolicy } from '@feature
 import { LocalSalesPricingService, type LocalSalesPricingResult } from '@features/sales/services/localSalesPricing.service';
 import { getSalesDraftOperationKey, restoreSalesDraftItems } from '@features/sales/services/salesDraftRecovery.service';
 import { generateTransactionUuid } from '@/utils/uuid';
+import { normalizeRole } from '@/utils/permissions';
 
 const DRAFT_KEY = 'pharmaflow_sales_draft';
 
@@ -38,7 +39,8 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
   const isRecovery = systemStatus === 'RECOVERY_MODE';
   
   const user = authService.getCurrentUser();
-  const isAdmin = user?.Role === 'Admin';
+  const normalizedRole = normalizeRole(user?.Role || (user as { role?: string } | null)?.role);
+  const isAdmin = ['admin', 'tenant_admin', 'owner', 'platform_owner'].includes(normalizedRole);
   
   const [items, setItems] = useState<InvoiceItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');

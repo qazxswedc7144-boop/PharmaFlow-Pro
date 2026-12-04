@@ -59,6 +59,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
     pricingError,
     itemNameInputRef,
     header, setHeader,
+    isPeriodLockedStatus,
     isLocked,
     isSaving,
     vTotalSum,
@@ -67,6 +68,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
     handleSearchKeyDown,
     handlePost,
     currency,
+    isAdmin,
     isDuplicate,
     selectedProduct,
     setSelectedProduct,
@@ -97,6 +99,16 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
   } = useSales(onNavigate);
 
   const selectedCustomerObj = customers?.find((c: Customer) => c.id === header.customer_id || (c as any).Supplier_ID === header.customer_id);
+
+  const lockReason = isRecovery
+    ? 'النظام في وضع الاسترداد حالياً؛ لا يمكن إضافة أصناف إلى الفاتورة.'
+    : isPeriodLockedStatus && !isAdmin
+      ? 'الفترة المحاسبية لهذا التاريخ مغلقة؛ لا يمكن إضافة أصناف إلا بصلاحية المدير.'
+      : header.status && header.status !== 'DRAFT'
+        ? 'الفاتورة مرحّلة أو مقفلة حالياً؛ لا يمكن تعديلها أو إضافة أصناف جديدة.'
+        : isLocked
+          ? 'الفاتورة مقفلة حالياً لوجود ارتباطات مالية أو محاسبية؛ لا يمكن إضافة أصناف.'
+          : '';
 
   const [editingItem, setEditingItem] = React.useState<InvoiceItem | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = React.useState<boolean>(false);
@@ -381,13 +393,24 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
           </AnimatePresence>
         </div>
         <button 
+          type="button"
           disabled={isLocked || isRecovery} 
+          title={lockReason || undefined}
           onClick={() => setIsDetailModalOpen(true)}
-          className="w-12 h-12 bg-[#10B981] text-white rounded-xl flex items-center justify-center shadow-sm hover:bg-emerald-600 active:scale-95 transition-all shrink-0"
+          className="w-12 h-12 bg-[#10B981] text-white rounded-xl flex items-center justify-center shadow-sm hover:bg-emerald-600 active:scale-95 transition-all shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Plus size={24} />
         </button>
       </div>
+
+      {(isLocked || isRecovery) && (
+        <div
+          role="alert"
+          className="mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-bold text-amber-800 shrink-0"
+        >
+          {lockReason}
+        </div>
+      )}
 
       {/* ITEMS LIST SECTION - ONLY SCROLLABLE AREA */}
       <div className="flex-1 min-h-0 overflow-hidden flex flex-col bg-white">
