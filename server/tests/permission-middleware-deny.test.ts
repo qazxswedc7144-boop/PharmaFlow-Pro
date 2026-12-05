@@ -135,6 +135,33 @@ describe("requirePermission branch scope and individual DENY", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it.each(["sync.all_branches", "reports.financial.view"])(
+    "fails closed on tenant-wide DENY for %s",
+    async (permission) => {
+      mocks.can.mockResolvedValue(false);
+      const req: any = {
+        user: { userId: "user-1", username: "u", role: "TENANT_ADMIN", tenantId: "tenant-1", branchId: "branch-active" },
+        headers: {},
+        query: {},
+        params: {},
+        body: {},
+        ip: "127.0.0.1",
+      };
+      const res = response();
+      const next = vi.fn();
+
+      await requireTenantPermission(permission)(req, res, next);
+
+      expect(mocks.can).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: "tenant-1", branchId: null }),
+        permission,
+        { tenantId: "tenant-1", branchId: null },
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    }
+  );
+
   it("binds journal posting to the authenticated branch, ignoring client branch overrides", async () => {
     mocks.can.mockResolvedValue(false);
     const req: any = {
