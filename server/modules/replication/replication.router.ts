@@ -137,7 +137,6 @@ replicationRouter.post(
         ? req.body.targetBranchId.trim()
         : undefined;
       const tenantId = req.user?.tenantId?.trim();
-      const authenticatedBranchId = req.user?.branchId;
 
       if (!type || !branchId || !payload || !tenantId || !req.user?.userId) {
         return res.status(400).json({
@@ -146,6 +145,10 @@ replicationRouter.post(
           message: "type, branchId, payload, and authenticated tenant context are required.",
         });
       }
+
+      const authenticatedBranchId: string | undefined = req.user.branchId ||
+        (await AuthorizationService.resolveDefaultBranchId(tenantId, req.user.userId)) ||
+        undefined;
 
       const allBranchesAllowed = await AuthorizationService.can(
         {
@@ -199,10 +202,11 @@ replicationRouter.post(
           where: { tenantId, isActive: true },
           select: { id: true }
         });
-        targetBranchIds = tenantBranches.map((branch: { id: string }) => branch.id);
-        if (targetBranchIds.length === 0) {
+        const expandedBranchIds = tenantBranches.map((branch: { id: string }) => branch.id);
+        if (expandedBranchIds.length === 0) {
           return res.status(409).json({ success: false, error: "NO_ACTIVE_TENANT_BRANCHES" });
         }
+        targetBranchIds = expandedBranchIds;
       }
 
       const event = await ReplicationPublisher.publish({
