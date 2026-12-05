@@ -69,7 +69,10 @@ export class AuthorizationService {
     }
 
     const activeMembershipCount = await prisma.tenantUser.count({
-      where: { userId }
+      where: {
+        userId,
+        tenant: { isActive: true }
+      }
     });
 
     const resolvedRole = resolveAuthenticatedRole(
