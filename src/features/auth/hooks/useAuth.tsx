@@ -149,27 +149,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
+      let verifiedBranchId: string;
       try {
-        const response: any = await unifiedTransport.get(
-          '/api/rbac/users/' +
-            encodeURIComponent(String(userId)) +
-            '/effective-permissions'
+        // Resolve the branch from the authenticated server session. Do not
+        // infer membership from an unverified tenant-wide branch listing.
+        const branchResponse: any = await unifiedTransport.get(
+          '/api/auth/branch-context'
         );
+        const branch = branchResponse?.data?.data;
 
-        const effectivePermissions = response?.data?.effectivePermissions;
-
-        if (!Array.isArray(effectivePermissions)) {
-          throw new Error('INVALID_EFFECTIVE_PERMISSION_PAYLOAD');
+        if (
+          !branch ||
+          typeof branch.id !== 'string' ||
+          branch.id.length === 0 ||
+          branch.isActive !== true
+        ) {
+          throw new Error('INVALID_VERIFIED_BRANCH_CONTEXT');
         }
 
         if (!isCurrentContext()) return;
 
-        useAuthStore
-          .getState()
-          .setServerPermissions(effectivePermissions, true);
+        verifiedBranchId = branch.id;
+        if (activeBranchId !== verifiedBranchId) {
+          // The server may reconcile one stale branch selection only when
+          // exactly one active membership exists. Update context and reload.
+          useAuthStore.getState().setTenantContext({ branchId: verifiedBranchId });
+          return;
+        }
       } catch (error) {
         console.warn(
-          '[Auth] Effective permissions unavailable; access remains closed:',
+          '[Auth] Verified branch context unavailable; access remains closed:',
           error
         );
 
@@ -181,34 +190,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       try {
-        const branchResponse: any = await unifiedTransport.get(
-          '/api/organization/branches'
-        );
+        const effectivePermissionsUrl =
+          '/api/rbac/users/' +
+          encodeURIComponent(String(userId)) +
+          '/effective-permissions?branchId=' +
+          encodeURIComponent(verifiedBranchId);
+        const response: any = await unifiedTransport.get(effectivePermissionsUrl);
+        const effectivePermissions = response?.data?.effectivePermissions;
 
-        const branchRows = branchResponse?.data;
-
-        if (!Array.isArray(branchRows)) {
-          throw new Error('INVALID_ACTIVE_BRANCH_PAYLOAD');
+        if (!Array.isArray(effectivePermissions)) {
+          throw new Error('INVALID_EFFECTIVE_PERMISSION_PAYLOAD');
         }
 
         if (!isCurrentContext()) return;
 
-        const activeBranchIds = branchRows
-          .filter((branch: any) => branch?.isActive === true)
-          .map((branch: any) => branch?.id)
-          .filter(
-            (branchId: unknown): branchId is string =>
-              typeof branchId === 'string' && branchId.length > 0
-          );
-
-        useAuthStore.getState().setActiveBranches(activeBranchIds, true);
+        useAuthStore.getState().setServerPermissions(effectivePermissions, true);
+        // Only the branch returned by the authenticated branch-context
+        // endpoint is considered locally accessible in this session.
+        useAuthStore.getState().setActiveBranches([verifiedBranchId], true);
       } catch (error) {
         console.warn(
-          '[Auth] Active branch context unavailable; branch access remains closed:',
+          '[Auth] Effective permissions unavailable; access remains closed:',
           error
         );
 
         if (isCurrentContext()) {
+          useAuthStore.getState().setServerPermissions([], true);
           useAuthStore.getState().setActiveBranches([], true);
         }
       }
