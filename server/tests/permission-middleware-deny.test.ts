@@ -5,7 +5,7 @@ vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: { can: mocks.can },
 }));
 
-import { requirePermission, requireTenantPermission, requireLockTypePermission } from "../middleware/permission.middleware.js";
+import { requirePermission, requireTenantPermission, requireLockTypePermission, requireAuthenticatedBranchPermission } from "../middleware/permission.middleware.js";
 
 function response() {
   const res: any = {};
@@ -60,6 +60,30 @@ describe("requirePermission branch scope and individual DENY", () => {
       expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: null }),
       "accounting.periods.manage",
       { tenantId: "tenant-1", branchId: null },
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("binds journal posting to the authenticated branch, ignoring client branch overrides", async () => {
+    mocks.can.mockResolvedValue(false);
+    const req: any = {
+      user: { userId: "user-1", username: "u", role: "ACCOUNTANT", tenantId: "tenant-1", branchId: "branch-session" },
+      headers: { "x-branch-id": "branch-forged" },
+      query: {},
+      params: {},
+      body: { branchId: "branch-body-forged" },
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requireAuthenticatedBranchPermission("accounting.journal.post")(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: "branch-session" }),
+      "accounting.journal.post",
+      { tenantId: "tenant-1", branchId: "branch-session" },
     );
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
