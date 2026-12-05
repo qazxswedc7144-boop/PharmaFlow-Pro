@@ -128,8 +128,8 @@ export function resolveCanonicalPermission(permission: string): string {
  */
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
   platform_owner: [],
-  owner: ['*'],
-  tenant_admin: ['*'],
+  owner: [],
+  tenant_admin: [],
   admin: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.pos.access',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.export',
