@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   productFindMany: vi.fn(),
   invoiceFindFirst: vi.fn(),
   invoiceCreate: vi.fn(),
-  auditCreate: vi.fn()
+  auditCreate: vi.fn(),
+  authorizationCan: vi.fn()
 }));
 
 vi.mock("../database/tenantPrisma.js", () => ({
@@ -22,11 +23,16 @@ vi.mock("../middleware/auth.middleware.js", () => ({
     req.user = {
       userId: "p0-01-user",
       role: "ACCOUNTANT",
-      tenantId: "TENANT-P0-01"
+      tenantId: "TENANT-P0-01",
+      branchId: "BRANCH-P0-01"
     };
     next();
   },
   requireRoles: () => (_req: any, _res: any, next: () => void) => next()
+}));
+
+vi.mock("../services/rbac/authorization.service.js", () => ({
+  AuthorizationService: { can: mocks.authorizationCan }
 }));
 
 vi.mock("../modules/saas/saas.service.js", () => ({
@@ -191,6 +197,7 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
     }));
     mocks.auditCreate.mockResolvedValue({ id: "audit-1" });
     mocks.incrementUsage.mockResolvedValue(undefined);
+    mocks.authorizationCan.mockResolvedValue(true);
     mocks.transaction.mockImplementation(async (callback: (value: any) => Promise<any>) => callback(tx));
 
     server = appListen();
