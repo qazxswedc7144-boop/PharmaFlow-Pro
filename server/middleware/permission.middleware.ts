@@ -3,7 +3,7 @@ import { Request, Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { UserIdentityContext } from "../services/rbac/types.js";
-import { resolveLockPermission } from "../services/rbac/route-permission.policy.js";
+import { resolveLockPermission, resolveInvoicePermission, InvoicePermissionAction } from "../services/rbac/route-permission.policy.js";
 
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -62,6 +62,47 @@ export function requirePermission(permission: string) {
         error: "PERMISSION_DENIED",
         message: `ليس لديك الصلاحية الكافية لتنفيذ هذا الإجراء (${permission}).`,
         requiredPermission: permission
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Selects invoice create/approve permission from the validated invoice type.
+ * Unknown types, missing tenant, or missing authenticated branch fail closed.
+ */
+export function requireInvoiceTypePermission(action: InvoicePermissionAction) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+    const branchId = authReq.user?.branchId?.trim();
+    const permission = resolveInvoicePermission(req.body?.type, action);
+
+    if (!authReq.user || !tenantId || !branchId || !permission) {
+      res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId
+    };
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: permission,
+        branchId
       });
       return;
     }
