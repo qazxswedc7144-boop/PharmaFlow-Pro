@@ -43,6 +43,16 @@ describe('Tenant permission helpers - Phase 3', () => {
     expect(can('cashier', 'CREATE_INVOICE', ['sales.invoice.create'])).toBe(true);
   });
 
+  it('normalizes legacy workflow keys to canonical accounting and sales permissions', () => {
+    expect(resolveCanonicalPermission('vouchers.delete')).toBe('accounting.voucher.delete');
+    expect(resolveCanonicalPermission('sales.create')).toBe('sales.invoice.create');
+    expect(resolveCanonicalPermission('sales.edit')).toBe('sales.invoice.update');
+    expect(resolveCanonicalPermission('accounting.post')).toBe('accounting.journal.post');
+    expect(
+      canWithEffectivePermissions('vouchers.delete', ['accounting.voucher.delete'], true)
+    ).toBe(true);
+  });
+
   it('does not grant platform permissions through custom permissions', () => {
     expect(can('admin', 'platform.users.manage', ['platform.users.manage'])).toBe(false);
     expect(can('admin', 'system.admin_reset', ['system.admin_reset'])).toBe(false);
