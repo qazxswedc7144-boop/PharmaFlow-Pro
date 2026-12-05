@@ -3,6 +3,7 @@ import { Request, Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { UserIdentityContext } from "../services/rbac/types.js";
+import { resolveLockPermission } from "../services/rbac/route-permission.policy.js";
 
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -61,6 +62,48 @@ export function requirePermission(permission: string) {
         error: "PERMISSION_DENIED",
         message: `ليس لديك الصلاحية الكافية لتنفيذ هذا الإجراء (${permission}).`,
         requiredPermission: permission
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Maps the operational lock domain to its corresponding permission and verifies
+ * membership in the exact target branch before acquiring the lock.
+ */
+export function requireLockTypePermission() {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+    const branchId = typeof req.body?.branchId === "string" ? req.body.branchId.trim() : "";
+    const permission = resolveLockPermission(req.body?.lockType);
+
+    if (!authReq.user || !tenantId || !authReq.user.userId || !branchId || !permission) {
+      res.status(403).json({ error: "LOCK_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId
+    };
+
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: permission,
+        branchId
       });
       return;
     }
