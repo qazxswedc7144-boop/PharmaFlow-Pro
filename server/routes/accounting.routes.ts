@@ -88,7 +88,7 @@ function getTrustedPeriodTenant(req: AuthenticatedRequest, res: Response): strin
  * GET /api/accounting/periods
  * Returns the authenticated tenant's authoritative accounting periods.
  */
-accountingRouter.get("/periods", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+accountingRouter.get("/periods", authenticateToken, requireTenantPermission("accounting.periods.manage"), async (req: AuthenticatedRequest, res: Response) => {
   const tenantId = getTrustedPeriodTenant(req, res);
   if (!tenantId) return;
   try {
