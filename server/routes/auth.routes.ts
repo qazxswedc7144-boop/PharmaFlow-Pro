@@ -38,6 +38,14 @@ authRouter.get("/branch-context", authenticateToken, async (req: AuthenticatedRe
       });
     }
 
+    const tenantMembership = await prisma.tenantUser.findUnique({
+      where: { tenantId_userId: { tenantId, userId: req.user!.userId } },
+      select: { id: true }
+    });
+    if (!tenantMembership) {
+      return res.status(403).json({ success: false, error: "TENANT_MEMBERSHIP_REQUIRED" });
+    }
+
     let membership = requestedBranchId
       ? await prisma.branchUser.findFirst({
           where: { userId: req.user!.userId, tenantId, branchId: requestedBranchId },
@@ -135,6 +143,14 @@ authRouter.get("/branches", authenticateToken, async (req: AuthenticatedRequest,
     });
     if (!tenant) {
       return res.status(403).json({ success: false, error: "TENANT_INACTIVE_OR_UNAVAILABLE" });
+    }
+
+    const tenantMembership = await prisma.tenantUser.findUnique({
+      where: { tenantId_userId: { tenantId, userId } },
+      select: { id: true }
+    });
+    if (!tenantMembership) {
+      return res.status(403).json({ success: false, error: "TENANT_MEMBERSHIP_REQUIRED" });
     }
 
     const memberships = await prisma.branchUser.findMany({
