@@ -1,8 +1,7 @@
 // server/modules/replication/replication.router.ts
 
 import { Router, Response } from "express";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
-import { Role } from "@prisma/client";
+import { authenticateToken, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
 import { prisma } from "../../database/prisma.js";
 import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 import { requiresAllBranchesPermission } from "../../services/rbac/route-permission.policy.js";
