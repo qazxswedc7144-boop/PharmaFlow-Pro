@@ -14,7 +14,7 @@ const { mockPrisma, mockSaas, mockAuthorization } = vi.hoisted(() => {
       checkSubscriptionLimit: vi.fn(),
       incrementUsage: vi.fn(),
     },
-    mockAuthorization: { can: vi.fn() },
+    mockAuthorization: { can: vi.fn(), resolveDefaultBranchId: vi.fn() },
   };
 });
 
@@ -80,7 +80,8 @@ describe("Server-side sales price and discount validation", () => {
     vi.clearAllMocks();
     mockSaas.checkSubscriptionLimit.mockResolvedValue({ allowed: true });
     mockSaas.incrementUsage.mockResolvedValue(undefined);
-    mockAuthorization.can.mockResolvedValue(false);
+    mockAuthorization.can.mockImplementation(async (_user: unknown, permission: string) => permission !== "sales.price.override");
+    mockAuthorization.resolveDefaultBranchId.mockResolvedValue("branch-sales-a");
     mockPrisma.invoice.findUnique.mockResolvedValue(null);
     mockPrisma.invoice.findFirst.mockResolvedValue(null);
     mockPrisma.tenantSalesPolicy.findUnique.mockResolvedValue({ maxDiscountPercent: 10, taxRatePercent: 0, taxMode: "NONE" });
