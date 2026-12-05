@@ -75,7 +75,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — /api/auth/register security", 
       }
     });
 
-    expect(response.status, JSON.stringify(response.body)).toBe(400);
+    // The permission guard rejects the foreign branch context before the route handler.
+    expect(response.status, JSON.stringify(response.body)).toBe(403);
     expect(await prisma.user.findUnique({ where: { username } })).toBeNull();
   });
 });
