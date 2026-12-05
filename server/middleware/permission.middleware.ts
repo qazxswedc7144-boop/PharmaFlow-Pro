@@ -69,6 +69,46 @@ export function requirePermission(permission: string) {
   };
 }
 
+/**
+ * Enforces a tenant-wide permission without inheriting the user's active branch.
+ * The tenant is always taken from the authenticated session, never request headers.
+ */
+export function requireTenantPermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+
+    if (!authReq.user || !tenantId || !authReq.user.userId) {
+      res.status(401).json({ error: "TENANT_REQUIRED" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId: null
+    };
+
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId: null
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        message: `ليس لديك الصلاحية المطلوبة لتنفيذ هذا الإجراء (${permission}).`,
+        requiredPermission: permission
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
 export function requireAnyPermission(permissions: string[]) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthenticatedRequest;
