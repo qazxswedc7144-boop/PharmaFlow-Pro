@@ -173,7 +173,7 @@ export class AuthController {
         where: { token: refreshTokenHash }
       });
 
-      if (!record || record.revoked || record.expiresAt < new Date()) {
+      if (!record || record.userId !== decoded.userId || record.revoked || record.expiresAt < new Date()) {
         return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "رمز التحديث تالف أو ملغى أو منتهي الصلاحية." });
       }
 
@@ -318,7 +318,8 @@ export class AuthController {
         id: req.user.userId,
         username: req.user.username,
         role: req.user.role,
-        tenantId: (req.user as any).tenantId, // ✅ إضافة مهمة جداً للـ frontend
+        tenantId: req.user.tenantId,
+        branchId: req.user.branchId ?? null
       }
     });
   }
