@@ -21,6 +21,7 @@ const LOCK_PERMISSION_BY_TYPE: Record<string, string> = {
   PURCHASE: "purchases.invoice.approve",
   PURCHASES: "purchases.invoice.approve",
   INVENTORY: "inventory.adjust",
+  BRANCH_TRANSFER: "inventory.transfer.create",
   ACCOUNTING: "accounting.journal.post"
 };
 
