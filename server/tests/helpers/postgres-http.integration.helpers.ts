@@ -236,6 +236,7 @@ async function initialize(
   const invoiceB = await prisma.invoice.create({
     data: {
       tenantId: ctx.tenantBId,
+      branchId: ctx.branchBId,
       invoiceNumber: `TENANT-B-${ctx.suffix}`,
       type: "SALE",
       totalAmount: 7,

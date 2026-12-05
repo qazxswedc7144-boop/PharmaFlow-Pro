@@ -2,10 +2,15 @@ import { Router, Response } from "express";
 import { Role } from "@prisma/client";
 import { prisma } from "../database/prisma.js";
 import { authenticateToken, AuthenticatedRequest, requireRoles } from "../middleware/auth.middleware.js";
+import { requirePermission } from "../middleware/permission.middleware.js";
 
 const router = Router();
 
-router.use(authenticateToken, requireRoles([Role.PLATFORM_OWNER]));
+router.use(
+  authenticateToken,
+  requireRoles([Role.PLATFORM_OWNER]),
+  requirePermission("platform.users.manage")
+);
 
 router.post("/users/:userId/assign-tenant", async (req: AuthenticatedRequest, res: Response) => {
   const userId = String(req.params.userId || "").trim();

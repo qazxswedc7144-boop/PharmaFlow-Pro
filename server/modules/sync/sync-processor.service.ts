@@ -65,7 +65,7 @@ export class SyncProcessorService {
       "VOUCHER:CREATE": "accounting.voucher.create",
       "VOUCHER:UPDATE": "accounting.voucher.create",
       "VOUCHER:DELETE": "accounting.voucher.create",
-      "VOUCHER:CANCEL": "vouchers.delete",
+      "VOUCHER:CANCEL": "accounting.voucher.delete",
       "JOURNAL_ENTRY:CREATE": "accounting.journal.create",
       "JOURNAL_ENTRY:UPDATE": "accounting.journal.post",
       "JOURNAL_ENTRY:DELETE": "accounting.journal.post",
@@ -140,17 +140,24 @@ export class SyncProcessorService {
       effectivePermissions = await AuthorizationService.getUserEffectivePermissions(
         tenantId,
         authenticatedUserId,
-        authenticatedUserRole
+        authenticatedUserRole,
+        targetBranchId
       );
     } catch (err: any) {
       console.error(`[SyncProcessor] Failed to fetch permissions for user ${authenticatedUserId}:`, err);
+      const domainErrorCode = this.extractDomainErrorCode(err);
+      const rejectionCode = domainErrorCode === "BRANCH_MEMBERSHIP_REQUIRED"
+        ? "BRANCH_MEMBERSHIP_REQUIRED"
+        : "PERMISSION_FETCH_FAILED";
       await SyncAuditService.logEvent({
-        tenantId, userId: authenticatedUserId, deviceId: envelope.deviceId,
-        operation: "PERMISSION_DENIED", result: "FAILURE", error: err.message
+        tenantId, branchId: targetBranchId, userId: authenticatedUserId, deviceId: envelope.deviceId,
+        operation: "PERMISSION_DENIED", result: "FAILURE", error: domainErrorCode || err.message
       });
       return this.buildRejectResponse(
-        "PERMISSION_FETCH_FAILED",
-        "تعذر التحقق من صلاحيات المستخدم. تم رفض الطلب للأمان.",
+        rejectionCode,
+        rejectionCode === "BRANCH_MEMBERSHIP_REQUIRED"
+          ? "المستخدم غير عضو في الفرع المطلوب. تم رفض المزامنة."
+          : "تعذر التحقق من صلاحيات المستخدم. تم رفض الطلب للأمان.",
         tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary
       );
     }
@@ -256,11 +263,9 @@ export class SyncProcessorService {
         continue;
       }
 
-      // Intentional PLATFORM_OWNER wildcard exception: the role's platform-level grant may satisfy
-      // per-operation permissions, but it never changes the authenticated tenant boundary.
-      // tenantId is derived only from the verified session (not the envelope); cross-tenant
-      // records are rejected before mutation, and writes are scoped to that authenticated tenant.
-      if (!effectivePermissions.has(requiredPermission) && !effectivePermissions.has("*")) {
+      // Per-mutation authorization requires the exact effective permission.
+      // Wildcards are never authorization evidence, including for platform identities.
+      if (!effectivePermissions.has(requiredPermission)) {
         results.push({
           id: mutationId, mutationId, status: "UNAUTHORIZED", success: false,
           errorCode: "PERMISSION_DENIED",

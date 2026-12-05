@@ -2,6 +2,8 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { AuthService } from "./auth.service.js";
+import { resolveAuthenticatedRole } from "../../../../../server/services/auth/tenant-session-role.js";
+import { Role } from "@prisma/client";
 import jwt from "jsonwebtoken";
 import { AuditService } from "../audit/audit.service.js";
 import { prisma } from "../../../../../server/database/prisma.js";
@@ -13,7 +15,7 @@ export class AuthController {
    */
   static async login(req: AuthenticatedRequest, res: Response) {
     try {
-      const { username, password, tenantId: requestedTenantId } = req.body;
+      const { username, password, tenantId: requestedTenantId, branchId: requestedBranchId } = req.body;
 
       const user = await prisma.user.findUnique({
         where: { username },
@@ -55,20 +57,58 @@ export class AuthController {
         }
         activeTenantId = membership.tenantId;
       } else {
-        // إذا لم يحدد، نستخدم أول مؤسسة نشطة
-        activeTenantId = user.tenantUsers.find(tu => tu.tenant.isActive)?.tenantId;
+        const activeMemberships = user.tenantUsers.filter(tu => tu.tenant.isActive);
+        if (activeMemberships.length !== 1) {
+          return res.status(403).json({
+            error: activeMemberships.length ? "TENANT_SELECTION_REQUIRED" : "NO_ACTIVE_TENANT",
+            message: activeMemberships.length ? "يرجى تحديد المؤسسة المطلوبة لتسجيل الدخول." : "لا يوجد حساب مؤسسة نشط لهذا المستخدم."
+          });
+        }
+        activeTenantId = activeMemberships[0]?.tenantId;
       }
 
       if (!activeTenantId) {
         return res.status(403).json({ error: "NO_ACTIVE_TENANT", message: "لا يوجد حساب مؤسسة نشط لهذا المستخدم." });
       }
 
-      // 🚨 SECURITY FIX: Explicit payload to prevent passwordHash leakage into JWT
+      const selectedMembership = user.tenantUsers.find(tu => tu.tenantId === activeTenantId && tu.tenant.isActive);
+      if (!selectedMembership) {
+        return res.status(403).json({ error: "TENANT_ACCESS_DENIED", message: "عضوية المؤسسة غير نشطة أو غير موجودة." });
+      }
+      const activeMembershipCount = user.tenantUsers.filter(tu => tu.tenant.isActive).length;
+      const authenticatedRole = resolveAuthenticatedRole(user.role, selectedMembership.role, activeMembershipCount);
+      if (!authenticatedRole) {
+        return res.status(403).json({ error: "TENANT_ROLE_INVALID", message: "دور عضوية المؤسسة غير صالح." });
+      }
+
+      let activeBranchId: string | undefined;
+      const branchMemberships = await prisma.branchUser.findMany({
+        where: { userId: user.id, tenantId: activeTenantId, branch: { isActive: true } },
+        select: { branchId: true, isDefault: true }
+      });
+      if (requestedBranchId) {
+        const selectedBranch = branchMemberships.find(item => item.branchId === requestedBranchId);
+        if (!selectedBranch) {
+          return res.status(403).json({ error: "BRANCH_ACCESS_DENIED", message: "لا تملك عضوية نشطة في الفرع المحدد." });
+        }
+        activeBranchId = selectedBranch.branchId;
+      } else if (branchMemberships.length === 1) {
+        activeBranchId = branchMemberships[0]?.branchId;
+      } else if (branchMemberships.length > 1) {
+        const defaultBranches = branchMemberships.filter(item => item.isDefault);
+        if (defaultBranches.length !== 1) {
+          return res.status(403).json({ error: "BRANCH_SELECTION_REQUIRED", message: "يرجى تحديد الفرع المطلوب لتسجيل الدخول." });
+        }
+        activeBranchId = defaultBranches[0]?.branchId;
+      }
+
+      // V1 identity is resolved from the selected active membership, never User.role alone.
       const tokenPayload = {
         userId: user.id,
         username: user.username,
-        role: user.role,
-        tenantId: activeTenantId
+        role: authenticatedRole as Role,
+        tenantId: activeTenantId,
+        ...(activeBranchId ? { branchId: activeBranchId } : {})
       };
 
       const accessToken = AuthService.generateAccessToken(tokenPayload);
@@ -88,8 +128,9 @@ export class AuthController {
         user: {
           id: user.id,
           username: user.username,
-          role: user.role,
-          tenantId: activeTenantId // ✅ مهم جداً للـ frontend
+          role: authenticatedRole,
+          tenantId: activeTenantId,
+          branchId: activeBranchId ?? null
         }
       });
     } catch (err: any) {
@@ -132,7 +173,7 @@ export class AuthController {
         where: { token: refreshTokenHash }
       });
 
-      if (!record || record.revoked || record.expiresAt < new Date()) {
+      if (!record || record.userId !== decoded.userId || record.revoked || record.expiresAt < new Date()) {
         return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "رمز التحديث تالف أو ملغى أو منتهي الصلاحية." });
       }
 
@@ -146,19 +187,39 @@ export class AuthController {
         return res.status(401).json({ error: "USER_INACTIVE", message: "لم يعد حساب المستخدم المرتبط نشطاً." });
       }
 
-      // استخراج tenantId من التوكن القديم أو من أول مؤسسة نشطة
-      const activeTenantId = (decoded as any).tenantId || user.tenantUsers.find(tu => tu.tenant.isActive)?.tenantId;
-
+      // Refresh is bound to the tenant embedded in the original signed token.
+      // Never fall back to the user's first tenant or migrate a token across tenants.
+      const activeTenantId = typeof decoded.tenantId === "string" ? decoded.tenantId : undefined;
       if (!activeTenantId) {
-        return res.status(403).json({ error: "NO_ACTIVE_TENANT", message: "لا يوجد حساب مؤسسة نشط." });
+        return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "رمز التحديث لا يحتوي على سياق مؤسسة صالح." });
+      }
+      const selectedMembership = user.tenantUsers.find(tu => tu.tenantId === activeTenantId && tu.tenant.isActive);
+      if (!selectedMembership) {
+        return res.status(403).json({ error: "TENANT_ACCESS_DENIED", message: "عضوية المؤسسة المرتبطة بالجلسة لم تعد نشطة." });
+      }
+      const activeMembershipCount = user.tenantUsers.filter(tu => tu.tenant.isActive).length;
+      const authenticatedRole = resolveAuthenticatedRole(user.role, selectedMembership.role, activeMembershipCount);
+      if (!authenticatedRole) {
+        return res.status(403).json({ error: "TENANT_ROLE_INVALID", message: "دور عضوية المؤسسة غير صالح." });
       }
 
-      // 🚨 SECURITY FIX: Explicit payload to prevent passwordHash leakage into JWT
+      const branchId = typeof (decoded as any).branchId === "string" ? (decoded as any).branchId : undefined;
+      if (branchId) {
+        const branchMembership = await prisma.branchUser.findFirst({
+          where: { userId: user.id, tenantId: activeTenantId, branchId, branch: { isActive: true } },
+          select: { branchId: true }
+        });
+        if (!branchMembership) {
+          return res.status(403).json({ error: "BRANCH_ACCESS_DENIED", message: "عضوية الفرع المرتبطة بالجلسة لم تعد نشطة." });
+        }
+      }
+
       const tokenPayload = {
         userId: user.id,
         username: user.username,
-        role: user.role,
-        tenantId: activeTenantId
+        role: authenticatedRole as Role,
+        tenantId: activeTenantId,
+        ...(branchId ? { branchId } : {})
       };
 
       const newAccessToken = AuthService.generateAccessToken(tokenPayload);
@@ -257,7 +318,8 @@ export class AuthController {
         id: req.user.userId,
         username: req.user.username,
         role: req.user.role,
-        tenantId: (req.user as any).tenantId, // ✅ إضافة مهمة جداً للـ frontend
+        tenantId: req.user.tenantId,
+        branchId: req.user.branchId ?? null
       }
     });
   }

@@ -51,9 +51,8 @@ export class ProductApplicationWorkflow implements BusinessWorkflow<ProductAppli
     const authState = useAuthStore.getState();
     const hasPermission =
       authState.hasPermission(requiredPermission) ||
-      // Preserve explicitly assigned legacy custom grants during the RBAC migration.
-      authState.hasPermission(legacyPermission) ||
-      authState.user?.permissions?.includes('ALL') === true;
+      // Preserve explicitly assigned legacy custom grants through canonical aliases.
+      authState.hasPermission(legacyPermission);
 
     if (!hasPermission) {
       throw new Error(`PRODUCT_PERMISSION_REQUIRED: غير مصرح لك بـ [${requiredPermission}] لتسجيل الصنف.`);

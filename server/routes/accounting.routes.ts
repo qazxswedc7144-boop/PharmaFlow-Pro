@@ -3,8 +3,9 @@ import { Router, Response } from "express";
 import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { Prisma, Role } from "@prisma/client";
+import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { requireAuthenticatedBranchPermission, requireTenantPermission } from "../middleware/permission.middleware.js";
+import { Prisma } from "@prisma/client";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { AccountingEntrySchema } from "../../src/shared/validation/accounting.schema.js";
 import { validateRequestBody } from "../middleware/validate.js";
@@ -87,7 +88,7 @@ function getTrustedPeriodTenant(req: AuthenticatedRequest, res: Response): strin
  * GET /api/accounting/periods
  * Returns the authenticated tenant's authoritative accounting periods.
  */
-accountingRouter.get("/periods", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+accountingRouter.get("/periods", authenticateToken, requireTenantPermission("accounting.periods.manage"), async (req: AuthenticatedRequest, res: Response) => {
   const tenantId = getTrustedPeriodTenant(req, res);
   if (!tenantId) return;
   try {
@@ -108,7 +109,7 @@ accountingRouter.get("/periods", authenticateToken, async (req: AuthenticatedReq
  * Only tenant administrators may establish the initial authoritative set.
  */
 accountingRouter.post("/periods/bootstrap", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.periods.manage"),
   async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = getTrustedPeriodTenant(req, res);
     if (!tenantId) return;
@@ -174,7 +175,7 @@ accountingRouter.post("/periods/bootstrap", authenticateToken,
  * Creates a tenant-wide period without overlapping an existing period.
  */
 accountingRouter.post("/periods", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.periods.manage"),
   async (req: AuthenticatedRequest, res: Response) => {
     const tenantId = getTrustedPeriodTenant(req, res);
     if (!tenantId) return;
@@ -265,11 +266,11 @@ async function setAccountingPeriodLock(
 }
 
 accountingRouter.patch("/periods/:clientId/lock", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.periods.manage"),
   (req: AuthenticatedRequest, res: Response) => setAccountingPeriodLock(req, res, true)
 );
 accountingRouter.patch("/periods/:clientId/unlock", authenticateToken,
-  requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]),
+  requireTenantPermission("accounting.periods.manage"),
   (req: AuthenticatedRequest, res: Response) => setAccountingPeriodLock(req, res, false)
 );
 
@@ -278,7 +279,7 @@ accountingRouter.patch("/periods/:clientId/unlock", authenticateToken,
  * Manually posts a multi-line general journal entry directly to the Ledger.
  * Uses Row-Level Locking, version checks, and Double-entry balancing enforcement.
  */
-accountingRouter.post("/journal", authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN, Role.ACCOUNTANT]), validateRequestBody(AccountingEntrySchema), async (req: AuthenticatedRequest, res: Response) => {
+accountingRouter.post("/journal", authenticateToken, requireAuthenticatedBranchPermission("accounting.journal.post"), validateRequestBody(AccountingEntrySchema), async (req: AuthenticatedRequest, res: Response) => {
   const tenantId = req.user?.tenantId?.trim();
   const requestTenantId = (req as any).tenantId;
   if (!tenantId || (requestTenantId && requestTenantId !== tenantId)) {
@@ -289,13 +290,16 @@ accountingRouter.post("/journal", authenticateToken, requireRoles([Role.PLATFORM
   }
 
   const userId = req.user?.userId || "SYSTEM";
-  const branchId = "BRH-MAIN-001";
-  const key = `purchase:journal:${userId}`;
+  const branchId = req.user?.branchId;
+  if (!branchId) {
+    return res.status(403).json({ error: "BRANCH_CONTEXT_REQUIRED" });
+  }
+  const key = `accounting:journal:${userId}`;
 
   const lock = await LockingService.acquireLock({
     key,
     branchId,
-    lockType: "PURCHASE",
+    lockType: "ACCOUNTING",
     ownerId: userId,
     ttl: 15000
   });
@@ -379,6 +383,7 @@ accountingRouter.post("/journal", authenticateToken, requireRoles([Role.PLATFORM
       const entry = await tx.journalEntry.create({
         data: {
           tenantId,
+          branchId,
           date: journalDate,
           sourceType: "MANUAL",
           status: "POSTED",
@@ -424,6 +429,7 @@ accountingRouter.post("/journal", authenticateToken, requireRoles([Role.PLATFORM
       await tx.auditLog.create({
         data: {
           tenantId,
+          branchId,
           userId: req.user?.userId || null,
           action: "POST_JOURNAL",
           entity: "JournalEntry",

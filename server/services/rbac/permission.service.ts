@@ -38,10 +38,12 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'accounting.journal.view', module: 'accounting', action: 'view', description: 'استعراض قيود اليومية العامة' },
   { key: 'accounting.journal.create', module: 'accounting', action: 'create', description: 'تسجيل قيود يومية يدوية' },
   { key: 'accounting.journal.post', module: 'accounting', action: 'post', description: 'ترحيل وإقفال القيود المحاسبية' },
+  { key: 'accounting.periods.manage', module: 'accounting', action: 'manage', description: 'إدارة الفترات المحاسبية على مستوى المؤسسة' },
   { key: 'accounting.account.view', module: 'accounting', action: 'view', description: 'عرض شجرة الحسابات وموازين المراجعة' },
   { key: 'accounting.account.manage', module: 'accounting', action: 'manage', description: 'إدارة وتعديل دليل الحسابات' },
   { key: 'accounting.voucher.create', module: 'accounting', action: 'create', description: 'إصدار سندات القبض والصرف' },
   { key: 'accounting.voucher.view', module: 'accounting', action: 'view', description: 'استعراض سجل السندات المالية' },
+  { key: 'accounting.voucher.delete', module: 'accounting', action: 'delete', description: 'إلغاء سندات القبض والصرف مع التحقق من سلامة القيود' },
   { key: 'accounting.reconcile', module: 'accounting', action: 'reconcile', description: 'إجراء التسويات البنكية والمطابقات' },
 
   // 5. Reports Module
@@ -128,12 +130,13 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
 ];
 
 export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
-  PLATFORM_OWNER: ['*', 'sync.all_branches'],
+  // Platform Owner is a global identity, not a tenant role.
+  PLATFORM_OWNER: [],
   TENANT_ADMIN: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
     'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
-    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
+    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.periods.manage', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
     'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.branch.view', 'reports.aging.view',
     'settings.view', 'settings.update', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
     'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage', 'users.permissions.override',
@@ -144,7 +147,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
     'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
-    'accounting.journal.view', 'accounting.journal.create', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
+    'accounting.journal.view', 'accounting.journal.create', 'accounting.periods.manage', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
     'reports.view', 'reports.export', 'reports.financial.view', 'reports.branch.view', 'reports.aging.view',
     'settings.view', 'settings.update', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
     'users.view', 'users.create', 'users.update', 'branches.view', 'sync.view', 'sync.trigger', 'api.access'
@@ -203,18 +206,30 @@ export class PermissionService {
     return SYSTEM_ROLE_PERMISSIONS[normalized] || [];
   }
 
-  static getCacheKey(tenantId: string, userId: string): string {
-    return `${tenantId}:${userId}`;
+  static getCacheKey(
+    tenantId: string,
+    userId: string,
+    branchId?: string | null,
+    scopeVersion?: string
+  ): string {
+    return `${tenantId}:${userId}:${branchId || '__tenant__'}:${scopeVersion || 'legacy'}`;
   }
 
-  static getCachedPermissions(tenantId: string, userId: string): PermissionCacheEntry | null {
-    const key = this.getCacheKey(tenantId, userId);
+  static getCachedPermissions(
+    tenantId: string,
+    userId: string,
+    branchId?: string | null,
+    scopeVersion?: string
+  ): PermissionCacheEntry | null {
+    const key = this.getCacheKey(tenantId, userId, branchId, scopeVersion);
     const entry = this.cache.get(key);
     if (!entry) return null;
+
     if (Date.now() > entry.expiresAt) {
       this.cache.delete(key);
       return null;
     }
+
     return entry;
   }
 
@@ -223,13 +238,16 @@ export class PermissionService {
     userId: string,
     permissions: Set<string>,
     roles: string[],
-    branchAssignments: string[]
+    branchAssignments: string[],
+    branchId?: string | null,
+    scopeVersion?: string
   ): void {
-    const key = this.getCacheKey(tenantId, userId);
+    const key = this.getCacheKey(tenantId, userId, branchId, scopeVersion);
+
     this.cache.set(key, {
-      permissions,
-      roles,
-      branchAssignments,
+      permissions: new Set(permissions),
+      roles: [...roles],
+      branchAssignments: [...branchAssignments],
       cachedAt: Date.now(),
       expiresAt: Date.now() + this.CACHE_TTL_MS
     });
@@ -237,15 +255,21 @@ export class PermissionService {
 
   static invalidateUser(userId: string): void {
     for (const key of this.cache.keys()) {
-      if (key.endsWith(`:${userId}`)) {
+      if (key.includes(`:${userId}:`) || key.endsWith(`:${userId}`)) {
         this.cache.delete(key);
       }
     }
   }
 
   static invalidateUserCache(tenantId: string, userId: string): void {
-    const key = this.getCacheKey(tenantId, userId);
-    this.cache.delete(key);
+    const prefix = `${tenantId}:${userId}:`;
+
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(prefix) || key === `${tenantId}:${userId}`) {
+        this.cache.delete(key);
+      }
+    }
+
     console.log(`[RBAC CACHE] Invalidated cache for user ${userId} in tenant ${tenantId}`);
   }
 

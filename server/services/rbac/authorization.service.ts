@@ -1,163 +1,335 @@
-// server/services/rbac/authorization.service.ts
 import { UserIdentityContext, AuthorizationEvaluationContext } from './types.js';
 import { PermissionService } from './permission.service.js';
-import { RoleService } from './role.service.js';
 import { PolicyEngine } from './policy.engine.js';
+import { prisma } from '../../database/prisma.js';
+import { resolveAuthenticatedRole } from '../auth/tenant-session-role.js';
+import {
+  applyPermissionOverrides,
+  hasEffectivePermission
+} from './authorization.policy.js';
 
 export interface AuthorizationDecision {
   allowed: boolean;
   reason: string;
 }
 
+const PLATFORM_ROLES = new Set(['PLATFORM_OWNER', 'SUPER_ADMIN']);
+
+function normalizeRole(role: unknown): string {
+  return String(role || '').trim().toUpperCase();
+}
+
+function dateVersion(value: unknown): string {
+  if (value instanceof Date) return String(value.getTime());
+  if (value) {
+    const parsed = new Date(String(value));
+    if (Number.isFinite(parsed.getTime())) return String(parsed.getTime());
+  }
+  return '0';
+}
+
 export class AuthorizationService {
-  /**
-   * Resolves the full set of effective permissions for a user within a tenant.
-   * Order of evaluation:
-   * 1. Cache hit (TTL 10m)
-   * 2. Direct system role permissions
-   * 3. Custom assigned role permissions (aggregated)
-   * 4. User permission overrides (ALLOW / DENY - DENY takes precedence)
-   */
   static async getUserEffectivePermissions(
     tenantId: string,
     userId: string,
-    baseRole?: string | null
+    _baseRole?: string | null,
+    branchId?: string | null
   ): Promise<Set<string>> {
-    // 1. Check cache
-    const cached = PermissionService.getCachedPermissions(tenantId, userId);
+    if (!tenantId || !userId) {
+      throw new Error('AUTHORIZATION_CONTEXT_REQUIRED');
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        role: true,
+        isActive: true,
+        version: true,
+        updatedAt: true
+      }
+    });
+
+    if (!user || user.isActive !== true) {
+      throw new Error('AUTHORIZATION_USER_INVALID_OR_INACTIVE');
+    }
+
+    const membership = await prisma.tenantUser.findUnique({
+      where: {
+        tenantId_userId: { tenantId, userId }
+      },
+      select: {
+        role: true,
+        updatedAt: true
+      }
+    });
+
+    if (!membership) {
+      throw new Error('TENANT_MEMBERSHIP_REQUIRED');
+    }
+
+    const activeMembershipCount = await prisma.tenantUser.count({
+      where: {
+        userId,
+        tenant: { isActive: true }
+      }
+    });
+
+    const resolvedRole = resolveAuthenticatedRole(
+      normalizeRole(user.role),
+      normalizeRole(membership.role),
+      activeMembershipCount
+    );
+
+    const tenantRole = PLATFORM_ROLES.has(normalizeRole(resolvedRole))
+      ? normalizeRole(membership.role)
+      : normalizeRole(resolvedRole);
+
+    if (!tenantRole || PLATFORM_ROLES.has(tenantRole)) {
+      throw new Error('TENANT_ROLE_INVALID');
+    }
+
+    let branchMembership: { updatedAt?: Date } | null = null;
+    const scopedBranchId = branchId || null;
+
+    if (scopedBranchId) {
+      const branch = await prisma.branch.findFirst({
+        where: {
+          id: scopedBranchId,
+          tenantId,
+          isActive: true
+        },
+        select: { id: true }
+      });
+
+      if (!branch) {
+        throw new Error('BRANCH_NOT_FOUND_OR_INACTIVE');
+      }
+
+      branchMembership = await prisma.branchUser.findFirst({
+        where: {
+          userId,
+          tenantId,
+          branchId: scopedBranchId
+        },
+        select: { updatedAt: true }
+      });
+
+      if (!branchMembership) {
+        throw new Error('BRANCH_MEMBERSHIP_REQUIRED');
+      }
+    }
+
+    const scopeVersion = [
+      String(user.version ?? 0),
+      dateVersion(user.updatedAt),
+      dateVersion(membership.updatedAt),
+      dateVersion(branchMembership?.updatedAt)
+    ].join(':');
+
+    const cached = PermissionService.getCachedPermissions(
+      tenantId,
+      userId,
+      scopedBranchId,
+      scopeVersion
+    );
+
     if (cached) {
-      return cached.permissions;
+      return new Set(cached.permissions);
     }
 
     const effectivePermissions = new Set<string>();
-    const rolesCollected: string[] = [];
+    const rolesCollected: string[] = [tenantRole];
 
-    // 2. Base role from JWT or user record
-    if (baseRole) {
-      rolesCollected.push(baseRole);
-      const systemPerms = PermissionService.getSystemRolePermissions(baseRole);
-      for (const p of systemPerms) {
-        effectivePermissions.add(p);
+    for (const permission of PermissionService.getSystemRolePermissions(tenantRole)) {
+      if (permission !== '*') {
+        effectivePermissions.add(permission);
       }
     }
 
-    // 3. User assigned custom roles
-    try {
-      const userRoles = await RoleService.getUserRoles(tenantId, userId);
-      for (const ur of userRoles) {
-        if (ur.roleName) rolesCollected.push(ur.roleName);
-        const role = await RoleService.getRoleById(ur.roleId, tenantId);
-        if (role && role.permissions) {
-          for (const p of role.permissions) {
-            effectivePermissions.add(p);
+    const userRoles = await prisma.userRole.findMany({
+      where: {
+        userId,
+        tenantId,
+        ...(scopedBranchId
+          ? { OR: [{ branchId: null }, { branchId: scopedBranchId }] }
+          : { branchId: null })
+      },
+      include: {
+        role: {
+          include: {
+            permissions: {
+              include: { permission: true }
+            }
           }
         }
       }
-    } catch (err) {
-      console.warn('[AuthService] Error loading user roles:', (err as Error).message);
-    }
+    });
 
-    // 4. User permission overrides (ALLOW / DENY)
-    try {
-      const overrides = await RoleService.getUserPermissionOverrides(tenantId, userId);
-      for (const ov of overrides) {
-        if (ov.effect === 'ALLOW') {
-          effectivePermissions.add(ov.permissionKey);
-        } else if (ov.effect === 'DENY') {
-          effectivePermissions.delete(ov.permissionKey);
+    for (const assignment of userRoles) {
+      const role = assignment.role;
+
+      if (!role) {
+        throw new Error('ASSIGNED_ROLE_NOT_FOUND');
+      }
+
+      if (role.tenantId !== tenantId && role.tenantId !== null) {
+        throw new Error('CROSS_TENANT_ROLE_FORBIDDEN');
+      }
+
+      if (role.tenantId === null && role.isSystemRole !== true) {
+        throw new Error('UNTRUSTED_GLOBAL_ROLE_FORBIDDEN');
+      }
+
+      rolesCollected.push(role.name);
+
+      for (const rolePermission of role.permissions || []) {
+        const key = rolePermission.permission?.key;
+
+        if (typeof key === 'string' && key.trim() && key !== '*') {
+          effectivePermissions.add(key);
         }
       }
-    } catch (err) {
-      console.warn('[AuthService] Error loading user overrides:', (err as Error).message);
     }
 
-    // Cache the result
-    PermissionService.setCachedPermissions(tenantId, userId, effectivePermissions, rolesCollected, []);
+    const databaseOverrides = await prisma.userPermissionOverride.findMany({
+      where: { userId, tenantId },
+      include: { permission: true }
+    });
 
-    return effectivePermissions;
+    const overrides = databaseOverrides
+      .filter((record: any) => {
+        return typeof record.permission?.key === 'string' &&
+          (record.effect === 'ALLOW' || record.effect === 'DENY');
+      })
+      .map((record: any) => ({
+        permissionKey: record.permission.key as string,
+        effect: record.effect as 'ALLOW' | 'DENY'
+      }));
+
+    const finalPermissions = applyPermissionOverrides(
+      effectivePermissions,
+      overrides
+    );
+
+    PermissionService.setCachedPermissions(
+      tenantId,
+      userId,
+      finalPermissions,
+      rolesCollected,
+      scopedBranchId ? [scopedBranchId] : [],
+      scopedBranchId,
+      scopeVersion
+    );
+
+    return new Set(finalPermissions);
   }
 
-  /**
-   * Detailed evaluation of authorization decision with reasoning.
-   */
   static async evaluate(
     user: UserIdentityContext | undefined | null,
     permissionKey: string,
     context?: AuthorizationEvaluationContext
   ): Promise<AuthorizationDecision> {
     if (!user) {
-      return { allowed: false, reason: "Unauthenticated context (No user provided)" };
+      return { allowed: false, reason: 'UNAUTHENTICATED' };
     }
+
+    if (!user.userId || !permissionKey || permissionKey === '*') {
+      return { allowed: false, reason: 'INVALID_AUTHORIZATION_REQUEST' };
+    }
+
     if (user.isActive === false) {
-      return { allowed: false, reason: "User account is deactivated" };
+      return { allowed: false, reason: 'USER_INACTIVE' };
     }
 
-    const roleUpper = (user.role || '').toUpperCase().trim();
+    try {
+      // Emergency reset is a platform-scoped capability, not a tenant permission.
+      // Verify the persisted global role directly; never infer it from TenantUser.role.
+      if (permissionKey.startsWith('platform.') || permissionKey === 'system.admin_reset') {
+        const platformUser = await prisma.user.findUnique({
+          where: { id: user.userId },
+          select: { role: true, isActive: true }
+        });
 
-    // 1. Platform Owner Wildcard Access
-    if (roleUpper === 'PLATFORM_OWNER' || roleUpper === 'SUPER_ADMIN') {
-      return { allowed: true, reason: "Platform Owner Wildcard Access (*)" };
-    }
-
-    // 2. Strict Platform Domain Protection: Any platform.* permission requires PLATFORM_OWNER or explicit override
-    if (permissionKey.startsWith('platform.')) {
-      // Check if user has explicit override or explicit permission in claims
-      if (user.permissions && Array.isArray(user.permissions)) {
-        if (user.permissions.includes('*') || user.permissions.includes(permissionKey)) {
-          return { allowed: true, reason: "Platform permission present in user claims token" };
+        if (!platformUser || platformUser.isActive !== true) {
+          return { allowed: false, reason: 'PLATFORM_USER_INVALID_OR_INACTIVE' };
         }
+
+        const globalRole = normalizeRole(platformUser.role);
+        const allowed = PLATFORM_ROLES.has(globalRole);
+
+        return {
+          allowed,
+          reason: allowed
+            ? 'VERIFIED_PLATFORM_ROLE'
+            : 'PLATFORM_ROLE_REQUIRED'
+        };
       }
-      return { allowed: false, reason: "Access Denied: Platform control plane operations are reserved exclusively for Platform Owners" };
-    }
 
-    // 3. Tenant Boundary & Membership Verification
-    const tenantId = (context?.tenantId || user.tenantId || 'default-tenant') as string;
-    if (!context?.tenantId && !user.tenantId) {
-      return { allowed: false, reason: "TENANT_REQUIRED: Tenant context is required for tenant operations" };
-    }
-    if (context?.tenantId && user.tenantId && context.tenantId !== user.tenantId) {
-      return { allowed: false, reason: "Cross-tenant access forbidden" };
-    }
-    if (!user.tenantId && roleUpper !== 'PLATFORM_OWNER' && roleUpper !== 'SUPER_ADMIN') {
-      return { allowed: false, reason: "User has no verified tenant membership" };
-    }
+      const tenantId = context?.tenantId || user.tenantId || null;
 
-    // 4. Branch Level Security Check
-    if (context?.branchId && !PolicyEngine.canAccessBranch(user, context.branchId)) {
-      return { allowed: false, reason: `Branch access violation for branch ${context.branchId}` };
-    }
-
-    // 5. Check user-level overrides first
-    const overrides = await RoleService.getUserPermissionOverrides(tenantId, user.userId);
-    const specificOverride = overrides.find(o => o.permissionKey === permissionKey);
-    if (specificOverride) {
-      if (specificOverride.effect === 'DENY') {
-        return { allowed: false, reason: `Explicit DENY override for ${permissionKey}` };
+      if (!tenantId) {
+        return { allowed: false, reason: 'TENANT_REQUIRED' };
       }
-      if (specificOverride.effect === 'ALLOW') {
-        return { allowed: true, reason: `Explicit User Override (ALLOW) for ${permissionKey}` };
+
+      if (user.tenantId && user.tenantId !== tenantId) {
+        return { allowed: false, reason: 'CROSS_TENANT_ACCESS_FORBIDDEN' };
       }
-    }
 
-    // 6. Explicit user permissions array if already attached
-    if (user.permissions && Array.isArray(user.permissions)) {
-      if (user.permissions.includes('*') || user.permissions.includes(permissionKey)) {
-        return { allowed: true, reason: "Permission present in user claims token" };
-      }
-    }
+      const branchId = context && Object.prototype.hasOwnProperty.call(context, 'branchId')
+        ? context.branchId || null
+        : user.branchId || null;
 
-    // 7. Compute effective permissions from roles
-    const effective = await this.getUserEffectivePermissions(tenantId, user.userId, user.role);
-    if (effective.has('*') || effective.has(permissionKey)) {
-      return { allowed: true, reason: `Permission granted via role matrix for ${permissionKey}` };
-    }
+      const effectivePermissions = await this.getUserEffectivePermissions(
+        tenantId,
+        user.userId,
+        null,
+        branchId
+      );
 
-    return { allowed: false, reason: `Insufficient permissions: missing ${permissionKey}` };
+      const allowed = hasEffectivePermission(
+        effectivePermissions,
+        permissionKey
+      );
+
+      return {
+        allowed,
+        reason: allowed
+          ? `VERIFIED_PERMISSION:${permissionKey}`
+          : `PERMISSION_DENIED:${permissionKey}`
+      };
+    } catch (error) {
+      console.warn(
+        '[AuthorizationService] Authorization failed closed:',
+        error instanceof Error ? error.message : String(error)
+      );
+
+      return {
+        allowed: false,
+        reason: 'AUTHORIZATION_VERIFICATION_FAILED'
+      };
+    }
   }
 
-  /**
-   * Main authorization check returning boolean.
-   */
+  static async resolveDefaultBranchId(tenantId: string, userId: string): Promise<string | null> {
+    if (!tenantId || !userId) return null;
+
+    const assignment = await prisma.branchUser.findFirst({
+      where: {
+        tenantId,
+        userId,
+        isDefault: true,
+        branch: {
+          tenantId,
+          isActive: true
+        }
+      },
+      select: { branchId: true }
+    });
+
+    return assignment?.branchId || null;
+  }
+
   static async can(
     user: UserIdentityContext | undefined | null,
     permissionKey: string,
@@ -167,62 +339,68 @@ export class AuthorizationService {
     return decision.allowed;
   }
 
-  /**
-   * Evaluates if user has ANY of the specified permissions.
-   */
   static async canAny(
     user: UserIdentityContext | undefined | null,
     permissionKeys: string[],
     context?: AuthorizationEvaluationContext
   ): Promise<boolean> {
-    if (!user) return false;
+    if (!user || !Array.isArray(permissionKeys) || permissionKeys.length === 0) {
+      return false;
+    }
+
     for (const key of permissionKeys) {
       if (await this.can(user, key, context)) {
         return true;
       }
     }
+
     return false;
   }
 
-  /**
-   * Evaluates if user has ALL of the specified permissions.
-   */
   static async canAll(
     user: UserIdentityContext | undefined | null,
     permissionKeys: string[],
     context?: AuthorizationEvaluationContext
   ): Promise<boolean> {
-    if (!user) return false;
+    if (!user || !Array.isArray(permissionKeys) || permissionKeys.length === 0) {
+      return false;
+    }
+
     for (const key of permissionKeys) {
       if (!(await this.can(user, key, context))) {
         return false;
       }
     }
+
     return true;
   }
 
-  /**
-   * Check user role membership.
-   */
-  static hasRole(user: UserIdentityContext | undefined | null, roleName: string): boolean {
+  static hasRole(
+    user: UserIdentityContext | undefined | null,
+    roleName: string
+  ): boolean {
     if (!user) return false;
+
     const target = roleName.toUpperCase();
+
     if ((user.role || '').toUpperCase() === target) return true;
-    if (user.roles && user.roles.some(r => r.toUpperCase() === target)) return true;
-    return false;
+
+    return Boolean(
+      user.roles?.some(role => role.toUpperCase() === target)
+    );
   }
 
-  /**
-   * Branch access helper.
-   */
-  static canAccessBranch(user: UserIdentityContext, branchId?: string | null): boolean {
+  static canAccessBranch(
+    user: UserIdentityContext,
+    branchId?: string | null
+  ): boolean {
     return PolicyEngine.canAccessBranch(user, branchId);
   }
 
-  /**
-   * Administrative management helper.
-   */
-  static canManageUser(actor: UserIdentityContext, targetRole?: string | null): boolean {
+  static canManageUser(
+    actor: UserIdentityContext,
+    targetRole?: string | null
+  ): boolean {
     return PolicyEngine.canManageUser(actor, targetRole);
   }
 }

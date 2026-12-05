@@ -18,11 +18,13 @@ export interface DecodedAccessToken {
   username: string;
   role: Role;
   tenantId: string;
+  branchId?: string;
 }
 
 export interface DecodedRefreshToken {
   userId: string;
   tenantId: string;
+  branchId?: string;
 }
 
 export class AuthService {
@@ -45,7 +47,7 @@ export class AuthService {
    * Token generator representing valid authorization duration.
    */
   // 🚨 FIX: Accept both `userId` and `id` to support the updated AuthController payload while maintaining backwards compatibility
-  static generateAccessToken(user: { id?: string; userId?: string; username: string; role: Role; tenantId: string }): string {
+  static generateAccessToken(user: { id?: string; userId?: string; username: string; role: Role; tenantId: string; branchId?: string }): string {
     const finalUserId = user.userId || user.id;
     if (!finalUserId) throw new Error("USER_ID_REQUIRED: Cannot generate token without user ID.");
 
@@ -55,6 +57,7 @@ export class AuthService {
         username: user.username, 
         role: user.role,
         tenantId: user.tenantId,
+        ...(user.branchId ? { branchId: user.branchId } : {}),
         jti: randomUUID()
       },
       getJwtSecret(),
@@ -66,12 +69,12 @@ export class AuthService {
    * Refreshes JWT tokens allowing users to request a new session.
    */
   // 🚨 FIX: Accept both `userId` and `id`
-  static generateRefreshToken(user: { id?: string; userId?: string; tenantId: string }): string {
+  static generateRefreshToken(user: { id?: string; userId?: string; tenantId: string; branchId?: string }): string {
     const finalUserId = user.userId || user.id;
     if (!finalUserId) throw new Error("USER_ID_REQUIRED: Cannot generate refresh token without user ID.");
 
     return jwt.sign(
-      { userId: finalUserId, tenantId: user.tenantId, jti: randomUUID() },
+      { userId: finalUserId, tenantId: user.tenantId, ...(user.branchId ? { branchId: user.branchId } : {}), jti: randomUUID() },
       getJwtRefreshSecret(),
       { expiresIn: REFRESH_TOKEN_EXPIRY_STR, algorithm: "HS256" }
     );

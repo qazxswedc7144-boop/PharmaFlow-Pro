@@ -52,8 +52,10 @@ export class WorkflowAuthorization {
     // 3. Check required RBAC permissions
     if (workflow.requiredPermissions && workflow.requiredPermissions.length > 0) {
       for (const perm of workflow.requiredPermissions) {
-        if (perm === 'ALL') continue;
-        const hasPerm = authState.hasPermission(perm) || (user?.permissions && user.permissions.includes('ALL'));
+        const hasPerm =
+          perm !== 'ALL' &&
+          perm !== '*' &&
+          authState.hasPermission(perm);
         if (!hasPerm) {
           throw new WorkflowExecutionError(
             `غير مصرح لك بـ [${perm}] لتنفيذ العملية [${workflow.name}]`,

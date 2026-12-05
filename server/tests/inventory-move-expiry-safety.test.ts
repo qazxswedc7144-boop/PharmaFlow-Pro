@@ -29,11 +29,16 @@ vi.mock("../middleware/auth.middleware.js", () => ({
     req.user = {
       userId: "inventory-user-a",
       role: "INVENTORY_MANAGER",
-      tenantId: "TENANT-A"
+      tenantId: "TENANT-A",
+      branchId: "BRANCH-A"
     };
     next();
   },
   requireRoles: () => (_req: any, _res: any, next: () => void) => next()
+}));
+
+vi.mock("../middleware/permission.middleware.js", () => ({
+  requirePermission: () => (_req: any, _res: any, next: () => void) => next()
 }));
 
 vi.mock("../middleware/validate.js", () => ({

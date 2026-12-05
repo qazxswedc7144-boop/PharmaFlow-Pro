@@ -39,7 +39,7 @@ describe('Purchase Phase 2 Integrity Verification', () => {
       Role: 'SuperAdmin',
       tenantId,
       branchId,
-      permissions: ['ALL']
+      permissions: ['purchases.invoice.create', 'purchases.invoice.update', 'accounting.voucher.create']
     };
 
     TokenProvider.setSession(userObj as any, 'mock-jwt', 'mock-refresh');
@@ -47,6 +47,10 @@ describe('Purchase Phase 2 Integrity Verification', () => {
       user: userObj as any,
       tenantId,
       branchId,
+      permissions: userObj.permissions,
+      permissionsLoaded: true,
+      activeBranchIds: [branchId],
+      branchContextLoaded: true,
       isAuthenticated: true
     });
 

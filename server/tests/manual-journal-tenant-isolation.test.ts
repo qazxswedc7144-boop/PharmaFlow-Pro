@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   acquireLock: vi.fn(),
   releaseLock: vi.fn(),
   rollback: vi.fn(),
-  runInTransaction: vi.fn()
+  runInTransaction: vi.fn(),
+  authorizationCan: vi.fn()
 }));
 
 vi.mock("../core/database/transactionGuard.js", () => ({
@@ -24,11 +25,16 @@ vi.mock("../middleware/auth.middleware.js", () => ({
       userId: "user-tenant-a",
       username: "accountant-a",
       role: "ACCOUNTANT",
-      tenantId: "TENANT-A"
+      tenantId: "TENANT-A",
+      branchId: "BRANCH-A"
     };
     next();
   },
   requireRoles: () => (_req: any, _res: any, next: () => void) => next()
+}));
+
+vi.mock("../services/rbac/authorization.service.js", () => ({
+  AuthorizationService: { can: mocks.authorizationCan }
 }));
 
 vi.mock("../middleware/validate.js", () => ({
@@ -58,6 +64,7 @@ describe("POST /api/accounting/journal tenant isolation", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
 
+    mocks.authorizationCan.mockResolvedValue(true);
     mocks.acquireLock.mockResolvedValue({ id: "lock-1" });
     mocks.releaseLock.mockResolvedValue(undefined);
     mocks.queryRaw.mockResolvedValue([{ id: "account-a" }]);

@@ -22,7 +22,9 @@ export const RegisterSchema = z.object({
 
 export const LoginSchema = z.object({
   username: z.string().trim().min(1, "اسم المستخدم مطلوب للمتابعة"),
-  password: z.string().min(1, "كلمة المرور مطلوبة للمتابعة")
+  password: z.string().min(1, "كلمة المرور مطلوبة للمتابعة"),
+  tenantId: z.string().trim().min(1).max(128).optional(),
+  branchId: z.string().trim().min(1).max(128).optional()
 }).strict();
 
 export const RefreshTokenSchema = z.object({

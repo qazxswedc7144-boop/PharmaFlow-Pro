@@ -52,7 +52,7 @@ describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
       tenant_id: tenantId,
       branchId,
       branch_id: branchId,
-      permissions: ['ALL', 'purchases.create', 'purchases.edit', 'accounting.voucher.create', 'vouchers.create']
+      permissions: ['purchases.invoice.create', 'purchases.invoice.update', 'accounting.voucher.create']
     };
 
     TokenProvider.setSession(userObj as any, 'mock-jwt-pur-audit', 'mock-refresh-pur-audit');
@@ -61,8 +61,11 @@ describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
       token: 'mock-jwt-pur-audit',
       tenantId,
       branchId,
-      roles: ['SuperAdmin'],
-      permissions: ['ALL', 'purchases.create', 'purchases.edit', 'accounting.voucher.create', 'vouchers.create'],
+      roles: ['ADMIN'],
+      permissions: userObj.permissions,
+      permissionsLoaded: true,
+      activeBranchIds: [branchId],
+      branchContextLoaded: true,
       isAuthenticated: true
     });
 
