@@ -5,7 +5,7 @@ vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: { can: mocks.can },
 }));
 
-import { requirePermission } from "../middleware/permission.middleware.js";
+import { requirePermission, requireTenantPermission, requireLockTypePermission } from "../middleware/permission.middleware.js";
 
 function response() {
   const res: any = {};
@@ -37,6 +37,73 @@ describe("requirePermission branch scope and individual DENY", () => {
       "inventory.adjust",
       { tenantId: "tenant-1", branchId: "branch-1" },
     );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("keeps tenant-wide permission checks independent of the active/requested branch", async () => {
+    mocks.can.mockResolvedValue(false);
+    const req: any = {
+      user: { userId: "user-1", username: "u", role: "TENANT_ADMIN", tenantId: "tenant-1", branchId: "branch-active" },
+      headers: { "x-branch-id": "branch-attacker" },
+      query: { branchId: "branch-query" },
+      params: {},
+      body: { branchId: "branch-body" },
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requireTenantPermission("accounting.periods.manage")(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: null }),
+      "accounting.periods.manage",
+      { tenantId: "tenant-1", branchId: null },
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("checks lock permission against the exact target branch and fails closed on DENY", async () => {
+    mocks.can.mockResolvedValue(false);
+    const req: any = {
+      user: { userId: "user-1", username: "u", role: "INVENTORY_MANAGER", tenantId: "tenant-1", branchId: "branch-a" },
+      headers: {},
+      query: {},
+      params: {},
+      body: { branchId: "branch-b", lockType: "INVENTORY" },
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requireLockTypePermission()(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: "branch-b" }),
+      "inventory.adjust",
+      { tenantId: "tenant-1", branchId: "branch-b" },
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("rejects unknown lock types without consulting a broad role fallback", async () => {
+    const req: any = {
+      user: { userId: "user-1", username: "u", role: "TENANT_ADMIN", tenantId: "tenant-1", branchId: "branch-a" },
+      headers: {},
+      query: {},
+      params: {},
+      body: { branchId: "branch-a", lockType: "GENERIC" },
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requireLockTypePermission()(req, res, next);
+
+    expect(mocks.can).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
   });
