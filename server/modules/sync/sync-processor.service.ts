@@ -65,7 +65,7 @@ export class SyncProcessorService {
       "VOUCHER:CREATE": "accounting.voucher.create",
       "VOUCHER:UPDATE": "accounting.voucher.create",
       "VOUCHER:DELETE": "accounting.voucher.create",
-      "VOUCHER:CANCEL": "vouchers.delete",
+      "VOUCHER:CANCEL": "accounting.voucher.delete",
       "JOURNAL_ENTRY:CREATE": "accounting.journal.create",
       "JOURNAL_ENTRY:UPDATE": "accounting.journal.post",
       "JOURNAL_ENTRY:DELETE": "accounting.journal.post",
