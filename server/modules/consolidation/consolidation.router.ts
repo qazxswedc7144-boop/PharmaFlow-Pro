@@ -61,7 +61,7 @@ function resolveRequestContext(req: AuthenticatedRequest, res: Response): Reques
  * GET /api/consolidation/summary
  * Retrieves master group financial summary
  */
-router.get("/summary", authenticateToken, requirePermission("reports.view"), async (req: AuthenticatedRequest, res: Response) => {
+router.get("/summary", authenticateToken, requirePermission("reports.financial.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
