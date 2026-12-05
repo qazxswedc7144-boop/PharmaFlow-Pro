@@ -43,9 +43,13 @@ export const PermissionMatrix: React.FC = () => {
     : permissions.filter(p => p.module === activeModuleFilter);
 
   const hasPermission = (role: RoleItem, permKey: string): boolean => {
-    if (role.permissions.includes('*')) return true;
     const canonical = resolveCanonicalPermission(permKey);
-    return role.permissions.includes(permKey) || role.permissions.includes(canonical) || role.permissions.some(p => resolveCanonicalPermission(p) === canonical);
+    if (!canonical || canonical === '*') return false;
+    return role.permissions.some(
+      permission =>
+        permission !== '*' &&
+        resolveCanonicalPermission(permission) === canonical
+    );
   };
 
   return (
