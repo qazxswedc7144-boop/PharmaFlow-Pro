@@ -483,6 +483,38 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     expect(foreignBranch.body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
   });
 
+  it("lists only active branches explicitly assigned to the authenticated user", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const extraBranch = await prisma.branch.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        code: `A-EXTRA-${ctx.suffix}`,
+        name: "CI Extra Assigned Branch",
+        isActive: true
+      }
+    });
+    await prisma.branchUser.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        branchId: extraBranch.id,
+        userId: ctx.userAId,
+        isDefault: false
+      }
+    });
+
+    const response = await request(ctx, "/api/auth/branches", { token: ctx.tokenA });
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    const ids = (response.body.data || []).map((branch: any) => branch.id).sort();
+    expect(ids).toEqual([ctx.branchAId, extraBranch.id].sort());
+    expect(ids).not.toContain(ctx.branchBId);
+
+    await prisma.branchUser.deleteMany({
+      where: { tenantId: ctx.tenantAId, branchId: extraBranch.id, userId: ctx.userAId }
+    });
+    await prisma.branch.delete({ where: { id: extraBranch.id } });
+  });
+
   it("recovers from a stale same-tenant branch selection when the user has one active membership", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
