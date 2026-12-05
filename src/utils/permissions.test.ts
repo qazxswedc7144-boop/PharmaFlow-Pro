@@ -30,6 +30,13 @@ describe('Tenant permission helpers - Phase 3', () => {
     expect(can('owner', 'unknown.unregistered.permission')).toBe(false);
   });
 
+  it('does not store wildcard grants in owner or tenant_admin role templates', () => {
+    expect(ROLE_PERMISSIONS.owner).not.toContain('*');
+    expect(ROLE_PERMISSIONS.tenant_admin).not.toContain('*');
+    expect(can('owner', 'unknown.unregistered.permission')).toBe(false);
+    expect(can('tenant_admin', 'unknown.unregistered.permission')).toBe(false);
+  });
+
   it('does not grant wildcard from custom permissions', () => {
     expect(can('cashier', 'unknown.unregistered.permission', ['*'])).toBe(false);
   });
