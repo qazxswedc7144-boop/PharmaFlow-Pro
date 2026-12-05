@@ -24,7 +24,12 @@ export function applyPermissionOverrides(
   const denied = new Set<string>();
 
   for (const override of overrides) {
-    if (!override || typeof override.permissionKey !== 'string') continue;
+    if (
+      !override ||
+      typeof override.permissionKey !== 'string' ||
+      !override.permissionKey.trim() ||
+      override.permissionKey === '*'
+    ) continue;
 
     if (override.effect === 'DENY') {
       denied.add(override.permissionKey);
