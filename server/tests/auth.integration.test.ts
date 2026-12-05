@@ -223,6 +223,49 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     }
   });
 
+  it("resolves STAFF compatibility using active tenant memberships only", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const [originalUser, originalMembership, originalTenant] = await Promise.all([
+      prisma.user.findUniqueOrThrow({ where: { id: ctx.userAId }, select: { role: true } }),
+      prisma.tenantUser.findFirstOrThrow({
+        where: { userId: ctx.userAId, tenantId: ctx.tenantAId },
+        select: { role: true }
+      }),
+      prisma.tenant.findUniqueOrThrow({ where: { id: ctx.tenantBId }, select: { isActive: true } })
+    ]);
+
+    try {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { role: "ADMIN" } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "STAFF" }
+      });
+      await prisma.tenant.update({ where: { id: ctx.tenantBId }, data: { isActive: false } });
+
+      const login = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: {
+          username: ctx.usernameA,
+          password: "Ci-Only-Password-2026!",
+          tenantId: ctx.tenantAId,
+          branchId: ctx.branchAId
+        }
+      });
+
+      expect(login.status, JSON.stringify(login.body)).toBe(200);
+      expect(login.body.user.role).toBe("ADMIN");
+      expect(login.body.user.permissions).toContain("sales.invoice.create");
+    } finally {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { role: originalUser.role } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: originalMembership.role }
+      });
+      await prisma.tenant.update({ where: { id: ctx.tenantBId }, data: { isActive: originalTenant.isActive } });
+    }
+  });
+
   it("rotates legacy refresh tokens without reusing a token issued in the same second", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
