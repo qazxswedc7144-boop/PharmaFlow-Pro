@@ -3,7 +3,8 @@ import { Request, Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { UserIdentityContext } from "../services/rbac/types.js";
-import { resolveLockPermission, resolveInvoicePermission, type InvoicePermissionAction } from "../services/rbac/route-permission.policy.js";
+import { resolveLockPermission, type InvoicePermissionAction } from "../services/rbac/route-permission.policy.js";
+import { authorizeInvoiceTypePermission } from "../services/rbac/route-permission.authorizer.js";
 
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -118,9 +119,8 @@ export function requireInvoiceTypePermission(action: InvoicePermissionAction) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId?.trim();
-    const permission = resolveInvoicePermission(req.body?.type, action);
 
-    if (!authReq.user || !tenantId || !authReq.user.userId || !permission) {
+    if (!authReq.user || !tenantId || !authReq.user.userId) {
       res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
       return;
     }
@@ -133,22 +133,16 @@ export function requireInvoiceTypePermission(action: InvoicePermissionAction) {
     }
     authReq.user.branchId = branchId;
 
-    const userContext: UserIdentityContext = {
-      userId: authReq.user.userId,
-      username: authReq.user.username,
-      role: authReq.user.role,
-      tenantId,
+    const decision = await authorizeInvoiceTypePermission(
+      authReq.user,
+      req.body?.type,
+      action,
       branchId
-    };
-    const allowed = await AuthorizationService.can(userContext, permission, {
-      tenantId,
-      branchId
-    });
-
-    if (!allowed) {
+    );
+    if (!decision.allowed) {
       res.status(403).json({
         error: "PERMISSION_DENIED",
-        requiredPermission: permission,
+        requiredPermission: decision.permission,
         branchId
       });
       return;
