@@ -140,7 +140,8 @@ export class SyncProcessorService {
       effectivePermissions = await AuthorizationService.getUserEffectivePermissions(
         tenantId,
         authenticatedUserId,
-        authenticatedUserRole
+        authenticatedUserRole,
+        targetBranchId
       );
     } catch (err: any) {
       console.error(`[SyncProcessor] Failed to fetch permissions for user ${authenticatedUserId}:`, err);

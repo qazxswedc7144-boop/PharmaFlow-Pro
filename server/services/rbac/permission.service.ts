@@ -203,18 +203,30 @@ export class PermissionService {
     return SYSTEM_ROLE_PERMISSIONS[normalized] || [];
   }
 
-  static getCacheKey(tenantId: string, userId: string): string {
-    return `${tenantId}:${userId}`;
+  static getCacheKey(
+    tenantId: string,
+    userId: string,
+    branchId?: string | null,
+    scopeVersion?: string
+  ): string {
+    return `${tenantId}:${userId}:${branchId || '__tenant__'}:${scopeVersion || 'legacy'}`;
   }
 
-  static getCachedPermissions(tenantId: string, userId: string): PermissionCacheEntry | null {
-    const key = this.getCacheKey(tenantId, userId);
+  static getCachedPermissions(
+    tenantId: string,
+    userId: string,
+    branchId?: string | null,
+    scopeVersion?: string
+  ): PermissionCacheEntry | null {
+    const key = this.getCacheKey(tenantId, userId, branchId, scopeVersion);
     const entry = this.cache.get(key);
     if (!entry) return null;
+
     if (Date.now() > entry.expiresAt) {
       this.cache.delete(key);
       return null;
     }
+
     return entry;
   }
 
@@ -223,13 +235,16 @@ export class PermissionService {
     userId: string,
     permissions: Set<string>,
     roles: string[],
-    branchAssignments: string[]
+    branchAssignments: string[],
+    branchId?: string | null,
+    scopeVersion?: string
   ): void {
-    const key = this.getCacheKey(tenantId, userId);
+    const key = this.getCacheKey(tenantId, userId, branchId, scopeVersion);
+
     this.cache.set(key, {
-      permissions,
-      roles,
-      branchAssignments,
+      permissions: new Set(permissions),
+      roles: [...roles],
+      branchAssignments: [...branchAssignments],
       cachedAt: Date.now(),
       expiresAt: Date.now() + this.CACHE_TTL_MS
     });
@@ -237,15 +252,21 @@ export class PermissionService {
 
   static invalidateUser(userId: string): void {
     for (const key of this.cache.keys()) {
-      if (key.endsWith(`:${userId}`)) {
+      if (key.includes(`:${userId}:`) || key.endsWith(`:${userId}`)) {
         this.cache.delete(key);
       }
     }
   }
 
   static invalidateUserCache(tenantId: string, userId: string): void {
-    const key = this.getCacheKey(tenantId, userId);
-    this.cache.delete(key);
+    const prefix = `${tenantId}:${userId}:`;
+
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(prefix) || key === `${tenantId}:${userId}`) {
+        this.cache.delete(key);
+      }
+    }
+
     console.log(`[RBAC CACHE] Invalidated cache for user ${userId} in tenant ${tenantId}`);
   }
 

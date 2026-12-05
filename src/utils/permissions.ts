@@ -123,7 +123,7 @@ export function resolveCanonicalPermission(permission: string): string {
  * Maps canonical roles to canonical permissions.
  */
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
-  platform_owner: ['*'],
+  platform_owner: [],
   owner: ['*'],
   tenant_admin: ['*'],
   admin: [
@@ -186,36 +186,100 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
 };
 
 /**
- * Universal Permission Helper
- * Examines if the given role has the requested permission (resolving aliases and normalization).
+ * Explicit tenant permission keys used to preserve the legacy owner/admin UI.
+ * Wildcards are deliberately excluded; platform permissions are never included.
  */
-export function can(role: string | null | undefined, permission: Permission | string, customPermissions?: string[]): boolean {
+const TENANT_ROLE_PERMISSION_KEYS = Array.from(new Set(
+  Object.values(ROLE_PERMISSIONS)
+    .flat()
+    .filter((key) =>
+      key !== '*' &&
+      !key.startsWith('platform.') &&
+      key !== 'system.admin_reset'
+    )
+));
+
+/**
+ * Universal Permission Helper
+ * Examines a tenant role template or explicit custom permissions.
+ */
+export function can(
+  role: string | null | undefined,
+  permission: Permission | string,
+  customPermissions?: string[]
+): boolean {
   const canonicalPerm = resolveCanonicalPermission(permission);
 
-  // Check user custom permissions override if present
-  if (customPermissions && Array.isArray(customPermissions)) {
-    if (customPermissions.includes('*') || 
-        customPermissions.includes(permission) || 
-        customPermissions.includes(canonicalPerm) ||
-        customPermissions.some(cp => resolveCanonicalPermission(cp) === canonicalPerm)) {
-      return true;
-    }
+  // Tenant UI guards must never grant platform-control permissions or wildcards.
+  if (
+    !canonicalPerm ||
+    canonicalPerm === '*' ||
+    canonicalPerm.startsWith('platform.') ||
+    canonicalPerm === 'system.admin_reset'
+  ) {
+    return false;
   }
 
-  if (!role || role.trim() === '') return false;
-  
+  // Explicit custom permissions may grant only the requested permission.
+  // A wildcard in client-side state is never trusted.
+  if (Array.isArray(customPermissions)) {
+    const explicitlyGranted = customPermissions.some((item) =>
+      typeof item === 'string' &&
+      item !== '*' &&
+      resolveCanonicalPermission(item) === canonicalPerm
+    );
+
+    if (explicitlyGranted) return true;
+  }
+
+  if (!role || !role.trim()) return false;
+
   const normalizedRole = normalizeRole(role);
-  
-  // Super admin / Owner bypass
-  if (['admin', 'owner', 'platform_owner', 'tenant_admin'].includes(normalizedRole)) {
-    return true;
+
+  // Platform identity is not a tenant role.
+  if (normalizedRole === 'platform_owner') return false;
+
+  // Preserve owner/tenant-admin access to known tenant permissions,
+  // but do not interpret '*' as an unrestricted grant.
+  const permissions =
+    normalizedRole === 'owner' || normalizedRole === 'tenant_admin'
+      ? TENANT_ROLE_PERMISSION_KEYS
+      : ROLE_PERMISSIONS[normalizedRole];
+
+  if (!permissions) return false;
+
+  return permissions.some((key) =>
+    key !== '*' && resolveCanonicalPermission(key) === canonicalPerm
+  );
+}
+
+/**
+ * Checks a permission against server-loaded effective permissions.
+ * This helper fails closed until the authenticated permission load is complete.
+ */
+export function canWithEffectivePermissions(
+  permission: Permission | string,
+  trustedPermissions?: string[] | null,
+  permissionsLoaded = false
+): boolean {
+  if (!permissionsLoaded || !Array.isArray(trustedPermissions)) return false;
+
+  const canonicalPerm = resolveCanonicalPermission(permission);
+
+  if (
+    !canonicalPerm ||
+    canonicalPerm === '*' ||
+    canonicalPerm.startsWith('platform.') ||
+    canonicalPerm === 'system.admin_reset'
+  ) {
+    return false;
   }
 
-  const permissions = ROLE_PERMISSIONS[normalizedRole];
-  if (!permissions) return false;
-  
-  if (permissions.includes('*')) return true;
-  return permissions.includes(canonicalPerm) || permissions.includes(permission);
+  return trustedPermissions.some((granted) =>
+    typeof granted === 'string' &&
+    granted !== '*' &&
+    resolveCanonicalPermission(granted) === canonicalPerm
+  );
 }
 
 /**

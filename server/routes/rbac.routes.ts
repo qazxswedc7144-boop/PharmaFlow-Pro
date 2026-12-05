@@ -269,10 +269,16 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
     const { id } = req.params;
 
+    const requestedBranchId =
+      typeof req.query.branchId === 'string' && req.query.branchId.trim()
+        ? req.query.branchId.trim()
+        : null;
+
     const permissions = await AuthorizationService.getUserEffectivePermissions(
       tenantId,
       id,
-      authReq.user?.role
+      authReq.user?.role,
+      requestedBranchId
     );
 
     res.json({

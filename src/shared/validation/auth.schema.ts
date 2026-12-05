@@ -17,7 +17,11 @@ export const RegisterSchema = z.object({
 
 export const LoginSchema = z.object({
   username: z.string().trim().min(1, "اسم المستخدم مطلوب للمتابعة"),
-  password: z.string().min(1, "كلمة المرور مطلوبة للمتابعة")
+  password: z.string().min(1, "كلمة المرور مطلوبة للمتابعة"),
+  // Selectors are untrusted input; the login handler validates both against
+  // active TenantUser and BranchUser records before signing the session.
+  tenantId: z.string().trim().min(1).optional(),
+  branchId: z.string().trim().min(1).optional(),
 }).strict();
 
 export type RegisterDTO = z.infer<typeof RegisterSchema>;

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { configurationService } from '@/services/config/configurationService';
 import { useAuthStore } from '@/store/authStore';
+import { isAuthRequestContextCurrent } from '@/features/auth/utils/authContextRequestGuard';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { User } from '@/types/auth.types';
 import { db, upgradeOwnLegacyPassword } from '@/core/db';
@@ -69,6 +70,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [loading, setLoading] = useState(false);
+  const activeTenantId = useAuthStore((state) => state.tenantId);
+  const activeBranchId = useAuthStore((state) => state.branchId);
 
   // Sync state when authStore changes
   useEffect(() => {
@@ -105,6 +108,127 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     syncConfig();
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const requestContext = {
+      tenantId: activeTenantId,
+      branchId: activeBranchId,
+      token: accessToken,
+    };
+
+    const isCurrentContext = () => {
+      return isAuthRequestContextCurrent(
+        useAuthStore.getState(),
+        requestContext,
+        cancelled
+      );
+    };
+
+    const loadTrustedAuthorizationContext = async () => {
+      const currentUser = user as any;
+      const userId = currentUser?.id || currentUser?.user_id;
+      const offlineOnly =
+        Boolean(currentUser?.offlineOnly) ||
+        Boolean(accessToken?.startsWith('offline-local-'));
+
+      useAuthStore.getState().setServerPermissions([], false);
+      useAuthStore.getState().setActiveBranches([], false);
+
+      if (
+        !authenticationEnabled ||
+        !userId ||
+        !accessToken ||
+        offlineOnly ||
+        accessToken === 'local-admin-token'
+      ) {
+        if (isCurrentContext()) {
+          useAuthStore.getState().setServerPermissions([], true);
+          useAuthStore.getState().setActiveBranches([], true);
+        }
+        return;
+      }
+
+      try {
+        const response: any = await unifiedTransport.get(
+          '/api/rbac/users/' +
+            encodeURIComponent(String(userId)) +
+            '/effective-permissions'
+        );
+
+        const effectivePermissions = response?.data?.effectivePermissions;
+
+        if (!Array.isArray(effectivePermissions)) {
+          throw new Error('INVALID_EFFECTIVE_PERMISSION_PAYLOAD');
+        }
+
+        if (!isCurrentContext()) return;
+
+        useAuthStore
+          .getState()
+          .setServerPermissions(effectivePermissions, true);
+      } catch (error) {
+        console.warn(
+          '[Auth] Effective permissions unavailable; access remains closed:',
+          error
+        );
+
+        if (isCurrentContext()) {
+          useAuthStore.getState().setServerPermissions([], true);
+          useAuthStore.getState().setActiveBranches([], true);
+        }
+        return;
+      }
+
+      try {
+        const branchResponse: any = await unifiedTransport.get(
+          '/api/organization/branches'
+        );
+
+        const branchRows = branchResponse?.data;
+
+        if (!Array.isArray(branchRows)) {
+          throw new Error('INVALID_ACTIVE_BRANCH_PAYLOAD');
+        }
+
+        if (!isCurrentContext()) return;
+
+        const activeBranchIds = branchRows
+          .filter((branch: any) => branch?.isActive === true)
+          .map((branch: any) => branch?.id)
+          .filter(
+            (branchId: unknown): branchId is string =>
+              typeof branchId === 'string' && branchId.length > 0
+          );
+
+        useAuthStore.getState().setActiveBranches(activeBranchIds, true);
+      } catch (error) {
+        console.warn(
+          '[Auth] Active branch context unavailable; branch access remains closed:',
+          error
+        );
+
+        if (isCurrentContext()) {
+          useAuthStore.getState().setActiveBranches([], true);
+        }
+      }
+    };
+
+    void loadTrustedAuthorizationContext();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user?.id,
+    (user as any)?.user_id,
+    user?.tenantId,
+    user?.tenant_id,
+    activeTenantId,
+    activeBranchId,
+    accessToken,
+    authenticationEnabled,
+  ]);
   const logout = useCallback(async () => {
     setLoading(true);
     try {
