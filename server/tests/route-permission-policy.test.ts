@@ -50,8 +50,8 @@ describe("replication branch scope", () => {
     expect(requiresAllBranchesPermission("branch-a", "branch-b", "branch-a")).toBe(true);
   });
 
-  it("requires all-branches permission when an omitted target would broadcast globally", () => {
-    expect(requiresAllBranchesPermission("branch-a", undefined, "branch-a")).toBe(true);
+  it("does not require all-branches permission for an omitted target; the route pins it to the current branch", () => {
+    expect(requiresAllBranchesPermission("branch-a", undefined, "branch-a")).toBe(false);
   });
 
   it("fails closed when the authenticated branch is missing", () => {
