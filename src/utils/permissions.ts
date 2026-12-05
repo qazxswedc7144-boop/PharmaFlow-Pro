@@ -81,7 +81,7 @@ export const LEGACY_PERMISSION_ALIASES: Record<string, string> = {
   'VIEW_REPORTS': 'reports.view',
   'FINANCIAL_ACCESS': 'accounting.journal.view',
   'MANAGE_SYSTEM': 'settings.system.manage',
-  'FULL_ACCESS': '*',
+  'FULL_ACCESS': 'accounting.journal.post',
   'INVENTORY_VIEW': 'inventory.product.view',
   'MANAGE_PARTNERS': 'partners.manage',
   'AUDIT_VIEW': 'settings.audit.view',
