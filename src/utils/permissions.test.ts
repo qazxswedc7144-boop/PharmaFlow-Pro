@@ -65,6 +65,8 @@ describe('Tenant permission helpers - Phase 3', () => {
     expect(resolveCanonicalPermission('sales.create')).toBe('sales.invoice.create');
     expect(resolveCanonicalPermission('sales.edit')).toBe('sales.invoice.update');
     expect(resolveCanonicalPermission('accounting.post')).toBe('accounting.journal.post');
+    expect(resolveCanonicalPermission('purchases.create')).toBe('purchases.invoice.create');
+    expect(resolveCanonicalPermission('purchases.edit')).toBe('purchases.invoice.update');
     expect(
       canWithEffectivePermissions('vouchers.delete', ['accounting.voucher.delete'], true)
     ).toBe(true);
