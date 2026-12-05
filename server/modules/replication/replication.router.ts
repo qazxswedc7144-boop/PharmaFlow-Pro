@@ -5,7 +5,7 @@ import { authenticateToken, AuthenticatedRequest } from "../../middleware/auth.m
 import { prisma } from "../../database/prisma.js";
 import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 import { requiresAllBranchesPermission } from "../../services/rbac/route-permission.policy.js";
-import { requirePermission } from "../../middleware/permission.middleware.js";
+import { requirePermission, requireBodyBranchPermission } from "../../middleware/permission.middleware.js";
 import { ReplicationService } from "./replication.service.js";
 import { ReplicationPublisher } from "./replication.publisher.js";
 import { ReplicationGateway } from "./replication.gateway.js";
@@ -129,7 +129,7 @@ replicationRouter.get(
 replicationRouter.post(
   "/test-publish",
   authenticateToken,
-  requirePermission("sync.trigger"),
+  requireBodyBranchPermission("sync.trigger"),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { type, branchId, payload } = req.body;
