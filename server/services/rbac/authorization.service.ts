@@ -240,7 +240,9 @@ export class AuthorizationService {
     }
 
     try {
-      if (permissionKey.startsWith('platform.')) {
+      // Emergency reset is a platform-scoped capability, not a tenant permission.
+      // Verify the persisted global role directly; never infer it from TenantUser.role.
+      if (permissionKey.startsWith('platform.') || permissionKey === 'system.admin_reset') {
         const platformUser = await prisma.user.findUnique({
           where: { id: user.userId },
           select: { role: true, isActive: true }
