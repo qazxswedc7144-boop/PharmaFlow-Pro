@@ -92,7 +92,10 @@ replicationRouter.get(
   requirePermission("sync.view"),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const originBranchId = req.query.originBranchId as string | undefined;
+      const originBranchId = (req.query.originBranchId as string | undefined) || req.user?.branchId;
+      if (!originBranchId) {
+        return res.status(400).json({ success: false, error: "BRANCH_REQUIRED", message: "originBranchId is required for branch-scoped replay." });
+      }
       const type = req.query.type as BusinessEventType | undefined;
       const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
 
