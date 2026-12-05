@@ -30,6 +30,11 @@ describe('Supplier Payment: Idempotency & Tenant Isolation Hardening Tests', () 
         refreshToken: null,
         tenantId: null,
         branchId: null,
+        roles: [],
+        permissions: [],
+        permissionsLoaded: false,
+        activeBranchIds: [],
+        branchContextLoaded: false,
         isAuthenticated: false
       });
     } else {
@@ -40,7 +45,8 @@ describe('Supplier Payment: Idempotency & Tenant Isolation Hardening Tests', () 
         tenantId,
         branchId,
         roles: ['ADMIN'],
-        permissions: ['*'],
+        permissions: ['accounting.voucher.create'],
+        permissionsLoaded: true,
         isAuthenticated: true
       });
     }
