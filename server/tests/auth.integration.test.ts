@@ -494,25 +494,27 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
         isActive: true
       }
     });
-    await prisma.branchUser.create({
-      data: {
-        tenantId: ctx.tenantAId,
-        branchId: extraBranch.id,
-        userId: ctx.userAId,
-        isDefault: false
-      }
-    });
+    try {
+      await prisma.branchUser.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          branchId: extraBranch.id,
+          userId: ctx.userAId,
+          isDefault: false
+        }
+      });
 
-    const response = await request(ctx, "/api/auth/branches", { token: ctx.tokenA });
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-    const ids = (response.body.data || []).map((branch: any) => branch.id).sort();
-    expect(ids).toEqual([ctx.branchAId, extraBranch.id].sort());
-    expect(ids).not.toContain(ctx.branchBId);
-
-    await prisma.branchUser.deleteMany({
-      where: { tenantId: ctx.tenantAId, branchId: extraBranch.id, userId: ctx.userAId }
-    });
-    await prisma.branch.delete({ where: { id: extraBranch.id } });
+      const response = await request(ctx, "/api/auth/branches", { token: ctx.tokenA });
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      const ids = (response.body.data || []).map((branch: any) => branch.id).sort();
+      expect(ids).toEqual([ctx.branchAId, extraBranch.id].sort());
+      expect(ids).not.toContain(ctx.branchBId);
+    } finally {
+      await prisma.branchUser.deleteMany({
+        where: { tenantId: ctx.tenantAId, branchId: extraBranch.id, userId: ctx.userAId }
+      });
+      await prisma.branch.deleteMany({ where: { id: extraBranch.id } });
+    }
   });
 
   it("recovers from a stale same-tenant branch selection when the user has one active membership", async () => {
