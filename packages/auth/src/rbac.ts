@@ -93,15 +93,38 @@ export function resolveCanonicalPermission(permission: string): string {
   return LEGACY_PERMISSION_ALIASES[permission] || permission;
 }
 
+const ADMIN_TENANT_PERMISSIONS = [
+  'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete',
+  'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
+  'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete',
+  'purchases.invoice.approve', 'purchases.invoice.export',
+  'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete',
+  'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view',
+  'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
+  'accounting.journal.view', 'accounting.journal.create', 'accounting.account.view',
+  'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
+  'reports.view', 'reports.export', 'reports.financial.view', 'reports.branch.view', 'reports.aging.view',
+  'settings.view', 'settings.update', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
+  'users.view', 'users.create', 'users.update', 'branches.view', 'sync.view', 'sync.trigger', 'api.access'
+];
+
+const TENANT_ADMIN_PERMISSIONS = [
+  ...ADMIN_TENANT_PERMISSIONS,
+  'accounting.journal.post', 'accounting.account.manage',
+  'users.delete', 'users.roles.manage', 'users.permissions.override',
+  'organization.view', 'organization.manage', 'branches.manage',
+  'sync.configure', 'sync.all_branches', 'api.keys.manage'
+];
+
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
-  ADMIN: ['*'],
-  admin: ['*'],
-  OWNER: ['*'],
-  owner: ['*'],
-  PLATFORM_OWNER: ['*'],
-  platform_owner: ['*'],
-  TENANT_ADMIN: ['*'],
-  tenant_admin: ['*'],
+  ADMIN: ADMIN_TENANT_PERMISSIONS,
+  admin: ADMIN_TENANT_PERMISSIONS,
+  OWNER: TENANT_ADMIN_PERMISSIONS,
+  owner: TENANT_ADMIN_PERMISSIONS,
+  PLATFORM_OWNER: [],
+  platform_owner: [],
+  TENANT_ADMIN: TENANT_ADMIN_PERMISSIONS,
+  tenant_admin: TENANT_ADMIN_PERMISSIONS,
   ACCOUNTANT: [
     'invoice.create', 'invoice.approve', 'invoice.post', 'journal.view', 'branch.view', 'branch.report',
     'sales.invoice.view', 'sales.invoice.export', 'purchases.invoice.view', 'purchases.invoice.export',
@@ -178,13 +201,12 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
 export function hasPermission(role: string | Role, permission: Permission): boolean {
   if (!role) return false;
   const normalized = normalizeRole(role);
-  if (['admin', 'owner', 'platform_owner', 'tenant_admin'].includes(normalized)) {
-    return true;
-  }
   const canonical = resolveCanonicalPermission(permission);
+  if (!canonical || canonical === '*') return false;
   const list = ROLE_PERMISSIONS[normalized] || ROLE_PERMISSIONS[String(role).toUpperCase()] || [];
-  if (list.includes('*')) return true;
-  return list.includes(permission) || list.includes(canonical);
+  return list.some(
+    key => key !== '*' && (key === permission || resolveCanonicalPermission(key) === canonical)
+  );
 }
 
 /**
