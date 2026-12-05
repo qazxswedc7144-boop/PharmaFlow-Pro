@@ -2,6 +2,12 @@
 /**
  * Compatibility Facade for PharmaFlow PRO Enterprise RBAC Layer
  * Delegates to canonical permission and role normalization mechanisms.
+ *
+ * IMPORTANT: this package is a client-side compatibility/UI hint only. It has
+ * no tenant, branch, membership, or user-override context and MUST NOT be used
+ * as a server authorization boundary. Server requests must be authorized by
+ * server/services/rbac/AuthorizationService, which re-resolves TenantUser and
+ * BranchUser membership and applies individual DENY overrides on every check.
  */
 
 export type Role = 
