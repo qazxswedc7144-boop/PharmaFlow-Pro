@@ -30,6 +30,7 @@ describe("operational lock permission mapping", () => {
     ["SALES", "sales.invoice.approve"],
     ["PURCHASE", "purchases.invoice.approve"],
     ["INVENTORY", "inventory.adjust"],
+    ["BRANCH_TRANSFER", "inventory.transfer.create"],
     ["ACCOUNTING", "accounting.journal.post"]
   ] as const)("maps %s lock to %s", (lockType, permission) => {
     expect(resolveLockPermission(lockType)).toBe(permission);
