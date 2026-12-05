@@ -23,12 +23,12 @@ function requireInvoicePermission(action: "create") {
     const tenantId = authReq.user?.tenantId?.trim();
     const permission = resolveInvoicePermission(req.body?.type, action);
 
-    if (!authReq.user || !tenantId || !permission) {
+    const branchId = authReq.user?.branchId?.trim();
+    if (!authReq.user || !tenantId || !branchId || !permission) {
       res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
       return;
     }
 
-    const branchId = authReq.user.branchId || undefined;
     const allowed = await AuthorizationService.can(
       {
         userId: authReq.user.userId,
@@ -364,7 +364,7 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
     }
 
     const requiredPermission = resolveInvoicePermission(invoiceRecord.type, "approve");
-    const branchId = invoiceRecord.branchId || req.user.branchId;
+    const branchId = invoiceRecord.branchId;
     if (!requiredPermission || !branchId) {
       return res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
     }
