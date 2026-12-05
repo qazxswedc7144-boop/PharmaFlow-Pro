@@ -1,10 +1,11 @@
 // server/routes/invoice.routes.ts
-import { Router, Request, Response, NextFunction } from "express";
+import { Router, Response } from "express";
 import { z } from "zod";
 import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { FinancialTransactionService } from "../modules/accounting/services/financialTransaction.service.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { requireInvoiceTypePermission } from "../middleware/permission.middleware.js";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
 import { InvoiceStatus, DocumentStatus, Prisma } from "@prisma/client";
@@ -17,39 +18,6 @@ import { AuthorizationService } from "../services/rbac/authorization.service.js"
 import { resolveInvoicePermission } from "../services/rbac/route-permission.policy.js";
 
 export const invoiceRouter = Router();
-function requireInvoicePermission(action: "create") {
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = authReq.user?.tenantId?.trim();
-    const permission = resolveInvoicePermission(req.body?.type, action);
-
-    const branchId = authReq.user?.branchId?.trim();
-    if (!authReq.user || !tenantId || !branchId || !permission) {
-      res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
-      return;
-    }
-
-    const allowed = await AuthorizationService.can(
-      {
-        userId: authReq.user.userId,
-        username: authReq.user.username,
-        role: authReq.user.role,
-        tenantId,
-        branchId
-      },
-      permission,
-      { tenantId, branchId }
-    );
-
-    if (!allowed) {
-      res.status(403).json({ error: "PERMISSION_DENIED", requiredPermission: permission });
-      return;
-    }
-
-    next();
-  };
-}
-
 
 /**
  * GET /api/invoices/sales-policy
@@ -93,7 +61,7 @@ invoiceRouter.get("/sales-policy", authenticateToken, async (req: AuthenticatedR
  * POST /api/invoices/create
  * Registers a new invoice. Saved as a DRAFT.
  */
-invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSchema), requireInvoicePermission("create"), async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSchema), requireInvoiceTypePermission("create"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const data = req.body; // sanitized and verified by validateRequestBody
     const tenantId = req.user?.tenantId?.trim();
