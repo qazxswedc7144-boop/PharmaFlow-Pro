@@ -156,7 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const branchResponse: any = await unifiedTransport.get(
           '/api/auth/branch-context'
         );
-        const branch = branchResponse?.data?.data;
+        const branch = branchResponse?.data;
 
         if (
           !branch ||
