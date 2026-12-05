@@ -108,6 +108,43 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       });
       addedTenantBBranchMembership = true;
 
+      // V1 must use the selected TenantUser role, never the global User.role.
+      const v1LoginA = await request(ctx, "/api/v1/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      });
+      expect(v1LoginA.status, JSON.stringify(v1LoginA.body)).toBe(200);
+      expect(v1LoginA.body.user.role).toBe("ACCOUNTANT");
+      const v1Payload = jwt.decode(v1LoginA.body.accessToken) as jwt.JwtPayload;
+      expect(v1Payload.role).toBe("ACCOUNTANT");
+      expect(v1Payload.tenantId).toBe(ctx.tenantAId);
+      expect(v1Payload.branchId).toBe(ctx.branchAId);
+
+      // Refresh must re-resolve the current membership role and preserve tenant/branch.
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "PHARMACIST" },
+      });
+      const v1Refresh = await request(ctx, "/api/v1/auth/refresh", {
+        method: "POST", body: { refreshToken: v1LoginA.body.refreshToken },
+      });
+      expect(v1Refresh.status, JSON.stringify(v1Refresh.body)).toBe(200);
+      expect((jwt.decode(v1Refresh.body.accessToken) as jwt.JwtPayload).role).toBe("PHARMACIST");
+      expect((jwt.decode(v1Refresh.body.accessToken) as jwt.JwtPayload).tenantId).toBe(ctx.tenantAId);
+      expect((jwt.decode(v1Refresh.body.accessToken) as jwt.JwtPayload).branchId).toBe(ctx.branchAId);
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "ACCOUNTANT" },
+      });
+
+      // A refresh token cannot survive loss of its tenant membership.
+      await prisma.tenant.update({ where: { id: ctx.tenantAId }, data: { isActive: false } });
+      const revokedMembershipRefresh = await request(ctx, "/api/v1/auth/refresh", {
+        method: "POST", body: { refreshToken: v1Refresh.body.refreshToken },
+      });
+      expect(revokedMembershipRefresh.status).toBe(403);
+      await prisma.tenant.update({ where: { id: ctx.tenantAId }, data: { isActive: true } });
+
       const loginA = await request(ctx, "/api/auth/login", {
         method: "POST",
         body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
