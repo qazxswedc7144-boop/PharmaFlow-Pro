@@ -56,6 +56,12 @@ describe('Authorization policy - fail closed rules', () => {
   });
 });
 
+describe('Platform role separation', () => {
+  it('does not grant tenant permissions to the global PLATFORM_OWNER identity', () => {
+    expect(PermissionService.getSystemRolePermissions('PLATFORM_OWNER')).toEqual([]);
+  });
+});
+
 describe('Permission cache - tenant and branch isolation', () => {
   it('creates different cache keys for different branches', () => {
     const branchA = PermissionService.getCacheKey('tenant-a', 'user-a', 'branch-a', 'version-1');
