@@ -307,10 +307,11 @@ router.get("/health", authenticateToken, requireTenantPermission("reports.financ
   return res.json({
     status: "UP",
     tenantId,
-    activeCalculations: snapshot.activeCalculations,
+    totalRequests: snapshot.tenantSummary?.totalRequests ?? 0,
+    cacheHits: snapshot.tenantSummary?.cacheHits ?? 0,
+    cacheMisses: snapshot.tenantSummary?.cacheMisses ?? 0,
     cacheHitRatio: snapshot.tenantSummary?.cacheHitRatio ?? 0,
     imbalanceCount: snapshot.tenantSummary?.imbalanceCount ?? 0,
-    uptimeSeconds: snapshot.uptimeSeconds,
     timestamp: new Date().toISOString(),
   });
 });
