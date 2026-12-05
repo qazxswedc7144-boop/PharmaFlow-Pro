@@ -70,6 +70,7 @@ jobs:
           server/tests/tenant-session-role.test.ts
           apps/api/src/modules/auth/auth.middleware.test.ts
           server/tests/permission-middleware-deny.test.ts
+          server/tests/route-permission-policy.test.ts
           server/tests/authorization-policy.test.ts
           src/utils/permissions.test.ts
           server/tests/login-attempt-guard.test.ts
