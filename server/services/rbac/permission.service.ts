@@ -42,6 +42,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'accounting.account.manage', module: 'accounting', action: 'manage', description: 'إدارة وتعديل دليل الحسابات' },
   { key: 'accounting.voucher.create', module: 'accounting', action: 'create', description: 'إصدار سندات القبض والصرف' },
   { key: 'accounting.voucher.view', module: 'accounting', action: 'view', description: 'استعراض سجل السندات المالية' },
+  { key: 'accounting.voucher.delete', module: 'accounting', action: 'delete', description: 'إلغاء سندات القبض والصرف مع التحقق من سلامة القيود' },
   { key: 'accounting.reconcile', module: 'accounting', action: 'reconcile', description: 'إجراء التسويات البنكية والمطابقات' },
 
   // 5. Reports Module
