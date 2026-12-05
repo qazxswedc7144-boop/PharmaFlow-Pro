@@ -118,6 +118,51 @@ authRouter.get("/branch-context", authenticateToken, async (req: AuthenticatedRe
 
 
 /**
+ * GET /api/auth/branches
+ * Lists only active branch memberships belonging to the authenticated user and tenant.
+ */
+authRouter.get("/branches", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) {
+      return res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    }
+
+    const tenant = await prisma.tenant.findFirst({
+      where: { id: tenantId, isActive: true },
+      select: { id: true }
+    });
+    if (!tenant) {
+      return res.status(403).json({ success: false, error: "TENANT_INACTIVE_OR_UNAVAILABLE" });
+    }
+
+    const memberships = await prisma.branchUser.findMany({
+      where: { userId, tenantId },
+      include: {
+        branch: {
+          select: { id: true, code: true, name: true, isActive: true, tenantId: true }
+        }
+      }
+    });
+    const branches = memberships
+      .filter((membership: any) =>
+        membership.branch?.isActive === true &&
+        membership.branch?.tenantId === tenantId
+      )
+      .map((membership: any) => membership.branch);
+
+    return res.json({ success: true, data: branches });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "BRANCH_LIST_UNAVAILABLE",
+      message: err.message || "Failed to list assigned branches."
+    });
+  }
+});
+
+/**
  * GET /api/auth/bootstrap-status
  * Checks if the system has no users and requires bootstrapping
  */
