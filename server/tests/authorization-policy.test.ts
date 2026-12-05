@@ -41,6 +41,15 @@ describe('Authorization policy - fail closed rules', () => {
     expect(hasEffectivePermission(result, 'sales.invoice.view')).toBe(true);
   });
 
+  it('never adds a wildcard through an ALLOW override', () => {
+    const result = applyPermissionOverrides(
+      ['sales.invoice.view'],
+      [{ permissionKey: '*', effect: 'ALLOW' }]
+    );
+    expect(result.has('*')).toBe(false);
+    expect(hasEffectivePermission(result, 'sales.invoice.delete')).toBe(false);
+  });
+
   it('does not grant a permission that is absent from the effective set', () => {
     const result = new Set<string>(['sales.invoice.view']);
     expect(hasEffectivePermission(result, 'sales.invoice.delete')).toBe(false);
