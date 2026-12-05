@@ -150,6 +150,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       let verifiedBranchId: string;
+      let verifiedBranchIds: string[];
       try {
         // Resolve the branch from the authenticated server session. Do not
         // infer membership from an unverified tenant-wide branch listing.
@@ -175,6 +176,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // exactly one active membership exists. Update context and reload.
           useAuthStore.getState().setTenantContext({ branchId: verifiedBranchId });
           return;
+        }
+
+        const branchListResponse: any = await unifiedTransport.get(
+          '/api/organization/branches'
+        );
+        const branchList = branchListResponse?.data;
+        if (!Array.isArray(branchList)) {
+          throw new Error('INVALID_ASSIGNED_BRANCH_LIST');
+        }
+        verifiedBranchIds = branchList
+          .map((branch: any) => branch?.id)
+          .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+        if (!verifiedBranchIds.includes(verifiedBranchId)) {
+          throw new Error('VERIFIED_BRANCH_NOT_IN_ASSIGNED_BRANCH_LIST');
         }
       } catch (error) {
         console.warn(
@@ -207,7 +222,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         useAuthStore.getState().setServerPermissions(effectivePermissions, true);
         // Only the branch returned by the authenticated branch-context
         // endpoint is considered locally accessible in this session.
-        useAuthStore.getState().setActiveBranches([verifiedBranchId], true);
+        useAuthStore.getState().setActiveBranches(verifiedBranchIds, true);
       } catch (error) {
         console.warn(
           '[Auth] Effective permissions unavailable; access remains closed:',
