@@ -443,7 +443,7 @@ const existingItemIndex = items.findIndex(i =>
                     initial={{ opacity: 0, y: 5 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 5 }}
-                    className="absolute top-full mt-1 right-0 bg-white border border-slate-100 shadow-2xl z-[9999] overflow-hidden rounded-xl w-[200%] max-w-[450px]"
+                    className="absolute top-full mt-1 inset-x-0 bg-white border border-slate-100 shadow-2xl z-[9999] overflow-hidden rounded-xl w-full"
                   >
                     {isSearchingSuppliers ? (
                        <div className="p-4 text-center text-sm font-medium text-slate-400">
