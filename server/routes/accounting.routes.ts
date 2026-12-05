@@ -383,6 +383,7 @@ accountingRouter.post("/journal", authenticateToken, requireAuthenticatedBranchP
       const entry = await tx.journalEntry.create({
         data: {
           tenantId,
+          branchId,
           date: journalDate,
           sourceType: "MANUAL",
           status: "POSTED",
@@ -428,6 +429,7 @@ accountingRouter.post("/journal", authenticateToken, requireAuthenticatedBranchP
       await tx.auditLog.create({
         data: {
           tenantId,
+          branchId,
           userId: req.user?.userId || null,
           action: "POST_JOURNAL",
           entity: "JournalEntry",
