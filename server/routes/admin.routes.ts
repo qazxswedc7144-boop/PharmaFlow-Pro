@@ -1,7 +1,8 @@
 import { Router, Response } from "express";
 import { Role } from "@prisma/client";
 import { prisma } from "../database/prisma.js";
-import { authenticateToken, AuthenticatedRequest, requirePermission, requireRoles } from "../middleware/auth.middleware.js";
+import { authenticateToken, AuthenticatedRequest, requireRoles } from "../middleware/auth.middleware.js";
+import { requirePermission } from "../middleware/permission.middleware.js";
 
 const router = Router();
 
