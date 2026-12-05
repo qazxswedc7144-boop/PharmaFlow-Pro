@@ -198,6 +198,35 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     }
   );
 
+  it("rejects a mutation when the effective permission set contains only a wildcard", async () => {
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    (AuthorizationService.getUserEffectivePermissions as any).mockResolvedValue(new Set(["*"]));
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-1" });
+
+    const response = await SyncProcessorService.processBatch({
+      envelope: {
+        ...defaultEnvelope,
+        mutations: [{
+          id: "mutation-wildcard-only",
+          entity: "INVOICE",
+          entityId: "invoice-wildcard-only",
+          operation: "CREATE",
+          payload: {},
+          idempotencyKey: "idem-wildcard-only",
+          version: 1
+        }]
+      },
+      authenticatedTenantId: tenantId,
+      authenticatedUserId: userId,
+      authenticatedUserRole: "PLATFORM_OWNER"
+    });
+
+    expect(response.results[0]?.status).toBe("UNAUTHORIZED");
+    expect(response.results[0]?.errorCode).toBe("PERMISSION_DENIED");
+    expect(SyncIdempotencyService.check).not.toHaveBeenCalled();
+  });
+
   it("Scenario 5: Tenant-wide sync requires explicit sync.all_branches permission", async () => {
     const envelope = { ...defaultEnvelope, branchId: null };
     const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
