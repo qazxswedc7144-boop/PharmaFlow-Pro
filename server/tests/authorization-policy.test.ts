@@ -4,6 +4,17 @@ import {
   hasEffectivePermission
 } from '../services/rbac/authorization.policy.js';
 import { PermissionService } from '../services/rbac/permission.service.js';
+import { hasPermission as legacyHasPermission } from '../../packages/auth/src/rbac.js';
+
+describe('Legacy RBAC facade - explicit grants only', () => {
+  it('keeps explicit tenant grants but rejects unknown and platform permissions', () => {
+    expect(legacyHasPermission('ADMIN', 'invoice.create')).toBe(true);
+    expect(legacyHasPermission('TENANT_ADMIN', 'branches.view')).toBe(true);
+    expect(legacyHasPermission('PLATFORM_OWNER', 'sales.invoice.create')).toBe(false);
+    expect(legacyHasPermission('ADMIN', 'platform.tenants.read')).toBe(false);
+    expect(legacyHasPermission('ADMIN', 'unknown.unregistered.permission')).toBe(false);
+  });
+});
 
 describe('Authorization policy - fail closed rules', () => {
   it('DENY overrides ALLOW even when ALLOW appears later', () => {
