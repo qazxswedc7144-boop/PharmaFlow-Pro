@@ -331,11 +331,14 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
     }
 
     const branchId = invoiceRecord.branchId;
+    if (!branchId) {
+      return res.status(403).json({ error: "INVOICE_BRANCH_REQUIRED" });
+    }
     const decision = await authorizeInvoiceTypePermission(
       req.user,
       invoiceRecord.type,
       "approve",
-      branchId || undefined
+      branchId
     );
     if (!decision.allowed) {
       return res.status(403).json({
@@ -343,7 +346,6 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
         requiredPermission: decision.permission
       });
     }
-    const requiredPermission = decision.permission;
 
     const isSalesInvoice = invoiceRecord.type === "SALE" || invoiceRecord.type === "RETURN_SALE";
     const key = `${isSalesInvoice ? "sales" : "purchases"}:${invoiceId}`;
