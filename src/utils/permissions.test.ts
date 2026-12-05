@@ -50,6 +50,16 @@ describe('Tenant permission helpers - Phase 3', () => {
     expect(can('cashier', 'CREATE_INVOICE', ['sales.invoice.create'])).toBe(true);
   });
 
+  it('maps legacy FULL_ACCESS to journal posting, never to a wildcard', () => {
+    expect(resolveCanonicalPermission('FULL_ACCESS')).toBe('accounting.journal.post');
+    expect(
+      canWithEffectivePermissions('FULL_ACCESS', ['accounting.journal.post'], true)
+    ).toBe(true);
+    expect(
+      canWithEffectivePermissions('FULL_ACCESS', ['*'], true)
+    ).toBe(false);
+  });
+
   it('normalizes legacy workflow keys to canonical accounting and sales permissions', () => {
     expect(resolveCanonicalPermission('vouchers.delete')).toBe('accounting.voucher.delete');
     expect(resolveCanonicalPermission('sales.create')).toBe('sales.invoice.create');
