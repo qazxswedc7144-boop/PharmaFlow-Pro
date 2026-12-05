@@ -14,8 +14,7 @@ import { validateRequestBody } from "../middleware/validate.js";
 import { UUIDSchema } from "../../src/shared/validation/common.schema.js";
 import { SaasService } from "../modules/saas/saas.service.js";
 import { SalesPricingService } from "../modules/accounting/services/salesPricing.service.js";
-import { AuthorizationService } from "../services/rbac/authorization.service.js";
-import { resolveInvoicePermission } from "../services/rbac/route-permission.policy.js";
+import { authorizeInvoiceTypePermission } from "../services/rbac/route-permission.authorizer.js";
 
 export const invoiceRouter = Router();
 
@@ -331,26 +330,20 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
       return res.status(404).json({ error: "INVOICE_NOT_FOUND" });
     }
 
-    const requiredPermission = resolveInvoicePermission(invoiceRecord.type, "approve");
     const branchId = invoiceRecord.branchId;
-    if (!requiredPermission || !branchId) {
-      return res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
-    }
-
-    const allowed = await AuthorizationService.can(
-      {
-        userId: req.user.userId,
-        username: req.user.username,
-        role: req.user.role,
-        tenantId,
-        branchId
-      },
-      requiredPermission,
-      { tenantId, branchId }
+    const decision = await authorizeInvoiceTypePermission(
+      req.user,
+      invoiceRecord.type,
+      "approve",
+      branchId || undefined
     );
-    if (!allowed) {
-      return res.status(403).json({ error: "PERMISSION_DENIED", requiredPermission });
+    if (!decision.allowed) {
+      return res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: decision.permission
+      });
     }
+    const requiredPermission = decision.permission;
 
     const isSalesInvoice = invoiceRecord.type === "SALE" || invoiceRecord.type === "RETURN_SALE";
     const key = `${isSalesInvoice ? "sales" : "purchases"}:${invoiceId}`;
