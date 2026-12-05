@@ -6,7 +6,7 @@ import { randomUUID } from "crypto";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
 import { requirePermission } from "../../middleware/permission.middleware.js";
 import { ConsolidationService } from "./consolidation.service.js";
-import { getCurrentTenantId, runWithTenantContext } from "../../context/tenantContext.js";
+import { runWithTenantContext } from "../../context/tenantContext.js";
 import { Role } from "@prisma/client";
 import { ConsolidationLogger } from "./consolidation.logger.js";
 import { ConsolidationMetrics } from "./consolidation.metrics.js";
@@ -36,7 +36,7 @@ function resolveRequestContext(req: AuthenticatedRequest, res: Response): Reques
   res.setHeader("x-correlation-id", correlationId);
   res.setHeader("x-request-id", requestId);
 
-  const rawTenantId = req.user?.tenantId || (req as any).tenantId || (req.headers["x-tenant-id"] as string) || getCurrentTenantId();
+  const rawTenantId = req.user?.tenantId;
   if (!rawTenantId || !rawTenantId.trim()) {
     throw new TenantIsolationError("Zero Data Leak Policy Violation: A valid non-empty tenantId is strictly required for financial consolidation.", {
       correlationId,
@@ -44,7 +44,10 @@ function resolveRequestContext(req: AuthenticatedRequest, res: Response): Reques
   }
 
   const tenantId = rawTenantId.trim();
-  const userId = req.user?.userId || "SYSTEM";
+  const userId = req.user?.userId;
+  if (!userId) {
+    throw new TenantIsolationError("An authenticated user identity is required for financial consolidation.", { correlationId });
+  }
   const role = req.user?.role;
 
   return {
@@ -294,13 +297,19 @@ router.get("/metrics", rbacGuards, async (req: AuthenticatedRequest, res: Respon
  * GET /api/consolidation/health
  * Lightweight liveness and financial integrity check
  */
-router.get("/health", rbacGuards, async (_req: AuthenticatedRequest, res: Response) => {
-  const snapshot = ConsolidationMetrics.getSnapshot();
-  res.json({
+router.get("/health", authenticateToken, requirePermission("reports.financial.view"), async (req: AuthenticatedRequest, res: Response) => {
+  const tenantId = req.user?.tenantId?.trim();
+  if (!tenantId) {
+    return res.status(403).json({ error: "TENANT_REQUIRED" });
+  }
+
+  const snapshot = ConsolidationMetrics.getSnapshot(tenantId);
+  return res.json({
     status: "UP",
+    tenantId,
     activeCalculations: snapshot.activeCalculations,
-    cacheHitRatio: snapshot.globalSummary.cacheHitRatio,
-    imbalanceCount: snapshot.globalSummary.imbalanceCount,
+    cacheHitRatio: snapshot.tenantSummary?.cacheHitRatio ?? 0,
+    imbalanceCount: snapshot.tenantSummary?.imbalanceCount ?? 0,
     uptimeSeconds: snapshot.uptimeSeconds,
     timestamp: new Date().toISOString(),
   });
