@@ -71,6 +71,46 @@ export function requirePermission(permission: string) {
 }
 
 /**
+ * Enforces a permission against the branch bound to the authenticated session.
+ * Client-provided branch headers/body fields cannot switch the authorization scope.
+ */
+export function requireAuthenticatedBranchPermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+    const branchId = authReq.user?.branchId?.trim();
+
+    if (!authReq.user || !tenantId || !authReq.user.userId || !branchId) {
+      res.status(403).json({ error: "AUTHENTICATED_BRANCH_REQUIRED" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId
+    };
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: permission,
+        branchId
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
  * Maps the operational lock domain to its corresponding permission and verifies
  * membership in the exact target branch before acquiring the lock.
  */
