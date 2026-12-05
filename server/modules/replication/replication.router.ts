@@ -2,21 +2,13 @@
 
 import { Router, Response } from "express";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
-import { Role } from "@prisma/client";
+import { requirePermission } from "../../middleware/permission.middleware.js";
 import { ReplicationService } from "./replication.service.js";
 import { ReplicationPublisher } from "./replication.publisher.js";
 import { ReplicationGateway } from "./replication.gateway.js";
 import { BusinessEventType } from "./replication.types.js";
 
 const replicationRouter = Router();
-
-// Authorized roles
-const REPLICATION_ROLES = [
-  Role.ADMIN,
-  Role.ACCOUNTANT,
-  Role.PHARMACIST,
-  Role.INVENTORY_MANAGER,
-];
 
 /**
  * GET /api/replication/status
@@ -25,7 +17,7 @@ const REPLICATION_ROLES = [
 replicationRouter.get(
   "/status",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
+  requirePermission("sync.view"),
   async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const stats = await ReplicationService.getReplicationMetrics();
@@ -53,7 +45,7 @@ replicationRouter.get(
 replicationRouter.post(
   "/recover",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
+  requirePermission("sync.trigger"),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { branchId, lastKnownSequence, vectorClock } = req.body;
@@ -96,7 +88,7 @@ replicationRouter.post(
 replicationRouter.get(
   "/replay",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
+  requirePermission("sync.view"),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const originBranchId = req.query.originBranchId as string | undefined;
