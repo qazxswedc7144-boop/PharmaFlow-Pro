@@ -4,7 +4,7 @@
 import { Router, Response } from "express";
 import { randomUUID } from "crypto";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
-import { requirePermission } from "../../middleware/permission.middleware.js";
+import { requirePermission, requireTenantPermission } from "../../middleware/permission.middleware.js";
 import { ConsolidationService } from "./consolidation.service.js";
 import { runWithTenantContext } from "../../context/tenantContext.js";
 import { Role } from "@prisma/client";
@@ -297,7 +297,7 @@ router.get("/metrics", rbacGuards, async (req: AuthenticatedRequest, res: Respon
  * GET /api/consolidation/health
  * Lightweight liveness and financial integrity check
  */
-router.get("/health", authenticateToken, requirePermission("reports.financial.view"), async (req: AuthenticatedRequest, res: Response) => {
+router.get("/health", authenticateToken, requireTenantPermission("reports.financial.view"), async (req: AuthenticatedRequest, res: Response) => {
   const tenantId = req.user?.tenantId?.trim();
   if (!tenantId) {
     return res.status(403).json({ error: "TENANT_REQUIRED" });
