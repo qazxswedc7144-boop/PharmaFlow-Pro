@@ -397,17 +397,31 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       where: { userId: ctx.userAId, tenantId: ctx.tenantAId }
     });
 
-    const login = await request(ctx, "/api/auth/login", {
-      method: "POST",
-      body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!" }
-    });
+    try {
+      const login = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!" }
+      });
 
-    expect(login.status).toBe(403);
-    expect(login.body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
-    const membership = await prisma.branchUser.findFirst({
-      where: { userId: ctx.userAId, tenantId: ctx.tenantAId, branchId: ctx.branchAId }
-    });
-    expect(membership).toBeNull();
+      expect(login.status).toBe(403);
+      expect(login.body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+      const membership = await prisma.branchUser.findFirst({
+        where: { userId: ctx.userAId, tenantId: ctx.tenantAId, branchId: ctx.branchAId }
+      });
+      expect(membership).toBeNull();
+    } finally {
+      // Restore the shared fixture even when an assertion fails, so following
+      // branch-context tests start with the membership they require.
+      await prisma.branchUser.createMany({
+        data: [{
+          tenantId: ctx.tenantAId,
+          branchId: ctx.branchAId,
+          userId: ctx.userAId,
+          isDefault: true
+        }],
+        skipDuplicates: true
+      });
+    }
   });
 
   it("resolves only the selected branch assigned to the authenticated tenant user", async () => {
