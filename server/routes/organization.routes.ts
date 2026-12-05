@@ -14,60 +14,6 @@ router.use(authenticateToken);
 router.use(tenantContextMiddleware);
 
 /**
- * GET /api/organization/branches
- * Returns only active branches explicitly assigned to the authenticated user.
- */
-router.get("/branches", async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = authReq.user?.tenantId;
-    const userId = authReq.user?.userId;
-
-    if (!tenantId || !userId) {
-      return res.status(403).json({
-        success: false,
-        error: "TRUSTED_TENANT_CONTEXT_REQUIRED"
-      });
-    }
-
-    const tenant = await prisma.tenant.findFirst({
-      where: { id: tenantId, isActive: true },
-      select: { id: true }
-    });
-    if (!tenant) {
-      return res.status(403).json({
-        success: false,
-        error: "TENANT_INACTIVE_OR_UNAVAILABLE"
-      });
-    }
-
-    const memberships = await prisma.branchUser.findMany({
-      where: { userId, tenantId },
-      include: {
-        branch: {
-          select: { id: true, code: true, name: true, isActive: true, tenantId: true }
-        }
-      }
-    });
-
-    const branches = memberships
-      .filter((membership: any) =>
-        membership.branch?.isActive === true &&
-        membership.branch?.tenantId === tenantId
-      )
-      .map((membership: any) => membership.branch);
-
-    return res.json({ success: true, data: branches });
-  } catch (error) {
-    console.error("[OrgRoutes] Failed to load assigned branches:", error);
-    return res.status(500).json({
-      success: false,
-      error: "BRANCH_LIST_UNAVAILABLE"
-    });
-  }
-});
-
-/**
  * GET /api/organization/dashboard
  * Summary stats for organization management
  */
