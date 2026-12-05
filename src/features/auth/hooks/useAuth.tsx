@@ -179,7 +179,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         const branchListResponse: any = await unifiedTransport.get(
-          '/api/organization/branches'
+          '/api/auth/branches'
         );
         const branchList = branchListResponse?.data;
         if (!Array.isArray(branchList)) {
