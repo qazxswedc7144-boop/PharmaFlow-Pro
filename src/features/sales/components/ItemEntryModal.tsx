@@ -684,21 +684,21 @@ if (mode === 'sale') {
         isCompact={false} 
         noPadding={true} 
         noOuterPadding={true}
-        maxWidth="w-[calc(100%-10px)] mx-auto max-w-md"
+        maxWidth="w-[calc(100%-10px)] mx-auto sm:max-w-md md:max-w-xl lg:max-w-2xl"
         transparentContainer={true}
         positionClass="items-center"
       >
         <div 
           dir="rtl" 
-          className="w-[calc(100%-10px)] mx-auto sm:max-w-md bg-white rounded-[28px] overflow-hidden flex flex-col box-border p-0 border-0 shadow-2xl transition-all duration-150 ease-out font-cairo"
+          className="w-[calc(100%-10px)] mx-auto sm:max-w-md md:max-w-xl lg:max-w-2xl bg-white rounded-[28px] overflow-hidden flex flex-col box-border p-0 border-0 shadow-2xl transition-all duration-150 ease-out font-cairo"
           style={{ 
             maxHeight: isKeyboardUp ? '56vh' : '90vh',
             transform: isKeyboardUp ? 'translateY(-4vh)' : 'none'
           }}
         >
           {/* حقل البحث والمطابقة */}
-          <div className="px-3.5 pt-3.5 pb-2 border-b border-slate-100 flex-shrink-0 w-full box-border">
-            <label className="text-[11px] font-bold text-slate-400 mb-1 block text-right">اسم الصنف</label>
+          <div className="px-3.5 pt-3.5 pb-2 md:px-6 md:py-5 border-b border-slate-100 flex-shrink-0 w-full box-border">
+            <label className="text-[11px] md:text-xs font-bold text-slate-400 mb-1 md:mb-1.5 block text-right">اسم الصنف</label>
             <div className="relative w-full box-border">
               <input 
                 ref={itemNameInputRef} 
@@ -713,7 +713,7 @@ if (mode === 'sale') {
                 onFocus={() => {
                   if (hasUserEditedNameRef.current) setShowSearchDropdown(true);
                 }}
-                className="w-full box-border h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-[14px] font-semibold text-[#1E4D4D] outline-none focus:bg-white text-right"
+                className="w-full box-border h-10 md:h-12 bg-slate-50 border border-slate-200 rounded-xl px-3 md:px-4 text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white text-right"
                 placeholder="ابحث عن صنف أو اكتب اسماً..." 
                 enterKeyHint="next"
                 onKeyDown={e => focusNextField(
@@ -770,14 +770,14 @@ if (mode === 'sale') {
           </div>
 
           {/* الحقول المدمجة */}
-          <div className="px-3.5 py-2 space-y-2.5 overflow-y-auto flex-1 box-border w-full min-w-0 scrollbar-none">
+          <div className="px-3.5 py-2 md:px-6 md:py-5 space-y-2.5 md:space-y-4 overflow-y-auto flex-1 box-border w-full min-w-0 scrollbar-none">
             {/* صف 1: الكمية | الصلاحية (Read-only expiry in sales) */}
-            <div className="grid grid-cols-2 gap-2.5 w-full min-w-0 box-border">
-              <div className="space-y-0.5 min-w-0">
+            <div className="grid grid-cols-2 gap-2.5 md:gap-4 w-full min-w-0 box-border">
+              <div className="space-y-0.5 md:space-y-1.5 min-w-0">
                 <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold text-slate-400 text-right block">الكمية المطلوبة</label>
+                  <label className="text-[11px] md:text-xs font-bold text-slate-400 text-right block">الكمية المطلوبة</label>
                   {availableStock !== null && mode === 'sale' && (
-                    <span className="text-[10px] font-bold text-slate-400">متاح ({availableStock})</span>
+                    <span className="text-[10px] md:text-xs font-bold text-slate-400">متاح ({availableStock})</span>
                   )}
                 </div>
                 <input 
@@ -789,7 +789,7 @@ if (mode === 'sale') {
                   onKeyDown={e => focusNextField(e, () => priceInputRef.current)}
                   inputMode="decimal"
                   enterKeyHint="next"
-                  className={`w-full box-border h-10 bg-slate-50 border rounded-xl px-2 text-center text-[14px] font-semibold text-[#1E4D4D] outline-none ${
+                  className={`w-full box-border h-10 md:h-12 bg-slate-50 border rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none ${
                     mode === 'sale' && availableStock !== null && Number(tempQty) > availableStock
                       ? 'border-red-400 bg-red-50 text-red-600' 
                       : 'border-slate-200'
@@ -798,16 +798,16 @@ if (mode === 'sale') {
                 />
               </div>
 
-              <div className="space-y-0.5 min-w-0">
+              <div className="space-y-0.5 md:space-y-1.5 min-w-0">
                 <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold text-slate-400 text-right block">تاريخ الصلاحية</label>
+                  <label className="text-[11px] md:text-xs font-bold text-slate-400 text-right block">تاريخ الصلاحية</label>
                   {mode === 'sale' && (
-                    <span className="text-[10px] text-teal-700 font-bold flex items-center gap-0.5">
+                    <span className="text-[10px] md:text-xs text-teal-700 font-bold flex items-center gap-0.5">
                       <Lock size={10} /> نظامي
                     </span>
                   )}
                 </div>
-                <div className="relative w-full h-10">
+                <div className="relative w-full h-10 md:h-12">
   <input 
     ref={expiryInputRef} 
     type="date" 
@@ -819,7 +819,7 @@ if (mode === 'sale') {
     onKeyDown={e => e.key === 'Enter' && priceInputRef.current?.focus()} 
     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 disabled:cursor-not-allowed" 
   />
-  <div className={`absolute inset-0 border border-slate-200 rounded-xl px-2 text-[13px] font-semibold text-[#1E4D4D] flex items-center justify-center pointer-events-none ${
+  <div className={`absolute inset-0 border border-slate-200 rounded-xl px-2 md:px-3 text-[13px] md:text-base font-semibold text-[#1E4D4D] flex items-center justify-center pointer-events-none ${
     mode === 'sale' ? 'bg-slate-100/80 opacity-85' : 'bg-slate-50'
   }`}>
     {formatDateDisplay(tempExpiry) || 'يوم / شهر / سنة'}
@@ -829,9 +829,9 @@ if (mode === 'sale') {
             </div>
 
             {/* صف 2: السعر | التصنيف */}
-            <div className="grid grid-cols-2 gap-2.5 w-full min-w-0 box-border">
-              <div className="space-y-0.5 min-w-0">
-                <label className="text-[11px] font-bold text-slate-400 text-right block">
+            <div className="grid grid-cols-2 gap-2.5 md:gap-4 w-full min-w-0 box-border">
+              <div className="space-y-0.5 md:space-y-1.5 min-w-0">
+                <label className="text-[11px] md:text-xs font-bold text-slate-400 text-right block">
                   {mode === 'purchase' ? 'سعر الشراء' : 'سعر البيع'}
                 </label>
                 <input 
@@ -847,13 +847,13 @@ if (mode === 'sale') {
                   onKeyDown={e => focusNextField(e, () => noteInputRef.current)}
                   inputMode="decimal"
                   enterKeyHint="next"
-                  className="w-full box-border h-10 bg-slate-50 border border-slate-200 rounded-xl px-2 text-center text-[14px] font-semibold text-[#1E4D4D] outline-none focus:bg-white"
+                  className="w-full box-border h-10 md:h-12 bg-slate-50 border border-slate-200 rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white" 
                   placeholder="0.00" 
                 />
               </div>
 
-              <div className="space-y-0.5 min-w-0">
-                <label className="text-[11px] font-bold text-slate-400 text-right block">التصنيف</label>
+              <div className="space-y-0.5 md:space-y-1.5 min-w-0">
+                <label className="text-[11px] md:text-xs font-bold text-slate-400 text-right block">التصنيف</label>
                 <select 
                   ref={categoryInputRef} 
                   disabled={mode === 'sale'} 
@@ -861,7 +861,7 @@ if (mode === 'sale') {
                   onChange={e => setCategoryName(e.target.value)} 
                   onFocus={() => setShowSearchDropdown(false)}
                   onKeyDown={e => e.key === 'Enter' && noteInputRef.current?.focus()} 
-                  className={`w-full box-border h-10 border border-slate-200 rounded-xl px-2 text-[13px] font-semibold text-[#1E4D4D] outline-none text-right appearance-none ${
+                  className={`w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl px-2 md:px-3 text-[13px] md:text-base font-semibold text-[#1E4D4D] outline-none text-right appearance-none ${
                     mode === 'sale' ? 'bg-slate-100/80 cursor-not-allowed opacity-85' : 'bg-slate-50'
                   }`}
                 >
@@ -877,9 +877,9 @@ if (mode === 'sale') {
             </div>
 
             {/* شريط الإجمالي المحسوب كبسولة مدمجة */}
-            <div className="w-full box-border h-9 bg-emerald-50 border border-emerald-100 rounded-xl flex items-center justify-between px-3.5 flex-shrink-0">
-              <span className="text-[11px] font-bold text-emerald-700">إجمالي البند:</span>
-              <span className="text-[13px] font-black text-emerald-900">
+            <div className="w-full box-border h-9 md:h-auto md:py-3 bg-emerald-50 border border-emerald-100 rounded-xl flex items-center justify-between px-3.5 md:px-4 flex-shrink-0">
+              <span className="text-[11px] md:text-base font-bold text-emerald-700">إجمالي البند:</span>
+              <span className="text-[13px] md:text-base font-black text-emerald-900">
                 {((parseFloat(tempQty as string) || 0) * (parseFloat(tempPrice as string) || 0)).toLocaleString()} {currency}
               </span>
             </div>
@@ -896,15 +896,15 @@ if (mode === 'sale') {
                   () => document.getElementById('item-entry-modal-save') as HTMLButtonElement | null
                 )}
                 enterKeyHint="done"
-                className="w-full box-border h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-[13px] font-semibold text-[#1E4D4D] outline-none focus:bg-white text-right" 
+                className="w-full box-border h-10 md:h-12 bg-slate-50 border border-slate-200 rounded-xl px-3 md:px-4 text-[13px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white text-right" 
                 placeholder="أضف ملاحظة هنا (اختياري)..." 
               />
             </div>
           </div>
 
           {/* الأزرار الأساسية */}
-          <div className="flex gap-2 px-3.5 pt-2 pb-3 border-t border-slate-100 flex-nowrap w-full box-border bg-white flex-shrink-0 m-0">
-            <Button id="item-entry-modal-save" type="button" className="flex-[2] !h-10 !rounded-xl !text-[14px] font-bold" variant="primary" disabled={isSubmitting} onClick={handleFinalize}>
+          <div className="flex gap-2 md:gap-4 px-3.5 pt-2 pb-3 md:px-6 md:py-5 border-t border-slate-100 flex-nowrap w-full box-border bg-white flex-shrink-0 m-0">
+            <Button id="item-entry-modal-save" type="button" className="flex-[2] !h-10 md:!h-12 !rounded-xl !text-[14px] md:!text-base font-bold" variant="primary" disabled={isSubmitting} onClick={handleFinalize}>
               {isSubmitting ? (
                 <div className="flex items-center justify-center gap-2">
                   <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -914,7 +914,7 @@ if (mode === 'sale') {
                 initialData ? 'تعديل الصنف' : 'إضافة الصنف'
               )}
             </Button>
-            <Button className="flex-1 !h-10 !rounded-xl !text-[14px] font-bold" variant="neutral" disabled={isSubmitting} onClick={onClose}>
+            <Button className="flex-1 !h-10 md:!h-12 !rounded-xl !text-[14px] md:!text-base font-bold" variant="neutral" disabled={isSubmitting} onClick={onClose}>
               إلغاء
             </Button>
           </div>
