@@ -186,9 +186,9 @@ router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: 
     const matrix: Record<string, Record<string, boolean>> = {};
     for (const role of roles) {
       const roleMap: Record<string, boolean> = {};
-      const isWildcard = role.permissions.includes("*");
       for (const p of permissions) {
-        roleMap[p.key] = isWildcard || role.permissions.includes(p.key);
+        // Display only explicit role grants; wildcard is never treated as a grant.
+        roleMap[p.key] = role.permissions.includes(p.key);
       }
       matrix[role.name] = roleMap;
     }
