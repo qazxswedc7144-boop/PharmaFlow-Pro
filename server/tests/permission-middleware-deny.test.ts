@@ -6,6 +6,7 @@ vi.mock("../services/rbac/authorization.service.js", () => ({
 }));
 
 import { requirePermission, requireTenantPermission, requireLockTypePermission, requireAuthenticatedBranchPermission, requireInvoiceTypePermission, requireBodyBranchPermission } from "../middleware/permission.middleware.js";
+import { authorizeInvoiceTypePermission } from "../services/rbac/route-permission.authorizer.js";
 
 function response() {
   const res: any = {};
@@ -90,6 +91,23 @@ describe("requirePermission branch scope and individual DENY", () => {
     );
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it("checks invoice approval against the invoice's own branch and purchase permission", async () => {
+    mocks.can.mockResolvedValue(false);
+    const decision = await authorizeInvoiceTypePermission(
+      { userId: "user-1", username: "u", role: "ACCOUNTANT", tenantId: "tenant-1" },
+      "PURCHASE",
+      "approve",
+      "invoice-branch-b"
+    );
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: "invoice-branch-b" }),
+      "purchases.invoice.approve",
+      { tenantId: "tenant-1", branchId: "invoice-branch-b" },
+    );
+    expect(decision).toEqual({ allowed: false, permission: "purchases.invoice.approve" });
   });
 
   it("rejects unknown invoice types without falling back to a role allowlist", async () => {
