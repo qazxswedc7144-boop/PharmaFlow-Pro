@@ -2,6 +2,7 @@
 
 import { Router, Response } from "express";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
+import { Role } from "@prisma/client";
 import { requirePermission } from "../../middleware/permission.middleware.js";
 import { ReplicationService } from "./replication.service.js";
 import { ReplicationPublisher } from "./replication.publisher.js";
@@ -123,7 +124,7 @@ replicationRouter.get(
 replicationRouter.post(
   "/test-publish",
   authenticateToken,
-  requireRoles(REPLICATION_ROLES),
+  requireRoles([Role.ADMIN, Role.ACCOUNTANT, Role.PHARMACIST, Role.INVENTORY_MANAGER]),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { type, branchId, payload, targetBranchId } = req.body;
