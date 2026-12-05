@@ -6,18 +6,20 @@ import { SafeModePanel } from '@/layouts/SafeModePanel';
 
 describe('SafeModePanel privileged recovery controls', () => {
   const setRole = (role: string) => {
+    const permissions = role === 'admin' ? ['settings.system.manage'] : [];
     useAuthStore.setState({
       user: {
         id: 'safe-mode-user',
         role,
         tenantId: 'tenant-safe-mode',
         branchId: 'branch-safe-mode',
-        permissions: [],
+        permissions,
       } as any,
       tenantId: 'tenant-safe-mode',
       branchId: 'branch-safe-mode',
       roles: [role],
-      permissions: [],
+      permissions,
+      permissionsLoaded: true,
       isAuthenticated: true,
     });
   };
