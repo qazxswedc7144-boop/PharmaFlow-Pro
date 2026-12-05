@@ -69,6 +69,8 @@ describe('Authorization policy - fail closed rules', () => {
   it('applies individual DENY overrides to permissions used by the newly guarded routes', () => {
     const routePermissions = [
       'inventory.adjust',
+      'inventory.transfer.create',
+      'sync.trigger',
       'sales.invoice.create',
       'purchases.invoice.create',
       'sales.invoice.approve',
