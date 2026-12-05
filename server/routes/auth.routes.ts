@@ -11,6 +11,7 @@ import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middle
 import { requirePermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
+import { resolveAuthenticatedRole } from "../services/auth/tenant-session-role.js";
 
 import { verifyPasswordHash } from '../security/passwordHash.js';
 import { getJwtSecret, getJwtRefreshSecret } from "../security/jwtSecrets.js";
@@ -484,7 +485,7 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
     // to whichever membership happens to be returned first by PostgreSQL.
     const activeTenantMemberships = await prisma.tenantUser.findMany({
       where: { userId: user.id, tenant: { isActive: true } },
-      select: { tenantId: true },
+      select: { tenantId: true, role: true },
     });
     let tenantId: string | null = null;
     if (typeof requestedTenantId === "string" && requestedTenantId.trim()) {
@@ -525,6 +526,20 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
       return res.status(403).json({
         error: "ACCOUNT_DISABLED",
         message: "Account is disabled."
+      });
+    }
+
+    const selectedTenantMembership = activeTenantMemberships.find((membership) => membership.tenantId === tenantId);
+    const tenantMembershipRole = selectedTenantMembership?.role?.trim() || null;
+    // Match AuthorizationService's legacy STAFF compatibility count exactly.
+    const activeMembershipCount = await prisma.tenantUser.count({
+      where: { userId: user.id, user: { isActive: true } },
+    });
+    const authenticatedRole = resolveAuthenticatedRole(user.role, tenantMembershipRole, activeMembershipCount);
+    if (!authenticatedRole) {
+      return res.status(403).json({
+        error: "TENANT_ROLE_REQUIRED",
+        message: "The selected tenant membership does not have a valid operational role."
       });
     }
 
@@ -594,7 +609,7 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
 
     // 4. Generate: accessToken and refreshToken with full tenant & RBAC context
     const accessToken = jwt.sign(
-      { userId: user.id, username: user.username, role: user.role, tenantId, branchId, subscriptionPlan, jti: crypto.randomUUID() },
+      { userId: user.id, username: user.username, role: authenticatedRole, tenantId, branchId, subscriptionPlan, jti: crypto.randomUUID() },
       getJwtSecret(),
       { expiresIn: "4h" }
     );
@@ -647,7 +662,7 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
     // Fetch user permissions using AuthorizationService and PermissionService
     // Return only permissions resolved from this user's verified tenant and branch context.
     // An empty set is valid; never replace it with the global User.role permissions.
-    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, user.role, branchId);
+    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, tenantMembershipRole, branchId);
     const permissionCodes = Array.from(permissionCodesSet);
     const allPerms = PermissionService.getAllPermissions();
     const permissions = allPerms.filter(p => permissionCodes.includes(p.key) || permissionCodes.includes('*'));
@@ -662,7 +677,7 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
       user: {
         id: user.id,
         username: user.username,
-        role: user.role,
+        role: authenticatedRole,
         tenantId,
         branchId,
         subscriptionPlan,
@@ -755,6 +770,19 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
         message: "The refresh token tenant is no longer assigned to this user."
       });
     }
+    const tenantMembershipRole = tUser?.role?.trim() || null;
+    // Re-evaluate membership count on every refresh so role changes and
+    // additional tenant memberships take effect without trusting stale JWT data.
+    const activeMembershipCount = await prisma.tenantUser.count({
+      where: { userId: user.id, user: { isActive: true } },
+    });
+    const authenticatedRole = resolveAuthenticatedRole(user.role, tenantMembershipRole, activeMembershipCount);
+    if (!authenticatedRole) {
+      return res.status(403).json({
+        error: "TENANT_ROLE_REQUIRED",
+        message: "The authenticated tenant membership does not have a valid operational role."
+      });
+    }
 
     // A branch embedded in the signed refresh token is authoritative for
     // this session and must remain valid. A caller may explicitly select a
@@ -827,7 +855,7 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
 
     // Generate fresh access token with the same verified tenant + branch context.
     const accessToken = jwt.sign(
-      { userId: user.id, username: user.username, role: user.role, tenantId, branchId, jti: crypto.randomUUID() },
+      { userId: user.id, username: user.username, role: authenticatedRole, tenantId, branchId, jti: crypto.randomUUID() },
       getJwtSecret(),
       { expiresIn: "4h" }
     );
@@ -878,7 +906,7 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
       user: {
         id: user.id,
         username: user.username,
-        role: user.role,
+        role: authenticatedRole,
         tenantId,
         branchId,
         isActive: user.isActive,

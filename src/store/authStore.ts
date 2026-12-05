@@ -65,16 +65,26 @@ export const useAuthStore = create<AuthState>()(
         subscriptionPlan: user?.subscriptionPlan || state.subscriptionPlan
       })),
 
-      setTenantContext: (ctx) => set((state) => ({
-        tenantId: ctx.tenantId !== undefined ? ctx.tenantId : state.tenantId,
-        branchId: ctx.branchId !== undefined ? ctx.branchId : state.branchId,
-        roles: ctx.roles !== undefined ? ctx.roles : state.roles,
-        permissions: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? [] : state.permissions,
-        permissionsLoaded: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? false : state.permissionsLoaded,
-        activeBranchIds: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? [] : state.activeBranchIds,
-        branchContextLoaded: ctx.tenantId !== undefined && ctx.tenantId !== state.tenantId ? false : state.branchContextLoaded,
-        subscriptionPlan: ctx.subscriptionPlan !== undefined ? ctx.subscriptionPlan : state.subscriptionPlan
-      })),
+      setTenantContext: (ctx) => set((state) => {
+        const tenantId = ctx.tenantId !== undefined ? ctx.tenantId : state.tenantId;
+        const branchId = ctx.branchId !== undefined ? ctx.branchId : state.branchId;
+        const tenantChanged = tenantId !== state.tenantId;
+        const branchChanged = branchId !== state.branchId;
+        const contextChanged = tenantChanged || branchChanged;
+
+        return {
+          tenantId,
+          branchId,
+          roles: ctx.roles !== undefined ? ctx.roles : (tenantChanged ? [] : state.roles),
+          // Permissions and branch membership are scoped to the selected
+          // tenant + branch. Never carry either across a context transition.
+          permissions: contextChanged ? [] : state.permissions,
+          permissionsLoaded: contextChanged ? false : state.permissionsLoaded,
+          activeBranchIds: contextChanged ? [] : state.activeBranchIds,
+          branchContextLoaded: contextChanged ? false : state.branchContextLoaded,
+          subscriptionPlan: ctx.subscriptionPlan !== undefined ? ctx.subscriptionPlan : (tenantChanged ? null : state.subscriptionPlan)
+        };
+      }),
 
       login: (user, token, context, refreshToken) => set((state) => ({
         user,
