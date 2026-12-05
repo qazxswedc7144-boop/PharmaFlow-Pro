@@ -5,7 +5,7 @@ vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: { can: mocks.can },
 }));
 
-import { requirePermission, requireTenantPermission, requireLockTypePermission, requireAuthenticatedBranchPermission } from "../middleware/permission.middleware.js";
+import { requirePermission, requireTenantPermission, requireLockTypePermission, requireAuthenticatedBranchPermission, requireInvoiceTypePermission } from "../middleware/permission.middleware.js";
 
 function response() {
   const res: any = {};
@@ -61,6 +61,52 @@ describe("requirePermission branch scope and individual DENY", () => {
       "accounting.periods.manage",
       { tenantId: "tenant-1", branchId: null },
     );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["SALE", "sales.invoice.create"],
+    ["PURCHASE", "purchases.invoice.create"]
+  ])("checks the exact invoice create permission for %s", async (type, permission) => {
+    mocks.can.mockResolvedValue(false);
+    const req: any = {
+      user: { userId: "user-1", username: "u", role: "TENANT_ADMIN", tenantId: "tenant-1", branchId: "branch-session" },
+      headers: {},
+      query: {},
+      params: {},
+      body: { type },
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requireInvoiceTypePermission("create")(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: "branch-session" }),
+      permission,
+      { tenantId: "tenant-1", branchId: "branch-session" },
+    );
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("rejects unknown invoice types without falling back to a role allowlist", async () => {
+    const req: any = {
+      user: { userId: "user-1", username: "u", role: "TENANT_ADMIN", tenantId: "tenant-1", branchId: "branch-session" },
+      headers: {},
+      query: {},
+      params: {},
+      body: { type: "UNRECOGNIZED" },
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requireInvoiceTypePermission("create")(req, res, next);
+
+    expect(mocks.can).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
   });
