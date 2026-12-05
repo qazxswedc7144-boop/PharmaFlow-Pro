@@ -343,7 +343,8 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
       });
     }
 
-    if ([Role.ADMIN, Role.TENANT_ADMIN].includes(req.user?.role as Role) &&
+    const actorRole = String(req.user?.role || "").toUpperCase();
+    if ((actorRole === "ADMIN" || actorRole === "TENANT_ADMIN") &&
         ["PLATFORM_OWNER", "TENANT_ADMIN", "SUPER_ADMIN"].includes(String(role).toUpperCase())) {
       return res.status(403).json({
         error: "PRIVILEGE_ESCALATION_FORBIDDEN",
