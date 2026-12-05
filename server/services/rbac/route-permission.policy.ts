@@ -36,7 +36,8 @@ export function requiresAllBranchesPermission(
 ): boolean {
   if (!authenticatedBranchId) return true;
   if (originBranchId !== authenticatedBranchId) return true;
-  // An omitted target means global broadcast in ReplicationPublisher.
-  if (!targetBranchId) return true;
+  // The route pins an omitted target to the authenticated branch unless the
+  // caller separately holds sync.all_branches.
+  if (!targetBranchId) return false;
   return targetBranchId !== authenticatedBranchId;
 }
