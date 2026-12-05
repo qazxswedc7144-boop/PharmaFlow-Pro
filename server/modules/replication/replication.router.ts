@@ -19,10 +19,10 @@ replicationRouter.get(
   "/status",
   authenticateToken,
   requirePermission("sync.view"),
-  async (_req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     try {
       const stats = await ReplicationService.getReplicationMetrics();
-      const activeSessions = ReplicationGateway.getActiveSessions();
+      const activeSessions = ReplicationGateway.getActiveSessions(req.user?.tenantId || "");
       return res.json({
         success: true,
         ...stats,
