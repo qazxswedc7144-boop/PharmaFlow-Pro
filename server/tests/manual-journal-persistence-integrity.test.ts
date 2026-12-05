@@ -80,6 +80,7 @@ describe('Manual journal persistence and reversal integrity', () => {
       token: 'manual-journal-test-token',
       roles: ['accountant'],
       permissions: ['accounting.journal.create', 'accounting.post'],
+      permissionsLoaded: true,
       isAuthenticated: true
     });
 
