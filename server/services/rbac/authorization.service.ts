@@ -276,7 +276,9 @@ export class AuthorizationService {
         return { allowed: false, reason: 'CROSS_TENANT_ACCESS_FORBIDDEN' };
       }
 
-      const branchId = context?.branchId || user.branchId || null;
+      const branchId = context && Object.prototype.hasOwnProperty.call(context, 'branchId')
+        ? context.branchId || null
+        : user.branchId || null;
 
       const effectivePermissions = await this.getUserEffectivePermissions(
         tenantId,
