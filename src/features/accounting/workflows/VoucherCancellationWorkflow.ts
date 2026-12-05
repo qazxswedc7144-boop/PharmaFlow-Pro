@@ -71,7 +71,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
     }
   };
   public syncHandledInDomainTransaction = true;
-  public requiredPermissions = ['vouchers.delete', 'vouchers.manage'];
+  public requiredPermissions = ['accounting.voucher.delete', 'accounting.voucher.create'];
   public tables = [
     'vouchers', 'receipts', 'payments', 'suppliers', 'customers',
     'journalEntries', 'journalLines', 'accounts', 'financialTransactions',
