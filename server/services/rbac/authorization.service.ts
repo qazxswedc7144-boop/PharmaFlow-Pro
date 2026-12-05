@@ -311,6 +311,25 @@ export class AuthorizationService {
     }
   }
 
+  static async resolveDefaultBranchId(tenantId: string, userId: string): Promise<string | null> {
+    if (!tenantId || !userId) return null;
+
+    const assignment = await prisma.branchUser.findFirst({
+      where: {
+        tenantId,
+        userId,
+        isDefault: true,
+        branch: {
+          tenantId,
+          isActive: true
+        }
+      },
+      select: { branchId: true }
+    });
+
+    return assignment?.branchId || null;
+  }
+
   static async can(
     user: UserIdentityContext | undefined | null,
     permissionKey: string,
