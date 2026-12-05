@@ -71,6 +71,46 @@ export function requirePermission(permission: string) {
 }
 
 /**
+ * Checks a permission against a branch explicitly carried by this operation's
+ * validated request body, ignoring client branch headers and query overrides.
+ */
+export function requireBodyBranchPermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+    const branchId = typeof req.body?.branchId === "string" ? req.body.branchId.trim() : "";
+
+    if (!authReq.user || !tenantId || !authReq.user.userId || !branchId) {
+      res.status(403).json({ error: "BRANCH_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId
+    };
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: permission,
+        branchId
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
  * Selects invoice create/approve permission from the validated invoice type.
  * Unknown types, missing tenant, or missing authenticated branch fail closed.
  */
