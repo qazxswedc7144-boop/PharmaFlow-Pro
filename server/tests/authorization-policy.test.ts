@@ -65,6 +65,28 @@ describe('Authorization policy - fail closed rules', () => {
     const result = new Set<string>(['sales.invoice.view']);
     expect(hasEffectivePermission(result, 'sales.invoice.delete')).toBe(false);
   });
+
+  it('applies individual DENY overrides to permissions used by the newly guarded routes', () => {
+    const routePermissions = [
+      'inventory.adjust',
+      'sync.view',
+      'sync.trigger',
+      'reports.view',
+      'reports.balance_sheet.view',
+      'reports.profit_loss.view',
+      'reports.cash_flow.view',
+      'reports.trial_balance.view',
+      'reports.inventory.view'
+    ];
+
+    for (const permissionKey of routePermissions) {
+      const effective = applyPermissionOverrides(
+        [permissionKey],
+        [{ permissionKey, effect: 'DENY' }]
+      );
+      expect(hasEffectivePermission(effective, permissionKey)).toBe(false);
+    }
+  });
 });
 
 describe('Platform role separation', () => {
