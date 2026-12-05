@@ -36,7 +36,12 @@ export function requirePermission(permission: string) {
       return;
     }
 
-    const branchId = (req.headers["x-branch-id"] as string) || (req.body && req.body.branchId) || undefined;
+    const branchId =
+      (req.headers["x-branch-id"] as string) ||
+      (typeof req.query?.branchId === "string" ? req.query.branchId : undefined) ||
+      (typeof req.query?.originBranchId === "string" ? req.query.originBranchId : undefined) ||
+      (req.body && req.body.branchId) ||
+      authReq.user.branchId || undefined;
 
     const userContext: UserIdentityContext = {
       userId: authReq.user.userId,
