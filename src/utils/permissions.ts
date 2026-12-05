@@ -109,6 +109,8 @@ export const LEGACY_PERMISSION_ALIASES: Record<string, string> = {
   'vouchers.create': 'accounting.voucher.create',
   'vouchers.manage': 'accounting.voucher.create',
   'vouchers.delete': 'accounting.voucher.delete',
+  'purchases.create': 'purchases.invoice.create',
+  'purchases.edit': 'purchases.invoice.update',
   'sales.create': 'sales.invoice.create',
   'sales.edit': 'sales.invoice.update',
   'accounting.post': 'accounting.journal.post'
