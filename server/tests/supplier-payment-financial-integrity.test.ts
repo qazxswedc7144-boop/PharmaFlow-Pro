@@ -40,6 +40,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       branchId,
       roles: ['accountant'],
       permissions: userObj.permissions,
+      permissionsLoaded: true,
       isAuthenticated: true
     });
 
