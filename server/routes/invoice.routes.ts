@@ -14,6 +14,7 @@ import { validateRequestBody } from "../middleware/validate.js";
 import { UUIDSchema } from "../../src/shared/validation/common.schema.js";
 import { SaasService } from "../modules/saas/saas.service.js";
 import { SalesPricingService } from "../modules/accounting/services/salesPricing.service.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { authorizeInvoiceTypePermission } from "../services/rbac/route-permission.authorizer.js";
 
 export const invoiceRouter = Router();
