@@ -118,13 +118,20 @@ export function requireInvoiceTypePermission(action: InvoicePermissionAction) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId?.trim();
-    const branchId = authReq.user?.branchId?.trim();
     const permission = resolveInvoicePermission(req.body?.type, action);
 
-    if (!authReq.user || !tenantId || !branchId || !permission) {
+    if (!authReq.user || !tenantId || !authReq.user.userId || !permission) {
       res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
       return;
     }
+
+    const branchId = authReq.user.branchId?.trim() ||
+      await AuthorizationService.resolveDefaultBranchId(tenantId, authReq.user.userId);
+    if (!branchId) {
+      res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+    authReq.user.branchId = branchId;
 
     const userContext: UserIdentityContext = {
       userId: authReq.user.userId,
@@ -159,12 +166,19 @@ export function requireAuthenticatedBranchPermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId?.trim();
-    const branchId = authReq.user?.branchId?.trim();
 
-    if (!authReq.user || !tenantId || !authReq.user.userId || !branchId) {
+    if (!authReq.user || !tenantId || !authReq.user.userId) {
       res.status(403).json({ error: "AUTHENTICATED_BRANCH_REQUIRED" });
       return;
     }
+
+    const branchId = authReq.user.branchId?.trim() ||
+      await AuthorizationService.resolveDefaultBranchId(tenantId, authReq.user.userId);
+    if (!branchId) {
+      res.status(403).json({ error: "AUTHENTICATED_BRANCH_REQUIRED" });
+      return;
+    }
+    authReq.user.branchId = branchId;
 
     const userContext: UserIdentityContext = {
       userId: authReq.user.userId,
