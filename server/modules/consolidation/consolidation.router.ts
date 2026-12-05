@@ -4,6 +4,7 @@
 import { Router, Response } from "express";
 import { randomUUID } from "crypto";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
+import { requirePermission } from "../../middleware/permission.middleware.js";
 import { ConsolidationService } from "./consolidation.service.js";
 import { getCurrentTenantId, runWithTenantContext } from "../../context/tenantContext.js";
 import { Role } from "@prisma/client";
@@ -60,7 +61,7 @@ function resolveRequestContext(req: AuthenticatedRequest, res: Response): Reques
  * GET /api/consolidation/summary
  * Retrieves master group financial summary
  */
-router.get("/summary", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/summary", authenticateToken, requirePermission("reports.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -95,7 +96,7 @@ router.get("/summary", rbacGuards, async (req: AuthenticatedRequest, res: Respon
  * GET /api/consolidation/balance-sheet
  * Retrieves Consolidated Balance Sheet
  */
-router.get("/balance-sheet", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/balance-sheet", authenticateToken, requirePermission("reports.balance_sheet.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -130,7 +131,7 @@ router.get("/balance-sheet", rbacGuards, async (req: AuthenticatedRequest, res: 
  * GET /api/consolidation/income-statement
  * Retrieves Consolidated Income Statement
  */
-router.get("/income-statement", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/income-statement", authenticateToken, requirePermission("reports.profit_loss.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -165,7 +166,7 @@ router.get("/income-statement", rbacGuards, async (req: AuthenticatedRequest, re
  * GET /api/consolidation/cash-flow
  * Retrieves Consolidated Cash Flow
  */
-router.get("/cash-flow", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/cash-flow", authenticateToken, requirePermission("reports.cash_flow.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -200,7 +201,7 @@ router.get("/cash-flow", rbacGuards, async (req: AuthenticatedRequest, res: Resp
  * GET /api/consolidation/trial-balance
  * Retrieves Consolidated Trial Balance
  */
-router.get("/trial-balance", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/trial-balance", authenticateToken, requirePermission("reports.trial_balance.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -235,7 +236,7 @@ router.get("/trial-balance", rbacGuards, async (req: AuthenticatedRequest, res: 
  * GET /api/consolidation/inventory
  * Retrieves Consolidated Inventory Valuation and velocity analytics
  */
-router.get("/inventory", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/inventory", authenticateToken, requirePermission("reports.inventory.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
