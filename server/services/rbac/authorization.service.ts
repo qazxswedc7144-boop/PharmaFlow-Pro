@@ -3,6 +3,7 @@ import { PermissionService } from './permission.service.js';
 import { PolicyEngine } from './policy.engine.js';
 import { prisma } from '../../database/prisma.js';
 import { resolveAuthenticatedRole } from '../auth/tenant-session-role.js';
+import { resolveTenantAccessMode } from './tenant-access-mode.js';
 import {
   applyPermissionOverrides,
   hasEffectivePermission
@@ -89,6 +90,20 @@ export class AuthorizationService {
       throw new Error('TENANT_ROLE_INVALID');
     }
 
+    // Determine the access mode from authoritative, tenant-scoped database counts.
+    // Count all branch records so even an inactive extra branch closes solo mode.
+    const [activeTenantUserCount, tenantBranchCount] = await Promise.all([
+      prisma.tenantUser.count({
+        where: { tenantId, user: { isActive: true } }
+      }),
+      prisma.branch.count({ where: { tenantId } })
+    ]);
+    const tenantAccessMode = resolveTenantAccessMode({
+      tenantRole,
+      activeTenantUserCount,
+      branchCount: tenantBranchCount
+    });
+
     let branchMembership: { updatedAt?: Date } | null = null;
     const scopedBranchId = branchId || null;
 
@@ -140,6 +155,23 @@ export class AuthorizationService {
 
     const effectivePermissions = new Set<string>();
     const rolesCollected: string[] = [tenantRole];
+
+    // OWNER and the initial single-user tenant receive all tenant-scoped
+    // permissions explicitly. Platform permissions and wildcard grants remain excluded.
+    if (tenantAccessMode === 'OWNER' || tenantAccessMode === 'SINGLE_USER') {
+      for (const permission of PermissionService.getAllPermissions()) {
+        const key = permission.key;
+        if (
+          typeof key === 'string' &&
+          key.trim() &&
+          key !== '*' &&
+          !key.startsWith('platform.') &&
+          key !== 'system.admin_reset'
+        ) {
+          effectivePermissions.add(key);
+        }
+      }
+    }
 
     for (const permission of PermissionService.getSystemRolePermissions(tenantRole)) {
       if (permission !== '*') {
