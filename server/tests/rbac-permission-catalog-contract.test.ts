@@ -53,7 +53,13 @@ describe("unified RBAC permission catalog contract", () => {
   it("normalizes inventory adjustment only toward the canonical key", () => {
     expect(resolveCanonicalPermission("inventory.adjust")).toBe("inventory.adjust");
     expect(resolveCanonicalPermission("stock.adjust")).toBe("inventory.adjust");
-    expect(resolveCanonicalPermission("inventory.stock.adjust")).toBe("inventory.stock.adjust");
+    expect(resolveCanonicalPermission("inventory.stock.adjust")).toBe("inventory.adjust");
+  });
+
+  it("downgrades legacy broad partner and branch aliases to read-only", () => {
+    expect(resolveCanonicalPermission("partners.create")).toBe("partners.directory.view");
+    expect(resolveCanonicalPermission("partners.manage")).toBe("partners.directory.view");
+    expect(resolveCanonicalPermission("branches.manage")).toBe("branches.view");
   });
 
   it("does not retain the rejected broad users.manage permission", () => {
