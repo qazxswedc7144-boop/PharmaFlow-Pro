@@ -1068,50 +1068,50 @@ function MainLayout() {
             <Suspense fallback={<div className="flex items-center justify-center h-full min-h-[400px]"><div className="w-10 h-10 border-4 border-[#10B981] border-t-transparent rounded-full animate-spin"></div></div>}>
               {(() => {
                 switch (currentView) {
-                  case 'sales': return <ProtectedRoute permission="POS_ACCESS"><SalesModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'purchases': return <ProtectedRoute permission="PURCHASE_ACCESS"><PurchasesView onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'settings': return <RoleGuard permission="MANAGE_SYSTEM"><SettingsModule onNavigate={handleNav} initialTab={viewParams?.tab} /></RoleGuard>;
+                  case 'sales': return <ProtectedRoute permission="sales.pos.access"><SalesModule onNavigate={handleNav} /></ProtectedRoute>;
+                  case 'purchases': return <ProtectedRoute permission="purchases.invoice.view"><PurchasesView onNavigate={handleNav} /></ProtectedRoute>;
+                  case 'settings': return <RoleGuard permission="settings.system.manage"><SettingsModule onNavigate={handleNav} initialTab={viewParams?.tab} /></RoleGuard>;
                   case 'supplier-payment': return <RoleGuard permission="CREATE_VOUCHER"><SupplierPaymentModule onNavigate={handleNav} /></RoleGuard>;
                   case 'customer-receipt': return <RoleGuard permission="CREATE_VOUCHER"><CustomerReceiptModule onNavigate={handleNav} /></RoleGuard>;
                   case 'vouchers': return <RoleGuard permission="CREATE_VOUCHER"><VouchersModule onNavigate={handleNav} initialType={viewParams?.type} /></RoleGuard>;
                   case 'inventory': return <InventoryModule onNavigate={handleNav} />;
                   case 'inventory-audit': return <InventoryAuditModule lang="ar" onNavigate={handleNav} from={viewParams?.from} />;
-                  case 'accounting': return <ProtectedRoute permission="FINANCIAL_ACCESS"><AccountingModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'cashboxes': return <ProtectedRoute permission="FINANCIAL_ACCESS"><CashboxesModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'audit-history': return <RoleGuard permission="MANAGE_SYSTEM"><AuditHistoryModule onNavigate={handleNav} recordId={viewParams?.id} tableName={viewParams?.tableName} initialFilter={viewParams?.filter} from={viewParams?.from} /></RoleGuard>;
-                  case 'reconciliation': return <RoleGuard permission="FINANCIAL_ACCESS"><ReconciliationModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'system-health': return <ProtectedRoute permission="MANAGE_SYSTEM"><SystemHealthModule onNavigate={handleNav} /></ProtectedRoute>;
+                  case 'accounting': return <ProtectedRoute permission="accounting.journal.view"><AccountingModule onNavigate={handleNav} /></ProtectedRoute>;
+                  case 'cashboxes': return <ProtectedRoute permission="accounting.journal.view"><CashboxesModule onNavigate={handleNav} /></ProtectedRoute>;
+                  case 'audit-history': return <RoleGuard permission="settings.system.manage"><AuditHistoryModule onNavigate={handleNav} recordId={viewParams?.id} tableName={viewParams?.tableName} initialFilter={viewParams?.filter} from={viewParams?.from} /></RoleGuard>;
+                  case 'reconciliation': return <RoleGuard permission="accounting.journal.view"><ReconciliationModule onNavigate={handleNav} /></RoleGuard>;
+                  case 'system-health': return <ProtectedRoute permission="settings.system.manage"><SystemHealthModule onNavigate={handleNav} /></ProtectedRoute>;
                   case 'invoices-archive': return <InvoicesArchiveModule onNavigate={handleNav} initialFilter={viewParams?.filter} initialSearch={viewParams?.id || viewParams?.search} />;
-                  case 'invoice-history': return <RoleGuard permission="MANAGE_SYSTEM"><InvoiceHistoryModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'adjustments-registry': return <RoleGuard permission="FINANCIAL_ACCESS"><AdjustmentsArchiveModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'aging-report': return <RoleGuard permission="VIEW_REPORTS"><AgingReportModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'financial-dashboard': return <RoleGuard permission="VIEW_REPORTS"><FinancialDashboard onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports': return <ProtectedRoute permission="VIEW_REPORTS"><ReportsModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'partners': return <RoleGuard permission="MANAGE_PARTNERS"><PartnersModule onNavigate={handleNav} /></RoleGuard>;
+                  case 'invoice-history': return <RoleGuard permission="settings.system.manage"><InvoiceHistoryModule onNavigate={handleNav} /></RoleGuard>;
+                  case 'adjustments-registry': return <RoleGuard permission="accounting.journal.view"><AdjustmentsArchiveModule onNavigate={handleNav} /></RoleGuard>;
+                  case 'aging-report': return <RoleGuard permission="reports.view"><AgingReportModule onNavigate={handleNav} /></RoleGuard>;
+                  case 'financial-dashboard': return <RoleGuard permission="reports.view"><FinancialDashboard onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports': return <ProtectedRoute permission="reports.view"><ReportsModule onNavigate={handleNav} /></ProtectedRoute>;
+                  case 'partners': return <RoleGuard permission="partners.directory.view"><PartnersModule onNavigate={handleNav} /></RoleGuard>;
                   case 'saas-portal': return <SaaSModule onNavigate={handleNav} />;
-                  case 'advanced-reports': return <RoleGuard permission="VIEW_REPORTS"><AdvancedReportsModule onBack={() => handleNav('dashboard')} /></RoleGuard>;
+                  case 'advanced-reports': return <RoleGuard permission="reports.view"><AdvancedReportsModule onBack={() => handleNav('dashboard')} /></RoleGuard>;
                   
                   // Multi-branch module routing definitions
-                  case 'branches': return <RoleGuard permission="BRANCH_VIEW"><BranchesList onNavigate={handleNav} /></RoleGuard>;
-                  case 'branch-transfers': return <RoleGuard permission="BRANCH_TRANSFER"><BranchTransfers onNavigate={handleNav} initialTab={viewParams?.tab} initialStatus={viewParams?.status} /></RoleGuard>;
-                  case 'branch-reports': return <RoleGuard permission="BRANCH_REPORT"><BranchReports onNavigate={handleNav} /></RoleGuard>;
-                  case 'consolidation': return <RoleGuard permission="FINANCIAL_ACCESS"><ConsolidationDashboard onNavigate={handleNav} /></RoleGuard>;
-                  case 'security-audit': return <RoleGuard permission="MANAGE_SYSTEM"><SecurityAuditDashboard onNavigate={handleNav} initialTab={viewParams?.tab} from={viewParams?.from} /></RoleGuard>;
-                  case 'fifo-audit-temp': return <RoleGuard permission="MANAGE_SYSTEM"><FifoAuditTempPage /></RoleGuard>;
+                  case 'branches': return <RoleGuard permission="branches.view"><BranchesList onNavigate={handleNav} /></RoleGuard>;
+                  case 'branch-transfers': return <RoleGuard permission="branches.transfer"><BranchTransfers onNavigate={handleNav} initialTab={viewParams?.tab} initialStatus={viewParams?.status} /></RoleGuard>;
+                  case 'branch-reports': return <RoleGuard permission="branches.report"><BranchReports onNavigate={handleNav} /></RoleGuard>;
+                  case 'consolidation': return <RoleGuard permission="accounting.journal.view"><ConsolidationDashboard onNavigate={handleNav} /></RoleGuard>;
+                  case 'security-audit': return <RoleGuard permission="settings.system.manage"><SecurityAuditDashboard onNavigate={handleNav} initialTab={viewParams?.tab} from={viewParams?.from} /></RoleGuard>;
+                  case 'fifo-audit-temp': return <RoleGuard permission="settings.system.manage"><FifoAuditTempPage /></RoleGuard>;
                   
-                  case 'reports/remaining-stock': return <RoleGuard permission="VIEW_REPORTS"><RemainingStockReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/item-profits': return <RoleGuard permission="VIEW_REPORTS"><ItemProfitsReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/customer-profit': return <RoleGuard permission="VIEW_REPORTS"><CustomerProfitReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/supplier-profit': return <RoleGuard permission="VIEW_REPORTS"><SupplierProfitReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/account-movement': return <RoleGuard permission="VIEW_REPORTS"><AccountMovementReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/purchases-by-item': return <RoleGuard permission="VIEW_REPORTS"><PurchasesByItemReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/sales-by-item': return <RoleGuard permission="VIEW_REPORTS"><SalesByItemReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/item-movement-details': return <RoleGuard permission="VIEW_REPORTS"><ItemMovementDetailsReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/expiry-items': return <RoleGuard permission="VIEW_REPORTS"><ExpiryItemsReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/financial-engine': return <RoleGuard permission="VIEW_REPORTS"><FinancialEngineReport onNavigate={handleNav} initialTab={viewParams?.tab} initialCategory={viewParams?.category} /></RoleGuard>;
+                  case 'reports/remaining-stock': return <RoleGuard permission="reports.view"><RemainingStockReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/item-profits': return <RoleGuard permission="reports.view"><ItemProfitsReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/customer-profit': return <RoleGuard permission="reports.view"><CustomerProfitReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/supplier-profit': return <RoleGuard permission="reports.view"><SupplierProfitReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/account-movement': return <RoleGuard permission="reports.view"><AccountMovementReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/purchases-by-item': return <RoleGuard permission="reports.view"><PurchasesByItemReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/sales-by-item': return <RoleGuard permission="reports.view"><SalesByItemReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/item-movement-details': return <RoleGuard permission="reports.view"><ItemMovementDetailsReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/expiry-items': return <RoleGuard permission="reports.view"><ExpiryItemsReport onNavigate={handleNav} /></RoleGuard>;
+                  case 'reports/financial-engine': return <RoleGuard permission="reports.view"><FinancialEngineReport onNavigate={handleNav} initialTab={viewParams?.tab} initialCategory={viewParams?.category} /></RoleGuard>;
                   
                   case 'login': return <LoginPage onSuccess={() => handleNav('dashboard')} />;
-                  case 'backup': return <ProtectedRoute permission="MANAGE_SYSTEM"><BackupManagement /></ProtectedRoute>;
+                  case 'backup': return <ProtectedRoute permission="settings.system.manage"><BackupManagement /></ProtectedRoute>;
                   case '403': return (
                     <div className="flex flex-col items-center justify-center min-h-[60vh] p-8 text-center bg-white border border-slate-100 rounded-[32px] shadow-sm max-w-lg mx-auto my-12" dir="rtl">
                       <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mb-6 shadow-xl shadow-rose-200/40">
