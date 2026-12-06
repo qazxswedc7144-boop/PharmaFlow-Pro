@@ -65,7 +65,7 @@ export class RoleService {
   }
 
   static async getRoleById(roleId: string, tenantId?: string | null): Promise<RoleDefinition | null> {
-    if (tenantId !== undefined) {
+    if (tenantId !== undefined && tenantId !== null) {
       const all = await this.getRoles(tenantId);
       return all.find(r => r.id === roleId) || null;
     }
