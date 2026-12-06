@@ -2,6 +2,7 @@ export type TenantAccessMode = 'OWNER' | 'SINGLE_USER' | 'RBAC';
 
 export interface TenantAccessModeInput {
   tenantRole: string | null | undefined;
+  isTenantOwner?: boolean;
   tenantUserCount: number;
   branchCount: number;
 }
@@ -13,7 +14,7 @@ export interface TenantAccessModeInput {
  */
 export function resolveTenantAccessMode(input: TenantAccessModeInput): TenantAccessMode {
   const role = String(input.tenantRole || '').trim().toUpperCase();
-  if (role === 'OWNER') return 'OWNER';
+  if (role === 'OWNER' || input.isTenantOwner === true) return 'OWNER';
   if (['TENANT_ADMIN', 'ADMIN'].includes(role) && input.tenantUserCount === 1 && input.branchCount === 1) return 'SINGLE_USER';
   return 'RBAC';
 }
