@@ -474,27 +474,46 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
 router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     const { roleIds, branchId } = req.body;
 
-    if (!id) {
-      res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!id || !Array.isArray(roleIds) || roleIds.some((roleId: unknown) => typeof roleId !== "string")) {
+      res.status(400).json({ success: false, error: "قائمة الأدوار غير صالحة" });
+      return;
+    }
+    if (!branchId || typeof branchId !== "string") {
+      res.status(400).json({ success: false, error: "يجب ربط أدوار الموظف بفرع واحد" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).user || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
       return;
     }
 
-    if (!Array.isArray(roleIds)) {
-      res.status(400).json({ success: false, error: "قائمة الأدوار غير صالحة" });
+    const [user, branch] = await Promise.all([
+      (prisma as any).user.findFirst({
+        where: { id, tenantUsers: { some: { tenantId } } },
+        select: { id: true }
+      }),
+      (prisma as any).branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true }
+      })
+    ]);
+    if (!user || !branch) {
+      res.status(404).json({ success: false, error: "المستخدم أو الفرع غير موجود ضمن المؤسسة" });
       return;
     }
 
     await RoleService.assignUserRoles(tenantId, id, roleIds, branchId);
     PermissionService.invalidateUserCache(tenantId, id);
 
-    res.json({
-      success: true,
-      message: "تم تحديث أدوار المستخدم بنجاح"
-    });
+    res.json({ success: true, message: "تم تحديث أدوار المستخدم ضمن الفرع المحدد بنجاح" });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
