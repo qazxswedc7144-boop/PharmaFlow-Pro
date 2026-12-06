@@ -139,50 +139,49 @@ export function resolveCanonicalPermission(permission: string): string {
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
   platform_owner: [],
   owner: [],
-  tenant_admin: [],
-  admin: [
-    'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.pos.access',
-    'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.export',
-    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.transfer.create', 'inventory.transfer.approve',
-    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
-    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.aging.view', 'reports.branch.view',
-    'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
-    'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete',
-    'settings.view', 'settings.update', 'settings.system.manage', 'settings.security.view', 'settings.audit.view',
+  tenant_admin: [
+    'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
+    'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
+    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
+    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.periods.manage', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
+    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.branch.view', 'reports.aging.view', 'archive.view',
+    'settings.view', 'settings.update', 'settings.system.manage', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
     'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage', 'users.permissions.override',
-    'archive.view'
+    'organization.view', 'organization.manage', 'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
+    'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete',
+    'sync.view', 'sync.trigger', 'sync.configure', 'sync.all_branches', 'api.access', 'api.keys.manage'
+  ],
+  admin: [
+    'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
+    'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
+    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
+    'accounting.journal.view', 'accounting.journal.create', 'accounting.periods.manage', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
+    'reports.view', 'reports.export', 'reports.financial.view', 'reports.branch.view', 'reports.aging.view', 'archive.view',
+    'settings.view', 'settings.update', 'settings.system.manage', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
+    'users.view', 'users.create', 'users.update',
+    'organization.view', 'organization.manage', 'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
+    'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete',
+    'sync.view', 'sync.trigger', 'api.access'
   ],
   accountant: [
-    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
-    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.aging.view', 'reports.branch.view',
     'sales.invoice.view', 'sales.invoice.export',
     'purchases.invoice.view', 'purchases.invoice.export',
-    'branches.view', 'branches.report',
-    'archive.view'
+    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
+    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.aging.view', 'reports.branch.view'
   ],
   inventory_manager: [
     'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update',
-    'reports.view', 'reports.export',
-    'branches.view', 'branches.transfer', 'branches.report'
+    'reports.view', 'reports.export'
   ],
   pharmacist: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.export', 'sales.refund', 'sales.pos.access',
     'purchases.invoice.view', 'purchases.invoice.create',
     'inventory.product.view', 'inventory.batch.view', 'inventory.transfer.create',
-    'reports.view',
-    'branches.view', 'branches.transfer', 'branches.report',
-    'partners.directory.view', 'partners.customer.view', 'archive.view'
+    'reports.view'
   ],
   cashier: [
-    'sales.pos.access', 'sales.invoice.create', 'sales.invoice.view',
-    'inventory.product.view',
-    'branches.view'
-  ],
-  clerk: [
-    'sales.pos.access', 'sales.invoice.create', 'sales.invoice.view',
-    'inventory.product.view',
-    'branches.view'
+    'sales.pos.access', 'sales.invoice.create', 'sales.invoice.view', 'inventory.product.view'
   ],
   auditor: [
     'sales.invoice.view', 'sales.invoice.export',
@@ -190,12 +189,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'inventory.product.view', 'inventory.batch.view', 'inventory.audit.view',
     'accounting.journal.view', 'accounting.account.view', 'accounting.voucher.view',
     'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.branch.view', 'reports.aging.view',
-    'branches.view', 'branches.report',
-    'settings.audit.view', 'settings.security.view',
-    'archive.view'
-  ],
-  user: [
-    'reports.view', 'branches.view'
+    'settings.audit.view', 'settings.security.view'
   ]
 };
 
