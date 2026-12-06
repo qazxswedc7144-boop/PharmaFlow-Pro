@@ -443,6 +443,10 @@ router.get("/users/:id/effective-permissions", requirePermission("users.roles.ma
       return;
     }
     const { id } = req.params;
+    if (!id) {
+      res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
+      return;
+    }
     const requesterRole = authReq.user?.role;
     if (!requesterRole) {
       res.status(403).json({ success: false, error: "دور المستخدم الطالب غير متوفر" });
@@ -456,7 +460,7 @@ router.get("/users/:id/effective-permissions", requirePermission("users.roles.ma
 
     const permissions = await AuthorizationService.getUserEffectivePermissions(
       tenantId as string,
-      id,
+      id as string,
       requesterRole as string,
       requestedBranchId
     );
