@@ -310,22 +310,25 @@ export class RoleService {
 
     const isDbReady = prisma.isConnected && prisma.isConnected();
     if (isDbReady && prisma.userRole) {
+      if (!prisma.$transaction) {
+        throw new Error("ROLE_ASSIGNMENT_PERSISTENCE_UNAVAILABLE: transaction support is required.");
+      }
       try {
-        await prisma.userRole.deleteMany({
-          where: { userId, tenantId }
+        await prisma.$transaction(async (tx: any) => {
+          await tx.userRole.deleteMany({ where: { userId, tenantId } });
+          for (const binding of bindings) {
+            await tx.userRole.create({
+              data: {
+                userId: binding.userId,
+                tenantId: binding.tenantId,
+                roleId: binding.roleId,
+                branchId: binding.branchId
+              }
+            });
+          }
         });
-        for (const b of bindings) {
-          await prisma.userRole.create({
-            data: {
-              userId: b.userId,
-              tenantId: b.tenantId,
-              roleId: b.roleId,
-              branchId: b.branchId
-            }
-          });
-        }
       } catch (err) {
-        console.warn('[RoleService] DB assignUserRoles failed:', (err as Error).message);
+        throw new Error(`ROLE_ASSIGNMENT_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
@@ -373,20 +376,24 @@ export class RoleService {
     }
     const isDbReady = prisma.isConnected && prisma.isConnected();
     if (isDbReady && prisma.userPermissionOverride && prisma.permission) {
+      if (!prisma.$transaction) {
+        throw new Error("OVERRIDE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
+      }
       try {
-        let perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
-        if (!perm) {
-          perm = await prisma.permission.create({
-            data: { key: permissionKey, module: permissionKey.split('.')[0] || 'general', action: permissionKey.split('.')[2] || 'custom' }
+        await prisma.$transaction(async (tx: any) => {
+          const permission = await tx.permission.upsert({
+            where: { key: permissionKey },
+            create: { key: permissionKey, module: permissionKey.split('.')[0] || 'general', action: permissionKey.split('.')[2] || 'custom' },
+            update: {}
           });
-        }
-        await prisma.userPermissionOverride.upsert({
-          where: { userId_permissionId_tenantId: { userId, permissionId: perm.id, tenantId } },
-          create: { userId, permissionId: perm.id, tenantId, effect },
-          update: { effect }
+          await tx.userPermissionOverride.upsert({
+            where: { userId_permissionId_tenantId: { userId, permissionId: permission.id, tenantId } },
+            create: { userId, permissionId: permission.id, tenantId, effect },
+            update: { effect }
+          });
         });
       } catch (err) {
-        console.warn('[RoleService] DB setUserPermissionOverride fallback:', (err as Error).message);
+        throw new Error(`OVERRIDE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
@@ -408,15 +415,20 @@ export class RoleService {
     }
     const isDbReady = prisma.isConnected && prisma.isConnected();
     if (isDbReady && prisma.userPermissionOverride && prisma.permission) {
+      if (!prisma.$transaction) {
+        throw new Error("OVERRIDE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
+      }
       try {
-        const perm = await prisma.permission.findUnique({ where: { key: permissionKey } });
-        if (perm) {
-          await prisma.userPermissionOverride.deleteMany({
-            where: { userId, permissionId: perm.id, tenantId }
-          });
-        }
+        await prisma.$transaction(async (tx: any) => {
+          const permission = await tx.permission.findUnique({ where: { key: permissionKey } });
+          if (permission) {
+            await tx.userPermissionOverride.deleteMany({
+              where: { userId, permissionId: permission.id, tenantId }
+            });
+          }
+        });
       } catch (err) {
-        console.warn('[RoleService] DB removeUserPermissionOverride error:', (err as Error).message);
+        throw new Error(`OVERRIDE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
