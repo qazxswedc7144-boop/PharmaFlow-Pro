@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { resolveTenantAccessMode } from './tenant-access-mode.js';
+
+describe('tenant access mode', () => {
+  it('keeps the initial single-user tenant open with one initial branch', () => {
+    expect(resolveTenantAccessMode({
+      tenantRole: 'TENANT_ADMIN',
+      activeTenantUserCount: 1,
+      branchCount: 1
+    })).toBe('SINGLE_USER');
+  });
+
+  it('switches to RBAC as soon as another active tenant user is added', () => {
+    expect(resolveTenantAccessMode({
+      tenantRole: 'STAFF',
+      activeTenantUserCount: 2,
+      branchCount: 1
+    })).toBe('RBAC');
+  });
+
+  it('switches to RBAC when an additional branch is created', () => {
+    expect(resolveTenantAccessMode({
+      tenantRole: 'TENANT_ADMIN',
+      activeTenantUserCount: 1,
+      branchCount: 2
+    })).toBe('RBAC');
+  });
+
+  it('keeps an OWNER tenant-wide regardless of staff or branch count', () => {
+    expect(resolveTenantAccessMode({
+      tenantRole: 'OWNER',
+      activeTenantUserCount: 8,
+      branchCount: 5
+    })).toBe('OWNER');
+  });
+});
