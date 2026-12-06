@@ -161,6 +161,7 @@ describe('Hardening: Tenant Isolation & Integrity Tests', () => {
     it('NEGATIVE: Tenant A cannot read/write/delete Tenant B override', async () => {
       const permKey = 'sales.discount.apply';
       (prisma as any).permission.findUnique.mockResolvedValue({ id: 'perm-1', key: permKey });
+      (prisma as any).permission.upsert.mockResolvedValue({ id: 'perm-1', key: permKey });
 
       // Tenant A creates an ALLOW override
       await RoleService.setUserPermissionOverride('tenant-A', 'user-common-id', permKey, 'ALLOW');
