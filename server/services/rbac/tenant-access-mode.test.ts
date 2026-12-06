@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTenantAccessMode } from './tenant-access-mode.js';
+import { getOpenTenantPermissionKeys, resolveTenantAccessMode } from './tenant-access-mode.js';
 
 describe('tenant access mode', () => {
   it('keeps the initial single-user tenant open with one initial branch', () => {
@@ -32,5 +32,24 @@ describe('tenant access mode', () => {
       activeTenantUserCount: 8,
       branchCount: 5
     })).toBe('OWNER');
+  });
+});
+
+describe('open tenant permissions', () => {
+  const tenantKeys = ['sales.invoice.view', 'purchases.invoice.view', 'inventory.product.view', 'accounting.journal.view', 'reports.view'];
+
+  it('enables all tenant sections for the initial single-user tenant', () => {
+    const mode = resolveTenantAccessMode({ tenantRole: 'TENANT_ADMIN', activeTenantUserCount: 1, branchCount: 1 });
+    expect(getOpenTenantPermissionKeys(mode, tenantKeys)).toEqual(tenantKeys);
+  });
+
+  it('keeps restricted employees on explicit RBAC grants after another user is added', () => {
+    const mode = resolveTenantAccessMode({ tenantRole: 'STAFF', activeTenantUserCount: 2, branchCount: 1 });
+    expect(getOpenTenantPermissionKeys(mode, tenantKeys)).toEqual([]);
+  });
+
+  it('never grants wildcard or platform permissions in open tenant mode', () => {
+    const mode = resolveTenantAccessMode({ tenantRole: 'OWNER', activeTenantUserCount: 4, branchCount: 3 });
+    expect(getOpenTenantPermissionKeys(mode, [...tenantKeys, '*', 'platform.tenants.manage', 'system.admin_reset'])).toEqual(tenantKeys);
   });
 });
