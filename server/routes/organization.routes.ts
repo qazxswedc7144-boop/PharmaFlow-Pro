@@ -77,6 +77,116 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
 });
 
 /**
+ * GET /api/organization/branches
+ * Return authoritative branches belonging to the active tenant.
+ */
+router.get("/branches", requirePermission("branches.view"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "بيانات الفروع غير متاحة من الخادم" });
+      return;
+    }
+    const branches = await (prisma as any).branch.findMany({
+      where: { tenantId },
+      orderBy: { name: "asc" },
+      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+    });
+    res.json({ success: true, data: branches });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/organization/branches
+ * Create a tenant-owned branch.
+ */
+router.post("/branches", requirePermission("branches.create"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { code, name, location, phone } = req.body;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (typeof code !== "string" || !code.trim() || typeof name !== "string" || !name.trim()) {
+      res.status(400).json({ success: false, error: "رمز الفرع واسمه مطلوبان" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
+    }
+    const created = await (prisma as any).branch.create({
+      data: {
+        tenantId,
+        code: code.trim(),
+        name: name.trim(),
+        location: typeof location === "string" ? location.trim() : null,
+        phone: typeof phone === "string" ? phone.trim() : null,
+        isActive: true
+      },
+      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+    });
+    res.status(201).json({ success: true, data: created });
+  } catch (error: any) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * PUT /api/organization/branches/:id
+ * Update only a branch owned by the active tenant.
+ */
+router.put("/branches/:id", requirePermission("branches.update"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const { code, name, location, phone, isActive } = req.body;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!id || (code !== undefined && (typeof code !== "string" || !code.trim())) ||
+      (name !== undefined && (typeof name !== "string" || !name.trim())) ||
+      (isActive !== undefined && typeof isActive !== "boolean")) {
+      res.status(400).json({ success: false, error: "بيانات الفرع غير صالحة" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
+    }
+    const data: Record<string, unknown> = {};
+    if (code !== undefined) data.code = code.trim();
+    if (name !== undefined) data.name = name.trim();
+    if (location !== undefined) data.location = typeof location === "string" ? location.trim() : null;
+    if (phone !== undefined) data.phone = typeof phone === "string" ? phone.trim() : null;
+    if (isActive !== undefined) data.isActive = isActive;
+    const updated = await (prisma as any).branch.updateMany({ where: { id, tenantId }, data });
+    if (!updated || updated.count === 0) {
+      res.status(404).json({ success: false, error: "الفرع غير موجود" });
+      return;
+    }
+    const branch = await (prisma as any).branch.findFirst({
+      where: { id, tenantId },
+      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+    });
+    res.json({ success: true, data: branch });
+  } catch (error: any) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * GET /api/organization/users
  * List users for tenant
  */
