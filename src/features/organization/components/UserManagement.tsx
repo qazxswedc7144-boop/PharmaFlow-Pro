@@ -20,7 +20,7 @@ export const UserManagement: React.FC = () => {
   // Modal states
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newUsername, setNewUsername] = useState('');
-  const [newRole, setNewRole] = useState('CASHIER');
+  const [newRole, setNewRole] = useState('sys-role-cashier');
   const [newBranchId, setNewBranchId] = useState('');
 
   // Edit / Override drawer state
@@ -63,11 +63,13 @@ export const UserManagement: React.FC = () => {
     }
 
     try {
+      const selectedRole = roles.find(role => role.id === newRole);
+      if (!selectedRole) throw new Error('تعذر العثور على الدور المحدد من الخادم.');
       await unifiedTransport.post('/api/organization/users', {
         username: newUsername.trim(),
-        role: newRole,
+        role: selectedRole.name,
         branchId: newBranchId,
-        roleIds: [newRole]
+        roleIds: [selectedRole.id]
       });
 
       setFeedback({ type: 'success', message: 'تم إنشاء المستخدم بنجاح وتعيين الصلاحيات الأولية.' });
@@ -94,7 +96,8 @@ export const UserManagement: React.FC = () => {
 
   const openUserDrawer = async (user: TenantUserItem) => {
     setSelectedUser(user);
-    setSelectedUserRoles(user.assignedRoles || [user.role]);
+    const assignedNames = user.assignedRoles || [user.role];
+    setSelectedUserRoles(roles.filter(role => assignedNames.includes(role.name) || assignedNames.includes(role.id)).map(role => role.id));
     setSelectedBranchId(user.branchId || '');
     setUserOverrides({});
 
@@ -301,13 +304,9 @@ export const UserManagement: React.FC = () => {
                   onChange={(e) => setNewRole(e.target.value)}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
-                  <option value="CASHIER">كاشير ونقطة بيع (CASHIER)</option>
-                  <option value="PHARMACIST">صيدلي مسؤول (PHARMACIST)</option>
-                  <option value="INVENTORY_MANAGER">أمين مستودع (INVENTORY_MANAGER)</option>
-                  <option value="ACCOUNTANT">محاسب مالي (ACCOUNTANT)</option>
-                  <option value="ADMIN">مدير فرع (ADMIN)</option>
-                  <option value="TENANT_ADMIN">مدير النظام والمؤسسة (TENANT_ADMIN)</option>
-                  <option value="AUDITOR">مدقق حسابات ومراجع (AUDITOR)</option>
+                  {roles.filter(role => role.isSystemRole).map(role => (
+                    <option key={role.id} value={role.id}>{role.name}</option>
+                  ))}
                 </select>
               </div>
 
@@ -385,16 +384,16 @@ export const UserManagement: React.FC = () => {
                 <h4 className="text-xs font-black text-slate-700 mb-2">الأدوار الممنوحة (Roles)</h4>
                 <div className="flex flex-wrap gap-2">
                   {roles.map(r => {
-                    const isChecked = selectedUserRoles.includes(r.name) || selectedUserRoles.includes(r.id);
+                    const isChecked = selectedUserRoles.includes(r.id);
                     return (
                       <button
                         key={r.id}
                         type="button"
                         onClick={() => {
                           if (isChecked) {
-                            setSelectedUserRoles(selectedUserRoles.filter(x => x !== r.name && x !== r.id));
+                            setSelectedUserRoles(selectedUserRoles.filter(x => x !== r.id));
                           } else {
-                            setSelectedUserRoles([...selectedUserRoles, r.name]);
+                            setSelectedUserRoles([...selectedUserRoles, r.id]);
                           }
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
