@@ -183,8 +183,19 @@ router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), asy
       return;
     }
 
-    if (!name || !name.trim()) {
+    if (!hasReadyDatabase()) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لاستنساخ الأدوار" });
+      return;
+    }
+    if (!name || typeof name !== "string" || !name.trim()) {
       res.status(400).json({ success: false, error: "اسم الدور الجديد مطلوب" });
+      return;
+    }
+    const sourceRole = await RoleService.getRoleById(id, tenantId);
+    const tenantKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
+    if (!sourceRole || sourceRole.name.toUpperCase() === "PLATFORM_OWNER" ||
+      sourceRole.permissions.some((key: string) => !tenantKeys.has(key))) {
+      res.status(404).json({ success: false, error: "الدور المصدر غير متاح ضمن أدوار المؤسسة" });
       return;
     }
 
@@ -214,6 +225,10 @@ router.delete("/roles/:id", requirePermission("users.roles.manage"), async (req,
     const { id } = req.params;
     if (!id) {
       res.status(400).json({ success: false, error: "معرف الدور مطلوب" });
+      return;
+    }
+    if (!hasReadyDatabase()) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحذف الأدوار" });
       return;
     }
 
