@@ -146,6 +146,27 @@ describe('Hardening: Tenant Isolation & Integrity Tests', () => {
       );
     });
 
+    it('persists a primary system role through TenantUser and does not create a global UserRole binding', async () => {
+      await RoleService.assignUserRoles('tenant-A', 'user-system-1', ['sys-role-cashier']);
+
+      expect((prisma as any).tenantUser.update).toHaveBeenCalledWith({
+        where: { tenantId_userId: { tenantId: 'tenant-A', userId: 'user-system-1' } },
+        data: { role: 'CASHIER' }
+      });
+      expect((prisma as any).user.update).toHaveBeenCalledWith({
+        where: { id: 'user-system-1' },
+        data: { role: 'CASHIER' }
+      });
+      expect((prisma as any).userRole.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects platform owner assignment to a tenant user', async () => {
+      await expect(
+        RoleService.assignUserRoles('tenant-A', 'user-system-2', ['sys-role-platform-owner'])
+      ).rejects.toThrow(/PLATFORM_ROLE_ASSIGNMENT_FORBIDDEN/);
+      expect((prisma as any).userRole.create).not.toHaveBeenCalled();
+    });
+
     it('NEGATIVE: assignUserRoles and getUserRoles fail without tenantId', async () => {
       await expect(
         RoleService.assignUserRoles('', 'user-1', ['some-role'])
