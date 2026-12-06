@@ -5,30 +5,63 @@ import { getTenantScopedPrisma, isTenantOwnedModel } from '../database/tenantPri
 
 // Mock prisma database client
 vi.mock('../database/prisma.js', () => {
+  const customRoles = new Map<string, any>();
+  const userRoleRows: any[] = [];
+  const permissions = new Map<string, any>();
   const mockPrisma: any = {
     isConnected: vi.fn(() => true),
+    $transaction: vi.fn(async (callback: (tx: any) => Promise<any>) => callback(mockPrisma)),
     userPermissionOverride: {
       upsert: vi.fn(),
       deleteMany: vi.fn(),
-      findMany: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn(),
     },
     permission: {
-      findUnique: vi.fn(),
-      create: vi.fn(),
+      findUnique: vi.fn(async ({ where }: any) => permissions.get(where.key) || null),
+      create: vi.fn(async ({ data }: any) => {
+        const permission = { id: `perm-${data.key}`, ...data };
+        permissions.set(data.key, permission);
+        return permission;
+      }),
+      upsert: vi.fn(async ({ where, create }: any) => {
+        const existing = permissions.get(where.key);
+        if (existing) return existing;
+        const permission = { id: `perm-${where.key}`, ...create };
+        permissions.set(where.key, permission);
+        return permission;
+      }),
     },
     customRole: {
-      findUnique: vi.fn(),
-      create: vi.fn(),
+      findUnique: vi.fn(async ({ where }: any) => customRoles.get(where.id) || null),
+      create: vi.fn(async ({ data }: any) => {
+        const role = { id: `role-${data.tenantId}-${data.name}`, ...data, permissions: [] };
+        customRoles.set(role.id, role);
+        return role;
+      }),
       update: vi.fn(),
       delete: vi.fn(),
-      findMany: vi.fn(),
+      findMany: vi.fn(async () => Array.from(customRoles.values())),
     },
-    userRole: {
+    rolePermission: {
       create: vi.fn(),
       deleteMany: vi.fn(),
-      findMany: vi.fn(),
     },
+    userRole: {
+      create: vi.fn(async ({ data }: any) => {
+        const record = { id: `binding-${userRoleRows.length + 1}`, ...data, role: customRoles.get(data.roleId) };
+        userRoleRows.push(record);
+        return record;
+      }),
+      deleteMany: vi.fn(async ({ where }: any) => {
+        for (let i = userRoleRows.length - 1; i >= 0; i--) {
+          if (userRoleRows[i].userId === where.userId && userRoleRows[i].tenantId === where.tenantId) userRoleRows.splice(i, 1);
+        }
+        return { count: userRoleRows.length };
+      }),
+      findMany: vi.fn(async ({ where }: any) => userRoleRows.filter(row => row.userId === where.userId && row.tenantId === where.tenantId)),
+    },
+    user: { update: vi.fn() },
     deviceRegistration: {
       upsert: vi.fn(),
       create: vi.fn(),
@@ -56,12 +89,13 @@ vi.mock('../database/prisma.js', () => {
     },
     branchUser: {
       create: vi.fn(),
-      findFirst: vi.fn(),
+      findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn(),
     },
     tenantUser: {
-      findUnique: vi.fn(),
+      findUnique: vi.fn().mockResolvedValue({ role: "CASHIER" }),
       findFirst: vi.fn(),
+      update: vi.fn(),
     },
   };
   return { prisma: mockPrisma };
