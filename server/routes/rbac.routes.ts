@@ -393,6 +393,15 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
       res.status(400).json({ success: false, error: "المعطيات غير مكتملة" });
       return;
     }
+    const tenantPermissionKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
+    if (!tenantPermissionKeys.has(permissionKey)) {
+      res.status(400).json({ success: false, error: "لا يمكن حذف استثناء لصلاحية غير معتمدة أو خاصة بالمنصة" });
+      return;
+    }
+    if (!hasReadyDatabase()) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحذف استثناء الصلاحية" });
+      return;
+    }
 
     await RoleService.removeUserPermissionOverride(tenantId, id, permissionKey);
 
