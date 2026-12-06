@@ -90,17 +90,25 @@ export class AuthorizationService {
       throw new Error('TENANT_ROLE_INVALID');
     }
 
-    // Determine the access mode from authoritative, tenant-scoped database counts.
-    // Count all branch records so even an inactive extra branch closes solo mode.
-    const [activeTenantUserCount, tenantBranchCount] = await Promise.all([
-      prisma.tenantUser.count({
-        where: { tenantId }
-      }),
-      prisma.branch.count({ where: { tenantId } })
+    // Determine the access mode from authoritative, tenant-scoped database records.
+    // The first TENANT_ADMIN/ADMIN membership is the tenant's primary owner
+    // for legacy tenants created before the explicit OWNER role was introduced.
+    const [tenantUserCount, tenantBranchCount, firstTenantMembership] = await Promise.all([
+      prisma.tenantUser.count({ where: { tenantId } }),
+      prisma.branch.count({ where: { tenantId } }),
+      prisma.tenantUser.findFirst({
+        where: { tenantId },
+        orderBy: { createdAt: 'asc' },
+        select: { userId: true, role: true }
+      })
     ]);
+    const isPrimaryTenantOwner =
+      firstTenantMembership?.userId === userId &&
+      ['TENANT_ADMIN', 'ADMIN', 'OWNER'].includes(normalizeRole(firstTenantMembership?.role));
     const tenantAccessMode = resolveTenantAccessMode({
       tenantRole,
-      activeTenantUserCount,
+      isTenantOwner: isPrimaryTenantOwner,
+      tenantUserCount,
       branchCount: tenantBranchCount
     });
 
@@ -140,7 +148,7 @@ export class AuthorizationService {
       dateVersion(user.updatedAt),
       dateVersion(membership.updatedAt),
       dateVersion(branchMembership?.updatedAt),
-      String(activeTenantUserCount),
+      String(tenantUserCount),
       String(tenantBranchCount),
       tenantAccessMode
     ].join(':');
