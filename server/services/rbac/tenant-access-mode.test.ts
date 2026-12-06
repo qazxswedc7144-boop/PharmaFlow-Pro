@@ -33,6 +33,15 @@ describe('tenant access mode', () => {
       branchCount: 5
     })).toBe('OWNER');
   });
+
+  it('keeps the persisted primary tenant owner open after staff and branches are added', () => {
+    expect(resolveTenantAccessMode({
+      tenantRole: 'TENANT_ADMIN',
+      isTenantOwner: true,
+      tenantUserCount: 8,
+      branchCount: 5
+    })).toBe('OWNER');
+  });
 });
 
 describe('open tenant permissions', () => {
