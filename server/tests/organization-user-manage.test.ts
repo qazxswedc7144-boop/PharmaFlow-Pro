@@ -1,0 +1,196 @@
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => {
+  const tx = {
+    user: { updateMany: vi.fn() },
+    tenantUser: { updateMany: vi.fn() },
+    branchUser: { deleteMany: vi.fn(), create: vi.fn() },
+    permission: { upsert: vi.fn() },
+    userPermissionOverride: { deleteMany: vi.fn(), create: vi.fn() }
+  };
+  return {
+    tx,
+    transaction: vi.fn(),
+    userFindFirst: vi.fn(),
+    branchFindFirst: vi.fn(),
+    getUserRoles: vi.fn(),
+    getUserPermissionOverrides: vi.fn(),
+    getRoleById: vi.fn(),
+    assignUserRoles: vi.fn(),
+    invalidateUserCache: vi.fn(),
+    getTenantPermissions: vi.fn(),
+    can: vi.fn()
+  };
+});
+
+vi.mock("../middleware/auth.middleware.js", () => ({
+  authenticateToken: (req: any, _res: any, next: () => void) => {
+    req.user = {
+      userId: "admin-a",
+      username: "admin_a",
+      role: "TENANT_ADMIN",
+      tenantId: "TENANT-A",
+      branchId: "branch-admin"
+    };
+    next();
+  }
+}));
+vi.mock("../middleware/tenant.middleware.js", () => ({
+  tenantContextMiddleware: (req: any, _res: any, next: () => void) => {
+    req.tenantId = "TENANT-A";
+    next();
+  }
+}));
+vi.mock("../middleware/permission.middleware.js", () => ({
+  requirePermission: () => (_req: any, _res: any, next: () => void) => next()
+}));
+vi.mock("../database/prisma.js", () => ({
+  prisma: {
+    isConnected: () => true,
+    $transaction: (callback: (tx: any) => Promise<any>) => mocks.transaction(callback),
+    user: { findFirst: mocks.userFindFirst },
+    branch: { findFirst: mocks.branchFindFirst },
+    tenantUser: {},
+    branchUser: {},
+    userPermissionOverride: {}
+  }
+}));
+vi.mock("../services/rbac/role.service.js", () => ({
+  RoleService: {
+    getUserRoles: mocks.getUserRoles,
+    getUserPermissionOverrides: mocks.getUserPermissionOverrides,
+    getRoleById: mocks.getRoleById,
+    assignUserRoles: mocks.assignUserRoles
+  }
+}));
+vi.mock("../services/rbac/permission.service.js", () => ({
+  PermissionService: {
+    getTenantPermissions: mocks.getTenantPermissions,
+    invalidateUserCache: mocks.invalidateUserCache
+  }
+}));
+vi.mock("../services/rbac/authorization.service.js", () => ({
+  AuthorizationService: { can: mocks.can }
+}));
+
+import organizationRouter from "../routes/organization.routes.js";
+
+describe("PUT /api/organization/users/:id/manage", () => {
+  let server: ReturnType<typeof appListen> | undefined;
+  let baseUrl = "";
+
+  function appListen() {
+    const app = express();
+    app.use(express.json());
+    app.use("/api/organization", organizationRouter);
+    return app.listen(0);
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
+    mocks.userFindFirst.mockResolvedValue({
+      id: "employee-1",
+      username: "employee",
+      _count: { tenantUsers: 1 },
+      tenantUsers: [{ isActive: true }],
+      branchUsers: [{ branchId: "branch-old", isDefault: true }]
+    });
+    mocks.branchFindFirst.mockResolvedValue({ id: "branch-new" });
+    mocks.getUserRoles.mockResolvedValue([{ roleId: "role-old", roleName: "CASHIER", branchId: "branch-old" }]);
+    mocks.getUserPermissionOverrides.mockResolvedValue([]);
+    mocks.getRoleById.mockImplementation(async (id: string) => ({
+      id, name: "CASHIER", isSystemRole: true, tenantId: null, permissions: ["sales.invoice.view"]
+    }));
+    mocks.getTenantPermissions.mockReturnValue([
+      { key: "sales.invoice.view", module: "sales", action: "view", description: "عرض فواتير المبيعات" }
+    ]);
+    mocks.can.mockResolvedValue(true);
+    mocks.tx.permission.upsert.mockResolvedValue({ id: "permission-sales-view" });
+    server = appListen();
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    const address = server!.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    baseUrl = \`http://127.0.0.1:\${address.port}\`;
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
+      server = undefined;
+    }
+  });
+
+  it("saves profile, membership status, one branch, role and safe overrides in one authorized transaction", async () => {
+    const response = await fetch(\`\${baseUrl}/api/organization/users/employee-1/manage\`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee-renamed",
+        isActive: false,
+        roleIds: ["role-new"],
+        branchId: "branch-new",
+        overrides: { "sales.invoice.view": "ALLOW" }
+      })
+    });
+    const body = await response.json();
+
+    expect(response.status, JSON.stringify(body)).toBe(200);
+    expect(mocks.can.mock.calls.map(call => call[1])).toEqual([
+      "users.update", "users.delete", "users.branch.assign", "users.roles.manage", "users.permissions.override"
+    ]);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.tx.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "employee-1", tenantUsers: { some: { tenantId: "TENANT-A" } } },
+      data: { username: "employee-renamed" }
+    });
+    expect(mocks.tx.tenantUser.updateMany).toHaveBeenCalledWith({
+      where: { userId: "employee-1", tenantId: "TENANT-A" }, data: { isActive: false }
+    });
+    expect(mocks.tx.branchUser.deleteMany).toHaveBeenCalledWith({ where: { tenantId: "TENANT-A", userId: "employee-1" } });
+    expect(mocks.tx.branchUser.create).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", branchId: "branch-new", userId: "employee-1", isDefault: true }
+    });
+    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "employee-1", ["role-new"], "branch-new", mocks.tx);
+    expect(mocks.tx.userPermissionOverride.create).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", userId: "employee-1", permissionId: "permission-sales-view", effect: "ALLOW" }
+    });
+    expect(mocks.invalidateUserCache).toHaveBeenCalledWith("TENANT-A", "employee-1");
+  });
+
+  it("requires users.delete before deactivating a tenant membership", async () => {
+    mocks.can.mockImplementation(async (_user: any, permission: string) => permission !== "users.delete");
+    const response = await fetch(\`\${baseUrl}/api/organization/users/employee-1/manage\`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: false,
+        roleIds: ["role-old"],
+        branchId: "branch-old",
+        overrides: {}
+      })
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.can).toHaveBeenCalledWith(expect.any(Object), "users.delete", expect.any(Object));
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects platform and emergency permissions before any write", async () => {
+    const response = await fetch(\`\${baseUrl}/api/organization/users/employee-1/manage\`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-old",
+        overrides: { "platform.users.manage": "ALLOW", "system.admin_reset": "ALLOW" }
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.can).not.toHaveBeenCalled();
+  });
+});

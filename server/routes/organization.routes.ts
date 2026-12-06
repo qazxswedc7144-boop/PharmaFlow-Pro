@@ -7,6 +7,7 @@ import { requirePermission } from "../middleware/permission.middleware.js";
 import { prisma } from "../database/prisma.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
 
 const router = Router();
 
@@ -365,6 +366,169 @@ router.put("/users/:id/profile", requirePermission("users.update"), async (req, 
   } catch (error: any) {
     const status = error?.code === "P2002" ? 409 : 500;
     return res.status(status).json({ success: false, error: status === 409 ? "اسم المستخدم مستخدم بالفعل" : error.message });
+  }
+});
+
+
+/**
+ * PUT /api/organization/users/:id/manage
+ * Unified tenant-scoped employee update. Each changed field is independently authorized.
+ * All writes are committed together; legacy endpoints remain available for compatibility.
+ */
+router.put("/users/:id/manage", async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    const { isActive, roleIds, branchId, overrides = {} } = req.body || {};
+
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id || !username || typeof isActive !== "boolean" || !Array.isArray(roleIds) ||
+      roleIds.some((value: unknown) => typeof value !== "string") || !branchId || typeof branchId !== "string" ||
+      !overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+      return res.status(400).json({ success: false, error: "بيانات تعديل الموظف غير مكتملة أو غير صالحة" });
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction ||
+      !(prisma as any).tenantUser || !(prisma as any).branchUser || !(prisma as any).userPermissionOverride) {
+      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+    }
+
+    const tenantPermissions = PermissionService.getTenantPermissions();
+    const tenantPermissionKeys = new Set(tenantPermissions.map(({ key }) => key));
+    const desiredOverrides = new Map<string, "ALLOW" | "DENY">();
+    for (const [key, effect] of Object.entries(overrides)) {
+      if (!tenantPermissionKeys.has(key) || (effect !== "ALLOW" && effect !== "DENY")) {
+        return res.status(400).json({ success: false, error: "تتضمن الاستثناءات صلاحية غير معتمدة أو خاصة بالمنصة" });
+      }
+      desiredOverrides.set(key, effect);
+    }
+
+    const target = await (prisma as any).user.findFirst({
+      where: { id, tenantUsers: { some: { tenantId } } },
+      select: {
+        id: true,
+        username: true,
+        _count: { select: { tenantUsers: true } },
+        tenantUsers: { where: { tenantId }, select: { isActive: true } },
+        branchUsers: { where: { tenantId }, select: { branchId: true, isDefault: true } }
+      }
+    });
+    if (!target) return res.status(404).json({ success: false, error: "الموظف غير موجود ضمن المؤسسة" });
+    if (target.username !== username && target._count?.tenantUsers > 1) {
+      return res.status(409).json({ success: false, error: "لا يمكن تغيير اسم حساب مشترك بين مؤسسات متعددة من داخل مؤسسة واحدة" });
+    }
+    const activeBranch = (target.branchUsers || []).find((item: any) => item.isDefault) || target.branchUsers?.[0];
+    const currentBranchId = activeBranch?.branchId || null;
+    const currentActive = target.tenantUsers?.[0]?.isActive === true;
+    const currentRoles = await RoleService.getUserRoles(tenantId, id);
+    const currentRoleIds = currentRoles.map((binding) => binding.roleId).sort();
+    const desiredRoleIds = [...new Set(roleIds as string[])].sort();
+    const roleChanged = currentRoleIds.length !== desiredRoleIds.length ||
+      currentRoleIds.some((roleId, index) => roleId !== desiredRoleIds[index]);
+    const currentOverrides = await RoleService.getUserPermissionOverrides(tenantId, id);
+    const currentOverrideMap = new Map(
+      currentOverrides.filter((item) => tenantPermissionKeys.has(item.permissionKey) &&
+        (item.effect === "ALLOW" || item.effect === "DENY"))
+        .map((item) => [item.permissionKey, item.effect as "ALLOW" | "DENY"])
+    );
+    const overrideChanged = currentOverrideMap.size !== desiredOverrides.size ||
+      [...currentOverrideMap].some(([key, effect]) => desiredOverrides.get(key) !== effect);
+    const profileChanged = target.username !== username;
+    const statusChanged = currentActive !== isActive;
+    const branchChanged = currentBranchId !== branchId;
+
+    const permissionChecks: string[] = [];
+    if (profileChanged) permissionChecks.push("users.update");
+    if (statusChanged) permissionChecks.push(isActive ? "users.update" : "users.delete");
+    if (branchChanged) permissionChecks.push("users.branch.assign");
+    if (roleChanged) permissionChecks.push("users.roles.manage");
+    if (overrideChanged) permissionChecks.push("users.permissions.override");
+
+    const userContext = authReq.user as any;
+    for (const permission of permissionChecks) {
+      const allowed = await AuthorizationService.can(userContext, permission, {
+        tenantId,
+        branchId: userContext?.branchId || null
+      });
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          error: "PERMISSION_DENIED",
+          requiredPermission: permission,
+          message: "لا تملك الصلاحية اللازمة لتعديل أحد حقول الموظف."
+        });
+      }
+    }
+
+    const branch = await (prisma as any).branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true }
+    });
+    if (!branch) return res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
+
+    if (roleChanged) {
+      const selectedRoles = await Promise.all(desiredRoleIds.map((roleId) => RoleService.getRoleById(roleId, tenantId)));
+      if (selectedRoles.some((role) => !role) || selectedRoles.filter((role) => role?.isSystemRole).length !== 1) {
+        return res.status(400).json({ success: false, error: "يجب اختيار دور نظامي أساسي واحد فقط مع أي أدوار إضافية" });
+      }
+    }
+
+    await (prisma as any).$transaction(async (tx: any) => {
+      if (profileChanged) {
+        const updated = await tx.user.updateMany({
+          where: { id, tenantUsers: { some: { tenantId } } },
+          data: { username }
+        });
+        if (!updated?.count) throw new Error("EMPLOYEE_NOT_FOUND");
+      }
+      if (statusChanged) {
+        const updated = await tx.tenantUser.updateMany({
+          where: { userId: id, tenantId },
+          data: { isActive }
+        });
+        if (!updated?.count) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
+      }
+      if (branchChanged) {
+        await tx.branchUser.deleteMany({ where: { tenantId, userId: id } });
+        await tx.branchUser.create({ data: { tenantId, branchId, userId: id, isDefault: true } });
+      }
+      if (roleChanged || branchChanged) {
+        await RoleService.assignUserRoles(tenantId, id, desiredRoleIds, branchId, tx);
+      }
+      if (overrideChanged) {
+        const validKeys = [...tenantPermissionKeys];
+        if (validKeys.length) {
+          await tx.userPermissionOverride.deleteMany({
+            where: { tenantId, userId: id, permission: { key: { in: validKeys } } }
+          });
+        }
+        for (const [permissionKey, effect] of desiredOverrides) {
+          const permission = await tx.permission.upsert({
+            where: { key: permissionKey },
+            create: {
+              key: permissionKey,
+              module: permissionKey.split(".")[0] || "general",
+              action: permissionKey.split(".")[2] || "custom"
+            },
+            update: {}
+          });
+          await tx.userPermissionOverride.create({
+            data: { tenantId, userId: id, permissionId: permission.id, effect }
+          });
+        }
+      }
+    });
+
+    PermissionService.invalidateUserCache(tenantId, id);
+    return res.json({
+      success: true,
+      message: "تم حفظ بيانات الموظف وحالته ودوره وفرعه واستثناءاته في عملية واحدة.",
+      data: { id, username, isActive, branchId, roleIds: desiredRoleIds, overrides: Object.fromEntries(desiredOverrides) }
+    });
+  } catch (error: any) {
+    const status = error?.message === "EMPLOYEE_NOT_FOUND" || error?.message === "EMPLOYEE_MEMBERSHIP_NOT_FOUND" ? 404 : 500;
+    return res.status(status).json({ success: false, error: error.message });
   }
 });
 

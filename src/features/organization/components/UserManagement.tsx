@@ -40,12 +40,10 @@ export const UserManagement: React.FC = () => {
   // Edit / Override drawer state
   const [selectedUser, setSelectedUser] = useState<TenantUserItem | null>(null);
   const [userOverrides, setUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
-  const [originalUserOverrides, setOriginalUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
   const [permissionBreakdown, setPermissionBreakdown] = useState<PermissionBreakdownItem[]>([]);
   const [selectedUsername, setSelectedUsername] = useState('');
   const [selectedUserActive, setSelectedUserActive] = useState(true);
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
-  const [originalSelectedUserRoles, setOriginalSelectedUserRoles] = useState<string[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [isSavingUser, setIsSavingUser] = useState(false);
 
@@ -119,10 +117,8 @@ export const UserManagement: React.FC = () => {
     const assignedNames = user.assignedRoles || [user.role];
     const assignedRoleIds = roles.filter(role => assignedNames.includes(role.name) || assignedNames.includes(role.id)).map(role => role.id);
     setSelectedUserRoles(assignedRoleIds);
-    setOriginalSelectedUserRoles(assignedRoleIds);
     setSelectedBranchId(user.branchId || '');
     setUserOverrides({});
-    setOriginalUserOverrides({});
     setPermissionBreakdown([]);
     try {
       const branchQuery = user.branchId ? `?branchId=${encodeURIComponent(user.branchId)}` : '';
@@ -132,7 +128,6 @@ export const UserManagement: React.FC = () => {
       const existing = Object.fromEntries(safeRows.filter(item => item.override).map(item => [item.key, item.override as 'ALLOW' | 'DENY']));
       setPermissionBreakdown(safeRows);
       setUserOverrides(existing);
-      setOriginalUserOverrides(existing);
     } catch (e) {
       console.warn('Could not load permission breakdown:', e);
       setFeedback({ type: 'error', message: 'تعذر تحميل مصادر الصلاحيات الفعلية لهذا الموظف' });
@@ -161,40 +156,25 @@ export const UserManagement: React.FC = () => {
     try {
       if (!selectedUsername.trim()) throw new Error('اسم المستخدم مطلوب.');
       if (!selectedBranchId) throw new Error('يجب تعيين الموظف إلى فرع واحد.');
-      if (selectedUsername.trim() !== selectedUser.username) {
-        await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/profile`, { username: selectedUsername.trim() });
+      if (!selectedUserActive && selectedUser.isActive &&
+        !window.confirm(`تأكيد تعطيل عضوية ${selectedUser.username} في هذه المؤسسة فقط؟`)) {
+        setIsSavingUser(false);
+        return;
       }
-      if (selectedUserActive !== selectedUser.isActive) {
-        if (!selectedUserActive && !window.confirm(`تأكيد تعطيل عضوية ${selectedUser.username} في هذه المؤسسة فقط؟`)) {
-          setIsSavingUser(false);
-          return;
-        }
-        if (selectedUserActive) await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/status`, { isActive: true });
-        else await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/deactivate`, {});
-      }
-      if (selectedBranchId !== (selectedUser.branchId || '')) {
-        await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/branch`, { branchId: selectedBranchId });
-      }
-
-      // Only submit role changes when the selected role set actually changed.
-      const nextRoleIds = [...selectedUserRoles].sort();
-      const previousRoleIds = [...originalSelectedUserRoles].sort();
-      if (JSON.stringify(nextRoleIds) !== JSON.stringify(previousRoleIds)) {
-        await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/roles`, {
-          roleIds: selectedUserRoles,
-          branchId: selectedBranchId
-        });
-      }
-
-      const overrideKeys = new Set([...Object.keys(originalUserOverrides), ...Object.keys(userOverrides)]);
-      for (const permKey of overrideKeys) {
-        if (permKey.startsWith('platform.') || permKey === 'system.admin_reset') continue;
-        const before = originalUserOverrides[permKey];
-        const after = userOverrides[permKey];
-        if (before === after) continue;
-        if (after) await unifiedTransport.post(`/api/rbac/users/${selectedUser.id}/overrides`, { permissionKey: permKey, effect: after });
-        else await unifiedTransport.delete(`/api/rbac/users/${selectedUser.id}/overrides/${encodeURIComponent(permKey)}`);
-      }
+      const allowedKeys = new Set(permissionBreakdown.map(permission => permission.key));
+      const safeOverrides = Object.fromEntries(
+        Object.entries(userOverrides).filter(([key, effect]) =>
+          allowedKeys.has(key) && !key.startsWith('platform.') && key !== 'system.admin_reset' &&
+          (effect === 'ALLOW' || effect === 'DENY')
+        )
+      );
+      await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/manage`, {
+        username: selectedUsername.trim(),
+        isActive: selectedUserActive,
+        roleIds: selectedUserRoles,
+        branchId: selectedBranchId,
+        overrides: safeOverrides
+      });
       setFeedback({ type: 'success', message: 'تم حفظ بيانات الموظف وحالته وفرعه وأدواره واستثناءاته بنجاح.' });
       setSelectedUser(null);
       fetchUsersAndRoles();
