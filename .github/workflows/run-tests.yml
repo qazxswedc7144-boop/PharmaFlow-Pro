@@ -67,6 +67,7 @@ jobs:
           server/tests/auth-role-resolution.test.ts
           server/tests/tenant-session-role.test.ts
           server/services/auth/tenant-session-role.test.ts
+          server/services/rbac/tenant-access-mode.test.ts
           server/modules/saas/saas.service.test.ts
           apps/api/src/modules/auth/auth.middleware.test.ts
           server/tests/permission-middleware-deny.test.ts
