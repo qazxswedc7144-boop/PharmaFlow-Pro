@@ -180,7 +180,7 @@ router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: 
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
 
-    const permissions = PermissionService.getAllPermissions();
+    const permissions = PermissionService.getTenantPermissions();
     const roles = await RoleService.getRoles(tenantId);
 
     const matrix: Record<string, Record<string, boolean>> = {};
