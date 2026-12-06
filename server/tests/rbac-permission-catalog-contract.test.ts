@@ -74,9 +74,11 @@ describe("unified RBAC permission catalog contract", () => {
   });
 
   it("downgrades legacy broad partner and branch aliases to read-only", () => {
-    expect(resolveCanonicalPermission("partners.create")).toBe("partners.directory.view");
-    expect(resolveCanonicalPermission("partners.manage")).toBe("partners.directory.view");
-    expect(resolveCanonicalPermission("branches.manage")).toBe("branches.view");
+    expect(resolveCanonicalPermission("partners.create")).toBe("partners.legacy.write");
+    expect(resolveCanonicalPermission("partners.manage")).toBe("partners.legacy.write");
+    expect(resolveCanonicalPermission("branches.manage")).toBe("branches.legacy.manage");
+    expect(can("admin", "partners.create")).toBe(false);
+    expect(can("admin", "branches.manage")).toBe(false);
   });
 
   it("does not retain the rejected broad users.manage permission", () => {
