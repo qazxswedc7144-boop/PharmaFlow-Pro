@@ -72,3 +72,14 @@ export function attemptNavigation(
   onDenied();
   return false;
 }
+
+export function resolveNavigationTarget(
+  view: string,
+  hasPermission: PermissionCheck,
+  hasAnyPermission: AnyPermissionCheck,
+  onDenied: NavigationDenied
+): string {
+  if (hasNavigationPermission(view, hasPermission, hasAnyPermission)) return view;
+  onDenied();
+  return 'dashboard';
+}
