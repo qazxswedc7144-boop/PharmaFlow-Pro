@@ -1,8 +1,8 @@
-
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Permission } from '@/types';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { useAuthStore } from '@/store/authStore';
+import { useUIStore } from '@/store/useUIStore';
 
 interface RoleGuardProps {
   children: React.ReactNode;
@@ -11,34 +11,21 @@ interface RoleGuardProps {
   hideOnFailure?: boolean;
 }
 
-/**
- * حارس الصلاحيات: يعرض المحتوى فقط إذا كان المستخدم يملك الإذن المطلوب
- */
-const RoleGuard: React.FC<RoleGuardProps> = ({ 
-  children, 
-  permission, 
-  fallback,
-  hideOnFailure = false 
-}) => {
+/** Permission guard that never renders a denial page or protected child on failure. */
+const RoleGuard: React.FC<RoleGuardProps> = ({ children, permission }) => {
   const { loading } = useAuth();
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const hasEffectivePermission = useAuthStore((state) => state.hasPermission);
-  if (loading || (permission && !permissionsLoaded)) return null;
-  const hasAccess = permission ? hasEffectivePermission(permission) : true;
+  const addToast = useUIStore((state) => state.addToast);
+  const permitted = !permission || (permissionsLoaded && hasEffectivePermission(permission));
 
-  if (!hasAccess) {
-    if (hideOnFailure) return null;
-    return (
-      fallback || (
-        <div className="p-8 bg-red-50 border-2 border-red-100 rounded-[32px] text-center space-y-4">
-          <div className="text-4xl">🔒</div>
-          <h3 className="text-lg font-black text-red-800">وصول مقيد</h3>
-          <p className="text-xs text-red-600 font-bold">عذراً، لا تملك الصلاحيات الكافية للوصول لهذا القسم.</p>
-        </div>
-      )
-    );
-  }
+  useEffect(() => {
+    if (loading || !permissionsLoaded || permitted) return;
+    addToast('لا توجد صلاحية', 'error');
+    window.history.replaceState(null, '', '#/dashboard');
+  }, [loading, permissionsLoaded, permitted, addToast]);
 
+  if (loading || (permission && !permissionsLoaded) || !permitted) return null;
   return <>{children}</>;
 };
 
