@@ -286,27 +286,26 @@ export class RoleService {
       throw new Error("FATAL: tenantId is mandatory for assignUserRoles");
     }
 
-    // Verify role ownership to prevent cross-tenant role assignment
+    // Verify role ownership and retain canonical role metadata for each binding.
+    const resolvedRoles: RoleDefinition[] = [];
     for (const roleId of roleIds) {
-      const role = await this.getRoleById(roleId);
+      const role = await this.getRoleById(roleId, tenantId);
       if (!role) {
-        throw new Error(`Role ${roleId} does not exist`);
+        throw new Error(`ROLE_NOT_FOUND: Role ${roleId} does not exist in this tenant context`);
       }
       if (role.tenantId && role.tenantId !== tenantId) {
         throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role ${roleId} belongs to tenant ${role.tenantId}, not ${tenantId}`);
       }
+      resolvedRoles.push(role);
     }
 
-    const bindings: UserRoleBinding[] = roleIds.map(roleId => {
-      const role = this.inMemoryRoles.get(roleId);
-      return {
-        userId,
-        tenantId,
-        roleId,
-        roleName: role?.name || roleId,
-        branchId: branchId || null
-      };
-    });
+    const bindings: UserRoleBinding[] = resolvedRoles.map(role => ({
+      userId,
+      tenantId,
+      roleId: role.id,
+      roleName: role.name,
+      branchId: branchId || null
+    }));
 
     const isDbReady = prisma.isConnected && prisma.isConnected();
     if (isDbReady && prisma.userRole) {
