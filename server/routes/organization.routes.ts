@@ -20,55 +20,41 @@ router.use(tenantContextMiddleware);
 router.get("/dashboard", requirePermission("organization.view"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).user || !(prisma as any).branch || !(prisma as any).tenant) {
+      res.status(503).json({ success: false, error: "بيانات لوحة المؤسسة غير متاحة من الخادم" });
+      return;
+    }
 
-    const roles = await RoleService.getRoles(tenantId);
-    
-    // In-memory or database metrics
-    let userCount = 4;
-    let branchCount = 2;
-    let tenantName = "مجموعة صيدليات فارمافلو الدولية";
-    let plan = "ENTERPRISE";
-
-    if (prisma.isConnected && prisma.isConnected()) {
-      try {
-        if ((prisma as any).user) {
-          userCount = await (prisma as any).user.count();
-        }
-        if ((prisma as any).branch) {
-          branchCount = await (prisma as any).branch.count({ where: { tenantId } });
-        }
-        if ((prisma as any).tenant) {
-          const t = await (prisma as any).tenant.findUnique({ where: { id: tenantId } });
-          if (t) {
-            tenantName = t.name;
-          }
-        }
-      } catch (err) {
-        console.warn('[OrgRoutes] DB count error:', (err as Error).message);
-      }
+    const [roles, userCount, branchCount, tenant] = await Promise.all([
+      RoleService.getRoles(tenantId),
+      (prisma as any).user.count({ where: { tenantUsers: { some: { tenantId } } } }),
+      (prisma as any).branch.count({ where: { tenantId } }),
+      (prisma as any).tenant.findUnique({ where: { id: tenantId }, select: { name: true } })
+    ]);
+    if (!tenant) {
+      res.status(404).json({ success: false, error: "المؤسسة غير موجودة" });
+      return;
     }
 
     res.json({
       success: true,
       data: {
         tenantId,
-        tenantName,
-        plan,
+        tenantName: tenant.name,
+        plan: "UNKNOWN",
         stats: {
           totalUsers: userCount,
           totalBranches: branchCount,
           totalRoles: roles.length,
-          activePolicies: 48,
-          complianceScore: 98.5
+          activePolicies: null,
+          complianceScore: null
         },
-        subscription: {
-          status: "ACTIVE",
-          maxBranches: 10,
-          maxUsers: 50,
-          offlineSync: true,
-          auditRetentionDays: 365
-        }
+        subscription: null
       }
     });
   } catch (error: any) {
