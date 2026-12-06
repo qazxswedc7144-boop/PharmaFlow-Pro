@@ -83,7 +83,7 @@ export const LEGACY_PERMISSION_ALIASES: Record<string, string> = {
   'MANAGE_SYSTEM': 'settings.system.manage',
   'FULL_ACCESS': 'accounting.journal.post',
   'INVENTORY_VIEW': 'inventory.product.view',
-  'MANAGE_PARTNERS': 'partners.manage',
+  'MANAGE_PARTNERS': 'partners.directory.view',
   'AUDIT_VIEW': 'settings.audit.view',
   'ARCHIVE_VIEW': 'archive.view',
   'BRANCH_VIEW': 'branches.view',
@@ -96,16 +96,16 @@ export const LEGACY_PERMISSION_ALIASES: Record<string, string> = {
   'invoice.create': 'sales.invoice.create',
   'invoice.approve': 'sales.invoice.approve',
   'invoice.post': 'accounting.journal.post',
-  'stock.adjust': 'inventory.stock.adjust',
+  'stock.adjust': 'inventory.adjust',
   'journal.view': 'accounting.journal.view',
   'audit.view': 'settings.audit.view',
-  'user.manage': 'users.manage',
+  
   'branch.view': 'branches.view',
   'branch.create': 'branches.create',
   'branch.edit': 'branches.update',
   'branch.transfer': 'branches.transfer',
   'branch.report': 'branches.report',
-  'inventory.adjust': 'inventory.stock.adjust',
+  'inventory.adjust': 'inventory.adjust',
   'vouchers.create': 'accounting.voucher.create',
   'vouchers.manage': 'accounting.voucher.create',
   'vouchers.delete': 'accounting.voucher.delete',
@@ -135,13 +135,13 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
   admin: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.pos.access',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.export',
-    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.stock.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.transfer.create', 'inventory.transfer.approve',
+    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.transfer.create', 'inventory.transfer.approve',
     'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
     'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.aging.view', 'reports.branch.view',
     'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
-    'partners.view', 'partners.create', 'partners.update', 'partners.manage',
+    'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete',
     'settings.view', 'settings.update', 'settings.system.manage', 'settings.security.view', 'settings.audit.view',
-    'users.view', 'users.create', 'users.update', 'users.manage',
+    'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage', 'users.permissions.override',
     'archive.view'
   ],
   accountant: [
@@ -164,7 +164,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'inventory.product.view', 'inventory.batch.view', 'inventory.transfer.create',
     'reports.view',
     'branches.view', 'branches.transfer', 'branches.report',
-    'partners.manage', 'archive.view'
+    'partners.directory.view', 'partners.customer.view', 'archive.view'
   ],
   cashier: [
     'sales.pos.access', 'sales.invoice.create', 'sales.invoice.view',
