@@ -6,8 +6,20 @@ import { requirePermission } from "../middleware/permission.middleware.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { prisma } from "../database/prisma.js";
 
 const router = Router();
+
+function isTenantPermissionList(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.some((key) => typeof key !== "string")) return false;
+  if (new Set(value).size !== value.length || value.includes("*")) return false;
+  const allowed = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
+  return value.every((key) => allowed.has(key));
+}
+
+function hasReadyDatabase(): boolean {
+  return Boolean(prisma.isConnected && prisma.isConnected());
+}
 
 router.use(authenticateToken);
 router.use(tenantContextMiddleware);
@@ -57,7 +69,15 @@ router.post("/roles", requirePermission("users.roles.manage"), async (req, res: 
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
     const { name, description, permissions = [] } = req.body;
 
-    if (!name || !name.trim()) {
+    if (!hasReadyDatabase()) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ الأدوار" });
+      return;
+    }
+    if (!isTenantPermissionList(permissions)) {
+      res.status(400).json({ success: false, error: "تتضمن قائمة الدور صلاحيات غير معتمدة أو خاصة بالمنصة" });
+      return;
+    }
+    if (!name || typeof name !== "string" || !name.trim()) {
       res.status(400).json({ success: false, error: "اسم الدور مطلوب" });
       return;
     }
@@ -89,6 +109,14 @@ router.put("/roles/:id", requirePermission("users.roles.manage"), async (req, re
     const { id } = req.params;
     const { name, description, permissions } = req.body;
 
+    if (!hasReadyDatabase()) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ الأدوار" });
+      return;
+    }
+    if (permissions !== undefined && !isTenantPermissionList(permissions)) {
+      res.status(400).json({ success: false, error: "تتضمن قائمة الدور صلاحيات غير معتمدة أو خاصة بالمنصة" });
+      return;
+    }
     if (!id) {
       res.status(400).json({ success: false, error: "معرف الدور مطلوب" });
       return;
@@ -221,19 +249,12 @@ router.put("/matrix/:roleId", requirePermission("users.roles.manage"), async (re
       res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
       return;
     }
-    if (!roleId || !Array.isArray(permissions) || permissions.some((key: unknown) => typeof key !== "string")) {
-      res.status(400).json({ success: false, error: "قائمة الصلاحيات غير صالحة" });
-      return;
-    }
-    if (new Set(permissions).size !== permissions.length) {
-      res.status(400).json({ success: false, error: "تحتوي قائمة الصلاحيات على مفاتيح مكررة" });
-      return;
-    }
-
-    const tenantPermissionKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
-    const invalidKeys = permissions.filter((key: string) => !tenantPermissionKeys.has(key));
-    if (invalidKeys.length > 0 || permissions.includes("*")) {
+    if (!roleId || !isTenantPermissionList(permissions)) {
       res.status(400).json({ success: false, error: "تتضمن الصلاحيات مفاتيح غير معتمدة أو صلاحيات خاصة بالمنصة" });
+      return;
+    }
+    if (!hasReadyDatabase()) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ مصفوفة الصلاحيات" });
       return;
     }
 
@@ -271,6 +292,15 @@ router.post("/users/:id/overrides", requirePermission("users.permissions.overrid
 
     if (!id || !permissionKey || !["ALLOW", "DENY"].includes(effect)) {
       res.status(400).json({ success: false, error: "بيانات الاستثناء غير صالحة" });
+      return;
+    }
+    const tenantPermissionKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
+    if (!tenantPermissionKeys.has(permissionKey)) {
+      res.status(400).json({ success: false, error: "لا يمكن منح استثناء لصلاحية غير معتمدة أو خاصة بالمنصة" });
+      return;
+    }
+    if (!hasReadyDatabase()) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ استثناء الصلاحية" });
       return;
     }
 
