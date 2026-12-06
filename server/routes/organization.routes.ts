@@ -109,7 +109,15 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           role: true,
           isActive: true,
           lastLoginAt: true,
-          createdAt: true
+          createdAt: true,
+          branchUsers: {
+            where: { tenantId },
+            select: {
+              branchId: true,
+              isDefault: true,
+              branch: { select: { name: true } }
+            }
+          }
         }
       });
     } catch (err) {
@@ -123,8 +131,13 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
       usersList.map(async (u) => {
         const roles = await RoleService.getUserRoles(tenantId, u.id);
         const overrides = await RoleService.getUserPermissionOverrides(tenantId, u.id);
+        const branchMembership = Array.isArray(u.branchUsers)
+          ? (u.branchUsers.find((membership: any) => membership.isDefault) || u.branchUsers[0])
+          : null;
         return {
           ...u,
+          branchId: branchMembership?.branchId || null,
+          branchName: branchMembership?.branch?.name || null,
           assignedRoles: roles.map(r => r.roleName || r.roleId),
           overridesCount: overrides.length
         };
