@@ -146,7 +146,7 @@ const FifoAuditTempPage = lazyWithRetry(() => import('@features/inventory/pages/
 import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { useAuthStore } from '@/store/authStore';
-import { hasNavigationPermission } from '@/utils/navigationPermissions';
+import { attemptNavigation, hasNavigationPermission } from '@/utils/navigationPermissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
 import { useAutoBackup } from '@/hooks/useAutoBackup';
@@ -722,9 +722,7 @@ function MainLayout() {
 
   const handleNav = useCallback((view: string, params: any = null, options?: { replace?: boolean }) => {
     if (!permissionsLoaded && !['login', 'privacy', 'terms', '403'].includes(view)) return;
-    if (!hasNavigationPermission(view, hasPermission, hasAnyPermission)) {
-      addToast('لا توجد صلاحية', 'error');
-      setIsSidebarOpen(false);
+    if (!attemptNavigation(view, hasPermission, hasAnyPermission, () => addToast('لا توجد صلاحية', 'error'))) {
       return;
     }
     if ((view === 'sales' || view === 'purchases') && !params?.id) {
