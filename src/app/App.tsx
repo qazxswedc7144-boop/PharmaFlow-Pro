@@ -549,14 +549,14 @@ function MainLayout() {
       const map: Record<string, string[]> = {
         sales: ['sales.pos.access'], purchases: ['purchases.invoice.view'],
         inventory: ['inventory.product.view'], 'inventory-audit': ['inventory.audit.view'],
-        suppliers: ['partners.view'], logs: ['settings.audit.view'],
+        suppliers: ['organization.view'], logs: ['settings.audit.view'],
         'audit-history': ['settings.audit.view'], settings: ['settings.view'],
         accounting: ['accounting.journal.view'], reconciliation: ['accounting.reconcile'],
         cashboxes: ['accounting.voucher.view'], 'system-health': ['settings.security.view'],
         'invoices-archive': ['sales.invoice.view'], 'invoice-history': ['sales.invoice.view'],
         'adjustments-archive': ['inventory.audit.view'], 'supplier-payment': ['accounting.voucher.view'],
         'customer-receipt': ['accounting.voucher.view'], vouchers: ['accounting.voucher.view'],
-        'aging-report': ['reports.aging.view'], partners: ['partners.view'],
+        'aging-report': ['reports.aging.view'], partners: ['organization.view'],
         reports: ['reports.view'], 'advanced-reports': ['reports.view'],
         backup: ['settings.backup.manage'], 'saas-portal': ['organization.view'],
         'security-audit': ['settings.security.view'], 'fifo-audit-temp': ['inventory.audit.view'],
@@ -573,7 +573,7 @@ function MainLayout() {
     };
     const dashboardPermissions = [
       'sales.invoice.view', 'purchases.invoice.view', 'inventory.product.view',
-      'accounting.journal.view', 'reports.view', 'partners.view', 'branches.view', 'settings.view'
+      'accounting.journal.view', 'reports.view', 'organization.view', 'branches.view', 'settings.view'
     ];
 
     const isBypassView = ['privacy', 'terms'].includes(view);
@@ -876,7 +876,7 @@ function MainLayout() {
                 قسم إدارة العملاء والشركاء
               </p>
               <div className="space-y-1">
-                {hasPermission('partners.view') && (
+                {hasPermission('organization.view') && (
                   <button 
                     onClick={() => handleNav('partners')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'partners' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-900/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}

@@ -29,7 +29,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
     {
       title: 'قسم إدارة العملاء والشركاء',
       items: [
-        { label: 'العملاء والموردون والشركاء', path: '/partners', icon: Users, permission: 'partners.view' },
+        { label: 'العملاء والموردون والشركاء', path: '/partners', icon: Users, permission: 'organization.view' },
       ],
     },
     {
