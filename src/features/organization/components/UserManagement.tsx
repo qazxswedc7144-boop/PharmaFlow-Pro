@@ -12,6 +12,7 @@ export const UserManagement: React.FC = () => {
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [permissions, setPermissions] = useState<PermissionDefinition[]>([]);
+  const [branches, setBranches] = useState<Array<{ id: string; name: string; code: string; isActive: boolean }>>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -26,20 +27,23 @@ export const UserManagement: React.FC = () => {
   const [selectedUser, setSelectedUser] = useState<TenantUserItem | null>(null);
   const [userOverrides, setUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState('');
   const [isSavingUser, setIsSavingUser] = useState(false);
 
   const fetchUsersAndRoles = async () => {
     setIsLoading(true);
     try {
-      const [uData, rData, pData] = await Promise.all([
+      const [uData, rData, pData, bData] = await Promise.all([
         unifiedTransport.get<any>('/api/organization/users'),
         unifiedTransport.get<any>('/api/rbac/roles'),
-        unifiedTransport.get<any>('/api/rbac/permissions')
+        unifiedTransport.get<any>('/api/rbac/permissions'),
+        unifiedTransport.get<any>('/api/organization/branches')
       ]);
 
       if (uData && uData.data) setUsers(uData.data);
       if (rData && rData.data) setRoles(rData.data);
       if (pData && pData.data?.permissions) setPermissions(pData.data.permissions);
+      if (bData && bData.data) setBranches(bData.data.filter((item: any) => item.isActive));
     } catch (err) {
       console.warn('[UserMgmt] Fetch error, using memory fallback:', err);
     } finally {
@@ -53,13 +57,16 @@ export const UserManagement: React.FC = () => {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUsername.trim()) return;
+    if (!newUsername.trim() || !newBranchId) {
+      setFeedback({ type: 'error', message: 'أدخل اسم المستخدم وحدد فرعاً واحداً قبل الحفظ.' });
+      return;
+    }
 
     try {
       await unifiedTransport.post('/api/organization/users', {
         username: newUsername.trim(),
         role: newRole,
-        branchId: newBranchId || null,
+        branchId: newBranchId,
         roleIds: [newRole]
       });
 
@@ -88,6 +95,7 @@ export const UserManagement: React.FC = () => {
   const openUserDrawer = async (user: TenantUserItem) => {
     setSelectedUser(user);
     setSelectedUserRoles(user.assignedRoles || [user.role]);
+    setSelectedBranchId(user.branchId || '');
     setUserOverrides({});
 
     try {
@@ -101,8 +109,18 @@ export const UserManagement: React.FC = () => {
     if (!selectedUser) return;
     setIsSavingUser(true);
     try {
-      // Update roles
-      await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/roles`, { roleIds: selectedUserRoles });
+      if (!selectedBranchId) {
+        throw new Error('يجب تعيين الموظف إلى فرع واحد.');
+      }
+      if (selectedBranchId !== (selectedUser.branchId || '')) {
+        await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/branch`, { branchId: selectedBranchId });
+      }
+
+      // Update roles in the selected branch scope.
+      await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/roles`, {
+        roleIds: selectedUserRoles,
+        branchId: selectedBranchId
+      });
 
       // Save each override
       for (const [permKey, effect] of Object.entries(userOverrides)) {
@@ -300,9 +318,10 @@ export const UserManagement: React.FC = () => {
                   onChange={(e) => setNewBranchId(e.target.value)}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
-                  <option value="">جميع الفروع (أو إدارة مركزية)</option>
-                  <option value="branch-01">الفرع الرئيسي (فرع الأمل)</option>
-                  <option value="branch-02">فرع النور</option>
+                  <option value="">اختر فرعاً واحداً</option>
+                  {branches.map(branch => (
+                    <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
+                  ))}
                 </select>
               </div>
 
@@ -346,6 +365,21 @@ export const UserManagement: React.FC = () => {
 
             {/* Content Scrollable */}
             <div className="flex-1 overflow-y-auto py-4 space-y-4 custom-scrollbar">
+              {/* Single branch assignment */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
+                <label className="block text-xs font-black text-slate-700 mb-2">الفرع الوحيد المخصص للموظف</label>
+                <select
+                  value={selectedBranchId}
+                  onChange={(e) => setSelectedBranchId(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                >
+                  <option value="">اختر فرعاً واحداً</option>
+                  {branches.map(branch => (
+                    <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
+                  ))}
+                </select>
+              </div>
+
               {/* Role multi-selector */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
                 <h4 className="text-xs font-black text-slate-700 mb-2">الأدوار الممنوحة (Roles)</h4>
