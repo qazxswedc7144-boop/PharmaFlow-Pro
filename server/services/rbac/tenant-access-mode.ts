@@ -17,3 +17,18 @@ export function resolveTenantAccessMode(input: TenantAccessModeInput): TenantAcc
   if (input.activeTenantUserCount === 1 && input.branchCount === 1) return 'SINGLE_USER';
   return 'RBAC';
 }
+
+/** Returns explicit tenant permissions for open modes; platform controls never pass through. */
+export function getOpenTenantPermissionKeys(
+  mode: TenantAccessMode,
+  permissionKeys: string[]
+): string[] {
+  if (mode !== 'OWNER' && mode !== 'SINGLE_USER') return [];
+  return permissionKeys.filter((key) =>
+    typeof key === 'string' &&
+    key.trim().length > 0 &&
+    key !== '*' &&
+    !key.startsWith('platform.') &&
+    key !== 'system.admin_reset'
+  );
+}
