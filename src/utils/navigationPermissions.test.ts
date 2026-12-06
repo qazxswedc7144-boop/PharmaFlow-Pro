@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attemptNavigation, hasNavigationPermission } from './navigationPermissions';
+import { attemptNavigation, hasNavigationPermission, resolveNavigationTarget } from './navigationPermissions';
 
 describe('navigation authorization', () => {
   const deny = () => false;
   const allow = () => true;
 
   it('denies NO_ACCESS on all critical operational sections', () => {
-    for (const section of ['sales', 'purchases', 'inventory', 'security-audit']) {
+    for (const section of ['sales', 'purchases', 'inventory', 'security-audit', 'audit-history']) {
       expect(hasNavigationPermission(section, deny, deny)).toBe(false);
     }
   });
@@ -18,7 +18,7 @@ describe('navigation authorization', () => {
     expect(hasNavigationPermission('purchases', (key) => key === 'purchases.invoice.create', deny)).toBe(false);
     expect(hasNavigationPermission('inventory', (key) => key === 'inventory.product.view', deny)).toBe(true);
     expect(hasNavigationPermission('inventory', (key) => key === 'inventory.stock.adjust', deny)).toBe(false);
-    expect(hasNavigationPermission('security-audit', (key) => key === 'settings.security.view', deny)).toBe(true);
+    expect(hasNavigationPermission('security-audit', (key) => key === 'settings.security.view', deny)).toBe(true);\n    expect(hasNavigationPermission('audit-history', (key) => key === 'settings.audit.view', deny)).toBe(true);
   });
 
   it('keeps dashboard as the safe authenticated landing page', () => {
@@ -46,4 +46,17 @@ describe('navigation authorization', () => {
   it('allows navigation when the read permission is explicitly granted', () => {
     expect(attemptNavigation('sales', (key) => key === 'sales.invoice.view', deny, vi.fn())).toBe(true);
   });
+});
+
+describe('direct URL authorization', () => {
+  it.each(['sales', 'purchases', 'inventory', 'audit-history'])(
+    'redirects a direct URL for %s to dashboard and reports the same denial',
+    (route) => {
+      const toast = vi.fn();
+      const target = resolveNavigationTarget(route, () => false, () => false, () => toast('لا توجد صلاحية'));
+      expect(target).toBe('dashboard');
+      expect(toast).toHaveBeenCalledOnce();
+      expect(toast).toHaveBeenCalledWith('لا توجد صلاحية');
+    }
+  );
 });
