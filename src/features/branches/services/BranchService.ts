@@ -276,7 +276,7 @@ export class BranchService {
   static async saveBranch(branch: Partial<Branch>): Promise<string> {
     const isNew = !branch.id;
     const now = new Date().toISOString();
-    const id = branch.id || `BRH-${Date.now()}`;
+    let id = branch.id || `BRH-${Date.now()}`;
 
     // Validate uniqueness of code on creation
     if (isNew && branch.code) {
@@ -326,6 +326,7 @@ export class BranchService {
     }
     if (isNew) {
       payload.id = serverResponse.data.id;
+      id = serverResponse.data.id;
     }
 
     // If marked as isMain, clear isMain on other branches
