@@ -24,6 +24,9 @@ vi.mock("../middleware/tenant.middleware.js", () => ({
 vi.mock("../middleware/permission.middleware.js", () => ({
   requirePermission: () => (_req: any, _res: any, next: () => void) => next()
 }));
+vi.mock("../database/prisma.js", () => ({
+  prisma: { isConnected: () => true }
+}));
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: {
     getTenantPermissions: () => [
