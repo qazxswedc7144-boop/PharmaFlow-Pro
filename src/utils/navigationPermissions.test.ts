@@ -18,7 +18,8 @@ describe('navigation authorization', () => {
     expect(hasNavigationPermission('purchases', (key) => key === 'purchases.invoice.create', deny)).toBe(false);
     expect(hasNavigationPermission('inventory', (key) => key === 'inventory.product.view', deny)).toBe(true);
     expect(hasNavigationPermission('inventory', (key) => key === 'inventory.stock.adjust', deny)).toBe(false);
-    expect(hasNavigationPermission('security-audit', (key) => key === 'settings.security.view', deny)).toBe(true);\n    expect(hasNavigationPermission('audit-history', (key) => key === 'settings.audit.view', deny)).toBe(true);
+    expect(hasNavigationPermission('security-audit', (key) => key === 'settings.security.view', deny)).toBe(true);
+    expect(hasNavigationPermission('audit-history', (key) => key === 'settings.audit.view', deny)).toBe(true);
   });
 
   it('keeps dashboard as the safe authenticated landing page', () => {
