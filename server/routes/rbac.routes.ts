@@ -300,12 +300,12 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
       tenantId, id, authReq.user?.role, requestedBranchId
     );
     res.setHeader("Cache-Control", "private, no-store");
-    res.json({
+    return res.json({
       success: true,
       data: { userId: id, effectivePermissions: Array.from(permissions) }
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 
