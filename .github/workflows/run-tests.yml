@@ -58,6 +58,7 @@ jobs:
           server/tests/projection-event-bus-transaction-context.test.ts
           server/tests/tenant-isolation-hardening.test.ts
           server/tests/organization-users-tenant-isolation.test.ts
+          server/tests/organization-user-manage.test.ts
           server/tests/organization-branch-management.test.ts
           server/tests/organization-user-branch-assignment.test.ts
           server/tests/rbac-matrix-tenant-scope.test.ts
