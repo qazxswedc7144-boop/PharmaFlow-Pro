@@ -1107,7 +1107,7 @@ function MainLayout() {
                   case 'backup': return <BackupManagement />;
                   case '403': return <Dashboard lang="ar" onNavigate={handleNav} />;
  
-                  default: return <ProtectedRoute><Dashboard lang="ar" onNavigate={handleNav} /></ProtectedRoute>;
+                  default: return <Dashboard lang="ar" onNavigate={handleNav} />;
                 }
               })()}
             </Suspense>
