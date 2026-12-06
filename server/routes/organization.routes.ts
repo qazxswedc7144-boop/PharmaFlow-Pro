@@ -144,44 +144,141 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
 router.post("/users", requirePermission("users.create"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { username, role = "CASHIER", branchId, isActive = true } = req.body;
 
-    if (!username || !username.trim()) {
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!username || typeof username !== "string" || !username.trim()) {
       res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
       return;
     }
+    if (!branchId || typeof branchId !== "string") {
+      res.status(400).json({ success: false, error: "يجب تعيين الموظف إلى فرع واحد" });
+      return;
+    }
+    if (typeof isActive !== "boolean") {
+      res.status(400).json({ success: false, error: "حالة التفعيل غير صالحة" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
+    }
 
-    const newUser = {
-      id: `usr-${Date.now()}`,
-      username: username.trim(),
-      role,
-      branchId: branchId || null,
-      isActive,
-      createdAt: new Date()
-    };
+    const branch = await (prisma as any).branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true }
+    });
+    if (!branch) {
+      res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
+      return;
+    }
 
-    if (prisma.isConnected && prisma.isConnected() && (prisma as any).user) {
+    const createdUser = await (prisma as any).$transaction(async (tx: any) => {
+      const user = await tx.user.create({
+        data: {
+          username: username.trim(),
+          passwordHash: "secure_placeholder_hash",
+          role: role as any,
+          isActive
+        }
+      });
+      await tx.tenantUser.create({
+        data: { tenantId, userId: user.id, role }
+      });
+      await tx.branchUser.create({
+        data: { tenantId, branchId, userId: user.id, isDefault: true }
+      });
+      return user;
+    });
+
+    const roleIds = Array.isArray(req.body.roleIds) ? req.body.roleIds : [];
+    if (roleIds.length > 0) {
       try {
-        await (prisma as any).user.create({
-          data: {
-            username: newUser.username,
-            passwordHash: "secure_placeholder_hash",
-            role: newUser.role as any,
-            isActive: newUser.isActive
-          }
-        });
-      } catch (err) {
-        console.warn('[OrgRoutes] DB user create fallback:', (err as Error).message);
+        await RoleService.assignUserRoles(tenantId, createdUser.id, roleIds, branchId);
+      } catch (assignmentError) {
+        await (prisma as any).user.delete({ where: { id: createdUser.id } });
+        throw assignmentError;
       }
     }
 
-    // Assign initial role if specified
-    if (req.body.roleIds && Array.isArray(req.body.roleIds)) {
-      await RoleService.assignUserRoles(tenantId, newUser.id, req.body.roleIds, branchId);
+    PermissionService.invalidateUserCache(tenantId, createdUser.id);
+    res.status(201).json({
+      success: true,
+      data: {
+        id: createdUser.id,
+        username: createdUser.username,
+        role: createdUser.role,
+        branchId,
+        isActive: createdUser.isActive,
+        createdAt: createdUser.createdAt
+      },
+      message: "تم إنشاء المستخدم وربطه بالمؤسسة والفرع المحدد بنجاح"
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * PUT /api/organization/users/:id/branch
+ * Change the single branch assigned to a tenant user.
+ */
+router.put("/users/:id/branch", requirePermission("users.update"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const { branchId } = req.body;
+
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!id || !branchId || typeof branchId !== "string") {
+      res.status(400).json({ success: false, error: "معرف المستخدم والفرع مطلوبان" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
     }
 
-    res.status(201).json({ success: true, data: newUser, message: "تم إنشاء المستخدم بنجاح" });
+    const [user, branch] = await Promise.all([
+      (prisma as any).user.findFirst({
+        where: { id, tenantUsers: { some: { tenantId } } },
+        select: { id: true }
+      }),
+      (prisma as any).branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true }
+      })
+    ]);
+    if (!user) {
+      res.status(404).json({ success: false, error: "المستخدم غير موجود" });
+      return;
+    }
+    if (!branch) {
+      res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
+      return;
+    }
+
+    await (prisma as any).$transaction(async (tx: any) => {
+      await tx.branchUser.deleteMany({ where: { tenantId, userId: id } });
+      await tx.branchUser.create({
+        data: { tenantId, branchId, userId: id, isDefault: true }
+      });
+    });
+
+    const currentRoles = await RoleService.getUserRoles(tenantId, id);
+    if (currentRoles.length > 0) {
+      await RoleService.assignUserRoles(tenantId, id, currentRoles.map((binding) => binding.roleId), branchId);
+    }
+    PermissionService.invalidateUserCache(tenantId, id);
+    res.json({ success: true, data: { userId: id, branchId }, message: "تم تحديث فرع الموظف بنجاح" });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
