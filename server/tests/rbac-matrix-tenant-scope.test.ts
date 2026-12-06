@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   duplicateRole: vi.fn(),
   setUserPermissionOverride: vi.fn(),
   removeUserPermissionOverride: vi.fn(),
+  userFindFirst: vi.fn(),
   getUserEffectivePermissions: vi.fn()
 }));
 
@@ -29,7 +30,7 @@ vi.mock("../middleware/permission.middleware.js", () => ({
   requirePermission: () => (_req: any, _res: any, next: () => void) => next()
 }));
 vi.mock("../database/prisma.js", () => ({
-  prisma: { isConnected: () => true }
+  prisma: { isConnected: () => true, user: { findFirst: mocks.userFindFirst } }
 }));
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: {
@@ -78,6 +79,7 @@ describe("RBAC matrix tenant scope and persistence", () => {
     mocks.getRoleById.mockResolvedValue({
       id: "role-custom-a", tenantId: "TENANT-A", name: "Cashier Custom", isSystemRole: false, permissions: ["sales.invoice.view"]
     });
+    mocks.userFindFirst.mockResolvedValue({ id: "user-a" });
     mocks.updateRole.mockImplementation(async (_tenantId: string, id: string, data: any) => ({
       id, tenantId: "TENANT-A", name: "Cashier Custom", isSystemRole: false, permissions: data.permissions
     }));
@@ -134,6 +136,17 @@ describe("RBAC matrix tenant scope and persistence", () => {
     });
     expect(response.status).toBe(404);
     expect(mocks.duplicateRole).not.toHaveBeenCalled();
+  });
+
+  it("does not allow overrides for a user outside the active tenant", async () => {
+    mocks.userFindFirst.mockResolvedValueOnce(null);
+    const response = await fetch(`${baseUrl}/api/rbac/users/foreign-user/overrides`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ permissionKey: "sales.invoice.view", effect: "ALLOW" })
+    });
+    expect(response.status).toBe(404);
+    expect(mocks.setUserPermissionOverride).not.toHaveBeenCalled();
   });
 
   it("rejects platform permission overrides on create and delete", async () => {
