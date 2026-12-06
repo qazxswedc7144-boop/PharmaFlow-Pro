@@ -456,10 +456,11 @@ router.get("/users/:id/permission-breakdown", requirePermission("users.roles.man
     for (const binding of scopedBindings) {
       const role = await RoleService.getRoleById(binding.roleId, tenantId);
       const roleKeys = role?.permissions || PermissionService.getSystemRolePermissions(binding.roleName || "");
+      const bindingRoleName = binding.roleName || role?.name || binding.roleId;
       for (const key of roleKeys) {
         if (!validKeys.has(key)) continue;
         const names = roleGrants.get(key) || [];
-        if (!names.includes(binding.roleName)) names.push(binding.roleName);
+        if (!names.includes(bindingRoleName)) names.push(bindingRoleName);
         roleGrants.set(key, names);
       }
     }
