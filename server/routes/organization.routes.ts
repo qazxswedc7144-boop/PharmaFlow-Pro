@@ -332,6 +332,69 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
 });
 
 /**
+ * PUT /api/organization/users/:id/profile
+ * Update tenant-visible account identity fields without changing shared accounts.
+ */
+router.put("/users/:id/profile", requirePermission("users.update"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id || !username) return res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).user) {
+      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+    }
+    const target = await (prisma as any).user.findFirst({
+      where: { id, tenantUsers: { some: { tenantId } } },
+      select: { id: true, username: true, _count: { select: { tenantUsers: true } } }
+    });
+    if (!target) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
+    if (target.username !== username && target._count?.tenantUsers > 1) {
+      return res.status(409).json({ success: false, error: "لا يمكن تغيير اسم حساب مشترك بين مؤسسات متعددة من داخل مؤسسة واحدة" });
+    }
+    if (target.username !== username) {
+      await (prisma as any).user.updateMany({
+        where: { id, tenantUsers: { some: { tenantId } } },
+        data: { username }
+      });
+    }
+    PermissionService.invalidateUserCache(tenantId, id);
+    return res.json({ success: true, data: { id, username }, message: "تم تحديث بيانات الموظف" });
+  } catch (error: any) {
+    const status = error?.code === "P2002" ? 409 : 500;
+    return res.status(status).json({ success: false, error: status === 409 ? "اسم المستخدم مستخدم بالفعل" : error.message });
+  }
+});
+
+/**
+ * POST /api/organization/users/:id/deactivate
+ * Safely deactivate only this tenant membership; never delete the global account.
+ */
+router.post("/users/:id/deactivate", requirePermission("users.delete"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id) return res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).tenantUser) {
+      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+    }
+    const result = await (prisma as any).tenantUser.updateMany({
+      where: { userId: id, tenantId },
+      data: { isActive: false }
+    });
+    if (!result?.count) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
+    PermissionService.invalidateUserCache(tenantId, id);
+    return res.json({ success: true, data: { id, isActive: false }, message: "تم تعطيل عضوية الموظف في هذه المؤسسة فقط" });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * PUT /api/organization/users/:id/branch
  * Change the single branch assigned to a tenant user.
  */

@@ -5,13 +5,12 @@ import {
   CheckCircle2, XCircle, Sliders, 
   X, Check, AlertCircle, RefreshCw
 } from 'lucide-react';
-import { TenantUserItem, RoleItem, PermissionDefinition } from '../types';
+import { TenantUserItem, RoleItem, PermissionBreakdownItem } from '../types';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 
 export const UserManagement: React.FC = () => {
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
-  const [permissions, setPermissions] = useState<PermissionDefinition[]>([]);
   const [branches, setBranches] = useState<Array<{ id: string; name: string; code: string; isActive: boolean }>>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -27,6 +26,10 @@ export const UserManagement: React.FC = () => {
   // Edit / Override drawer state
   const [selectedUser, setSelectedUser] = useState<TenantUserItem | null>(null);
   const [userOverrides, setUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
+  const [originalUserOverrides, setOriginalUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
+  const [permissionBreakdown, setPermissionBreakdown] = useState<PermissionBreakdownItem[]>([]);
+  const [selectedUsername, setSelectedUsername] = useState('');
+  const [selectedUserActive, setSelectedUserActive] = useState(true);
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [isSavingUser, setIsSavingUser] = useState(false);
@@ -34,16 +37,14 @@ export const UserManagement: React.FC = () => {
   const fetchUsersAndRoles = async () => {
     setIsLoading(true);
     try {
-      const [uData, rData, pData, bData] = await Promise.all([
+      const [uData, rData, bData] = await Promise.all([
         unifiedTransport.get<any>('/api/organization/users'),
         unifiedTransport.get<any>('/api/rbac/roles'),
-        unifiedTransport.get<any>('/api/rbac/permissions'),
         unifiedTransport.get<any>('/api/organization/branches')
       ]);
 
       if (uData && uData.data) setUsers(uData.data);
       if (rData && rData.data) setRoles(rData.data);
-      if (pData && pData.data?.permissions) setPermissions(pData.data.permissions);
       if (bData && bData.data) setBranches(bData.data.filter((item: any) => item.isActive));
     } catch (err) {
       console.warn('[UserMgmt] Fetch error, using memory fallback:', err);
@@ -86,28 +87,37 @@ export const UserManagement: React.FC = () => {
 
   const handleToggleActive = async (user: TenantUserItem) => {
     try {
-      await unifiedTransport.put(`/api/organization/users/${user.id}/status`, { isActive: !user.isActive });
+      if (user.isActive) await unifiedTransport.post(`/api/organization/users/${user.id}/deactivate`, {});
+      else await unifiedTransport.put(`/api/organization/users/${user.id}/status`, { isActive: true });
       setUsers(users.map(u => u.id === user.id ? { ...u, isActive: !u.isActive } : u));
-      setFeedback({ 
-        type: 'success', 
-        message: !user.isActive ? `تم تفعيل عضوية ${user.username} في المؤسسة` : `تم تعطيل عضوية ${user.username} في المؤسسة`
-      });
-    } catch {
-      setFeedback({ type: 'error', message: 'فشل تغيير حالة تفعيل المستخدم' });
+      setFeedback({ type: 'success', message: user.isActive ? `تم تعطيل عضوية ${user.username} في المؤسسة` : `تم تفعيل عضوية ${user.username} في المؤسسة` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'فشل تغيير حالة عضوية المستخدم' });
     }
   };
 
   const openUserDrawer = async (user: TenantUserItem) => {
     setSelectedUser(user);
+    setSelectedUsername(user.username);
+    setSelectedUserActive(user.isActive);
     const assignedNames = user.assignedRoles || [user.role];
     setSelectedUserRoles(roles.filter(role => assignedNames.includes(role.name) || assignedNames.includes(role.id)).map(role => role.id));
     setSelectedBranchId(user.branchId || '');
     setUserOverrides({});
-
+    setOriginalUserOverrides({});
+    setPermissionBreakdown([]);
     try {
-      await unifiedTransport.get(`/api/rbac/users/${user.id}/effective-permissions`);
+      const branchQuery = user.branchId ? `?branchId=${encodeURIComponent(user.branchId)}` : '';
+      const response = await unifiedTransport.get<any>(`/api/rbac/users/${user.id}/permission-breakdown${branchQuery}`);
+      const rows: PermissionBreakdownItem[] = response?.data?.permissionBreakdown || [];
+      const safeRows = rows.filter(item => !item.key.startsWith('platform.') && item.key !== 'system.admin_reset');
+      const existing = Object.fromEntries(safeRows.filter(item => item.override).map(item => [item.key, item.override as 'ALLOW' | 'DENY']));
+      setPermissionBreakdown(safeRows);
+      setUserOverrides(existing);
+      setOriginalUserOverrides(existing);
     } catch (e) {
-      console.warn('Could not load effective perms:', e);
+      console.warn('Could not load permission breakdown:', e);
+      setFeedback({ type: 'error', message: 'تعذر تحميل مصادر الصلاحيات الفعلية لهذا الموظف' });
     }
   };
 
@@ -115,8 +125,14 @@ export const UserManagement: React.FC = () => {
     if (!selectedUser) return;
     setIsSavingUser(true);
     try {
-      if (!selectedBranchId) {
-        throw new Error('يجب تعيين الموظف إلى فرع واحد.');
+      if (!selectedUsername.trim()) throw new Error('اسم المستخدم مطلوب.');
+      if (!selectedBranchId) throw new Error('يجب تعيين الموظف إلى فرع واحد.');
+      if (selectedUsername.trim() !== selectedUser.username) {
+        await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/profile`, { username: selectedUsername.trim() });
+      }
+      if (selectedUserActive !== selectedUser.isActive) {
+        if (selectedUserActive) await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/status`, { isActive: true });
+        else await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/deactivate`, {});
       }
       if (selectedBranchId !== (selectedUser.branchId || '')) {
         await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/branch`, { branchId: selectedBranchId });
@@ -128,12 +144,16 @@ export const UserManagement: React.FC = () => {
         branchId: selectedBranchId
       });
 
-      // Save each override
-      for (const [permKey, effect] of Object.entries(userOverrides)) {
-        await unifiedTransport.post(`/api/rbac/users/${selectedUser.id}/overrides`, { permissionKey: permKey, effect });
+      const overrideKeys = new Set([...Object.keys(originalUserOverrides), ...Object.keys(userOverrides)]);
+      for (const permKey of overrideKeys) {
+        if (permKey.startsWith('platform.') || permKey === 'system.admin_reset') continue;
+        const before = originalUserOverrides[permKey];
+        const after = userOverrides[permKey];
+        if (before === after) continue;
+        if (after) await unifiedTransport.post(`/api/rbac/users/${selectedUser.id}/overrides`, { permissionKey: permKey, effect: after });
+        else await unifiedTransport.delete(`/api/rbac/users/${selectedUser.id}/overrides/${encodeURIComponent(permKey)}`);
       }
-
-      setFeedback({ type: 'success', message: 'تم حفظ استثناءات وأدوار المستخدم بنجاح.' });
+      setFeedback({ type: 'success', message: 'تم حفظ بيانات الموظف وحالته وفرعه وأدواره واستثناءاته بنجاح.' });
       setSelectedUser(null);
       fetchUsersAndRoles();
     } catch {
@@ -380,6 +400,21 @@ export const UserManagement: React.FC = () => {
 
             {/* Content Scrollable */}
             <div className="flex-1 overflow-y-auto py-4 space-y-4 custom-scrollbar">
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60 space-y-3">
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-2">اسم المستخدم</label>
+                  <input value={selectedUsername} onChange={(e) => setSelectedUsername(e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800" />
+                  <p className="text-[10px] text-slate-400 mt-1">لا يسمح الخادم بتغيير اسم الحساب إذا كان مشتركاً بين مؤسسات متعددة.</p>
+                </div>
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-2">حالة عضوية الموظف</label>
+                  <select value={selectedUserActive ? 'active' : 'inactive'} onChange={(e) => setSelectedUserActive(e.target.value === 'active')} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800">
+                    <option value="active">نشط</option>
+                    <option value="inactive">معطل في هذه المؤسسة</option>
+                  </select>
+                </div>
+              </div>
+
               {/* Single branch assignment */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
                 <label className="block text-xs font-black text-slate-700 mb-2">الفرع الوحيد المخصص للموظف</label>
@@ -426,62 +461,31 @@ export const UserManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Permission overrides list */}
               <div>
-                <h4 className="text-xs font-black text-slate-700 mb-2">
-                  استثناءات الصلاحيات الفردية (Granular Overrides)
-                </h4>
-                <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
-                  {permissions.slice(0, 20).map((perm) => {
+                <h4 className="text-xs font-black text-slate-700 mb-1">مصفوفة صلاحيات الموظف ومصدر كل صلاحية</h4>
+                <p className="text-[10px] text-slate-500 mb-2">يوضح المصدر الدور المانح أو استثناء ALLOW/DENY، والنتيجة الفعلية بعد تطبيق قاعدة DENY.</p>
+                <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                  {permissionBreakdown.map((perm) => {
                     const currentOverride = userOverrides[perm.key];
+                    const sourceText = currentOverride === 'DENY' ? 'محجوبة باستثناء DENY'
+                      : currentOverride === 'ALLOW' ? 'ممنوحة باستثناء ALLOW'
+                      : perm.grantedByRoles.length ? `ممنوحة من الدور: ${perm.grantedByRoles.join('، ')}` : 'غير ممنوحة من الأدوار';
                     return (
-                      <div 
-                        key={perm.key}
-                        className="flex items-center justify-between p-2.5 bg-white hover:bg-slate-50 rounded-xl border border-slate-100 text-xs"
-                      >
-                        <div>
-                          <span className="font-bold text-slate-700 block">{perm.description}</span>
-                          <span className="font-mono text-[10px] text-slate-400">{perm.key}</span>
+                      <div key={perm.key} className="p-2.5 bg-white rounded-xl border border-slate-100 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-700 block">{perm.description}</span>
+                            <span className="font-mono text-[10px] text-slate-400">{perm.key}</span>
+                            <span className="block text-[10px] text-slate-500 mt-1">{sourceText}</span>
+                          </div>
+                          <span className={`shrink-0 px-2 py-1 rounded-lg text-[10px] font-black ${perm.effective ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                            {perm.effective ? 'النتيجة: مسموح' : 'النتيجة: محجوب'}
+                          </span>
                         </div>
-
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUserOverrides(prev => {
-                                const next = { ...prev };
-                                if (next[perm.key] === 'ALLOW') delete next[perm.key];
-                                else next[perm.key] = 'ALLOW';
-                                return next;
-                              });
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
-                              currentOverride === 'ALLOW' 
-                                ? 'bg-emerald-600 text-white' 
-                                : 'bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700'
-                            }`}
-                          >
-                            سماح (ALLOW)
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUserOverrides(prev => {
-                                const next = { ...prev };
-                                if (next[perm.key] === 'DENY') delete next[perm.key];
-                                else next[perm.key] = 'DENY';
-                                return next;
-                              });
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
-                              currentOverride === 'DENY' 
-                                ? 'bg-red-600 text-white' 
-                                : 'bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700'
-                            }`}
-                          >
-                            حجب (DENY)
-                          </button>
+                        <div className="flex flex-wrap items-center gap-1 mt-2">
+                          <button type="button" onClick={() => setUserOverrides(prev => { const next = { ...prev }; if (next[perm.key] === 'ALLOW') delete next[perm.key]; else next[perm.key] = 'ALLOW'; return next; })} className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${currentOverride === 'ALLOW' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}`}>سماح ALLOW</button>
+                          <button type="button" onClick={() => setUserOverrides(prev => { const next = { ...prev }; if (next[perm.key] === 'DENY') delete next[perm.key]; else next[perm.key] = 'DENY'; return next; })} className={`px-2.5 py-1 rounded-lg text-[10px] font-black ${currentOverride === 'DENY' ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-600'}`}>حجب DENY</button>
+                          {currentOverride && <button type="button" onClick={() => setUserOverrides(prev => { const next = { ...prev }; delete next[perm.key]; return next; })} className="px-2.5 py-1 rounded-lg text-[10px] font-black bg-amber-50 text-amber-700">إزالة الاستثناء</button>}
                         </div>
                       </div>
                     );

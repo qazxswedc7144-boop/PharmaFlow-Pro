@@ -431,6 +431,60 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
 });
 
 /**
+ * GET /api/rbac/users/:id/permission-breakdown
+ * Explain every tenant permission: role grants, individual override and final result.
+ */
+router.get("/users/:id/permission-breakdown", requirePermission("users.roles.manage"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const userId = req.params.id;
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!userId) return res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
+    const requesterRole = authReq.user?.role;
+    if (!requesterRole) return res.status(403).json({ success: false, error: "دور المستخدم الطالب غير متوفر" });
+    const branchId = typeof req.query.branchId === "string" && req.query.branchId.trim() ? req.query.branchId.trim() : null;
+    const [bindings, overrides, effective] = await Promise.all([
+      RoleService.getUserRoles(tenantId, userId),
+      RoleService.getUserPermissionOverrides(tenantId, userId),
+      AuthorizationService.getUserEffectivePermissions(tenantId, userId, requesterRole, branchId)
+    ]);
+    const tenantPermissions = PermissionService.getTenantPermissions();
+    const validKeys = new Set(tenantPermissions.map(({ key }) => key));
+    const scopedBindings = bindings.filter(binding => !branchId || !binding.branchId || binding.branchId === branchId);
+    const roleGrants = new Map<string, string[]>();
+    for (const binding of scopedBindings) {
+      const role = await RoleService.getRoleById(binding.roleId, tenantId);
+      const roleKeys = role?.permissions || PermissionService.getSystemRolePermissions(binding.roleName || "");
+      for (const key of roleKeys) {
+        if (!validKeys.has(key)) continue;
+        const names = roleGrants.get(key) || [];
+        if (!names.includes(binding.roleName)) names.push(binding.roleName);
+        roleGrants.set(key, names);
+      }
+    }
+    const overrideMap = new Map(
+      overrides.filter(item => validKeys.has(item.permissionKey) && ["ALLOW", "DENY"].includes(item.effect))
+        .map(item => [item.permissionKey, item.effect])
+    );
+    const permissionBreakdown = tenantPermissions.map(permission => {
+      const grantedByRoles = roleGrants.get(permission.key) || [];
+      const override = overrideMap.get(permission.key) || null;
+      return {
+        ...permission,
+        grantedByRoles,
+        override,
+        effective: effective.has(permission.key),
+        source: override === "DENY" ? "DENY" : override === "ALLOW" ? "ALLOW" : grantedByRoles.length ? "ROLE" : "NONE"
+      };
+    });
+    return res.json({ success: true, data: { userId, branchId, permissionBreakdown } });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * GET /api/rbac/users/:id/effective-permissions
  * Get user computed effective permissions
  */

@@ -132,13 +132,24 @@ export const RoleManagement: React.FC = () => {
     }
   };
 
-  // Group permissions by module
+  const getPermissionSection = (permission: PermissionDefinition) => {
+    if (permission.key.startsWith('accounting.voucher.')) return 'قبض/صرف';
+    const labels: Record<string, string> = {
+      sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'الحسابات',
+      reports: 'التقارير', archive: 'أرشيف المستندات', settings: 'الإعدادات', users: 'إدارة المستخدمين',
+      organization: 'المؤسسة', branches: 'الفروع', partners: 'العملاء والموردون والشركاء',
+      sync: 'المزامنة', api: 'التكاملات البرمجية'
+    };
+    return labels[permission.module] || permission.module;
+  };
+  const getActionLabel = (action: string) => ({
+    view: 'قراءة', create: 'إضافة', edit: 'تعديل', delete: 'حذف', approve: 'اعتماد',
+    export: 'تصدير', manage: 'إدارة', post: 'ترحيل', reconcile: 'تسوية', adjust: 'تسوية'
+  } as Record<string, string>)[action] || action;
   const modulesGrouped: Record<string, PermissionDefinition[]> = {};
-  for (const perm of permissions) {
-    if (!modulesGrouped[perm.module]) {
-      modulesGrouped[perm.module] = [];
-    }
-    modulesGrouped[perm.module]!.push(perm);
+  for (const perm of permissions.filter(p => !p.key.startsWith('platform.') && p.key !== 'system.admin_reset')) {
+    const section = getPermissionSection(perm);
+    (modulesGrouped[section] ||= []).push(perm);
   }
 
   return (
@@ -311,10 +322,8 @@ export const RoleManagement: React.FC = () => {
                   <div className="space-y-3">
                     {Object.entries(modulesGrouped).map(([modName, perms]) => (
                       <div key={modName} className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-xs font-black text-slate-700 uppercase tracking-wider">
-                            وحدة {modName} ({perms.length})
-                          </span>
+                        <div className="flex flex-col items-center justify-center text-center mb-3 gap-1">
+                          <span className="text-xs font-black text-slate-700">{modName} ({perms.length})</span>
                           <button
                             type="button"
                             onClick={() => {
@@ -333,31 +342,22 @@ export const RoleManagement: React.FC = () => {
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {perms.map(p => {
-                            const isChecked = selectedPermissions.includes(p.key);
-                            return (
-                              <div
-                                key={p.key}
-                                onClick={() => togglePermission(p.key)}
-                                className={`p-2 rounded-xl text-xs cursor-pointer border transition-all flex items-center gap-2 ${
-                                  isChecked 
-                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-bold' 
-                                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                                }`}
-                              >
-                                <div className={`w-4 h-4 rounded-md flex items-center justify-center border text-[10px] ${
-                                  isChecked ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300'
-                                }`}>
-                                  {isChecked && <Check size={11} />}
-                                </div>
-                                <div className="truncate">
-                                  <span className="block text-[11px] font-bold">{p.description}</span>
-                                  <span className="block text-[9px] font-mono text-slate-400">{p.key}</span>
-                                </div>
+                        <div className="space-y-3">
+                          {Array.from({ length: Math.ceil(perms.length / 4) }, (_, rowIndex) => perms.slice(rowIndex * 4, rowIndex * 4 + 4)).map((row, rowIndex) => (
+                            <div key={`${modName}-row-${rowIndex}`} className="space-y-1.5">
+                              <div className="grid grid-cols-4 gap-1" dir="rtl">
+                                {row.map(p => <div key={`${p.key}-label`} title={p.description} className="min-w-0 text-center text-[10px] sm:text-xs font-bold text-slate-700 truncate px-0.5">{getActionLabel(p.action)}</div>)}
                               </div>
-                            );
-                          })}
+                              <div className="grid grid-cols-4 gap-1" dir="rtl">
+                                {row.map(p => {
+                                  const isChecked = selectedPermissions.includes(p.key);
+                                  return <label key={p.key} title={p.description} className={`min-h-9 flex items-center justify-center rounded-lg border cursor-pointer transition-colors ${isChecked ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-slate-200'}`}>
+                                    <input type="checkbox" checked={isChecked} onChange={() => togglePermission(p.key)} className="w-4 h-4 accent-emerald-700" aria-label={`${getActionLabel(p.action)}: ${p.description}`} />
+                                  </label>;
+                                })}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     ))}

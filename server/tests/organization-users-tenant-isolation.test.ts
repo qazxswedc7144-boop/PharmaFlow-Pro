@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   activeTenantId: "TENANT-A" as string | undefined,
   isConnected: vi.fn(),
   userFindMany: vi.fn(),
+  userFindFirst: vi.fn(),
   userUpdateMany: vi.fn(),
   tenantUserUpdateMany: vi.fn(),
   userUpdate: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock("../database/prisma.js", () => ({
     isConnected: mocks.isConnected,
     user: {
       findMany: mocks.userFindMany,
+      findFirst: mocks.userFindFirst,
       updateMany: mocks.userUpdateMany,
       update: mocks.userUpdate
     },
@@ -155,13 +157,16 @@ describe("Organization user routes tenant isolation", () => {
         });
     });
 
+    mocks.userFindFirst.mockImplementation(async ({ where }: any) => {
+      const user = usersStore.find((candidate) => candidate.id === where.id && candidate.tenantIds.includes(where.tenantUsers.some.tenantId));
+      return user ? { id: user.id, username: user.username, _count: { tenantUsers: user.tenantIds.length } } : null;
+    });
     mocks.userUpdateMany.mockImplementation(async (args?: any) => {
       let count = 0;
       for (const user of usersStore) {
         if (matchesTenantUsersFilter(user, args?.where)) {
-          if (typeof args?.data?.isActive === "boolean") {
-            user.isActive = args.data.isActive;
-          }
+          if (typeof args?.data?.username === "string") user.username = args.data.username;
+          if (typeof args?.data?.isActive === "boolean") user.isActive = args.data.isActive;
           count += 1;
         }
       }
@@ -188,6 +193,37 @@ describe("Organization user routes tenant isolation", () => {
       });
       server = undefined;
     }
+  });
+
+  describe("tenant-safe profile and deactivation", () => {
+    it("updates a single-tenant username through the active tenant scope", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/profile`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "cashier-renamed" })
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).data.username).toBe("cashier-renamed");
+      expect(mocks.userUpdateMany).toHaveBeenCalledWith({
+        where: { id: "user-a-2", tenantUsers: { some: { tenantId: "TENANT-A" } } },
+        data: { username: "cashier-renamed" }
+      });
+    });
+
+    it("refuses to rename a global account shared with another tenant", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-shared-ab/profile`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "shared-renamed" })
+      });
+      expect(response.status).toBe(409);
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("deactivates only the membership in the current tenant", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/deactivate`, { method: "POST" });
+      expect(response.status).toBe(200);
+      expect(mocks.tenantUserUpdateMany).toHaveBeenCalledWith({
+        where: { userId: "user-a-2", tenantId: "TENANT-A" }, data: { isActive: false }
+      });
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
   });
 
   describe("GET /api/organization/users", () => {
