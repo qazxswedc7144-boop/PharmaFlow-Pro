@@ -146,7 +146,7 @@ const FifoAuditTempPage = lazyWithRetry(() => import('@features/inventory/pages/
 import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { useAuthStore } from '@/store/authStore';
-import { attemptNavigation, hasNavigationPermission } from '@/utils/navigationPermissions';
+import { attemptNavigation, hasNavigationPermission, resolveNavigationTarget } from '@/utils/navigationPermissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
 import { useAutoBackup } from '@/hooks/useAutoBackup';
@@ -554,9 +554,14 @@ function MainLayout() {
       } else {
         // Do not render the requested route while authoritative permissions load.
         if (!permissionsLoaded) return;
-        if (!hasNavigationPermission(view, hasPermission, hasAnyPermission)) {
+        const authorizedView = resolveNavigationTarget(
+          view,
+          hasPermission,
+          hasAnyPermission,
+          () => addToast('لا توجد صلاحية', 'error')
+        );
+        if (authorizedView !== view) {
           // Replace the forbidden URL before the section can mount or fetch data.
-          addToast('لا توجد صلاحية', 'error');
           window.history.replaceState(null, '', '#/dashboard');
           view = 'dashboard';
           id = undefined;
