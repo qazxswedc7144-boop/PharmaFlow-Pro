@@ -47,7 +47,7 @@ export class RoleService {
         });
 
         if (dbRoles && dbRoles.length > 0) {
-          return dbRoles.map((r: any) => ({
+          const merged = dbRoles.map((r: any) => ({
             id: r.id,
             tenantId: r.tenantId,
             name: r.name,
@@ -57,6 +57,11 @@ export class RoleService {
             createdAt: r.createdAt,
             updatedAt: r.updatedAt
           }));
+          const knownIds = new Set(merged.map((role: RoleDefinition) => role.id));
+          for (const role of this.inMemoryRoles.values()) {
+            if (role.isSystemRole && !knownIds.has(role.id)) merged.push(role);
+          }
+          return merged;
         }
       } catch (err) {
         console.warn('[RoleService] DB fetch failed, falling back to memory store:', (err as Error).message);
