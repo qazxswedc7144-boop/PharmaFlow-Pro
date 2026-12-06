@@ -40,7 +40,7 @@ function getPermissionOperationLabel(permission: PermissionBreakdownItem, sectio
     'users.branch.assign': 'assign', 'sync.trigger': 'trigger', 'api.access': 'access'
   };
   const resourceKey = specialResourceKeys[permission.key] || resourceParts[resourceParts.length - 1] || '';
-  const descriptionLabel = permission.description.replace(/^(عرض|استعراض|مراقبة|متابعة|تصدير|إنشاء|إضافة|تعديل|حذف|إدارة|إصدار|إجراء)\s*/, '');
+  const descriptionLabel = String(permission.description || '').replace(/^(عرض|استعراض|مراقبة|متابعة|تصدير|إنشاء|إضافة|تعديل|حذف|إدارة|إصدار|إجراء)\s*/, '');
   const resource = PERMISSION_RESOURCE_LABELS[resourceKey] || resourceKey.replace(/[_-]/g, ' ') || descriptionLabel;
   return resource ? `${actionLabel} · ${resource}` : actionLabel;
 }
