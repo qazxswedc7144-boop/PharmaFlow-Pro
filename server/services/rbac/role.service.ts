@@ -110,30 +110,32 @@ export class RoleService {
     const cleanName = data.name.trim();
 
     if (isDbReady && prisma.customRole) {
+      if (!prisma.$transaction) {
+        throw new Error("ROLE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
+      }
       try {
-        const created = await prisma.customRole.create({
-          data: {
-            name: cleanName,
-            description: data.description || null,
-            tenantId,
-            isSystemRole: false
-          }
-        });
-
-        // Link permissions if any
-        if (data.permissions && data.permissions.length > 0 && prisma.permission && prisma.rolePermission) {
-          for (const key of data.permissions) {
-            let perm = await prisma.permission.findUnique({ where: { key } });
-            if (!perm) {
-              perm = await prisma.permission.create({
-                data: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' }
-              });
+        const created = await prisma.$transaction(async (tx: any) => {
+          const role = await tx.customRole.create({
+            data: {
+              name: cleanName,
+              description: data.description || null,
+              tenantId,
+              isSystemRole: false
             }
-            await prisma.rolePermission.create({
-              data: { roleId: created.id, permissionId: perm.id }
+          });
+
+          for (const key of data.permissions || []) {
+            const permission = await tx.permission.upsert({
+              where: { key },
+              create: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' },
+              update: {}
+            });
+            await tx.rolePermission.create({
+              data: { roleId: role.id, permissionId: permission.id }
             });
           }
-        }
+          return role;
+        });
 
         PermissionService.invalidateTenantCache(tenantId);
         return {
@@ -147,7 +149,7 @@ export class RoleService {
           updatedAt: created.updatedAt
         };
       } catch (err) {
-        console.warn('[RoleService] DB create failed, fallback to memory:', (err as Error).message);
+        throw new Error(`ROLE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
@@ -189,33 +191,35 @@ export class RoleService {
 
     const isDbReady = prisma.isConnected && prisma.isConnected();
     if (isDbReady && prisma.customRole) {
+      if (!prisma.$transaction) {
+        throw new Error("ROLE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
+      }
       try {
-        await prisma.customRole.update({
-          where: { id_tenantId: { id: roleId, tenantId } },
-          data: {
-            name: data.name ?? existing.name,
-            description: data.description !== undefined ? data.description : existing.description
-          }
-        });
+        await prisma.$transaction(async (tx: any) => {
+          await tx.customRole.update({
+            where: { id_tenantId: { id: roleId, tenantId } },
+            data: {
+              name: data.name ?? existing.name,
+              description: data.description !== undefined ? data.description : existing.description
+            }
+          });
 
-        if (data.permissions && prisma.rolePermission) {
-          // Delete old
-          await prisma.rolePermission.deleteMany({ where: { roleId } });
-          // Insert new
-          for (const key of data.permissions) {
-            let perm = await prisma.permission.findUnique({ where: { key } });
-            if (!perm) {
-              perm = await prisma.permission.create({
-                data: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' }
+          if (data.permissions !== undefined) {
+            await tx.rolePermission.deleteMany({ where: { roleId } });
+            for (const key of data.permissions) {
+              const permission = await tx.permission.upsert({
+                where: { key },
+                create: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' },
+                update: {}
+              });
+              await tx.rolePermission.create({
+                data: { roleId, permissionId: permission.id }
               });
             }
-            await prisma.rolePermission.create({
-              data: { roleId, permissionId: perm.id }
-            });
           }
-        }
+        });
       } catch (err) {
-        console.warn('[RoleService] DB update failed, using memory:', (err as Error).message);
+        throw new Error(`ROLE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
