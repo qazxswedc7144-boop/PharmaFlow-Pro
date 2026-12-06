@@ -28,5 +28,5 @@ export function extractApiErrorMessage(bodyText: string, fallback = DEFAULT_ERRO
 /** Also handles legacy HTTP-prefixed JSON error messages. */
 export function extractReadableErrorMessage(value: string, fallback = DEFAULT_ERROR_MESSAGE): string {
   const match = value.match(/^HTTP\s+\d{3}\s*:\s*([\s\S]*)$/i);
-  return extractApiErrorMessage(match ? match[1] : value, fallback);
+  return extractApiErrorMessage(match?.[1] ?? value, fallback);
 }

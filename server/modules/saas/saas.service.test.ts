@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   usageCounterFindUnique: vi.fn()
 }));
 
-vi.mock("../database/prisma.js", () => ({
+vi.mock("../../database/prisma.js", () => ({
   prisma: {
     subscriptionPlan: {
       upsert: mocks.planUpsert,
