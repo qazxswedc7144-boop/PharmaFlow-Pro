@@ -146,7 +146,7 @@ const FifoAuditTempPage = lazyWithRetry(() => import('@features/inventory/pages/
 import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { useAuthStore } from '@/store/authStore';
-import { attemptNavigation, hasNavigationPermission, resolveNavigationTarget } from '@/utils/navigationPermissions';
+import { attemptNavigation, resolveNavigationTarget } from '@/utils/navigationPermissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
 import { useAutoBackup } from '@/hooks/useAutoBackup';
