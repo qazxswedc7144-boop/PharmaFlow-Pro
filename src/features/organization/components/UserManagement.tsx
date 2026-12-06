@@ -87,6 +87,7 @@ export const UserManagement: React.FC = () => {
 
   const handleToggleActive = async (user: TenantUserItem) => {
     try {
+      if (user.isActive && !window.confirm(`هل تريد تعطيل عضوية ${user.username} في هذه المؤسسة؟ لن يتم حذف الحساب العام.`)) return;
       if (user.isActive) await unifiedTransport.post(`/api/organization/users/${user.id}/deactivate`, {});
       else await unifiedTransport.put(`/api/organization/users/${user.id}/status`, { isActive: true });
       setUsers(users.map(u => u.id === user.id ? { ...u, isActive: !u.isActive } : u));
@@ -131,6 +132,10 @@ export const UserManagement: React.FC = () => {
         await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/profile`, { username: selectedUsername.trim() });
       }
       if (selectedUserActive !== selectedUser.isActive) {
+        if (!selectedUserActive && !window.confirm(`تأكيد تعطيل عضوية ${selectedUser.username} في هذه المؤسسة فقط؟`)) {
+          setIsSavingUser(false);
+          return;
+        }
         if (selectedUserActive) await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/status`, { isActive: true });
         else await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/deactivate`, {});
       }
@@ -163,11 +168,22 @@ export const UserManagement: React.FC = () => {
     }
   };
 
-  const filteredUsers = users.filter(u => 
+  const filteredUsers = users.filter(u =>
     u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
     u.role.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (u.branchName && u.branchName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
+  const permissionSections = permissionBreakdown.reduce((groups, permission) => {
+    const moduleLabels: Record<string, string> = {
+      sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'الحسابات',
+      reports: 'التقارير', archive: 'أرشيف المستندات', settings: 'الإعدادات', users: 'إدارة المستخدمين',
+      organization: 'المؤسسة', branches: 'الفروع', partners: 'العملاء والموردون والشركاء',
+      sync: 'المزامنة', api: 'التكاملات البرمجية'
+    };
+    const section = permission.key.startsWith('accounting.voucher.') ? 'قبض/صرف' : (moduleLabels[permission.module] || permission.module);
+    (groups[section] ||= []).push(permission);
+    return groups;
+  }, {} as Record<string, PermissionBreakdownItem[]>);
 
   return (
     <div className="space-y-4">
@@ -465,7 +481,10 @@ export const UserManagement: React.FC = () => {
                 <h4 className="text-xs font-black text-slate-700 mb-1">مصفوفة صلاحيات الموظف ومصدر كل صلاحية</h4>
                 <p className="text-[10px] text-slate-500 mb-2">يوضح المصدر الدور المانح أو استثناء ALLOW/DENY، والنتيجة الفعلية بعد تطبيق قاعدة DENY.</p>
                 <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-                  {permissionBreakdown.map((perm) => {
+                  {Object.entries(permissionSections).map(([sectionName, sectionPermissions]) => (
+                    <section key={sectionName} className="space-y-1.5">
+                      <h5 className="sticky top-0 z-10 bg-slate-50 text-[11px] font-black text-[#1E4D4D] px-2 py-1.5 rounded-lg">{sectionName}</h5>
+                      {sectionPermissions.map((perm) => {
                     const currentOverride = userOverrides[perm.key];
                     const sourceText = currentOverride === 'DENY' ? 'محجوبة باستثناء DENY'
                       : currentOverride === 'ALLOW' ? 'ممنوحة باستثناء ALLOW'
@@ -491,6 +510,8 @@ export const UserManagement: React.FC = () => {
                       </div>
                     );
                   })}
+                    </section>
+                  ))}
                 </div>
               </div>
             </div>
