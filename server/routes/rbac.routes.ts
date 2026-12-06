@@ -394,7 +394,7 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
  * GET /api/rbac/users/:id/effective-permissions
  * Get user computed effective permissions
  */
-router.get("/users/:id/effective-permissions", async (req, res: Response) => {
+router.get("/users/:id/effective-permissions", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
