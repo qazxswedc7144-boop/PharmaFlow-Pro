@@ -21,7 +21,6 @@ import { CurrencyService } from '@/services/localization/CurrencyService';
 import { SafeModePanel } from '@/layouts/SafeModePanel';
 import { FinancialDefenseSystem } from '@/services/integrity/FinancialDefenseSystem';
 import { RealtimeReplicationService } from '@features/replication/services/RealtimeReplicationService';
-import RoleGuard from '@/components/shared/RoleGuard';
 import { IS_PREVIEW } from '@/constants';
 import { 
   X, AlertTriangle, RefreshCw, LogOut, ShieldCheck, Building2,
@@ -146,7 +145,6 @@ const FifoAuditTempPage = lazyWithRetry(() => import('@features/inventory/pages/
 
 import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
-import ProtectedRoute from '@/components/shared/ProtectedRoute';
 import { useAuthStore } from '@/store/authStore';
 import { hasNavigationPermission } from '@/utils/navigationPermissions';
 import { MODULES } from '@/constants/navigation';
@@ -548,34 +546,28 @@ function MainLayout() {
 
     const isBypassView = ['privacy', 'terms'].includes(view);
 
-    if (!isBypassView && view !== 'login' && view !== '403') {
+    if (!isBypassView && view !== 'login') {
       const authed = !!(user && accessToken && user.Is_Active !== false);
       if (!authed) {
         window.location.hash = '#/login';
         view = 'login';
       } else {
+        // Do not render the requested route while authoritative permissions load.
         if (!permissionsLoaded) return;
-        const permitted = hasNavigationPermission(view, hasPermission, hasAnyPermission);
-        if (!permitted) {
-          window.location.hash = '#/403';
-          view = '403';
+        if (!hasNavigationPermission(view, hasPermission, hasAnyPermission)) {
+          // Replace the forbidden URL before the section can mount or fetch data.
+          addToast('لا توجد صلاحية', 'error');
+          window.history.replaceState(null, '', '#/dashboard');
+          view = 'dashboard';
+          id = undefined;
+          setEditingInvoiceId(null);
+          setViewParams(null);
         }
       }
     }
 
     if (view === 'settings') {
-      const authed = !!(user && accessToken && user.Is_Active !== false);
-      if (!authed) {
-        window.location.hash = '#/login';
-        view = 'login';
-      } else if (!permissionsLoaded) {
-        return;
-      } else if (!hasPermission('settings.view')) {
-        window.location.hash = '#/403';
-        view = '403';
-      } else {
-        setSettingsOpen(false);
-      }
+      setSettingsOpen(false);
     }
 
     if (!validViews.includes(view)) {
@@ -593,7 +585,7 @@ function MainLayout() {
         setViewParams(null);
       }
     });
-  }, [setEditingInvoiceId, user, accessToken, profile?.role, loading, permissionsLoaded, hasPermission, hasAnyPermission]);
+  }, [setEditingInvoiceId, setViewParams, setSettingsOpen, addToast, user, accessToken, profile?.role, loading, permissionsLoaded, hasPermission, hasAnyPermission]);
 
   useEffect(() => {
     if (!loading) {
@@ -1066,67 +1058,51 @@ function MainLayout() {
             <Suspense fallback={<div className="flex items-center justify-center h-full min-h-[400px]"><div className="w-10 h-10 border-4 border-[#10B981] border-t-transparent rounded-full animate-spin"></div></div>}>
               {(() => {
                 switch (currentView) {
-                  case 'sales': return <ProtectedRoute permission="POS_ACCESS"><SalesModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'purchases': return <ProtectedRoute permission="PURCHASE_ACCESS"><PurchasesView onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'settings': return <RoleGuard permission="MANAGE_SYSTEM"><SettingsModule onNavigate={handleNav} initialTab={viewParams?.tab} /></RoleGuard>;
-                  case 'supplier-payment': return <RoleGuard permission="CREATE_VOUCHER"><SupplierPaymentModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'customer-receipt': return <RoleGuard permission="CREATE_VOUCHER"><CustomerReceiptModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'vouchers': return <RoleGuard permission="CREATE_VOUCHER"><VouchersModule onNavigate={handleNav} initialType={viewParams?.type} /></RoleGuard>;
+                  case 'sales': return <SalesModule onNavigate={handleNav} />;
+                  case 'purchases': return <PurchasesView onNavigate={handleNav} />;
+                  case 'settings': return <SettingsModule onNavigate={handleNav} initialTab={viewParams?.tab} />;
+                  case 'supplier-payment': return <SupplierPaymentModule onNavigate={handleNav} />;
+                  case 'customer-receipt': return <CustomerReceiptModule onNavigate={handleNav} />;
+                  case 'vouchers': return <VouchersModule onNavigate={handleNav} initialType={viewParams?.type} />;
                   case 'inventory': return <InventoryModule onNavigate={handleNav} />;
                   case 'inventory-audit': return <InventoryAuditModule lang="ar" onNavigate={handleNav} from={viewParams?.from} />;
-                  case 'accounting': return <ProtectedRoute permission="FINANCIAL_ACCESS"><AccountingModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'cashboxes': return <ProtectedRoute permission="FINANCIAL_ACCESS"><CashboxesModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'audit-history': return <RoleGuard permission="MANAGE_SYSTEM"><AuditHistoryModule onNavigate={handleNav} recordId={viewParams?.id} tableName={viewParams?.tableName} initialFilter={viewParams?.filter} from={viewParams?.from} /></RoleGuard>;
-                  case 'reconciliation': return <RoleGuard permission="FINANCIAL_ACCESS"><ReconciliationModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'system-health': return <ProtectedRoute permission="MANAGE_SYSTEM"><SystemHealthModule onNavigate={handleNav} /></ProtectedRoute>;
+                  case 'accounting': return <AccountingModule onNavigate={handleNav} />;
+                  case 'cashboxes': return <CashboxesModule onNavigate={handleNav} />;
+                  case 'audit-history': return <AuditHistoryModule onNavigate={handleNav} recordId={viewParams?.id} tableName={viewParams?.tableName} initialFilter={viewParams?.filter} from={viewParams?.from} />;
+                  case 'reconciliation': return <ReconciliationModule onNavigate={handleNav} />;
+                  case 'system-health': return <SystemHealthModule onNavigate={handleNav} />;
                   case 'invoices-archive': return <InvoicesArchiveModule onNavigate={handleNav} initialFilter={viewParams?.filter} initialSearch={viewParams?.id || viewParams?.search} />;
-                  case 'invoice-history': return <RoleGuard permission="MANAGE_SYSTEM"><InvoiceHistoryModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'adjustments-registry': return <RoleGuard permission="FINANCIAL_ACCESS"><AdjustmentsArchiveModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'aging-report': return <RoleGuard permission="VIEW_REPORTS"><AgingReportModule onNavigate={handleNav} /></RoleGuard>;
-                  case 'financial-dashboard': return <RoleGuard permission="VIEW_REPORTS"><FinancialDashboard onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports': return <ProtectedRoute permission="VIEW_REPORTS"><ReportsModule onNavigate={handleNav} /></ProtectedRoute>;
-                  case 'partners': return <RoleGuard permission="MANAGE_PARTNERS"><PartnersModule onNavigate={handleNav} /></RoleGuard>;
+                  case 'invoice-history': return <InvoiceHistoryModule onNavigate={handleNav} />;
+                  case 'adjustments-registry': return <AdjustmentsArchiveModule onNavigate={handleNav} />;
+                  case 'aging-report': return <AgingReportModule onNavigate={handleNav} />;
+                  case 'financial-dashboard': return <FinancialDashboard onNavigate={handleNav} />;
+                  case 'reports': return <ReportsModule onNavigate={handleNav} />;
+                  case 'partners': return <PartnersModule onNavigate={handleNav} />;
                   case 'saas-portal': return <SaaSModule onNavigate={handleNav} />;
-                  case 'advanced-reports': return <RoleGuard permission="VIEW_REPORTS"><AdvancedReportsModule onBack={() => handleNav('dashboard')} /></RoleGuard>;
+                  case 'advanced-reports': return <AdvancedReportsModule onBack={() => handleNav('dashboard')} />;
                   
                   // Multi-branch module routing definitions
-                  case 'branches': return <RoleGuard permission="BRANCH_VIEW"><BranchesList onNavigate={handleNav} /></RoleGuard>;
-                  case 'branch-transfers': return <RoleGuard permission="BRANCH_TRANSFER"><BranchTransfers onNavigate={handleNav} initialTab={viewParams?.tab} initialStatus={viewParams?.status} /></RoleGuard>;
-                  case 'branch-reports': return <RoleGuard permission="BRANCH_REPORT"><BranchReports onNavigate={handleNav} /></RoleGuard>;
-                  case 'consolidation': return <RoleGuard permission="FINANCIAL_ACCESS"><ConsolidationDashboard onNavigate={handleNav} /></RoleGuard>;
-                  case 'security-audit': return <RoleGuard permission="MANAGE_SYSTEM"><SecurityAuditDashboard onNavigate={handleNav} initialTab={viewParams?.tab} from={viewParams?.from} /></RoleGuard>;
-                  case 'fifo-audit-temp': return <RoleGuard permission="MANAGE_SYSTEM"><FifoAuditTempPage /></RoleGuard>;
+                  case 'branches': return <BranchesList onNavigate={handleNav} />;
+                  case 'branch-transfers': return <BranchTransfers onNavigate={handleNav} initialTab={viewParams?.tab} initialStatus={viewParams?.status} />;
+                  case 'branch-reports': return <BranchReports onNavigate={handleNav} />;
+                  case 'consolidation': return <ConsolidationDashboard onNavigate={handleNav} />;
+                  case 'security-audit': return <SecurityAuditDashboard onNavigate={handleNav} initialTab={viewParams?.tab} from={viewParams?.from} />;
+                  case 'fifo-audit-temp': return <FifoAuditTempPage />;
                   
-                  case 'reports/remaining-stock': return <RoleGuard permission="VIEW_REPORTS"><RemainingStockReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/item-profits': return <RoleGuard permission="VIEW_REPORTS"><ItemProfitsReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/customer-profit': return <RoleGuard permission="VIEW_REPORTS"><CustomerProfitReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/supplier-profit': return <RoleGuard permission="VIEW_REPORTS"><SupplierProfitReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/account-movement': return <RoleGuard permission="VIEW_REPORTS"><AccountMovementReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/purchases-by-item': return <RoleGuard permission="VIEW_REPORTS"><PurchasesByItemReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/sales-by-item': return <RoleGuard permission="VIEW_REPORTS"><SalesByItemReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/item-movement-details': return <RoleGuard permission="VIEW_REPORTS"><ItemMovementDetailsReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/expiry-items': return <RoleGuard permission="VIEW_REPORTS"><ExpiryItemsReport onNavigate={handleNav} /></RoleGuard>;
-                  case 'reports/financial-engine': return <RoleGuard permission="VIEW_REPORTS"><FinancialEngineReport onNavigate={handleNav} initialTab={viewParams?.tab} initialCategory={viewParams?.category} /></RoleGuard>;
+                  case 'reports/remaining-stock': return <RemainingStockReport onNavigate={handleNav} />;
+                  case 'reports/item-profits': return <ItemProfitsReport onNavigate={handleNav} />;
+                  case 'reports/customer-profit': return <CustomerProfitReport onNavigate={handleNav} />;
+                  case 'reports/supplier-profit': return <SupplierProfitReport onNavigate={handleNav} />;
+                  case 'reports/account-movement': return <AccountMovementReport onNavigate={handleNav} />;
+                  case 'reports/purchases-by-item': return <PurchasesByItemReport onNavigate={handleNav} />;
+                  case 'reports/sales-by-item': return <SalesByItemReport onNavigate={handleNav} />;
+                  case 'reports/item-movement-details': return <ItemMovementDetailsReport onNavigate={handleNav} />;
+                  case 'reports/expiry-items': return <ExpiryItemsReport onNavigate={handleNav} />;
+                  case 'reports/financial-engine': return <FinancialEngineReport onNavigate={handleNav} initialTab={viewParams?.tab} initialCategory={viewParams?.category} />;
                   
                   case 'login': return <LoginPage onSuccess={() => handleNav('dashboard')} />;
-                  case 'backup': return <ProtectedRoute permission="MANAGE_SYSTEM"><BackupManagement /></ProtectedRoute>;
-                  case '403': return (
-                    <div className="flex flex-col items-center justify-center min-h-[60vh] p-8 text-center bg-white border border-slate-100 rounded-[32px] shadow-sm max-w-lg mx-auto my-12" dir="rtl">
-                      <div className="w-16 h-16 bg-rose-50 text-rose-500 rounded-2xl flex items-center justify-center mb-6 shadow-xl shadow-rose-200/40">
-                        <X size={32} />
-                      </div>
-                      <h2 className="text-xl font-black text-[#1E4D4D] mb-2">وصول مقيد (403)</h2>
-                      <p className="text-xs font-bold text-slate-400 max-w-sm leading-relaxed mb-6">
-                        عذراً، ليست لديك صلاحيات أمنية كافية للدخول إلى هذا القسم من المنظومة السيادية. تم تسجيل هذه التجربة كجزء من سجل التدقيق الأمني.
-                      </p>
-                      <button 
-                        onClick={() => { window.location.hash = '#/dashboard'; }}
-                        className="bg-[#1E4D4D] hover:bg-teal-900 text-white font-black text-xs py-3.5 px-6 rounded-xl transition-all shadow-md shadow-teal-900/10"
-                      >
-                        العودة للرئيسية
-                      </button>
-                    </div>
-                  );
+                  case 'backup': return <BackupManagement />;
+                  case '403': return <Dashboard lang="ar" onNavigate={handleNav} />;
  
                   default: return <ProtectedRoute><Dashboard lang="ar" onNavigate={handleNav} /></ProtectedRoute>;
                 }
