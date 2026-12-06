@@ -82,6 +82,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'users.delete', module: 'users', action: 'delete', description: 'تعطيل وإلغاء حسابات المستخدمين' },
   { key: 'users.roles.manage', module: 'users', action: 'manage', description: 'تعيين وتعديل أدوار المستخدمين' },
   { key: 'users.permissions.override', module: 'users', action: 'manage', description: 'تخصيص استثناءات الصلاحيات الفردية' },
+  { key: 'partners.view', module: 'partners', action: 'view', description: 'عرض العملاء والموردين' },
   { key: 'organization.view', module: 'organization', action: 'view', description: 'عرض بيانات المؤسسة والفروع' },
   { key: 'organization.manage', module: 'organization', action: 'manage', description: 'إدارة هيكل المؤسسة والاشتراكات' },
   { key: 'branches.view', module: 'branches', action: 'view', description: 'استعراض الفروع التابعة' },
