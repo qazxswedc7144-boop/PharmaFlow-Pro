@@ -363,6 +363,14 @@ router.post("/users/:id/overrides", requirePermission("users.permissions.overrid
       res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ استثناء الصلاحية" });
       return;
     }
+    const targetUser = await (prisma as any).user.findFirst({
+      where: { id, tenantUsers: { some: { tenantId } } },
+      select: { id: true }
+    });
+    if (!targetUser) {
+      res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
+      return;
+    }
 
     await RoleService.setUserPermissionOverride(tenantId, id, permissionKey, effect);
 
@@ -400,6 +408,14 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
     }
     if (!hasReadyDatabase()) {
       res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحذف استثناء الصلاحية" });
+      return;
+    }
+    const targetUser = await (prisma as any).user.findFirst({
+      where: { id, tenantUsers: { some: { tenantId } } },
+      select: { id: true }
+    });
+    if (!targetUser) {
+      res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
       return;
     }
 
