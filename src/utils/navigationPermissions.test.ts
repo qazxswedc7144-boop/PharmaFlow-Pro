@@ -6,7 +6,7 @@ describe('navigation authorization', () => {
   const allow = () => true;
 
   it('denies NO_ACCESS on all critical operational sections', () => {
-    for (const section of ['sales', 'purchases', 'inventory', 'security-audit', 'audit-history']) {
+    for (const section of ['sales', 'purchases', 'inventory', 'security-audit', 'audit-history', 'reconciliation', 'inventory-audit']) {
       expect(hasNavigationPermission(section, deny, deny)).toBe(false);
     }
   });
@@ -20,6 +20,7 @@ describe('navigation authorization', () => {
     expect(hasNavigationPermission('inventory', (key) => key === 'inventory.stock.adjust', deny)).toBe(false);
     expect(hasNavigationPermission('security-audit', (key) => key === 'settings.security.view', deny)).toBe(true);
     expect(hasNavigationPermission('audit-history', (key) => key === 'settings.audit.view', deny)).toBe(true);
+    expect(hasNavigationPermission('reconciliation', (key) => key === 'accounting.reconcile', deny)).toBe(true);
   });
 
   it('keeps dashboard as the safe authenticated landing page', () => {
@@ -30,7 +31,7 @@ describe('navigation authorization', () => {
     expect(hasNavigationPermission('unmapped-section', allow, allow)).toBe(false);
   });
 
-  it.each(['sales', 'purchases', 'inventory', 'security-audit'])(
+  it.each(['sales', 'purchases', 'inventory', 'security-audit', 'reconciliation', 'inventory-audit'])(
     'blocks a click on %s before opening the page and emits the exact toast',
     (section) => {
       const toast = vi.fn();
@@ -50,7 +51,7 @@ describe('navigation authorization', () => {
 });
 
 describe('direct URL authorization', () => {
-  it.each(['sales', 'purchases', 'inventory', 'audit-history'])(
+  it.each(['sales', 'purchases', 'inventory', 'audit-history', 'reconciliation', 'inventory-audit'])(
     'redirects a direct URL for %s to dashboard and reports the same denial',
     (route) => {
       const toast = vi.fn();
