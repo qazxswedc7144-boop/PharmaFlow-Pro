@@ -18,7 +18,7 @@ router.use(tenantContextMiddleware);
  */
 router.get("/permissions", async (_req, res: Response) => {
   try {
-    const permissions = PermissionService.getAllPermissions();
+    const permissions = PermissionService.getTenantPermissions();
     const byModule = PermissionService.getPermissionsByModule();
     res.json({
       success: true,
