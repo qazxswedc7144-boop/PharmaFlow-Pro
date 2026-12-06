@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PermissionService, SYSTEM_ROLE_PERMISSIONS } from "../services/rbac/permission.service.js";
-import { can, resolveCanonicalPermission } from "../../src/utils/permissions";
+import { can, resolveCanonicalPermission, ROLE_PERMISSIONS } from "../../src/utils/permissions";
 
 describe("unified RBAC permission catalog contract", () => {
   const tenantKeys = PermissionService.getTenantPermissions().map(({ key }) => key);
@@ -31,6 +31,23 @@ describe("unified RBAC permission catalog contract", () => {
     ]) {
       expect(tenantKeys, `missing canonical permission: ${key}`).toContain(key);
     }
+  });
+
+  it("keeps frontend fallback role grants identical to server role grants", () => {
+    const pairs: Array<[string, string]> = [
+      ["admin", "ADMIN"],
+      ["accountant", "ACCOUNTANT"],
+      ["inventory_manager", "INVENTORY_MANAGER"],
+      ["pharmacist", "PHARMACIST"],
+      ["cashier", "CASHIER"],
+      ["auditor", "AUDITOR"]
+    ];
+    for (const [frontendRole, serverRole] of pairs) {
+      expect([...ROLE_PERMISSIONS[frontendRole]].sort()).toEqual(
+        [...SYSTEM_ROLE_PERMISSIONS[serverRole]].sort()
+      );
+    }
+    expect([...ROLE_PERMISSIONS.tenant_admin].sort()).toEqual([...tenantKeys].sort());
   });
 
   it("does not expose platform or emergency permissions in the tenant catalog", () => {
