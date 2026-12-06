@@ -207,6 +207,58 @@ router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: 
 });
 
 /**
+ * PUT /api/rbac/matrix/:roleId
+ * Persist the complete permission set for a tenant-owned custom role.
+ */
+router.put("/matrix/:roleId", requirePermission("users.roles.manage"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { roleId } = req.params;
+    const { permissions } = req.body;
+
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!roleId || !Array.isArray(permissions) || permissions.some((key: unknown) => typeof key !== "string")) {
+      res.status(400).json({ success: false, error: "قائمة الصلاحيات غير صالحة" });
+      return;
+    }
+    if (new Set(permissions).size !== permissions.length) {
+      res.status(400).json({ success: false, error: "تحتوي قائمة الصلاحيات على مفاتيح مكررة" });
+      return;
+    }
+
+    const tenantPermissionKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
+    const invalidKeys = permissions.filter((key: string) => !tenantPermissionKeys.has(key));
+    if (invalidKeys.length > 0 || permissions.includes("*")) {
+      res.status(400).json({ success: false, error: "تتضمن الصلاحيات مفاتيح غير معتمدة أو صلاحيات خاصة بالمنصة" });
+      return;
+    }
+
+    const existing = await RoleService.getRoleById(roleId, tenantId);
+    if (!existing) {
+      res.status(404).json({ success: false, error: "الدور غير موجود" });
+      return;
+    }
+    if (existing.isSystemRole) {
+      res.status(403).json({ success: false, error: "لا يمكن تعديل صلاحيات أدوار النظام المحمية" });
+      return;
+    }
+    if (existing.tenantId !== tenantId) {
+      res.status(404).json({ success: false, error: "الدور غير موجود" });
+      return;
+    }
+
+    const updated = await RoleService.updateRole(tenantId, roleId, { permissions });
+    res.json({ success: true, data: updated });
+  } catch (error: any) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
  * POST /api/rbac/users/:id/overrides
  * Set custom permission override
  */
