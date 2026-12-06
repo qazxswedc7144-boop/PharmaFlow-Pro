@@ -34,7 +34,7 @@ function getPermissionOperationLabel(permission: PermissionBreakdownItem, sectio
   if (sameAction.length <= 1) return actionLabel;
   const parts = permission.key.split('.');
   const actionSuffixes = new Set(['view', 'create', 'update', 'edit', 'delete', 'approve', 'export', 'manage', 'post', 'adjust', 'reconcile']);
-  const resourceParts = actionSuffixes.has(parts[parts.length - 1]) ? parts.slice(1, -1) : parts.slice(1);
+  const resourceParts = actionSuffixes.has(parts[parts.length - 1] || '') ? parts.slice(1, -1) : parts.slice(1);
   const specialResourceKeys: Record<string, string> = {
     'sales.pos.access': 'pos', 'sales.price.override': 'price',
     'users.branch.assign': 'assign', 'sync.trigger': 'trigger', 'api.access': 'access'
