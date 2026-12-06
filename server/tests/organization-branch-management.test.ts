@@ -70,7 +70,7 @@ describe("Tenant branch management API", () => {
     const address = server!.address();
     if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
     baseUrl = `http://127.0.0.1:${address.port}`;
-  }
+  });
 
   afterEach(async () => {
     if (server) {
