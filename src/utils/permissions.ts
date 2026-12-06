@@ -242,7 +242,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'reports.view', 'reports.export', 'reports.financial.view', 'reports.branch.view', 'reports.aging.view', 'archive.view',
     'settings.view', 'settings.update', 'settings.system.manage', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
     'users.view', 'users.create', 'users.update',
-    'organization.view', 'organization.manage', 'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
+    'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
     'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete',
     'sync.view', 'sync.trigger', 'api.access'
   ],
