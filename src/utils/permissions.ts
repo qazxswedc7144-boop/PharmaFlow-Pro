@@ -92,6 +92,15 @@ export const LEGACY_PERMISSION_ALIASES: Record<string, string> = {
   'BRANCH_TRANSFER': 'branches.transfer',
   'BRANCH_REPORT': 'branches.report',
 
+  // Legacy broad aliases are downgraded to read-only; they never imply write access.
+  'partners.view': 'partners.directory.view',
+  'partners.create': 'partners.directory.view',
+  'partners.update': 'partners.directory.view',
+  'partners.manage': 'partners.directory.view',
+  'branches.manage': 'branches.view',
+  'inventory.stock.adjust': 'inventory.adjust',
+  'accounting.voucher.edit': 'accounting.voucher.update',
+
   // packages/auth legacy aliases
   'invoice.create': 'sales.invoice.create',
   'invoice.approve': 'sales.invoice.approve',
