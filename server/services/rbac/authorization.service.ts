@@ -3,7 +3,7 @@ import { PermissionService } from './permission.service.js';
 import { PolicyEngine } from './policy.engine.js';
 import { prisma } from '../../database/prisma.js';
 import { resolveAuthenticatedRole } from '../auth/tenant-session-role.js';
-import { resolveTenantAccessMode } from './tenant-access-mode.js';
+import { getOpenTenantPermissionKeys, resolveTenantAccessMode } from './tenant-access-mode.js';
 import {
   applyPermissionOverrides,
   hasEffectivePermission
@@ -139,7 +139,10 @@ export class AuthorizationService {
       String(user.version ?? 0),
       dateVersion(user.updatedAt),
       dateVersion(membership.updatedAt),
-      dateVersion(branchMembership?.updatedAt)
+      dateVersion(branchMembership?.updatedAt),
+      String(activeTenantUserCount),
+      String(tenantBranchCount),
+      tenantAccessMode
     ].join(':');
 
     const cached = PermissionService.getCachedPermissions(
@@ -158,19 +161,12 @@ export class AuthorizationService {
 
     // OWNER and the initial single-user tenant receive all tenant-scoped
     // permissions explicitly. Platform permissions and wildcard grants remain excluded.
-    if (tenantAccessMode === 'OWNER' || tenantAccessMode === 'SINGLE_USER') {
-      for (const permission of PermissionService.getAllPermissions()) {
-        const key = permission.key;
-        if (
-          typeof key === 'string' &&
-          key.trim() &&
-          key !== '*' &&
-          !key.startsWith('platform.') &&
-          key !== 'system.admin_reset'
-        ) {
-          effectivePermissions.add(key);
-        }
-      }
+    const openTenantPermissionKeys = getOpenTenantPermissionKeys(
+      tenantAccessMode,
+      PermissionService.getAllPermissions().map((permission) => permission.key)
+    );
+    for (const key of openTenantPermissionKeys) {
+      effectivePermissions.add(key);
     }
 
     for (const permission of PermissionService.getSystemRolePermissions(tenantRole)) {
