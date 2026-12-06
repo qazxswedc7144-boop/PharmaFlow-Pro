@@ -245,7 +245,7 @@ describe("Organization user routes tenant isolation", () => {
           lastLoginAt: true,
           createdAt: true,
           branchUsers: {
-            where: { tenantId: "TENANT-A" },
+            where: { tenantId: "TENANT-EMPTY" },
             select: {
               branchId: true,
               isDefault: true,
