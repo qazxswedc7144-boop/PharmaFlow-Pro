@@ -177,10 +177,11 @@ describe('Hardening: Tenant Isolation & Integrity Tests', () => {
         where: { tenantId_userId: { tenantId: 'tenant-A', userId: 'user-system-1' } },
         data: { role: 'CASHIER' }
       });
-      expect((prisma as any).user.update).toHaveBeenCalledWith({
-        where: { id: 'user-system-1' },
+      expect((prisma as any).tenantUser.update).toHaveBeenCalledWith({
+        where: { tenantId_userId: { tenantId: 'tenant-A', userId: 'user-system-1' } },
         data: { role: 'CASHIER' }
       });
+      expect((prisma as any).user.update).not.toHaveBeenCalled();
       expect((prisma as any).userRole.create).not.toHaveBeenCalled();
     });
 

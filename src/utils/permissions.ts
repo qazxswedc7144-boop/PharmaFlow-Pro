@@ -207,6 +207,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'users.delete',
     'users.roles.manage',
     'users.permissions.override',
+    'users.branch.assign',
     'organization.view',
     'organization.manage',
     'branches.view',

@@ -1,5 +1,6 @@
 // server/routes/organization.routes.ts
 import { Router, Response } from "express";
+import bcrypt from "bcryptjs";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
@@ -206,6 +207,7 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           }
         },
         select: {
+          tenantUsers: { where: { tenantId }, select: { isActive: true } },
           id: true,
           username: true,
           role: true,
@@ -238,6 +240,9 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           : null;
         return {
           ...u,
+          isActive: u.tenantUsers?.[0]?.isActive === true,
+          accountIsActive: u.isActive,
+          tenantUsers: undefined,
           branchId: branchMembership?.branchId || null,
           branchName: branchMembership?.branch?.name || null,
           assignedRoles: roles.map(r => r.roleName || r.roleId),
@@ -260,7 +265,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    const { username, role = "CASHIER", branchId, isActive = true } = req.body;
+    const { username, password, role = "CASHIER", branchId, isActive = true } = req.body;
 
     if (!tenantId) {
       res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
@@ -268,6 +273,10 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     }
     if (!username || typeof username !== "string" || !username.trim()) {
       res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
+      return;
+    }
+    if (typeof password !== "string" || password.length < 6) {
+      res.status(400).json({ success: false, error: "كلمة المرور مطلوبة ويجب ألا تقل عن 6 أحرف" });
       return;
     }
     if (!branchId || typeof branchId !== "string") {
@@ -292,33 +301,17 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       return;
     }
 
+    const passwordHash = await bcrypt.hash(password, 10);
+    const roleIds = Array.isArray(req.body.roleIds) ? req.body.roleIds : [];
     const createdUser = await (prisma as any).$transaction(async (tx: any) => {
       const user = await tx.user.create({
-        data: {
-          username: username.trim(),
-          passwordHash: "secure_placeholder_hash",
-          role: role as any,
-          isActive
-        }
+        data: { username: username.trim(), passwordHash, role: role as any, isActive: true }
       });
-      await tx.tenantUser.create({
-        data: { tenantId, userId: user.id, role }
-      });
-      await tx.branchUser.create({
-        data: { tenantId, branchId, userId: user.id, isDefault: true }
-      });
+      await tx.tenantUser.create({ data: { tenantId, userId: user.id, role, isActive } });
+      await tx.branchUser.create({ data: { tenantId, branchId, userId: user.id, isDefault: true } });
+      if (roleIds.length > 0) await RoleService.assignUserRoles(tenantId, user.id, roleIds, branchId, tx);
       return user;
     });
-
-    const roleIds = Array.isArray(req.body.roleIds) ? req.body.roleIds : [];
-    if (roleIds.length > 0) {
-      try {
-        await RoleService.assignUserRoles(tenantId, createdUser.id, roleIds, branchId);
-      } catch (assignmentError) {
-        await (prisma as any).user.delete({ where: { id: createdUser.id } });
-        throw assignmentError;
-      }
-    }
 
     PermissionService.invalidateUserCache(tenantId, createdUser.id);
     res.status(201).json({
@@ -328,7 +321,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
         username: createdUser.username,
         role: createdUser.role,
         branchId,
-        isActive: createdUser.isActive,
+        isActive,
         createdAt: createdUser.createdAt
       },
       message: "تم إنشاء المستخدم وربطه بالمؤسسة والفرع المحدد بنجاح"
@@ -342,7 +335,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
  * PUT /api/organization/users/:id/branch
  * Change the single branch assigned to a tenant user.
  */
-router.put("/users/:id/branch", requirePermission("users.update"), async (req, res: Response) => {
+router.put("/users/:id/branch", requirePermission("users.branch.assign"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
@@ -381,17 +374,12 @@ router.put("/users/:id/branch", requirePermission("users.update"), async (req, r
       return;
     }
 
+    const currentRoles = await RoleService.getUserRoles(tenantId, id);
     await (prisma as any).$transaction(async (tx: any) => {
       await tx.branchUser.deleteMany({ where: { tenantId, userId: id } });
-      await tx.branchUser.create({
-        data: { tenantId, branchId, userId: id, isDefault: true }
-      });
+      await tx.branchUser.create({ data: { tenantId, branchId, userId: id, isDefault: true } });
+      if (currentRoles.length > 0) await RoleService.assignUserRoles(tenantId, id, currentRoles.map((binding) => binding.roleId), branchId, tx);
     });
-
-    const currentRoles = await RoleService.getUserRoles(tenantId, id);
-    if (currentRoles.length > 0) {
-      await RoleService.assignUserRoles(tenantId, id, currentRoles.map((binding) => binding.roleId), branchId);
-    }
     PermissionService.invalidateUserCache(tenantId, id);
     res.json({ success: true, data: { userId: id, branchId }, message: "تم تحديث فرع الموظف بنجاح" });
   } catch (error: any) {
@@ -425,20 +413,12 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
       return;
     }
 
-    if (!prisma.isConnected || !prisma.isConnected() || !prisma.user) {
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).tenantUser) {
       res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
       return;
     }
-
-    const updateResult = await prisma.user.updateMany({
-      where: {
-        id,
-        tenantUsers: {
-          some: { tenantId },
-          every: { tenantId }
-        }
-      },
-      data: { isActive }
+    const updateResult = await (prisma as any).tenantUser.updateMany({
+      where: { userId: id, tenantId }, data: { isActive }
     });
 
     if (!updateResult || updateResult.count === 0) {
@@ -451,7 +431,7 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
 
     res.json({
       success: true,
-      message: isActive ? "تم تفعيل حساب المستخدم بنجاح" : "تم تعطيل حساب المستخدم وإلغاء جلساته الفعالة",
+      message: isActive ? "تم تفعيل عضوية المستخدم في المؤسسة بنجاح" : "تم تعطيل عضوية المستخدم في المؤسسة",
       data: { id, isActive }
     });
   } catch (error: any) {

@@ -59,7 +59,7 @@ export type Permission =
   | 'accounting.journal.post'
   | 'settings.audit.view'
   | 'settings.system.manage'
-  | 'users.manage'
+  | 'users.branch.assign'
   | 'branches.view'
   | string;
 
@@ -70,7 +70,6 @@ export const LEGACY_PERMISSION_ALIASES: Record<string, string> = {
   'stock.adjust': 'inventory.stock.adjust',
   'journal.view': 'accounting.journal.view',
   'audit.view': 'settings.audit.view',
-  'user.manage': 'users.manage',
   'branch.view': 'branches.view',
   'branch.create': 'branches.create',
   'branch.edit': 'branches.update',
@@ -117,7 +116,7 @@ const ADMIN_TENANT_PERMISSIONS = [
 const TENANT_ADMIN_PERMISSIONS = [
   ...ADMIN_TENANT_PERMISSIONS,
   'accounting.journal.post', 'accounting.account.manage',
-  'users.delete', 'users.roles.manage', 'users.permissions.override',
+  'users.delete', 'users.roles.manage', 'users.permissions.override', 'users.branch.assign',
   'organization.view', 'organization.manage', 'branches.manage',
   'sync.configure', 'sync.all_branches', 'api.keys.manage'
 ];

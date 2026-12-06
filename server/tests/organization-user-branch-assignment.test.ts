@@ -1,4 +1,5 @@
 import express from "express";
+import bcrypt from "bcryptjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -97,19 +98,22 @@ describe("Organization user branch assignment", () => {
     const response = await fetch(`${baseUrl}/api/organization/users`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "cashier_1", role: "CASHIER", branchId: "branch-a-1", roleIds: ["cashier-role"] })
+      body: JSON.stringify({ username: "cashier_1", password: "Passw0rd!", role: "CASHIER", branchId: "branch-a-1", roleIds: ["cashier-role"] })
     });
     const body = await response.json() as any;
 
     expect(response.status).toBe(201);
     expect(body.data.id).toBe("db-user-uuid-1");
+    const createArgs = mocks.userCreate.mock.calls[0][0];
+    expect(createArgs.data.passwordHash).not.toBe("secure_placeholder_hash");
+    expect(await bcrypt.compare("Passw0rd!", createArgs.data.passwordHash)).toBe(true);
     expect(mocks.tenantUserCreate).toHaveBeenCalledWith({
-      data: { tenantId: "TENANT-A", userId: "db-user-uuid-1", role: "CASHIER" }
+      data: { tenantId: "TENANT-A", userId: "db-user-uuid-1", role: "CASHIER", isActive: true }
     });
     expect(mocks.branchUserCreate).toHaveBeenCalledWith({
       data: { tenantId: "TENANT-A", branchId: "branch-a-1", userId: "db-user-uuid-1", isDefault: true }
     });
-    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "db-user-uuid-1", ["cashier-role"], "branch-a-1");
+    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "db-user-uuid-1", ["cashier-role"], "branch-a-1", expect.any(Object));
   });
 
   it("rejects a branch that is not owned by the authenticated tenant", async () => {
@@ -117,7 +121,7 @@ describe("Organization user branch assignment", () => {
     const response = await fetch(`${baseUrl}/api/organization/users`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "cashier_2", role: "CASHIER", branchId: "branch-from-other-tenant" })
+      body: JSON.stringify({ username: "cashier_2", password: "Passw0rd!", role: "CASHIER", branchId: "branch-from-other-tenant" })
     });
     expect(response.status).toBe(404);
     expect(mocks.transaction).not.toHaveBeenCalled();
@@ -127,7 +131,7 @@ describe("Organization user branch assignment", () => {
     const response = await fetch(`${baseUrl}/api/organization/users`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "cashier_3", role: "CASHIER" })
+      body: JSON.stringify({ username: "cashier_3", password: "Passw0rd!", role: "CASHIER" })
     });
     expect(response.status).toBe(400);
     expect(mocks.transaction).not.toHaveBeenCalled();
@@ -144,7 +148,7 @@ describe("Organization user branch assignment", () => {
     expect(mocks.branchUserCreate).toHaveBeenCalledWith({
       data: { tenantId: "TENANT-A", branchId: "branch-a-1", userId: "db-user-uuid-1", isDefault: true }
     });
-    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "db-user-uuid-1", ["cashier-role"], "branch-a-1");
+    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "db-user-uuid-1", ["cashier-role"], "branch-a-1", expect.any(Object));
   });
 
   it("does not change branch membership for a user from another tenant", async () => {

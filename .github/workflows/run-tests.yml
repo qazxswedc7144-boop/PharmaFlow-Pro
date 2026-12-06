@@ -76,6 +76,7 @@ jobs:
           server/tests/permission-middleware-deny.test.ts
           server/tests/route-permission-policy.test.ts
           server/tests/authorization-policy.test.ts
+          server/tests/role-service-tenant-role-isolation.test.ts
           src/utils/permissions.test.ts
           server/tests/login-attempt-guard.test.ts
           server/tests/middleware-fail-closed.test.ts

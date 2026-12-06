@@ -27,7 +27,8 @@ describe("unified RBAC permission catalog contract", () => {
       "partners.partner.view",
       "partners.partner.create",
       "partners.partner.update",
-      "partners.partner.delete"
+      "partners.partner.delete",
+      "users.branch.assign"
     ]) {
       expect(tenantKeys, `missing canonical permission: ${key}`).toContain(key);
     }

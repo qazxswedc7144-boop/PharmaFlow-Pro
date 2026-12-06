@@ -278,7 +278,8 @@ export class RoleService {
     tenantId: string,
     userId: string,
     roleIds: string[],
-    branchId?: string | null
+    branchId?: string | null,
+    tx?: any
   ): Promise<void> {
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for assignUserRoles");
@@ -286,7 +287,7 @@ export class RoleService {
 
     const resolvedRoles: RoleDefinition[] = [];
     for (const roleId of roleIds) {
-      const role = await this.getRoleById(roleId);
+      const role = await this.getRoleById(roleId, tenantId);
       if (!role) {
         throw new Error(`ROLE_NOT_FOUND: Role ${roleId} does not exist in this tenant context`);
       }
@@ -326,41 +327,34 @@ export class RoleService {
       : customBindings;
 
     const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userRole && prisma.tenantUser && prisma.user) {
-      if (!prisma.$transaction) {
-        throw new Error("ROLE_ASSIGNMENT_PERSISTENCE_UNAVAILABLE: transaction support is required.");
-      }
+    if (isDbReady && prisma.userRole && prisma.tenantUser) {
+      const persist = async (client: any) => {
+        if (primarySystemRole) {
+          await client.tenantUser.update({
+            where: { tenantId_userId: { tenantId, userId } },
+            data: { role: primarySystemRole.name }
+          });
+          // Tenant-specific role assignment must never mutate global User.role.
+        }
+        await client.userRole.deleteMany({ where: { userId, tenantId } });
+        for (const binding of customBindings) {
+          await client.userRole.create({
+            data: { userId: binding.userId, tenantId: binding.tenantId, roleId: binding.roleId, branchId: binding.branchId }
+          });
+        }
+      };
       try {
-        await prisma.$transaction(async (tx: any) => {
-          if (primarySystemRole) {
-            await tx.tenantUser.update({
-              where: { tenantId_userId: { tenantId, userId } },
-              data: { role: primarySystemRole.name }
-            });
-            await tx.user.update({
-              where: { id: userId },
-              data: { role: primarySystemRole.name }
-            });
-          }
-          await tx.userRole.deleteMany({ where: { userId, tenantId } });
-          for (const binding of customBindings) {
-            await tx.userRole.create({
-              data: {
-                userId: binding.userId,
-                tenantId: binding.tenantId,
-                roleId: binding.roleId,
-                branchId: binding.branchId
-              }
-            });
-          }
-        });
+        if (tx) await persist(tx);
+        else if (prisma.$transaction) await prisma.$transaction(persist);
+        else throw new Error("ROLE_ASSIGNMENT_PERSISTENCE_UNAVAILABLE: transaction support is required.");
       } catch (err) {
         throw new Error(`ROLE_ASSIGNMENT_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
-
-    this.inMemoryUserRoles.set(`${tenantId}:${userId}`, allBindings);
-    PermissionService.invalidateUserCache(tenantId, userId);
+    if (!tx) {
+      this.inMemoryUserRoles.set(`${tenantId}:${userId}`, allBindings);
+      PermissionService.invalidateUserCache(tenantId, userId);
+    }
   }
 
   static async getUserRoles(tenantId: string, userId: string): Promise<UserRoleBinding[]> {

@@ -82,6 +82,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'users.view', module: 'users', action: 'view', description: 'عرض قائمة المستخدمين وصلاحياتهم' },
   { key: 'users.create', module: 'users', action: 'create', description: 'إضافة مستخدم جديد للنظام' },
   { key: 'users.update', module: 'users', action: 'edit', description: 'تعديل بيانات المستخدمين وتفعيلهم' },
+  { key: 'users.branch.assign', module: 'users', action: 'manage', description: 'إسناد المستخدمين إلى الفروع' },
   { key: 'users.delete', module: 'users', action: 'delete', description: 'تعطيل وإلغاء حسابات المستخدمين' },
   { key: 'users.roles.manage', module: 'users', action: 'manage', description: 'تعيين وتعديل أدوار المستخدمين' },
   { key: 'users.permissions.override', module: 'users', action: 'manage', description: 'تخصيص استثناءات الصلاحيات الفردية' },

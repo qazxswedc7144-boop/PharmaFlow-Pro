@@ -45,6 +45,19 @@ describe('Authorization policy - fail closed rules', () => {
     expect(result.has('sales.invoice.create')).toBe(true);
   });
 
+  it('rejects platform and emergency permissions from tenant grants and ALLOW overrides', () => {
+    const result = applyPermissionOverrides(['sales.invoice.view', 'platform.tenants.read', 'system.admin_reset'], [
+      { permissionKey: 'platform.users.manage', effect: 'ALLOW' },
+      { permissionKey: 'system.admin_reset', effect: 'ALLOW' }
+    ]);
+    expect(result.has('sales.invoice.view')).toBe(true);
+    expect(result.has('platform.tenants.read')).toBe(false);
+    expect(result.has('platform.users.manage')).toBe(false);
+    expect(result.has('system.admin_reset')).toBe(false);
+    expect(hasEffectivePermission(result, 'platform.users.manage')).toBe(false);
+    expect(hasEffectivePermission(result, 'system.admin_reset')).toBe(false);
+  });
+
   it('never accepts wildcard as a tenant permission', () => {
     const result = applyPermissionOverrides(['*', 'sales.invoice.view'], []);
     expect(result.has('*')).toBe(false);

@@ -5,7 +5,8 @@ import { prisma } from '../../database/prisma.js';
 import { resolveAuthenticatedRole } from '../auth/tenant-session-role.js';
 import {
   applyPermissionOverrides,
-  hasEffectivePermission
+  hasEffectivePermission,
+  isTenantPermissionKey
 } from './authorization.policy.js';
 
 export interface AuthorizationDecision {
@@ -60,6 +61,7 @@ export class AuthorizationService {
       },
       select: {
         role: true,
+        isActive: true,
         updatedAt: true
       }
     });
@@ -67,10 +69,14 @@ export class AuthorizationService {
     if (!membership) {
       throw new Error('TENANT_MEMBERSHIP_REQUIRED');
     }
+    if (membership.isActive !== true) {
+      throw new Error('TENANT_MEMBERSHIP_INACTIVE');
+    }
 
     const activeMembershipCount = await prisma.tenantUser.count({
       where: {
         userId,
+        isActive: true,
         tenant: { isActive: true }
       }
     });
@@ -142,7 +148,7 @@ export class AuthorizationService {
     const rolesCollected: string[] = [tenantRole];
 
     for (const permission of PermissionService.getSystemRolePermissions(tenantRole)) {
-      if (permission !== '*') {
+      if (isTenantPermissionKey(permission)) {
         effectivePermissions.add(permission);
       }
     }
@@ -186,7 +192,7 @@ export class AuthorizationService {
       for (const rolePermission of role.permissions || []) {
         const key = rolePermission.permission?.key;
 
-        if (typeof key === 'string' && key.trim() && key !== '*') {
+        if (typeof key === 'string' && isTenantPermissionKey(key)) {
           effectivePermissions.add(key);
         }
       }
@@ -200,6 +206,7 @@ export class AuthorizationService {
     const overrides = databaseOverrides
       .filter((record: any) => {
         return typeof record.permission?.key === 'string' &&
+          isTenantPermissionKey(record.permission.key) &&
           (record.effect === 'ALLOW' || record.effect === 'DENY');
       })
       .map((record: any) => ({

@@ -120,6 +120,17 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       expect(v1Payload.tenantId).toBe(ctx.tenantAId);
       expect(v1Payload.branchId).toBe(ctx.branchAId);
 
+      await prisma.tenantUser.update({ where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } }, data: { isActive: false } });
+      const disabledTenantLogin = await request(ctx, "/api/auth/login", { method: "POST", body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId } });
+      expect(disabledTenantLogin.status).toBe(403);
+      const disabledTenantRefresh = await request(ctx, "/api/v1/auth/refresh", { method: "POST", body: { refreshToken: v1LoginA.body.refreshToken } });
+      expect(disabledTenantRefresh.status).toBe(403);
+      const otherTenantLogin = await request(ctx, "/api/auth/login", { method: "POST", body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantBId, branchId: ctx.branchBId } });
+      expect(otherTenantLogin.status, JSON.stringify(otherTenantLogin.body)).toBe(200);
+      const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+      await expect(AuthorizationService.getUserEffectivePermissions(ctx.tenantAId, ctx.userAId)).rejects.toThrow("TENANT_MEMBERSHIP_INACTIVE");
+      await prisma.tenantUser.update({ where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } }, data: { isActive: true } });
+
       // Refresh must re-resolve the current membership role and preserve tenant/branch.
       await prisma.tenantUser.update({
         where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
