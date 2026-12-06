@@ -297,6 +297,9 @@ export class RoleService {
       if (!role) {
         throw new Error(`ROLE_NOT_FOUND: Role ${roleId} does not exist in this tenant context`);
       }
+      if (role.isSystemRole && role.name.toUpperCase() === "PLATFORM_OWNER") {
+        throw new Error("PLATFORM_ROLE_ASSIGNMENT_FORBIDDEN: Platform roles cannot be assigned to tenant users.");
+      }
       if (role.tenantId && role.tenantId !== tenantId) {
         throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role ${roleId} belongs to tenant ${role.tenantId}, not ${tenantId}`);
       }
