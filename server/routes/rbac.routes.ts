@@ -84,6 +84,10 @@ router.post("/roles", requirePermission("users.roles.manage"), async (req, res: 
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { name, description, permissions = [] } = req.body;
 
     if (!hasReadyDatabase()) {
@@ -123,6 +127,10 @@ router.put("/roles/:id", requirePermission("users.roles.manage"), async (req, re
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { id } = req.params;
     const { name, description, permissions } = req.body;
 
@@ -163,6 +171,10 @@ router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), asy
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { id } = req.params;
     const { name } = req.body;
 
@@ -195,6 +207,10 @@ router.delete("/roles/:id", requirePermission("users.roles.manage"), async (req,
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { id } = req.params;
     if (!id) {
       res.status(400).json({ success: false, error: "معرف الدور مطلوب" });
@@ -263,6 +279,10 @@ router.put("/matrix/:roleId", requirePermission("users.roles.manage"), async (re
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { roleId } = req.params;
     const { permissions } = req.body;
 
@@ -308,6 +328,10 @@ router.post("/users/:id/overrides", requirePermission("users.permissions.overrid
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { id } = req.params;
     const { permissionKey, effect } = req.body;
 
@@ -344,6 +368,10 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { id, permissionKey } = req.params;
 
     if (!id || !permissionKey) {
@@ -370,6 +398,10 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
     const { id } = req.params;
 
     const requestedBranchId =
