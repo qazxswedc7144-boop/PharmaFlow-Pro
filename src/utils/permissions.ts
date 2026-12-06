@@ -105,7 +105,6 @@ export const LEGACY_PERMISSION_ALIASES: Record<string, string> = {
   'branch.edit': 'branches.update',
   'branch.transfer': 'branches.transfer',
   'branch.report': 'branches.report',
-  'inventory.adjust': 'inventory.adjust',
   'vouchers.create': 'accounting.voucher.create',
   'vouchers.manage': 'accounting.voucher.create',
   'vouchers.delete': 'accounting.voucher.delete',
