@@ -51,6 +51,11 @@ describe("unified RBAC permission catalog contract", () => {
     expect([...ROLE_PERMISSIONS.tenant_admin].sort()).toEqual([...tenantKeys].sort());
   });
 
+  it("returns the complete tenant permission catalog without a 20-item UI cap", () => {
+    expect(tenantKeys.length).toBeGreaterThan(20);
+    expect(new Set(tenantKeys).size).toBe(tenantKeys.length);
+  });
+
   it("does not expose platform or emergency permissions in the tenant catalog", () => {
     expect(tenantKeys.some((key) => key.startsWith("platform."))).toBe(false);
     expect(tenantKeys).not.toContain("system.admin_reset");

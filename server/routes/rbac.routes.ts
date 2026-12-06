@@ -479,7 +479,12 @@ router.get("/users/:id/permission-breakdown", requirePermission("users.roles.man
         source: override === "DENY" ? "DENY" : override === "ALLOW" ? "ALLOW" : grantedByRoles.length ? "ROLE" : "NONE"
       };
     });
-    return res.json({ success: true, data: { userId, branchId, permissionBreakdown } });
+    // Return the complete approved tenant catalog. Platform and emergency keys
+    // are excluded by getTenantPermissions() before this response is built.
+    return res.json({
+      success: true,
+      data: { userId, branchId, permissionCount: permissionBreakdown.length, permissionBreakdown }
+    });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
   }
