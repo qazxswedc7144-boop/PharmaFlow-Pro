@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   getRoles: vi.fn(),
   getRoleById: vi.fn(),
   updateRole: vi.fn(),
+  createRole: vi.fn(),
+  duplicateRole: vi.fn(),
+  setUserPermissionOverride: vi.fn(),
+  removeUserPermissionOverride: vi.fn(),
   getUserEffectivePermissions: vi.fn()
 }));
 
@@ -40,8 +44,10 @@ vi.mock("../services/rbac/role.service.js", () => ({
     getRoles: mocks.getRoles,
     getRoleById: mocks.getRoleById,
     updateRole: mocks.updateRole,
-    setUserPermissionOverride: vi.fn(),
-    removeUserPermissionOverride: vi.fn()
+    createRole: mocks.createRole,
+    duplicateRole: mocks.duplicateRole,
+    setUserPermissionOverride: mocks.setUserPermissionOverride,
+    removeUserPermissionOverride: mocks.removeUserPermissionOverride
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
@@ -97,6 +103,58 @@ describe("RBAC matrix tenant scope and persistence", () => {
     expect(body.data.permissions.map((p: any) => p.key)).toEqual(["sales.invoice.view", "branches.view"]);
     expect(body.data.permissions.some((p: any) => p.key.startsWith("platform."))).toBe(false);
     expect(body.data.roles.some((role: any) => role.name === "PLATFORM_OWNER")).toBe(false);
+  });
+
+  it("sanitizes the role list and never returns the platform owner role", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/roles`);
+    const body = await response.json() as any;
+    expect(response.status).toBe(200);
+    expect(body.data.some((role: any) => role.name === "PLATFORM_OWNER")).toBe(false);
+    expect(body.data.every((role: any) => role.permissions.every((key: string) => !key.startsWith("platform.")))).toBe(true);
+  });
+
+  it("rejects platform permissions when creating a custom role", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/roles`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Unsafe role", permissions: ["platform.tenants.read"] })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.createRole).not.toHaveBeenCalled();
+  });
+
+  it("does not allow duplicating the platform owner role into a tenant role", async () => {
+    mocks.getRoleById.mockResolvedValueOnce({
+      id: "platform-role", name: "PLATFORM_OWNER", isSystemRole: true, permissions: ["platform.dashboard.view"]
+    });
+    const response = await fetch(`${baseUrl}/api/rbac/roles/platform-role/duplicate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Tenant Platform Clone" })
+    });
+    expect(response.status).toBe(404);
+    expect(mocks.duplicateRole).not.toHaveBeenCalled();
+  });
+
+  it("rejects platform permission overrides on create and delete", async () => {
+    const createResponse = await fetch(`${baseUrl}/api/rbac/users/user-a/overrides`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ permissionKey: "platform.tenants.read", effect: "ALLOW" })
+    });
+    const deleteResponse = await fetch(`${baseUrl}/api/rbac/users/user-a/overrides/platform.tenants.read`, {
+      method: "DELETE"
+    });
+    expect(createResponse.status).toBe(400);
+    expect(deleteResponse.status).toBe(400);
+    expect(mocks.setUserPermissionOverride).not.toHaveBeenCalled();
+    expect(mocks.removeUserPermissionOverride).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when tenant context is missing for role reads", async () => {
+    mocks.activeTenantId = undefined;
+    const response = await fetch(`${baseUrl}/api/rbac/roles`);
+    expect(response.status).toBe(403);
   });
 
   it("persists a validated permission set for a custom role in the same tenant", async () => {
