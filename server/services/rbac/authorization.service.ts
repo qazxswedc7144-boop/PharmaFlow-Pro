@@ -94,7 +94,7 @@ export class AuthorizationService {
     // Count all branch records so even an inactive extra branch closes solo mode.
     const [activeTenantUserCount, tenantBranchCount] = await Promise.all([
       prisma.tenantUser.count({
-        where: { tenantId, user: { isActive: true } }
+        where: { tenantId }
       }),
       prisma.branch.count({ where: { tenantId } })
     ]);
