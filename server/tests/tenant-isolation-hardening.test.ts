@@ -20,11 +20,12 @@ vi.mock('../database/prisma.js', () => {
           row.tenantId === where.userId_permissionId_tenantId.tenantId
         );
         if (existing) existing.effect = update.effect;
-        else overrideRows.push({
-          ...create,
-          permissionId: where.userId_permissionId_tenantId.permissionId,
-          permission: Array.from(permissions.values()).find((p: any) => p.id === where.userId_permissionId_tenantId.permissionId)
-        });
+        else {
+          const permissionId = where.userId_permissionId_tenantId.permissionId;
+          const permission = Array.from(permissions.values()).find((p: any) => p.id === permissionId) ||
+            await mockPrisma.permission.findUnique({ where: { id: permissionId } });
+          overrideRows.push({ ...create, permissionId, permission });
+        }
         return existing || overrideRows[overrideRows.length - 1];
       }),
       deleteMany: vi.fn(async ({ where }: any) => {
