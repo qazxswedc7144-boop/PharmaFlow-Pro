@@ -7,6 +7,7 @@ import { EncryptionService } from '../security/encryption.service.js';
 import { prisma } from '../database/prisma.js';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { AuthorizationService } from '../services/rbac/authorization.service.js';
+import { requirePermission } from '../middleware/permission.middleware.js';
 
 const router = Router();
 
@@ -86,7 +87,7 @@ const validateRawPayload = (req: Request, res: Response, next: NextFunction): vo
   next();
 };
 
-router.post('/encrypt', authenticateToken, validateRawPayload, (req: Request, res: Response) => {
+router.post('/encrypt', authenticateToken, requirePermission("settings.security.view"), validateRawPayload, (req: Request, res: Response) => {
   try {
     const { text } = req.body;
     const encrypted = EncryptionService.encrypt(text);
@@ -96,7 +97,7 @@ router.post('/encrypt', authenticateToken, validateRawPayload, (req: Request, re
   }
 });
 
-router.post('/decrypt', authenticateToken, (req: Request, res: Response) => {
+router.post('/decrypt', authenticateToken, requirePermission("settings.security.view"), (req: Request, res: Response) => {
   try {
     const { iv, encryptedData, authTag } = req.body;
     if (!iv || !encryptedData || !authTag) {
@@ -109,7 +110,7 @@ router.post('/decrypt', authenticateToken, (req: Request, res: Response) => {
   }
 });
 
-router.post('/encrypt-backup', authenticateToken, heavyOperationLimiter, validateRawPayload, (req: Request, res: Response) => {
+router.post('/encrypt-backup', authenticateToken, requirePermission("settings.security.view"), heavyOperationLimiter, validateRawPayload, (req: Request, res: Response) => {
   try {
     const { text, password } = req.body;
     const encrypted = EncryptionService.encryptBackup(text, password);
@@ -119,7 +120,7 @@ router.post('/encrypt-backup', authenticateToken, heavyOperationLimiter, validat
   }
 });
 
-router.post('/decrypt-backup', authenticateToken, heavyOperationLimiter, (req: Request, res: Response) => {
+router.post('/decrypt-backup', authenticateToken, requirePermission("settings.security.view"), heavyOperationLimiter, (req: Request, res: Response) => {
   try {
     const { salt, iv, encrypted_data, password } = req.body;
     if (!salt || !iv || !encrypted_data) {
@@ -132,7 +133,7 @@ router.post('/decrypt-backup', authenticateToken, heavyOperationLimiter, (req: R
   }
 });
 
-router.post('/crash', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/crash', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { branchId, route, deviceFingerprint, appVersion, stackTrace, errorMessage, timestamp } = req.body;
     const tenantId = req.user!.tenantId;
@@ -160,7 +161,7 @@ router.post('/crash', authenticateToken, async (req: AuthenticatedRequest, res: 
   }
 });
 
-router.post('/device/register', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/device/register', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceId, branchId, deviceName, androidVersion, appVersion } = req.body;
     const tenantId = req.user!.tenantId;
@@ -218,7 +219,7 @@ router.post('/device/register', authenticateToken, async (req: AuthenticatedRequ
   }
 });
 
-router.get('/device/status/:deviceId', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/device/status/:deviceId', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceId } = req.params;
     const tenantId = req.user!.tenantId;
@@ -233,7 +234,7 @@ router.get('/device/status/:deviceId', authenticateToken, async (req: Authentica
   }
 });
 
-router.get('/devices', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/devices', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId;
     const devices = await prisma.deviceRegistration.findMany({ where: { tenantId }, orderBy: { lastSync: 'desc' } });
@@ -243,7 +244,7 @@ router.get('/devices', authenticateToken, async (req: AuthenticatedRequest, res:
   }
 });
 
-router.post('/license/generate', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/license/generate', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceFingerprint, expiryDate } = req.body;
     const tenantId = req.user!.tenantId;
@@ -263,7 +264,7 @@ router.post('/license/generate', authenticateToken, async (req: AuthenticatedReq
     return res.status(500).json({ status: 'error', code: 'LICENSE_GENERATE_FAIL', message: 'Failed to generate signature.' });
   }
 });
-router.post('/license/verify', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/license/verify', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceFingerprint, expiryDate, signature } = req.body;
     const tenantId = req.user!.tenantId;
