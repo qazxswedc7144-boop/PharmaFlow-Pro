@@ -1,0 +1,160 @@
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  isConnected: vi.fn(),
+  branchFindFirst: vi.fn(),
+  userCreate: vi.fn(),
+  userFindFirst: vi.fn(),
+  userDelete: vi.fn(),
+  tenantUserCreate: vi.fn(),
+  branchUserCreate: vi.fn(),
+  branchUserDeleteMany: vi.fn(),
+  transaction: vi.fn(),
+  assignUserRoles: vi.fn(),
+  getUserRoles: vi.fn(),
+  invalidateUserCache: vi.fn()
+}));
+
+vi.mock("../middleware/auth.middleware.js", () => ({
+  authenticateToken: (req: any, _res: any, next: () => void) => {
+    req.user = { userId: "admin-a", role: "TENANT_ADMIN", tenantId: "TENANT-A" };
+    next();
+  }
+}));
+vi.mock("../middleware/tenant.middleware.js", () => ({
+  tenantContextMiddleware: (req: any, _res: any, next: () => void) => {
+    req.tenantId = "TENANT-A";
+    next();
+  }
+}));
+vi.mock("../middleware/permission.middleware.js", () => ({
+  requirePermission: () => (_req: any, _res: any, next: () => void) => next()
+}));
+vi.mock("../database/prisma.js", () => ({
+  prisma: {
+    isConnected: mocks.isConnected,
+    $transaction: mocks.transaction,
+    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, delete: mocks.userDelete },
+    branch: { findFirst: mocks.branchFindFirst },
+    tenantUser: { create: mocks.tenantUserCreate },
+    branchUser: { create: mocks.branchUserCreate, deleteMany: mocks.branchUserDeleteMany }
+  }
+}));
+vi.mock("../services/rbac/role.service.js", () => ({
+  RoleService: { assignUserRoles: mocks.assignUserRoles, getUserRoles: mocks.getUserRoles }
+}));
+vi.mock("../services/rbac/permission.service.js", () => ({
+  PermissionService: { invalidateUserCache: mocks.invalidateUserCache }
+}));
+
+import organizationRouter from "../routes/organization.routes.js";
+
+describe("Organization user branch assignment", () => {
+  let server: ReturnType<typeof appListen> | undefined;
+  let baseUrl = "";
+
+  function appListen() {
+    const app = express();
+    app.use(express.json());
+    app.use("/api/organization", organizationRouter);
+    return app.listen(0);
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.isConnected.mockReturnValue(true);
+    mocks.branchFindFirst.mockResolvedValue({ id: "branch-a-1" });
+    mocks.userCreate.mockResolvedValue({
+      id: "db-user-uuid-1", username: "cashier_1", role: "CASHIER", isActive: true, createdAt: new Date("2026-01-01T00:00:00Z")
+    });
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback({
+      user: { create: mocks.userCreate },
+      tenantUser: { create: mocks.tenantUserCreate },
+      branchUser: { create: mocks.branchUserCreate, deleteMany: mocks.branchUserDeleteMany }
+    }));
+    mocks.assignUserRoles.mockResolvedValue(undefined);
+    mocks.getUserRoles.mockResolvedValue([{ roleId: "cashier-role", roleName: "CASHIER" }]);
+    mocks.userFindFirst.mockResolvedValue({ id: "db-user-uuid-1" });
+    mocks.branchUserDeleteMany.mockResolvedValue({ count: 1 });
+    mocks.branchUserCreate.mockResolvedValue({ id: "membership-1" });
+
+    server = appListen();
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    const address = server!.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
+      server = undefined;
+    }
+  });
+
+  it("creates the user with the database-generated ID and persists tenant plus one branch membership", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "cashier_1", role: "CASHIER", branchId: "branch-a-1", roleIds: ["cashier-role"] })
+    });
+    const body = await response.json() as any;
+
+    expect(response.status).toBe(201);
+    expect(body.data.id).toBe("db-user-uuid-1");
+    expect(mocks.tenantUserCreate).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", userId: "db-user-uuid-1", role: "CASHIER" }
+    });
+    expect(mocks.branchUserCreate).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", branchId: "branch-a-1", userId: "db-user-uuid-1", isDefault: true }
+    });
+    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "db-user-uuid-1", ["cashier-role"], "branch-a-1");
+  });
+
+  it("rejects a branch that is not owned by the authenticated tenant", async () => {
+    mocks.branchFindFirst.mockResolvedValueOnce(null);
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "cashier_2", role: "CASHIER", branchId: "branch-from-other-tenant" })
+    });
+    expect(response.status).toBe(404);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("requires exactly one branch when creating a tenant employee", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "cashier_3", role: "CASHIER" })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("updates the employee branch only after tenant and branch ownership checks", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/db-user-uuid-1/branch`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ branchId: "branch-a-1" })
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.branchUserDeleteMany).toHaveBeenCalledWith({ where: { tenantId: "TENANT-A", userId: "db-user-uuid-1" } });
+    expect(mocks.branchUserCreate).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", branchId: "branch-a-1", userId: "db-user-uuid-1", isDefault: true }
+    });
+    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "db-user-uuid-1", ["cashier-role"], "branch-a-1");
+  });
+
+  it("does not change branch membership for a user from another tenant", async () => {
+    mocks.userFindFirst.mockResolvedValueOnce(null);
+    const response = await fetch(`${baseUrl}/api/organization/users/other-tenant-user/branch`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ branchId: "branch-a-1" })
+    });
+    expect(response.status).toBe(404);
+    expect(mocks.branchUserDeleteMany).not.toHaveBeenCalled();
+  });
+});
