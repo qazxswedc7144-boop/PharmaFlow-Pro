@@ -470,6 +470,7 @@ export const UserManagement: React.FC = () => {
                     const sourceText = currentOverride === 'DENY' ? 'محجوبة باستثناء DENY'
                       : currentOverride === 'ALLOW' ? 'ممنوحة باستثناء ALLOW'
                       : perm.grantedByRoles.length ? `ممنوحة من الدور: ${perm.grantedByRoles.join('، ')}` : 'غير ممنوحة من الأدوار';
+                    const effectiveNow = currentOverride === 'DENY' ? false : currentOverride === 'ALLOW' ? true : perm.grantedByRoles.length > 0;
                     return (
                       <div key={perm.key} className="p-2.5 bg-white rounded-xl border border-slate-100 text-xs">
                         <div className="flex items-start justify-between gap-2">
@@ -478,8 +479,8 @@ export const UserManagement: React.FC = () => {
                             <span className="font-mono text-[10px] text-slate-400">{perm.key}</span>
                             <span className="block text-[10px] text-slate-500 mt-1">{sourceText}</span>
                           </div>
-                          <span className={`shrink-0 px-2 py-1 rounded-lg text-[10px] font-black ${perm.effective ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                            {perm.effective ? 'النتيجة: مسموح' : 'النتيجة: محجوب'}
+                          <span className={`shrink-0 px-2 py-1 rounded-lg text-[10px] font-black ${effectiveNow ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                            {effectiveNow ? 'النتيجة: مسموح' : 'النتيجة: محجوب'}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1 mt-2">
