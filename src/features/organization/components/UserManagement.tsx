@@ -223,6 +223,7 @@ export const UserManagement: React.FC = () => {
   }, {} as Record<string, PermissionBreakdownItem[]>);
   const permissionRows = Object.entries(permissionSections).map(([sectionName, sectionPermissions]) => ({
     sectionName,
+    sectionPermissions,
     rows: Array.from({ length: Math.ceil(sectionPermissions.length / 4) }, (_, index) =>
       sectionPermissions.slice(index * 4, index * 4 + 4)
     )
@@ -524,7 +525,7 @@ export const UserManagement: React.FC = () => {
                 <h4 className="text-xs font-black text-slate-700 mb-1">مصفوفة صلاحيات الموظف ومصدر كل صلاحية</h4>
                 <p className="text-[10px] text-slate-500 mb-2">يوضح المصدر الدور المانح أو استثناء ALLOW/DENY، والنتيجة الفعلية بعد تطبيق قاعدة DENY.</p>
                 <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
-                  {permissionRows.map(({ sectionName, rows }) => (
+                  {permissionRows.map(({ sectionName, sectionPermissions, rows }) => (
                     <section key={sectionName} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
                       <h5 className="sticky top-0 z-10 bg-slate-100 text-center text-xs font-black text-[#1E4D4D] px-2 py-2 rounded-xl">{sectionName}</h5>
                       {rows.map((row, rowIndex) => (
@@ -532,7 +533,7 @@ export const UserManagement: React.FC = () => {
                           <div className="grid grid-cols-4 gap-1">
                             {row.map(perm => (
                               <div key={perm.key} title={`${perm.description} · ${perm.key}`} className="min-w-0 text-center text-[10px] leading-tight font-black text-slate-700 break-words">
-                                {getPermissionOperationLabel(perm, permissionSections[sectionName])}
+                                {getPermissionOperationLabel(perm, sectionPermissions)}
                               </div>
                             ))}
                             {Array.from({ length: 4 - row.length }, (_, index) => <div key={`empty-label-${index}`} />)}
