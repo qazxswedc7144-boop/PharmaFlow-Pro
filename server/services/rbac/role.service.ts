@@ -27,50 +27,40 @@ export class RoleService {
     }
   }
 
-  static async getRoles(tenantId?: string | null): Promise<RoleDefinition[]> {
+  static async getRoles(tenantId: string): Promise<RoleDefinition[]> {
+    if (!tenantId) {
+      throw new Error("FATAL: tenantId is mandatory for getRoles");
+    }
     const isDbReady = prisma.isConnected && prisma.isConnected();
-
     if (isDbReady && prisma.customRole) {
       try {
         const dbRoles = await prisma.customRole.findMany({
-          where: {
-            OR: [
-              { isSystemRole: true },
-              { tenantId: tenantId || null }
-            ]
-          },
-          include: {
-            permissions: {
-              include: { permission: true }
-            }
-          }
+          where: { OR: [{ isSystemRole: true }, { tenantId }] },
+          include: { permissions: { include: { permission: true } } }
         });
-
-        if (dbRoles && dbRoles.length > 0) {
-          const merged = dbRoles.map((r: any) => ({
-            id: r.id,
-            tenantId: r.tenantId,
-            name: r.name,
-            description: r.description,
-            isSystemRole: r.isSystemRole,
-            permissions: r.permissions?.map((rp: any) => rp.permission?.key).filter(Boolean) || [],
-            createdAt: r.createdAt,
-            updatedAt: r.updatedAt
-          }));
-          const knownIds = new Set(merged.map((role: RoleDefinition) => role.id));
-          for (const role of this.inMemoryRoles.values()) {
-            if (role.isSystemRole && !knownIds.has(role.id)) merged.push(role);
-          }
-          return merged;
+        const merged = (dbRoles || []).map((r: any) => ({
+          id: r.id,
+          tenantId: r.tenantId,
+          name: r.name,
+          description: r.description,
+          isSystemRole: r.isSystemRole,
+          permissions: r.permissions?.map((rp: any) => rp.permission?.key).filter(Boolean) || [],
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt
+        }));
+        const knownIds = new Set(merged.map((role: RoleDefinition) => role.id));
+        for (const role of this.inMemoryRoles.values()) {
+          if (role.isSystemRole && !knownIds.has(role.id)) merged.push(role);
         }
+        return merged;
       } catch (err) {
-        console.warn('[RoleService] DB fetch failed, falling back to memory store:', (err as Error).message);
+        throw new Error(`ROLE_CATALOG_READ_FAILED: ${(err as Error).message}`);
       }
     }
 
-    // Return in-memory roles
-    return Array.from(this.inMemoryRoles.values()).filter(r => 
-      r.isSystemRole || (tenantId && r.tenantId === tenantId)
+    // In-memory role catalog is used only when the database is not configured.
+    return Array.from(this.inMemoryRoles.values()).filter(r =>
+      r.isSystemRole || r.tenantId === tenantId
     );
   }
 
@@ -101,7 +91,7 @@ export class RoleService {
           };
         }
       } catch (err) {
-        console.warn('[RoleService] DB getRoleById error:', (err as Error).message);
+        throw new Error(`ROLE_LOOKUP_FAILED: ${(err as Error).message}`);
       }
     }
     return null;
@@ -267,12 +257,15 @@ export class RoleService {
 
     const isDbReady = prisma.isConnected && prisma.isConnected();
     if (isDbReady && prisma.customRole) {
+      if (!prisma.$transaction) {
+        throw new Error("ROLE_DELETE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
+      }
       try {
-        await prisma.customRole.delete({
+        await prisma.$transaction((tx: any) => tx.customRole.delete({
           where: { id_tenantId: { id: roleId, tenantId } }
-        });
+        }));
       } catch (err) {
-        console.warn('[RoleService] DB delete error:', (err as Error).message);
+        throw new Error(`ROLE_DELETE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
@@ -511,16 +504,14 @@ export class RoleService {
           where: { userId, tenantId },
           include: { permission: true }
         });
-        if (records && records.length > 0) {
-          return records.map((r: any) => ({
-            id: r.id,
-            userId: r.userId,
-            permissionKey: r.permission?.key,
-            effect: r.effect
-          })).filter((o: any) => Boolean(o.permissionKey));
-        }
+        return (records || []).map((r: any) => ({
+          id: r.id,
+          userId: r.userId,
+          permissionKey: r.permission?.key,
+          effect: r.effect
+        })).filter((o: any) => Boolean(o.permissionKey));
       } catch (err) {
-        console.warn('[RoleService] DB getUserPermissionOverrides fallback:', (err as Error).message);
+        throw new Error(`USER_PERMISSION_OVERRIDE_READ_FAILED: ${(err as Error).message}`);
       }
     }
 
