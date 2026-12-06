@@ -77,6 +77,7 @@ jobs:
           server/tests/route-permission-policy.test.ts
           server/tests/authorization-policy.test.ts
           server/tests/rbac-user-permission-breakdown.test.ts
+          server/tests/organization-user-manage.test.ts
           server/tests/role-service-tenant-role-isolation.test.ts
           src/utils/permissions.test.ts
           server/tests/login-attempt-guard.test.ts
