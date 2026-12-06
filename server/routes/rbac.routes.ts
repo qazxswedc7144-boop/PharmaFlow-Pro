@@ -21,6 +21,16 @@ function hasReadyDatabase(): boolean {
   return Boolean(prisma.isConnected && prisma.isConnected());
 }
 
+function tenantRoleCatalog(roles: any[]) {
+  const allowed = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
+  return roles
+    .filter(role => String(role.name || "").toUpperCase() !== "PLATFORM_OWNER")
+    .map(role => ({
+      ...role,
+      permissions: (role.permissions || []).filter((key: string) => allowed.has(key))
+    }));
+}
+
 router.use(authenticateToken);
 router.use(tenantContextMiddleware);
 
@@ -31,7 +41,10 @@ router.use(tenantContextMiddleware);
 router.get("/permissions", async (_req, res: Response) => {
   try {
     const permissions = PermissionService.getTenantPermissions();
-    const byModule = PermissionService.getPermissionsByModule();
+    const byModule = permissions.reduce((groups: Record<string, typeof permissions>, permission) => {
+      (groups[permission.module] ||= []).push(permission);
+      return groups;
+    }, {});
     res.json({
       success: true,
       data: {
@@ -51,8 +64,12 @@ router.get("/permissions", async (_req, res: Response) => {
 router.get("/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
-    const roles = await RoleService.getRoles(tenantId);
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    const roles = tenantRoleCatalog(await RoleService.getRoles(tenantId));
     res.json({ success: true, data: roles });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -66,7 +83,7 @@ router.get("/roles", requirePermission("users.roles.manage"), async (req, res: R
 router.post("/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { name, description, permissions = [] } = req.body;
 
     if (!hasReadyDatabase()) {
@@ -105,7 +122,7 @@ router.post("/roles", requirePermission("users.roles.manage"), async (req, res: 
 router.put("/roles/:id", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     const { name, description, permissions } = req.body;
 
@@ -145,7 +162,7 @@ router.put("/roles/:id", requirePermission("users.roles.manage"), async (req, re
 router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     const { name } = req.body;
 
@@ -177,7 +194,7 @@ router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), asy
 router.delete("/roles/:id", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     if (!id) {
       res.status(400).json({ success: false, error: "معرف الدور مطلوب" });
@@ -206,10 +223,14 @@ router.delete("/roles/:id", requirePermission("users.roles.manage"), async (req,
 router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
 
     const permissions = PermissionService.getTenantPermissions();
-    const roles = await RoleService.getRoles(tenantId);
+    const roles = tenantRoleCatalog(await RoleService.getRoles(tenantId));
 
     const matrix: Record<string, Record<string, boolean>> = {};
     for (const role of roles) {
@@ -286,7 +307,7 @@ router.put("/matrix/:roleId", requirePermission("users.roles.manage"), async (re
 router.post("/users/:id/overrides", requirePermission("users.permissions.override"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     const { permissionKey, effect } = req.body;
 
@@ -322,7 +343,7 @@ router.post("/users/:id/overrides", requirePermission("users.permissions.overrid
 router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.permissions.override"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id, permissionKey } = req.params;
 
     if (!id || !permissionKey) {
@@ -348,7 +369,7 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
 router.get("/users/:id/effective-permissions", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
 
     const requestedBranchId =
