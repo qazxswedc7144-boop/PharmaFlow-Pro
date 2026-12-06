@@ -208,7 +208,7 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           }
         },
         select: {
-          tenantUsers: { where: { tenantId }, select: { isActive: true } },
+          tenantUsers: { where: { tenantId }, select: { isActive: true, role: true } },
           id: true,
           username: true,
           role: true,
@@ -241,6 +241,7 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           : null;
         return {
           ...u,
+          role: u.tenantUsers?.[0]?.role || u.role,
           isActive: u.tenantUsers?.[0]?.isActive === true,
           accountIsActive: u.isActive,
           tenantUsers: undefined,
@@ -412,7 +413,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
         id: true,
         username: true,
         _count: { select: { tenantUsers: true } },
-        tenantUsers: { where: { tenantId }, select: { isActive: true } },
+        tenantUsers: { where: { tenantId }, select: { isActive: true, role: true } },
         branchUsers: { where: { tenantId }, select: { branchId: true, isDefault: true } }
       }
     });
@@ -471,7 +472,13 @@ router.put("/users/:id/manage", async (req, res: Response) => {
 
     if (roleChanged) {
       const selectedRoles = await Promise.all(desiredRoleIds.map((roleId) => RoleService.getRoleById(roleId, tenantId)));
-      if (selectedRoles.some((role) => !role) || selectedRoles.filter((role) => role?.isSystemRole).length !== 1) {
+      const unsafeRole = selectedRoles.some((role) => !role ||
+        String(role.name || "").toUpperCase() === "PLATFORM_OWNER" ||
+        (role.permissions || []).some((key: string) => key === "*" || key.startsWith("platform.") || key === "system.admin_reset"));
+      if (unsafeRole) {
+        return res.status(400).json({ success: false, error: "لا يمكن إسناد دور يحتوي على صلاحيات المنصة أو صلاحيات الطوارئ إلى موظف مؤسسة" });
+      }
+      if (selectedRoles.filter((role) => role?.isSystemRole).length !== 1) {
         return res.status(400).json({ success: false, error: "يجب اختيار دور نظامي أساسي واحد فقط مع أي أدوار إضافية" });
       }
     }

@@ -5,6 +5,7 @@ interface MockUserRecord {
   id: string;
   username: string;
   role: string;
+  tenantRole: string;
   isActive: boolean;
   lastLoginAt: Date;
   createdAt: Date;
@@ -114,6 +115,7 @@ describe("Organization user routes tenant isolation", () => {
         id: "user-a-1",
         username: "admin_a",
         role: "TENANT_ADMIN",
+        tenantRole: "TENANT_ADMIN",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -123,6 +125,7 @@ describe("Organization user routes tenant isolation", () => {
         id: "user-a-2",
         username: "cashier_a",
         role: "CASHIER",
+        tenantRole: "CASHIER",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -132,6 +135,7 @@ describe("Organization user routes tenant isolation", () => {
         id: "user-b-1",
         username: "admin_b",
         role: "TENANT_ADMIN",
+        tenantRole: "TENANT_ADMIN",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -140,7 +144,8 @@ describe("Organization user routes tenant isolation", () => {
       {
         id: "user-shared-ab",
         username: "shared_consultant",
-        role: "AUDITOR",
+        role: "GLOBAL_STAFF",
+        tenantRole: "AUDITOR",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -152,8 +157,8 @@ describe("Organization user routes tenant isolation", () => {
       return usersStore
         .filter((u) => matchesTenantUsersFilter(u, args?.where))
         .map((u) => {
-          const { tenantIds: _tenantIds, ...publicFields } = u;
-          return { ...publicFields, tenantUsers: [{ isActive: true }] };
+          const { tenantIds: _tenantIds, tenantRole: _tenantRole, ...publicFields } = u;
+          return { ...publicFields, tenantUsers: [{ isActive: true, role: u.tenantRole }] };
         });
     });
 
@@ -240,7 +245,7 @@ describe("Organization user routes tenant isolation", () => {
           }
         },
         select: {
-          tenantUsers: { where: { tenantId: "TENANT-A" }, select: { isActive: true } },
+          tenantUsers: { where: { tenantId: "TENANT-A" }, select: { isActive: true, role: true } },
           id: true,
           username: true,
           role: true,
@@ -264,6 +269,8 @@ describe("Organization user routes tenant isolation", () => {
       expect(returnedIds).not.toContain("user-b-1");
       expect(body.data[0].assignedRoles).toEqual(["CASHIER"]);
       expect(body.data[0].overridesCount).toBe(0);
+      expect(body.data.find((user: any) => user.id === "user-shared-ab").role).toBe("AUDITOR");
+      expect(body.data.find((user: any) => user.id === "user-shared-ab").accountIsActive).toBe(true);
     });
 
     it("returns an empty array when the tenant has no users instead of mock users", async () => {
@@ -281,7 +288,7 @@ describe("Organization user routes tenant isolation", () => {
           }
         },
         select: {
-          tenantUsers: { where: { tenantId: "TENANT-EMPTY" }, select: { isActive: true } },
+          tenantUsers: { where: { tenantId: "TENANT-EMPTY" }, select: { isActive: true, role: true } },
           id: true,
           username: true,
           role: true,

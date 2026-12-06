@@ -13,12 +13,35 @@ const PERMISSION_ACTION_LABELS: Record<string, string> = {
   delete: 'حذف', approve: 'اعتماد', export: 'تصدير', manage: 'إدارة',
   adjust: 'تسوية', reconcile: 'مطابقة'
 };
+const PERMISSION_RESOURCE_LABELS: Record<string, string> = {
+  invoice: 'الفواتير', refund: 'المرتجعات', pos: 'نقطة البيع', price: 'الأسعار',
+  product: 'الأصناف والأدوية', batch: 'التشغيلات والصلاحية', audit: 'الجرد والتدقيق',
+  transfer: 'التحويلات', journal: 'قيود اليومية', account: 'دليل الحسابات',
+  periods: 'الفترات المحاسبية', voucher: 'سندات القبض والصرف', reconcile: 'التسويات البنكية',
+  financial: 'القوائم المالية', balance_sheet: 'الميزانية العمومية', profit_loss: 'الأرباح والخسائر',
+  trial_balance: 'ميزان المراجعة', general_ledger: 'دفتر الأستاذ', inventory: 'تقارير المخزون',
+  customer: 'العملاء', supplier: 'الموردون', tax: 'الضرائب', cash_flow: 'التدفقات النقدية',
+  branch: 'الفروع', aging: 'أعمار الديون', backup: 'النسخ الاحتياطي', security: 'أمن النظام',
+  directory: 'الدليل المشترك', partner: 'الشركاء', pdf: 'PDF', excel: 'Excel',
+  access: 'استخدام التكاملات', assign: 'إسناد الفروع', trigger: 'تشغيل المزامنة',
+  keys: 'مفاتيح الربط البرمجي', roles: 'الأدوار', override: 'استثناءات الصلاحيات',
+  system: 'وظائف النظام الحساسة'
+};
 
 function getPermissionOperationLabel(permission: PermissionBreakdownItem, sectionPermissions: PermissionBreakdownItem[]): string {
   const actionLabel = PERMISSION_ACTION_LABELS[permission.action] || 'صلاحية';
   const sameAction = sectionPermissions.filter(item => item.action === permission.action);
   if (sameAction.length <= 1) return actionLabel;
-  const resource = permission.key.split('.').slice(1, -1).join(' ').replace(/[_-]/g, ' ').trim();
+  const parts = permission.key.split('.');
+  const actionSuffixes = new Set(['view', 'create', 'update', 'edit', 'delete', 'approve', 'export', 'manage', 'post', 'adjust', 'reconcile']);
+  const resourceParts = actionSuffixes.has(parts[parts.length - 1]) ? parts.slice(1, -1) : parts.slice(1);
+  const specialResourceKeys: Record<string, string> = {
+    'sales.pos.access': 'pos', 'sales.price.override': 'price',
+    'users.branch.assign': 'assign', 'sync.trigger': 'trigger', 'api.access': 'access'
+  };
+  const resourceKey = specialResourceKeys[permission.key] || resourceParts[resourceParts.length - 1] || '';
+  const descriptionLabel = permission.description.replace(/^(عرض|استعراض|مراقبة|متابعة|تصدير|إنشاء|إضافة|تعديل|حذف|إدارة|إصدار|إجراء)\s*/, '');
+  const resource = PERMISSION_RESOURCE_LABELS[resourceKey] || resourceKey.replace(/[_-]/g, ' ') || descriptionLabel;
   return resource ? `${actionLabel} · ${resource}` : actionLabel;
 }
 

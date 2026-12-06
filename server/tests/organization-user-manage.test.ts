@@ -102,9 +102,11 @@ describe("PUT /api/organization/users/:id/manage", () => {
     mocks.branchFindFirst.mockResolvedValue({ id: "branch-new" });
     mocks.getUserRoles.mockResolvedValue([{ roleId: "role-old", roleName: "CASHIER", branchId: "branch-old" }]);
     mocks.getUserPermissionOverrides.mockResolvedValue([]);
-    mocks.getRoleById.mockImplementation(async (id: string) => ({
-      id, name: "CASHIER", isSystemRole: true, tenantId: null, permissions: ["sales.invoice.view"]
-    }));
+    mocks.getRoleById.mockImplementation(async (id: string) => id === "role-platform"
+      ? { id, name: "PLATFORM_OWNER", isSystemRole: true, tenantId: null, permissions: ["platform.users.manage"] }
+      : id === "role-emergency"
+        ? { id, name: "CUSTOM_ROLE", isSystemRole: false, tenantId: "TENANT-A", permissions: ["system.admin_reset"] }
+        : { id, name: "CASHIER", isSystemRole: true, tenantId: null, permissions: ["sales.invoice.view"] });
     mocks.getTenantPermissions.mockReturnValue([
       { key: "sales.invoice.view", module: "sales", action: "view", description: "عرض فواتير المبيعات" }
     ]);
@@ -197,6 +199,38 @@ describe("PUT /api/organization/users/:id/manage", () => {
     expect(mocks.can).not.toHaveBeenCalled();
     expect(mocks.tx.userPermissionOverride.deleteMany).not.toHaveBeenCalled();
     expect(mocks.tx.userPermissionOverride.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects platform roles before any write", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-platform"],
+        branchId: "branch-old",
+        overrides: {}
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects custom roles containing system emergency permissions", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old", "role-emergency"],
+        branchId: "branch-old",
+        overrides: {}
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
   it("rejects platform and emergency permissions before any write", async () => {
