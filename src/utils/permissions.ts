@@ -153,7 +153,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'archive.view'
   ],
   inventory_manager: [
-    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.stock.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
+    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update',
     'reports.view', 'reports.export',
     'branches.view', 'branches.transfer', 'branches.report'
