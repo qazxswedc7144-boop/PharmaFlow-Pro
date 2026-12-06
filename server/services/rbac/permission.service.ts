@@ -43,6 +43,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'accounting.account.manage', module: 'accounting', action: 'manage', description: 'إدارة وتعديل دليل الحسابات' },
   { key: 'accounting.voucher.create', module: 'accounting', action: 'create', description: 'إصدار سندات القبض والصرف' },
   { key: 'accounting.voucher.view', module: 'accounting', action: 'view', description: 'استعراض سجل السندات المالية' },
+  { key: 'accounting.voucher.update', module: 'accounting', action: 'edit', description: 'تعديل سندات القبض والصرف قبل اعتمادها' },
   { key: 'accounting.voucher.delete', module: 'accounting', action: 'delete', description: 'إلغاء سندات القبض والصرف مع التحقق من سلامة القيود' },
   { key: 'accounting.reconcile', module: 'accounting', action: 'reconcile', description: 'إجراء التسويات البنكية والمطابقات' },
 
@@ -64,6 +65,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'reports.cash_flow.view', module: 'reports', action: 'view', description: 'استعراض قائمة التدفقات النقدية' },
   { key: 'reports.branch.view', module: 'reports', action: 'view', description: 'استعراض مؤشرات أداء الفروع' },
   { key: 'reports.aging.view', module: 'reports', action: 'view', description: 'متابعة تقرير أعمار الديون' },
+  { key: 'archive.view', module: 'archive', action: 'view', description: 'عرض أرشيف المستندات دون منح صلاحية تعديل الفواتير' },
 
   // Restricted platform-level emergency operations
   { key: 'system.admin_reset', module: 'system', action: 'manage', description: 'تنفيذ إعادة ضبط طارئة لحساب مسؤول المنصة' },
@@ -71,6 +73,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   // 6. Settings Module
   { key: 'settings.view', module: 'settings', action: 'view', description: 'عرض إعدادات النظام' },
   { key: 'settings.update', module: 'settings', action: 'edit', description: 'تعديل وضبط إعدادات الصيدلية' },
+  { key: 'settings.system.manage', module: 'settings', action: 'manage', description: 'إدارة وظائف النظام الحساسة وإعداداته التشغيلية' },
   { key: 'settings.backup.manage', module: 'settings', action: 'manage', description: 'إدارة النسخ الاحتياطي واستعادة البيانات' },
   { key: 'settings.security.view', module: 'settings', action: 'view', description: 'مراقبة التهديدات والوضع الأمني' },
   { key: 'settings.audit.view', module: 'settings', action: 'view', description: 'استعراض سجلات التدقيق والرقابة' },
@@ -85,7 +88,25 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'organization.view', module: 'organization', action: 'view', description: 'عرض بيانات المؤسسة والفروع' },
   { key: 'organization.manage', module: 'organization', action: 'manage', description: 'إدارة هيكل المؤسسة والاشتراكات' },
   { key: 'branches.view', module: 'branches', action: 'view', description: 'استعراض الفروع التابعة' },
-  { key: 'branches.manage', module: 'branches', action: 'manage', description: 'إنشاء وتهيئة فروع جديدة' },
+  { key: 'branches.create', module: 'branches', action: 'create', description: 'إنشاء فرع جديد' },
+  { key: 'branches.update', module: 'branches', action: 'edit', description: 'تعديل بيانات الفرع وإعداداته' },
+  { key: 'branches.transfer', module: 'branches', action: 'manage', description: 'إدارة عمليات التحويل بين الفروع' },
+  { key: 'branches.report', module: 'branches', action: 'view', description: 'عرض تقارير الفروع' },
+
+  // 7-A. Shared directory and entity-specific permissions
+  { key: 'partners.directory.view', module: 'partners', action: 'view', description: 'عرض الدليل المشترك للعملاء والموردين والشركاء' },
+  { key: 'partners.customer.view', module: 'partners', action: 'view', description: 'عرض العملاء' },
+  { key: 'partners.customer.create', module: 'partners', action: 'create', description: 'إضافة عميل' },
+  { key: 'partners.customer.update', module: 'partners', action: 'edit', description: 'تعديل بيانات عميل' },
+  { key: 'partners.customer.delete', module: 'partners', action: 'delete', description: 'حذف أو أرشفة عميل' },
+  { key: 'partners.supplier.view', module: 'partners', action: 'view', description: 'عرض الموردين' },
+  { key: 'partners.supplier.create', module: 'partners', action: 'create', description: 'إضافة مورد' },
+  { key: 'partners.supplier.update', module: 'partners', action: 'edit', description: 'تعديل بيانات مورد' },
+  { key: 'partners.supplier.delete', module: 'partners', action: 'delete', description: 'حذف أو أرشفة مورد' },
+  { key: 'partners.partner.view', module: 'partners', action: 'view', description: 'عرض الشركاء' },
+  { key: 'partners.partner.create', module: 'partners', action: 'create', description: 'إضافة شريك' },
+  { key: 'partners.partner.update', module: 'partners', action: 'edit', description: 'تعديل بيانات شريك' },
+  { key: 'partners.partner.delete', module: 'partners', action: 'delete', description: 'حذف أو أرشفة شريك' },
 
   // 8. Synchronization & API Modules
   { key: 'sync.view', module: 'sync', action: 'view', description: 'مراقبة حالة المزامنة اللامركزية' },
@@ -136,11 +157,12 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
     'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
-    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.periods.manage', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
-    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.branch.view', 'reports.aging.view',
-    'settings.view', 'settings.update', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
+    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.periods.manage', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
+    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.branch.view', 'reports.aging.view', 'archive.view',
+    'settings.view', 'settings.update', 'settings.system.manage', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
     'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage', 'users.permissions.override',
-    'organization.view', 'organization.manage', 'branches.view', 'branches.manage',
+    'organization.view', 'organization.manage', 'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
+    'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete',
     'sync.view', 'sync.trigger', 'sync.configure', 'sync.all_branches', 'api.access', 'api.keys.manage'
   ],
   ADMIN: [
@@ -148,9 +170,10 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
     'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
     'accounting.journal.view', 'accounting.journal.create', 'accounting.periods.manage', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.reconcile',
-    'reports.view', 'reports.export', 'reports.financial.view', 'reports.branch.view', 'reports.aging.view',
-    'settings.view', 'settings.update', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
-    'users.view', 'users.create', 'users.update', 'branches.view', 'sync.view', 'sync.trigger', 'api.access'
+    'reports.view', 'reports.export', 'reports.financial.view', 'reports.branch.view', 'reports.aging.view', 'archive.view',
+    'settings.view', 'settings.update', 'settings.system.manage', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
+    'users.view', 'users.create', 'users.update', 'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
+    'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete', 'sync.view', 'sync.trigger', 'api.access'
   ],
   ACCOUNTANT: [
     'sales.invoice.view', 'sales.invoice.export',
@@ -188,6 +211,13 @@ export class PermissionService {
 
   static getAllPermissions(): StandardPermission[] {
     return ENTERPRISE_PERMISSIONS;
+  }
+
+  /** Tenant role catalog excludes platform control-plane and emergency permissions. */
+  static getTenantPermissions(): StandardPermission[] {
+    return ENTERPRISE_PERMISSIONS.filter(({ key, module }) =>
+      module !== 'platform' && key !== 'system.admin_reset'
+    );
   }
 
   static getPermissionsByModule(): Record<string, StandardPermission[]> {
