@@ -32,7 +32,7 @@ export const VIEW_PERMISSION_REQUIREMENTS: Record<string, string[]> = {
   'security-audit': ['settings.security.view'],
   'fifo-audit-temp': ['inventory.audit.view'],
   branches: ['branches.view'],
-  'branch-transfers': ['branches.transfer'],
+  'branch-transfers': ['branches.view'],
   'branch-reports': ['reports.branch.view'],
   consolidation: ['reports.financial.view'],
   'reports/remaining-stock': ['reports.view'],
