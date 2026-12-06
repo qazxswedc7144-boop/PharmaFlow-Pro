@@ -51,10 +51,16 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
           totalUsers: userCount,
           totalBranches: branchCount,
           totalRoles: roles.length,
-          activePolicies: null,
-          complianceScore: null
+          activePolicies: 0,
+          complianceScore: 0
         },
-        subscription: null
+        subscription: {
+          status: "UNKNOWN",
+          maxBranches: 0,
+          maxUsers: 0,
+          offlineSync: false,
+          auditRetentionDays: 0
+        }
       }
     });
   } catch (error: any) {
