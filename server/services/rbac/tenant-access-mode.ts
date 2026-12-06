@@ -1,0 +1,19 @@
+export type TenantAccessMode = 'OWNER' | 'SINGLE_USER' | 'RBAC';
+
+export interface TenantAccessModeInput {
+  tenantRole: string | null | undefined;
+  activeTenantUserCount: number;
+  branchCount: number;
+}
+
+/**
+ * Owners retain tenant-wide access. A tenant with only its initial user and
+ * exactly one branch stays open until another user or branch is created.
+ * Counts must come from the server's tenant-scoped database queries.
+ */
+export function resolveTenantAccessMode(input: TenantAccessModeInput): TenantAccessMode {
+  const role = String(input.tenantRole || '').trim().toUpperCase();
+  if (role === 'OWNER') return 'OWNER';
+  if (input.activeTenantUserCount === 1 && input.branchCount === 1) return 'SINGLE_USER';
+  return 'RBAC';
+}
