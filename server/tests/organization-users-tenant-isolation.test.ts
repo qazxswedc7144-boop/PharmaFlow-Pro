@@ -203,7 +203,15 @@ describe("Organization user routes tenant isolation", () => {
           role: true,
           isActive: true,
           lastLoginAt: true,
-          createdAt: true
+          createdAt: true,
+          branchUsers: {
+            where: { tenantId: "TENANT-A" },
+            select: {
+              branchId: true,
+              isDefault: true,
+              branch: { select: { name: true } }
+            }
+          }
         }
       });
 
@@ -235,7 +243,15 @@ describe("Organization user routes tenant isolation", () => {
           role: true,
           isActive: true,
           lastLoginAt: true,
-          createdAt: true
+          createdAt: true,
+          branchUsers: {
+            where: { tenantId: "TENANT-A" },
+            select: {
+              branchId: true,
+              isDefault: true,
+              branch: { select: { name: true } }
+            }
+          }
         }
       });
       expect(mocks.getUserRoles).not.toHaveBeenCalled();
