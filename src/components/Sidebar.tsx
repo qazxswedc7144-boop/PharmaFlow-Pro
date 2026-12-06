@@ -11,6 +11,7 @@ import {
   Sliders 
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { useAuthStore } from '@/store/authStore';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -21,38 +22,39 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { signOut, user } = useAuth();
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   // قائمة المجموعات والعناصر بعد المبسّطة بدون تكرار
   const menuGroups = [
     {
       title: 'قسم إدارة العملاء والشركاء',
       items: [
-        { label: 'العملاء والموردون والشركاء', path: '/partners', icon: Users },
+        { label: 'العملاء والموردون والشركاء', path: '/partners', icon: Users, permission: 'partners.view' },
       ],
     },
     {
       title: 'قسم إدارة الفروع والإمداد',
       items: [
-        { label: 'إدارة الفروع والصيدليات', path: '/branches', icon: Building2 },
+        { label: 'إدارة الفروع والصيدليات', path: '/branches', icon: Building2, permission: 'branches.view' },
       ],
     },
     {
       title: 'قسم التكامل المالي الموحد',
       items: [
-        { label: 'المركز المالي الموحد', path: '/consolidation', icon: Landmark },
-        { label: 'التسويات', path: '/reconciliation', icon: Sliders },
+        { label: 'المركز المالي الموحد', path: '/consolidation', icon: Landmark, permission: 'reports.financial.view' },
+        { label: 'التسويات', path: '/reconciliation', icon: Sliders, permission: 'accounting.reconcile' },
       ],
     },
     {
       title: 'قسم تحليلات الفروع الذكية',
       items: [
-        { label: 'تقارير وتحليلات الفروع', path: '/branch-reports', icon: BarChart2 },
+        { label: 'تقارير وتحليلات الفروع', path: '/branch-reports', icon: BarChart2, permission: 'reports.branch.view' },
       ],
     },
     {
       title: 'قسم التحويل الدوائي بين الفروع',
       items: [
-        { label: 'التحويلات بين الفروع', path: '/branch-transfers', icon: PlusCircle },
+        { label: 'التحويلات بين الفروع', path: '/branch-transfers', icon: PlusCircle, permission: 'inventory.transfer.create' },
       ],
     },
   ];
@@ -87,13 +89,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
         {/* قائمة الأقسام */}
         <div className="flex-1 py-4 px-3 space-y-6">
-          {menuGroups.map((group, groupIdx) => (
+          {menuGroups.map((group, groupIdx) => {
+            const visibleItems = group.items.filter((item) => hasPermission(item.permission));
+            if (visibleItems.length === 0) return null;
+            return (
             <div key={groupIdx}>
               <h3 className="px-3 text-xs font-bold text-slate-400 mb-2">
                 {group.title}
               </h3>
               <div className="space-y-1">
-                {group.items.map((item, itemIdx) => {
+                {visibleItems.map((item, itemIdx) => {
                   const Icon = item.icon;
                   const isActive = location.pathname === item.path;
                   return (
@@ -116,7 +121,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                 })}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* الفوتر وسجل الدخول */}

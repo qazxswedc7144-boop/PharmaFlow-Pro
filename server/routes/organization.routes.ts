@@ -4,6 +4,7 @@ import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.midd
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
 import { prisma } from "../database/prisma.js";
+import { Role } from "@prisma/client";
 import { RoleService } from "../services/rbac/role.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 
@@ -145,42 +146,52 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
-    const { username, role = "CASHIER", branchId, isActive = true } = req.body;
+    const { username, role = "NO_ACCESS", branchId, isActive = true } = req.body;
 
     if (!username || !username.trim()) {
       res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
       return;
     }
 
+    const assignedRole = role === "NO_ACCESS" ? null : String(role);
+    if (assignedRole && !Object.values(Role).includes(assignedRole as Role)) {
+      res.status(400).json({ success: false, error: "INVALID_ROLE" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !prisma.user) {
+      res.status(503).json({ success: false, error: "DATABASE_UNAVAILABLE" });
+      return;
+    }
+    const branch = branchId
+      ? await prisma.branch.findFirst({ where: { id: branchId, tenantId }, select: { id: true } })
+      : null;
+    if (branchId && !branch) {
+      res.status(400).json({ success: false, error: "BRANCH_NOT_FOUND" });
+      return;
+    }
+    const createdUser = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          username: username.trim(),
+          passwordHash: "secure_placeholder_hash",
+          ...(assignedRole ? { role: assignedRole as Role } : {}),
+          isActive
+        },
+        select: { id: true, username: true, role: true, isActive: true, createdAt: true }
+      });
+      await tx.tenantUser.create({
+        data: { tenantId, userId: user.id, role: assignedRole ? "STAFF" : "NO_ACCESS" }
+      });
+      if (branch) await tx.branchUser.create({
+        data: { tenantId, branchId: branch.id, userId: user.id, isDefault: true }
+      });
+      return user;
+    });
     const newUser = {
-      id: `usr-${Date.now()}`,
-      username: username.trim(),
-      role,
-      branchId: branchId || null,
-      isActive,
-      createdAt: new Date()
+      ...createdUser,
+      role: assignedRole ? createdUser.role : "NO_ACCESS",
+      branchId: branch?.id || null
     };
-
-    if (prisma.isConnected && prisma.isConnected() && (prisma as any).user) {
-      try {
-        await (prisma as any).user.create({
-          data: {
-            username: newUser.username,
-            passwordHash: "secure_placeholder_hash",
-            role: newUser.role as any,
-            isActive: newUser.isActive
-          }
-        });
-      } catch (err) {
-        console.warn('[OrgRoutes] DB user create fallback:', (err as Error).message);
-      }
-    }
-
-    // Assign initial role if specified
-    if (req.body.roleIds && Array.isArray(req.body.roleIds)) {
-      await RoleService.assignUserRoles(tenantId, newUser.id, req.body.roleIds, branchId);
-    }
-
     res.status(201).json({ success: true, data: newUser, message: "تم إنشاء المستخدم بنجاح" });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });

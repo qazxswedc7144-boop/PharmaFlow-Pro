@@ -19,6 +19,26 @@ import { loginAttemptGuard, releaseLoginAttempt, recordFailedLoginAttempt, Login
 
 export const authRouter = Router();
 
+authRouter.get("/me", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId?.trim();
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ success: false, error: "TRUSTED_AUTH_CONTEXT_REQUIRED" });
+    const effectivePermissions = Array.from(await AuthorizationService.getUserEffectivePermissions(
+      tenantId, userId, req.user?.role, req.user?.branchId || null
+    )).filter((key) => typeof key === "string" && key !== "*");
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({
+      success: true,
+      user: { id: userId, username: req.user?.username, role: req.user?.role, tenantId, branchId: req.user?.branchId || null, permissions: effectivePermissions },
+      effectivePermissions,
+      permissions: effectivePermissions
+    });
+  } catch {
+    return res.status(403).json({ success: false, error: "AUTHORIZATION_CONTEXT_UNAVAILABLE" });
+  }
+});
+
 /**
  * GET /api/auth/branch-context
  * Returns only the active branch embedded in the authenticated JWT,
@@ -343,8 +363,9 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
       });
     }
 
+    const hasAssignedRole = typeof role === "string" && role.trim().length > 0 && role.trim().toUpperCase() !== "NO_ACCESS";
     const actorRole = String(req.user?.role || "").toUpperCase();
-    if ((actorRole === "ADMIN" || actorRole === "TENANT_ADMIN") &&
+    if (hasAssignedRole && (actorRole === "ADMIN" || actorRole === "TENANT_ADMIN") &&
         ["PLATFORM_OWNER", "TENANT_ADMIN", "SUPER_ADMIN"].includes(String(role).toUpperCase())) {
       return res.status(403).json({
         error: "PRIVILEGE_ESCALATION_FORBIDDEN",
@@ -353,7 +374,7 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
     }
 
     const validRoles = Object.values(Role);
-    if (!role || !validRoles.includes(role as Role)) {
+    if (hasAssignedRole && !validRoles.includes(role as Role)) {
       return res.status(400).json({
         error: "INVALID_INPUT",
         message: `Role is required and must be one of: ${validRoles.join(", ")}.`
@@ -398,7 +419,7 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
         data: {
           username: username.trim(),
           passwordHash,
-          role: role as Role
+          ...(hasAssignedRole ? { role: role as Role } : {})
         },
         select: {
           id: true,
@@ -412,7 +433,7 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
         data: {
           tenantId: targetTenantId,
           userId: newUser.id,
-          role: "STAFF"
+          role: hasAssignedRole ? "STAFF" : "NO_ACCESS"
         }
       });
 
@@ -439,7 +460,8 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
         after: JSON.stringify({
           id: user.id,
           username: user.username,
-          role: user.role,
+          role: hasAssignedRole ? user.role : "NO_ACCESS",
+          tenantRole: hasAssignedRole ? "STAFF" : "NO_ACCESS",
           tenantId: targetTenantId,
           branchId,
           createdBy: req.user?.username || "SYSTEM"
@@ -450,7 +472,7 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
 
     return res.status(201).json({
       success: true,
-      user
+      user: { ...user, role: hasAssignedRole ? user.role : "NO_ACCESS" }
     });
   } catch (err: any) {
     return res.status(500).json({ error: "INTERNAL_ERROR", message: err.message });

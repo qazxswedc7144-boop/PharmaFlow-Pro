@@ -6,6 +6,31 @@ import { UserIdentityContext } from "../services/rbac/types.js";
 import { resolveLockPermission, type InvoicePermissionAction } from "../services/rbac/route-permission.policy.js";
 import { authorizeInvoiceTypePermission } from "../services/rbac/route-permission.authorizer.js";
 
+export function requireAnyPermission(permissions: string[]) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    if (!authReq.user) { res.status(401).json({ error: "UNAUTHORIZED" }); return; }
+    if (!Array.isArray(permissions) || permissions.length === 0) { res.status(403).json({ error: "PERMISSION_DENIED" }); return; }
+    const role = String(authReq.user.role);
+    const platformOwner = role === "PLATFORM_OWNER" || role === "SUPER_ADMIN";
+    const headerTenant = typeof req.headers["x-tenant-id"] === "string" ? req.headers["x-tenant-id"].trim() : undefined;
+    const tenantId = authReq.user.tenantId || (platformOwner ? headerTenant : undefined);
+    if (!tenantId && !platformOwner) { res.status(403).json({ error: "TENANT_REQUIRED" }); return; }
+    const branchId = (req.headers["x-branch-id"] as string) ||
+      (typeof req.query?.branchId === "string" ? req.query.branchId : undefined) ||
+      (req.body && req.body.branchId) || authReq.user.branchId || undefined;
+    const context: UserIdentityContext = {
+      userId: authReq.user.userId, username: authReq.user.username,
+      role: authReq.user.role, tenantId: authReq.user.tenantId, branchId
+    };
+    const allowed = await AuthorizationService.canAny(context, permissions, {
+      tenantId: tenantId || authReq.user.tenantId || undefined, branchId
+    });
+    if (!allowed) { res.status(403).json({ error: "PERMISSION_DENIED", requiredPermissions: permissions }); return; }
+    next();
+  };
+}
+
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const authReq = req as AuthenticatedRequest;

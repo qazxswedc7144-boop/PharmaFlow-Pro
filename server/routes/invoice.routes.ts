@@ -5,7 +5,7 @@ import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { FinancialTransactionService } from "../modules/accounting/services/financialTransaction.service.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { requireInvoiceTypePermission } from "../middleware/permission.middleware.js";
+import { requireAnyPermission, requireInvoiceTypePermission, requirePermission } from "../middleware/permission.middleware.js";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
 import { InvoiceStatus, DocumentStatus, Prisma } from "@prisma/client";
@@ -23,7 +23,7 @@ export const invoiceRouter = Router();
  * GET /api/invoices/sales-policy
  * Returns only the authenticated tenant's policy for online use and offline caching.
  */
-invoiceRouter.get("/sales-policy", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.get("/sales-policy", authenticateToken, requirePermission("sales.invoice.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId?.trim();
     if (!tenantId) {
@@ -437,7 +437,7 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
  * GET /api/invoices
  * Retrieves a list of invoices with pagination and strict tenant isolation.
  */
-invoiceRouter.get("/", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.get("/", authenticateToken, requireAnyPermission(["sales.invoice.view", "purchases.invoice.view"]), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const limit = Math.min(parseInt(req.query.limit as string) || 50, 200);
     const offset = parseInt(req.query.offset as string) || 0;
@@ -474,7 +474,7 @@ invoiceRouter.get("/", authenticateToken, async (req: AuthenticatedRequest, res:
  * GET /api/invoices/:id
  * Retrieve a single invoice structure with tenant validation.
  */
-invoiceRouter.get("/:id", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.get("/:id", authenticateToken, requireAnyPermission(["sales.invoice.view", "purchases.invoice.view"]), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     const invoice = await prisma.invoice.findUnique({

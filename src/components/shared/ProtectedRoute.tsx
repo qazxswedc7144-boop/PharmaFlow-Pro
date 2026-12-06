@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Permission } from '@/types';
 import { useAuth } from '@features/auth/hooks/useAuth';
-import { can } from '@/utils/permissions';
+import { useAuthStore } from '@/store/authStore';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { ShieldAlert, Home } from 'lucide-react';
 
@@ -16,7 +16,9 @@ interface ProtectedRouteProps {
  * - Redirects to /403 if role lacks permission.
  */
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permission }) => {
-  const { user, accessToken, profile, loading } = useAuth();
+  const { user, accessToken, loading } = useAuth();
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const hasEffectivePermission = useAuthStore((state) => state.hasPermission);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
 
@@ -30,7 +32,8 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permis
           window.location.hash = '#/login';
         }
       } else {
-        const permitted = permission ? can(profile?.role, permission) : true;
+        if (permission && !permissionsLoaded) { setHasPermission(null); return; }
+        const permitted = permission ? hasEffectivePermission(permission) : true;
         setHasPermission(permitted);
         if (!permitted) {
           if (window.location.hash !== '#/403') {
@@ -39,7 +42,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, permis
         }
       }
     }
-  }, [user, accessToken, profile, loading, permission]);
+  }, [user, accessToken, loading, permission, permissionsLoaded, hasEffectivePermission]);
 
   if (loading || isAuthenticated === null || (isAuthenticated && hasPermission === null)) {
     return (

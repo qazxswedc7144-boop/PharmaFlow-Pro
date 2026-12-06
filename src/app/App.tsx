@@ -21,7 +21,6 @@ import { CurrencyService } from '@/services/localization/CurrencyService';
 import { SafeModePanel } from '@/layouts/SafeModePanel';
 import { FinancialDefenseSystem } from '@/services/integrity/FinancialDefenseSystem';
 import { RealtimeReplicationService } from '@features/replication/services/RealtimeReplicationService';
-import { Permission } from '@/types';
 import RoleGuard from '@/components/shared/RoleGuard';
 import { IS_PREVIEW } from '@/constants';
 import { 
@@ -148,7 +147,7 @@ const FifoAuditTempPage = lazyWithRetry(() => import('@features/inventory/pages/
 import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import ProtectedRoute from '@/components/shared/ProtectedRoute';
-import { can } from '@/utils/permissions';
+import { useAuthStore } from '@/store/authStore';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
 import { useAutoBackup } from '@/hooks/useAutoBackup';
@@ -161,7 +160,10 @@ import { IntegritySweepService } from '@/services/integrity/IntegritySweepServic
 function MainLayout() {
   useAutoBackup();
   const { animationsEnabled, bgSyncInterval } = useAdaptivePerformance();
-  const { profile, user, accessToken, loading, signOut } = useAuth(); 
+  const { profile, user, accessToken, loading, signOut } = useAuth();
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const hasAnyPermission = useAuthStore((state) => state.hasAnyPermission); 
   const [currentView, setCurrentView] = useState<string>('dashboard');
 
   useEffect(() => {
@@ -543,19 +545,36 @@ function MainLayout() {
       'reports/financial-engine'
     ];
 
-    // Map views to required permissions
-    const getViewPermission = (v: string): Permission | undefined => {
-      if (v === 'sales') return 'POS_ACCESS';
-      if (v === 'purchases') return 'PURCHASE_ACCESS';
-      if (v === 'accounting' || v === 'cashboxes' || v === 'reconciliation' || v === 'adjustments-registry' || v === 'consolidation') return 'FINANCIAL_ACCESS';
-      if (v === 'reports' || v === 'financial-dashboard' || v === 'advanced-reports' || v.startsWith('reports/')) return 'VIEW_REPORTS';
-      if (v === 'settings' || v === 'backup' || v === 'system-health' || v === 'audit-history' || v === 'invoice-history' || v === 'fifo-audit-temp') return 'MANAGE_SYSTEM';
-      if (v === 'partners') return 'MANAGE_PARTNERS';
-      if (v === 'branches') return 'BRANCH_VIEW';
-      if (v === 'branch-transfers') return 'BRANCH_TRANSFER';
-      if (v === 'branch-reports') return 'BRANCH_REPORT';
-      return undefined;
+    const getViewPermissions = (v: string): string[] => {
+      const map: Record<string, string[]> = {
+        sales: ['sales.pos.access'], purchases: ['purchases.invoice.view'],
+        inventory: ['inventory.product.view'], 'inventory-audit': ['inventory.audit.view'],
+        suppliers: ['partners.view'], logs: ['settings.audit.view'],
+        'audit-history': ['settings.audit.view'], settings: ['settings.view'],
+        accounting: ['accounting.journal.view'], reconciliation: ['accounting.reconcile'],
+        cashboxes: ['accounting.voucher.view'], 'system-health': ['settings.security.view'],
+        'invoices-archive': ['sales.invoice.view'], 'invoice-history': ['sales.invoice.view'],
+        'adjustments-archive': ['inventory.audit.view'], 'supplier-payment': ['accounting.voucher.view'],
+        'customer-receipt': ['accounting.voucher.view'], vouchers: ['accounting.voucher.view'],
+        'aging-report': ['reports.aging.view'], partners: ['partners.view'],
+        reports: ['reports.view'], 'advanced-reports': ['reports.view'],
+        backup: ['settings.backup.manage'], 'saas-portal': ['organization.view'],
+        'security-audit': ['settings.security.view'], 'fifo-audit-temp': ['inventory.audit.view'],
+        branches: ['branches.view'], 'branch-transfers': ['inventory.transfer.create'],
+        'branch-reports': ['reports.branch.view'], consolidation: ['reports.financial.view'],
+        'reports/remaining-stock': ['reports.inventory.view'], 'reports/item-profits': ['reports.view'],
+        'reports/customer-profit': ['reports.customer.view'], 'reports/supplier-profit': ['reports.supplier.view'],
+        'reports/account-movement': ['reports.general_ledger.view'],
+        'reports/purchases-by-item': ['purchases.invoice.view'], 'reports/sales-by-item': ['sales.invoice.view'],
+        'reports/item-movement-details': ['reports.inventory.view'], 'reports/expiry-items': ['reports.inventory.view'],
+        'reports/financial-engine': ['reports.financial.view']
+      };
+      return map[v] || [];
     };
+    const dashboardPermissions = [
+      'sales.invoice.view', 'purchases.invoice.view', 'inventory.product.view',
+      'accounting.journal.view', 'reports.view', 'partners.view', 'branches.view', 'settings.view'
+    ];
 
     const isBypassView = ['privacy', 'terms'].includes(view);
 
@@ -565,8 +584,12 @@ function MainLayout() {
         window.location.hash = '#/login';
         view = 'login';
       } else {
-        const requiredPermission = getViewPermission(view);
-        if (requiredPermission && !can(profile?.role, requiredPermission)) {
+        if (!permissionsLoaded) return;
+        const requiredPermissions = getViewPermissions(view);
+        const permitted = view === 'dashboard'
+          ? hasAnyPermission(dashboardPermissions)
+          : requiredPermissions.length > 0 && requiredPermissions.some((key) => hasPermission(key));
+        if (!permitted) {
           window.location.hash = '#/403';
           view = '403';
         }
@@ -578,7 +601,9 @@ function MainLayout() {
       if (!authed) {
         window.location.hash = '#/login';
         view = 'login';
-      } else if (!can(profile?.role, 'MANAGE_SYSTEM')) {
+      } else if (!permissionsLoaded) {
+        return;
+      } else if (!hasPermission('settings.view')) {
         window.location.hash = '#/403';
         view = '403';
       } else {
@@ -601,7 +626,7 @@ function MainLayout() {
         setViewParams(null);
       }
     });
-  }, [setEditingInvoiceId, user, accessToken, profile?.role, loading]);
+  }, [setEditingInvoiceId, user, accessToken, profile?.role, loading, permissionsLoaded, hasPermission, hasAnyPermission]);
 
   useEffect(() => {
     if (!loading) {
@@ -851,7 +876,7 @@ function MainLayout() {
                 قسم إدارة العملاء والشركاء
               </p>
               <div className="space-y-1">
-                {can(profile?.role, 'MANAGE_PARTNERS') && (
+                {hasPermission('partners.view') && (
                   <button 
                     onClick={() => handleNav('partners')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'partners' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-900/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -872,7 +897,7 @@ function MainLayout() {
                 قسم إدارة الفروع والإمداد
               </p>
               <div className="space-y-1">
-                {can(profile?.role, 'BRANCH_VIEW') && (
+                {hasPermission('branches.view') && (
                   <button 
                     onClick={() => handleNav('branches')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'branches' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-950/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -888,7 +913,7 @@ function MainLayout() {
             </div>
 
             {/* 3. قسم والتكامل المالي الموحد */}
-            {can(profile?.role, 'FINANCIAL_ACCESS') && (
+            {hasPermission('accounting.journal.view') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم والتكامل المالي الموحد
@@ -934,7 +959,7 @@ function MainLayout() {
             )}
 
             {/* 4. قسم تحليلات الفروع الذكية */}
-            {can(profile?.role, 'BRANCH_REPORT') && (
+            {hasPermission('reports.branch.view') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم تحليلات الفروع الذكية
@@ -955,7 +980,7 @@ function MainLayout() {
             )}
 
             {/* 5. قسم التحويل الدوائي بين الفروع */}
-            {can(profile?.role, 'BRANCH_TRANSFER') && (
+            {hasPermission('inventory.transfer.create') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم التحويل الدوائي بين الفروع
@@ -976,7 +1001,7 @@ function MainLayout() {
             )}
 
             {/* 6. قسم إعدادات المنظومة */}
-            {can(profile?.role, 'MANAGE_SYSTEM') && (
+            {hasPermission('settings.view') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   إعدادات المنظومة

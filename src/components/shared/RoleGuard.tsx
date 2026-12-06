@@ -2,7 +2,7 @@
 import React from 'react';
 import { Permission } from '@/types';
 import { useAuth } from '@features/auth/hooks/useAuth';
-import { can } from '@/utils/permissions';
+import { useAuthStore } from '@/store/authStore';
 
 interface RoleGuardProps {
   children: React.ReactNode;
@@ -20,11 +20,11 @@ const RoleGuard: React.FC<RoleGuardProps> = ({
   fallback,
   hideOnFailure = false 
 }) => {
-  const { profile, loading } = useAuth();
-  
-  if (loading) return null; // Wait for auth profile to evaluate
-  
-  const hasAccess = permission ? can(profile?.role, permission) : true;
+  const { loading } = useAuth();
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const hasEffectivePermission = useAuthStore((state) => state.hasPermission);
+  if (loading || (permission && !permissionsLoaded)) return null;
+  const hasAccess = permission ? hasEffectivePermission(permission) : true;
 
   if (!hasAccess) {
     if (hideOnFailure) return null;

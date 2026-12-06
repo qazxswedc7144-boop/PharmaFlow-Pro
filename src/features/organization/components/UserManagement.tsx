@@ -19,7 +19,7 @@ export const UserManagement: React.FC = () => {
   // Modal states
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newUsername, setNewUsername] = useState('');
-  const [newRole, setNewRole] = useState('CASHIER');
+  const [newRole, setNewRole] = useState('NO_ACCESS');
   const [newBranchId, setNewBranchId] = useState('');
 
   // Edit / Override drawer state
@@ -59,8 +59,7 @@ export const UserManagement: React.FC = () => {
       await unifiedTransport.post('/api/organization/users', {
         username: newUsername.trim(),
         role: newRole,
-        branchId: newBranchId || null,
-        roleIds: [newRole]
+        branchId: newBranchId || null
       });
 
       setFeedback({ type: 'success', message: 'تم إنشاء المستخدم بنجاح وتعيين الصلاحيات الأولية.' });
@@ -283,6 +282,7 @@ export const UserManagement: React.FC = () => {
                   onChange={(e) => setNewRole(e.target.value)}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
+                  <option value="NO_ACCESS">بدون صلاحيات (NO_ACCESS)</option>
                   <option value="CASHIER">كاشير ونقطة بيع (CASHIER)</option>
                   <option value="PHARMACIST">صيدلي مسؤول (PHARMACIST)</option>
                   <option value="INVENTORY_MANAGER">أمين مستودع (INVENTORY_MANAGER)</option>

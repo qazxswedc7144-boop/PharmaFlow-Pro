@@ -278,13 +278,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [logout]);
 
   const login = useCallback(async (username: string, password: string) => {
+    const previousTenantId = TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
+    TokenProvider.clearSession();
+    setUser(null);
+    setAccessToken(null);
+    setRefreshTokenState(null);
     setLoading(true);
     try {
       const response: any = await unifiedTransport.post('/api/auth/login', { username, password });
       const data = response?.data || response || {};
-      const access = data.accessToken || data.token || 'auth-token';
+      const access = data.accessToken || data.token;
       const refresh = data.refreshToken || null;
-      const rawUser = data.user || { id: username, username, role: 'CASHIER' };
+      const rawUser = data.user;
+      if (!access || !rawUser || typeof rawUser !== 'object') throw new Error('INVALID_AUTH_RESPONSE');
       const u = rawUser as any;
       const activeStatus = u.Is_Active ?? u.isActive ?? u.active ?? true;
       const authenticatedUser = {
@@ -315,7 +321,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           // Local PBKDF2 credentials are an offline-only fallback. They are never
           // sent to the API and cannot be used as an online bearer credential.
-          const currentTenantId = TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
+          const currentTenantId = previousTenantId || TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
           if (!currentTenantId) {
             throw new Error('OFFLINE_LOGIN_REQUIRES_TENANT: لا توجد مؤسسة محفوظة وآمنة لتسجيل الدخول دون اتصال.');
           }
@@ -343,8 +349,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 id: String(localUser.id),
                 user_id: String(localUser.id),
                 username: localUser.username,
-                role: localUser.role || 'CASHIER',
-                Role: localUser.role || 'CASHIER',
+                role: localUser.role || 'NO_ACCESS',
+                Role: localUser.role || 'NO_ACCESS',
                 tenantId: localUser.tenantId,
                 tenant_id: localUser.tenantId,
                 branchId: localUser.branchId || localUser.branch || null,
