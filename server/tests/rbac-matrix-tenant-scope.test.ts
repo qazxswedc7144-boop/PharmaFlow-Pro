@@ -66,7 +66,8 @@ describe("RBAC matrix tenant scope and persistence", () => {
     mocks.activeTenantId = "TENANT-A";
     mocks.getRoles.mockResolvedValue([
       { id: "role-custom-a", tenantId: "TENANT-A", name: "Cashier Custom", isSystemRole: false, permissions: ["sales.invoice.view"] },
-      { id: "role-system", name: "ADMIN", isSystemRole: true, permissions: ["branches.view"] }
+      { id: "role-system", name: "ADMIN", isSystemRole: true, permissions: ["branches.view"] },
+      { id: "platform-role", name: "PLATFORM_OWNER", isSystemRole: true, permissions: ["platform.dashboard.view"] }
     ]);
     mocks.getRoleById.mockResolvedValue({
       id: "role-custom-a", tenantId: "TENANT-A", name: "Cashier Custom", isSystemRole: false, permissions: ["sales.invoice.view"]
@@ -95,6 +96,7 @@ describe("RBAC matrix tenant scope and persistence", () => {
     expect(response.status).toBe(200);
     expect(body.data.permissions.map((p: any) => p.key)).toEqual(["sales.invoice.view", "branches.view"]);
     expect(body.data.permissions.some((p: any) => p.key.startsWith("platform."))).toBe(false);
+    expect(body.data.roles.some((role: any) => role.name === "PLATFORM_OWNER")).toBe(false);
   });
 
   it("persists a validated permission set for a custom role in the same tenant", async () => {
