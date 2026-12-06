@@ -41,6 +41,7 @@ export const UserManagement: React.FC = () => {
   const [selectedUser, setSelectedUser] = useState<TenantUserItem | null>(null);
   const [userOverrides, setUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
   const [permissionBreakdown, setPermissionBreakdown] = useState<PermissionBreakdownItem[]>([]);
+  const [permissionBreakdownLoaded, setPermissionBreakdownLoaded] = useState(false);
   const [selectedUsername, setSelectedUsername] = useState('');
   const [selectedUserActive, setSelectedUserActive] = useState(true);
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
@@ -120,6 +121,7 @@ export const UserManagement: React.FC = () => {
     setSelectedBranchId(user.branchId || '');
     setUserOverrides({});
     setPermissionBreakdown([]);
+    setPermissionBreakdownLoaded(false);
     try {
       const branchQuery = user.branchId ? `?branchId=${encodeURIComponent(user.branchId)}` : '';
       const response = await unifiedTransport.get<any>(`/api/rbac/users/${user.id}/permission-breakdown${branchQuery}`);
@@ -127,6 +129,7 @@ export const UserManagement: React.FC = () => {
       const safeRows = rows.filter(item => !item.key.startsWith('platform.') && item.key !== 'system.admin_reset');
       const existing = Object.fromEntries(safeRows.filter(item => item.override).map(item => [item.key, item.override as 'ALLOW' | 'DENY']));
       setPermissionBreakdown(safeRows);
+      setPermissionBreakdownLoaded(true);
       setUserOverrides(existing);
     } catch (e) {
       console.warn('Could not load permission breakdown:', e);
@@ -168,13 +171,15 @@ export const UserManagement: React.FC = () => {
           (effect === 'ALLOW' || effect === 'DENY')
         )
       );
-      await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/manage`, {
+      const managePayload: Record<string, unknown> = {
         username: selectedUsername.trim(),
         isActive: selectedUserActive,
         roleIds: selectedUserRoles,
-        branchId: selectedBranchId,
-        overrides: safeOverrides
-      });
+        branchId: selectedBranchId
+      };
+      // If the breakdown failed to load, omit overrides so the server preserves existing exceptions.
+      if (permissionBreakdownLoaded) managePayload.overrides = safeOverrides;
+      await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/manage`, managePayload);
       setFeedback({ type: 'success', message: 'تم حفظ بيانات الموظف وحالته وفرعه وأدواره واستثناءاته بنجاح.' });
       setSelectedUser(null);
       fetchUsersAndRoles();

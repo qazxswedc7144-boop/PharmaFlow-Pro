@@ -112,7 +112,7 @@ describe("PUT /api/organization/users/:id/manage", () => {
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     const address = server!.address();
     if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
-    baseUrl = \`http://127.0.0.1:\${address.port}\`;
+    baseUrl = `http://127.0.0.1:${address.port}`;
   });
 
   afterEach(async () => {
@@ -123,7 +123,7 @@ describe("PUT /api/organization/users/:id/manage", () => {
   });
 
   it("saves profile, membership status, one branch, role and safe overrides in one authorized transaction", async () => {
-    const response = await fetch(\`\${baseUrl}/api/organization/users/employee-1/manage\`, {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -161,7 +161,7 @@ describe("PUT /api/organization/users/:id/manage", () => {
 
   it("requires users.delete before deactivating a tenant membership", async () => {
     mocks.can.mockImplementation(async (_user: any, permission: string) => permission !== "users.delete");
-    const response = await fetch(\`\${baseUrl}/api/organization/users/employee-1/manage\`, {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -177,8 +177,28 @@ describe("PUT /api/organization/users/:id/manage", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
+  it("preserves existing overrides when the client cannot provide a permission breakdown", async () => {
+    mocks.getUserPermissionOverrides.mockResolvedValue([
+      { permissionKey: "sales.invoice.view", effect: "DENY" }
+    ]);
+    const response = await fetch(baseUrl + "/api/organization/users/employee-1/manage", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-old"
+      })
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.can).not.toHaveBeenCalled();
+    expect(mocks.tx.userPermissionOverride.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.tx.userPermissionOverride.create).not.toHaveBeenCalled();
+  });
+
   it("rejects platform and emergency permissions before any write", async () => {
-    const response = await fetch(\`\${baseUrl}/api/organization/users/employee-1/manage\`, {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

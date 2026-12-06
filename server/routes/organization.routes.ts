@@ -381,12 +381,14 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
-    const { isActive, roleIds, branchId, overrides = {} } = req.body || {};
+    const { isActive, roleIds, branchId } = req.body || {};
+    const overridesProvided = Object.prototype.hasOwnProperty.call(req.body || {}, "overrides");
+    const overrides = req.body?.overrides;
 
     if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
     if (!id || !username || typeof isActive !== "boolean" || !Array.isArray(roleIds) ||
       roleIds.some((value: unknown) => typeof value !== "string") || !branchId || typeof branchId !== "string" ||
-      !overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+      (overridesProvided && (!overrides || typeof overrides !== "object" || Array.isArray(overrides)))) {
       return res.status(400).json({ success: false, error: "بيانات تعديل الموظف غير مكتملة أو غير صالحة" });
     }
     if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction ||
@@ -397,7 +399,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     const tenantPermissions = PermissionService.getTenantPermissions();
     const tenantPermissionKeys = new Set(tenantPermissions.map(({ key }) => key));
     const desiredOverrides = new Map<string, "ALLOW" | "DENY">();
-    for (const [key, effect] of Object.entries(overrides)) {
+    for (const [key, effect] of Object.entries(overridesProvided ? overrides : {})) {
       if (!tenantPermissionKeys.has(key) || (effect !== "ALLOW" && effect !== "DENY")) {
         return res.status(400).json({ success: false, error: "تتضمن الاستثناءات صلاحية غير معتمدة أو خاصة بالمنصة" });
       }
@@ -432,8 +434,8 @@ router.put("/users/:id/manage", async (req, res: Response) => {
         (item.effect === "ALLOW" || item.effect === "DENY"))
         .map((item) => [item.permissionKey, item.effect as "ALLOW" | "DENY"])
     );
-    const overrideChanged = currentOverrideMap.size !== desiredOverrides.size ||
-      [...currentOverrideMap].some(([key, effect]) => desiredOverrides.get(key) !== effect);
+    const overrideChanged = overridesProvided && (currentOverrideMap.size !== desiredOverrides.size ||
+      [...currentOverrideMap].some(([key, effect]) => desiredOverrides.get(key) !== effect));
     const profileChanged = target.username !== username;
     const statusChanged = currentActive !== isActive;
     const branchChanged = currentBranchId !== branchId;
