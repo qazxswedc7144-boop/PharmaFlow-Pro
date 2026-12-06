@@ -90,6 +90,8 @@ describe("PUT /api/organization/users/:id/manage", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
+    mocks.tx.user.updateMany.mockResolvedValue({ count: 1 });
+    mocks.tx.tenantUser.updateMany.mockResolvedValue({ count: 1 });
     mocks.userFindFirst.mockResolvedValue({
       id: "employee-1",
       username: "employee",
