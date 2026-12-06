@@ -7,14 +7,37 @@ import { getTenantScopedPrisma, isTenantOwnedModel } from '../database/tenantPri
 vi.mock('../database/prisma.js', () => {
   const customRoles = new Map<string, any>();
   const userRoleRows: any[] = [];
+  const overrideRows: any[] = [];
   const permissions = new Map<string, any>();
   const mockPrisma: any = {
     isConnected: vi.fn(() => true),
     $transaction: vi.fn(async (callback: (tx: any) => Promise<any>) => callback(mockPrisma)),
     userPermissionOverride: {
-      upsert: vi.fn(),
-      deleteMany: vi.fn(),
-      findMany: vi.fn().mockResolvedValue([]),
+      upsert: vi.fn(async ({ where, create, update }: any) => {
+        const existing = overrideRows.find(row =>
+          row.userId === where.userId_permissionId_tenantId.userId &&
+          row.permissionId === where.userId_permissionId_tenantId.permissionId &&
+          row.tenantId === where.userId_permissionId_tenantId.tenantId
+        );
+        if (existing) existing.effect = update.effect;
+        else overrideRows.push({
+          ...create,
+          permissionId: where.userId_permissionId_tenantId.permissionId,
+          permission: Array.from(permissions.values()).find((p: any) => p.id === where.userId_permissionId_tenantId.permissionId)
+        });
+        return existing || overrideRows[overrideRows.length - 1];
+      }),
+      deleteMany: vi.fn(async ({ where }: any) => {
+        for (let i = overrideRows.length - 1; i >= 0; i--) {
+          if (overrideRows[i].userId === where.userId &&
+              overrideRows[i].permissionId === where.permissionId &&
+              overrideRows[i].tenantId === where.tenantId) overrideRows.splice(i, 1);
+        }
+        return { count: overrideRows.length };
+      }),
+      findMany: vi.fn(async ({ where }: any) => overrideRows.filter(row =>
+        row.userId === where.userId && row.tenantId === where.tenantId
+      )),
       create: vi.fn(),
     },
     permission: {
