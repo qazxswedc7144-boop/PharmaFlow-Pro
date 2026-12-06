@@ -457,7 +457,7 @@ router.get("/users/:id/effective-permissions", requirePermission("users.roles.ma
     const permissions = await AuthorizationService.getUserEffectivePermissions(
       tenantId as string,
       id,
-      requesterRole,
+      requesterRole as string,
       requestedBranchId
     );
 
