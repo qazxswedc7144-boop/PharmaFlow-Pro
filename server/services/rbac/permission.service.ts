@@ -153,18 +153,9 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
 export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
   // Platform Owner is a global identity, not a tenant role.
   PLATFORM_OWNER: [],
-  TENANT_ADMIN: [
-    'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
-    'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
-    'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
-    'accounting.journal.view', 'accounting.journal.create', 'accounting.journal.post', 'accounting.periods.manage', 'accounting.account.view', 'accounting.account.manage', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
-    'reports.view', 'reports.export', 'reports.financial.view', 'reports.financial.export', 'reports.branch.view', 'reports.aging.view', 'archive.view',
-    'settings.view', 'settings.update', 'settings.system.manage', 'settings.backup.manage', 'settings.security.view', 'settings.audit.view',
-    'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage', 'users.permissions.override',
-    'organization.view', 'organization.manage', 'branches.view', 'branches.create', 'branches.update', 'branches.transfer', 'branches.report',
-    'partners.directory.view', 'partners.customer.view', 'partners.customer.create', 'partners.customer.update', 'partners.customer.delete', 'partners.supplier.view', 'partners.supplier.create', 'partners.supplier.update', 'partners.supplier.delete', 'partners.partner.view', 'partners.partner.create', 'partners.partner.update', 'partners.partner.delete',
-    'sync.view', 'sync.trigger', 'sync.configure', 'sync.all_branches', 'api.access', 'api.keys.manage'
-  ],
+  TENANT_ADMIN: ENTERPRISE_PERMISSIONS
+    .filter(({ key, module }) => module !== 'platform' && key !== 'system.admin_reset')
+    .map(({ key }) => key),
   ADMIN: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
     'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
