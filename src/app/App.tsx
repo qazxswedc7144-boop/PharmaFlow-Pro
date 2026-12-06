@@ -545,15 +545,15 @@ function MainLayout() {
 
     // Map views to required permissions
     const getViewPermission = (v: string): Permission | undefined => {
-      if (v === 'sales') return 'POS_ACCESS';
-      if (v === 'purchases') return 'PURCHASE_ACCESS';
-      if (v === 'accounting' || v === 'cashboxes' || v === 'reconciliation' || v === 'adjustments-registry' || v === 'consolidation') return 'FINANCIAL_ACCESS';
-      if (v === 'reports' || v === 'financial-dashboard' || v === 'advanced-reports' || v.startsWith('reports/')) return 'VIEW_REPORTS';
-      if (v === 'settings' || v === 'backup' || v === 'system-health' || v === 'audit-history' || v === 'invoice-history' || v === 'fifo-audit-temp') return 'MANAGE_SYSTEM';
-      if (v === 'partners') return 'MANAGE_PARTNERS';
-      if (v === 'branches') return 'BRANCH_VIEW';
-      if (v === 'branch-transfers') return 'BRANCH_TRANSFER';
-      if (v === 'branch-reports') return 'BRANCH_REPORT';
+      if (v === 'sales') return 'sales.pos.access';
+      if (v === 'purchases') return 'purchases.invoice.view';
+      if (v === 'accounting' || v === 'cashboxes' || v === 'reconciliation' || v === 'adjustments-registry' || v === 'consolidation') return 'accounting.journal.view';
+      if (v === 'reports' || v === 'financial-dashboard' || v === 'advanced-reports' || v.startsWith('reports/')) return 'reports.view';
+      if (v === 'settings' || v === 'backup' || v === 'system-health' || v === 'audit-history' || v === 'invoice-history' || v === 'fifo-audit-temp') return 'settings.system.manage';
+      if (v === 'partners') return 'partners.directory.view';
+      if (v === 'branches') return 'branches.view';
+      if (v === 'branch-transfers') return 'branches.transfer';
+      if (v === 'branch-reports') return 'branches.report';
       return undefined;
     };
 
@@ -578,7 +578,7 @@ function MainLayout() {
       if (!authed) {
         window.location.hash = '#/login';
         view = 'login';
-      } else if (!can(profile?.role, 'MANAGE_SYSTEM')) {
+      } else if (!can(profile?.role, 'settings.system.manage')) {
         window.location.hash = '#/403';
         view = '403';
       } else {
@@ -851,7 +851,7 @@ function MainLayout() {
                 قسم إدارة العملاء والشركاء
               </p>
               <div className="space-y-1">
-                {can(profile?.role, 'MANAGE_PARTNERS') && (
+                {can(profile?.role, 'partners.directory.view') && (
                   <button 
                     onClick={() => handleNav('partners')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'partners' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-900/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -872,7 +872,7 @@ function MainLayout() {
                 قسم إدارة الفروع والإمداد
               </p>
               <div className="space-y-1">
-                {can(profile?.role, 'BRANCH_VIEW') && (
+                {can(profile?.role, 'branches.view') && (
                   <button 
                     onClick={() => handleNav('branches')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'branches' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-950/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -888,7 +888,7 @@ function MainLayout() {
             </div>
 
             {/* 3. قسم والتكامل المالي الموحد */}
-            {can(profile?.role, 'FINANCIAL_ACCESS') && (
+            {can(profile?.role, 'accounting.journal.view') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم والتكامل المالي الموحد
@@ -934,7 +934,7 @@ function MainLayout() {
             )}
 
             {/* 4. قسم تحليلات الفروع الذكية */}
-            {can(profile?.role, 'BRANCH_REPORT') && (
+            {can(profile?.role, 'branches.report') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم تحليلات الفروع الذكية
@@ -955,7 +955,7 @@ function MainLayout() {
             )}
 
             {/* 5. قسم التحويل الدوائي بين الفروع */}
-            {can(profile?.role, 'BRANCH_TRANSFER') && (
+            {can(profile?.role, 'branches.transfer') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم التحويل الدوائي بين الفروع
@@ -976,7 +976,7 @@ function MainLayout() {
             )}
 
             {/* 6. قسم إعدادات المنظومة */}
-            {can(profile?.role, 'MANAGE_SYSTEM') && (
+            {can(profile?.role, 'settings.system.manage') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   إعدادات المنظومة
