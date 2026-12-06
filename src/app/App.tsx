@@ -148,6 +148,7 @@ import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import ProtectedRoute from '@/components/shared/ProtectedRoute';
 import { useAuthStore } from '@/store/authStore';
+import { hasNavigationPermission } from '@/utils/navigationPermissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
 import { useAutoBackup } from '@/hooks/useAutoBackup';
@@ -545,37 +546,6 @@ function MainLayout() {
       'reports/financial-engine'
     ];
 
-    const getViewPermissions = (v: string): string[] => {
-      const map: Record<string, string[]> = {
-        sales: ['sales.pos.access'], purchases: ['purchases.invoice.view'],
-        inventory: ['inventory.product.view'], 'inventory-audit': ['inventory.audit.view'],
-        suppliers: ['organization.view'], logs: ['settings.audit.view'],
-        'audit-history': ['settings.audit.view'], settings: ['settings.view'],
-        accounting: ['accounting.journal.view'], reconciliation: ['accounting.reconcile'],
-        cashboxes: ['accounting.voucher.view'], 'system-health': ['settings.security.view'],
-        'invoices-archive': ['sales.invoice.view'], 'invoice-history': ['sales.invoice.view'],
-        'adjustments-archive': ['inventory.audit.view'], 'supplier-payment': ['accounting.voucher.view'],
-        'customer-receipt': ['accounting.voucher.view'], vouchers: ['accounting.voucher.view'],
-        'aging-report': ['reports.aging.view'], partners: ['organization.view'],
-        reports: ['reports.view'], 'advanced-reports': ['reports.view'],
-        backup: ['settings.backup.manage'], 'saas-portal': ['organization.view'],
-        'security-audit': ['settings.security.view'], 'fifo-audit-temp': ['inventory.audit.view'],
-        branches: ['branches.view'], 'branch-transfers': ['inventory.transfer.create'],
-        'branch-reports': ['reports.branch.view'], consolidation: ['reports.financial.view'],
-        'reports/remaining-stock': ['reports.inventory.view'], 'reports/item-profits': ['reports.view'],
-        'reports/customer-profit': ['reports.customer.view'], 'reports/supplier-profit': ['reports.supplier.view'],
-        'reports/account-movement': ['reports.general_ledger.view'],
-        'reports/purchases-by-item': ['purchases.invoice.view'], 'reports/sales-by-item': ['sales.invoice.view'],
-        'reports/item-movement-details': ['reports.inventory.view'], 'reports/expiry-items': ['reports.inventory.view'],
-        'reports/financial-engine': ['reports.financial.view']
-      };
-      return map[v] || [];
-    };
-    const dashboardPermissions = [
-      'sales.invoice.view', 'purchases.invoice.view', 'inventory.product.view',
-      'accounting.journal.view', 'reports.view', 'organization.view', 'branches.view', 'settings.view'
-    ];
-
     const isBypassView = ['privacy', 'terms'].includes(view);
 
     if (!isBypassView && view !== 'login' && view !== '403') {
@@ -585,10 +555,7 @@ function MainLayout() {
         view = 'login';
       } else {
         if (!permissionsLoaded) return;
-        const requiredPermissions = getViewPermissions(view);
-        const permitted = view === 'dashboard'
-          ? hasAnyPermission(dashboardPermissions)
-          : requiredPermissions.length > 0 && requiredPermissions.some((key) => hasPermission(key));
+        const permitted = hasNavigationPermission(view, hasPermission, hasAnyPermission);
         if (!permitted) {
           window.location.hash = '#/403';
           view = '403';
@@ -762,6 +729,12 @@ function MainLayout() {
   }, [bgSyncInterval]);
 
   const handleNav = useCallback((view: string, params: any = null, options?: { replace?: boolean }) => {
+    if (!permissionsLoaded && !['login', 'privacy', 'terms', '403'].includes(view)) return;
+    if (!hasNavigationPermission(view, hasPermission, hasAnyPermission)) {
+      addToast('لا توجد صلاحية', 'error');
+      setIsSidebarOpen(false);
+      return;
+    }
     if ((view === 'sales' || view === 'purchases') && !params?.id) {
        setEditingInvoiceId(null);
     }
@@ -781,7 +754,7 @@ function MainLayout() {
     setIsSidebarOpen(false);
     setHeaderAction(null);
     setSettingsOpen(false);
-  }, [setHeaderAction, setEditingInvoiceId, setSettingsOpen]);
+  }, [setHeaderAction, setEditingInvoiceId, setSettingsOpen, permissionsLoaded, hasPermission, hasAnyPermission, addToast]);
 
   const getLabel = () => {
     const m = MODULES.find(mod => mod.id === currentView);
@@ -876,7 +849,7 @@ function MainLayout() {
                 قسم إدارة العملاء والشركاء
               </p>
               <div className="space-y-1">
-                {hasPermission('organization.view') && (
+                {(
                   <button 
                     onClick={() => handleNav('partners')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'partners' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-900/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -897,7 +870,7 @@ function MainLayout() {
                 قسم إدارة الفروع والإمداد
               </p>
               <div className="space-y-1">
-                {hasPermission('branches.view') && (
+                {(
                   <button 
                     onClick={() => handleNav('branches')}
                     className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'branches' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-950/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
@@ -913,7 +886,7 @@ function MainLayout() {
             </div>
 
             {/* 3. قسم والتكامل المالي الموحد */}
-            {hasPermission('accounting.journal.view') && (
+            {(
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم والتكامل المالي الموحد
@@ -959,7 +932,7 @@ function MainLayout() {
             )}
 
             {/* 4. قسم تحليلات الفروع الذكية */}
-            {hasPermission('reports.branch.view') && (
+            {(
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم تحليلات الفروع الذكية
@@ -980,7 +953,7 @@ function MainLayout() {
             )}
 
             {/* 5. قسم التحويل الدوائي بين الفروع */}
-            {hasPermission('inventory.transfer.create') && (
+            {(
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم التحويل الدوائي بين الفروع
@@ -1001,7 +974,7 @@ function MainLayout() {
             )}
 
             {/* 6. قسم إعدادات المنظومة */}
-            {hasPermission('settings.view') && (
+            {(
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   إعدادات المنظومة

@@ -4,6 +4,7 @@ import { ErrorCode, DEFAULT_ARABIC_MESSAGES } from './errorCodes';
 import { AppLogger } from '../logger/AppLogger';
 import { useUIStore } from '@/store/useUIStore';
 import { authService } from '@features/auth/services/authService';
+import { extractReadableErrorMessage } from '@/shared/network/transport/errorMessage';
 
 export interface HandleErrorOptions {
   module?: string;
@@ -27,13 +28,13 @@ export class ErrorManager {
     }
 
     if (error instanceof Error) {
-      const msg = error.message || '';
+      const msg = extractReadableErrorMessage(error.message || '');
 
       // Auto-detect error patterns
       if (msg.includes('مخزون') || msg.includes('الكمية غير كافية') || msg.includes('stock')) {
         return new BaseAppError({
           code: ErrorCode.ERR_INSUFFICIENT_STOCK,
-          message: error.message,
+          message: msg,
           arabicMessage: defaultArabicMsg || DEFAULT_ARABIC_MESSAGES[ErrorCode.ERR_INSUFFICIENT_STOCK],
           severity: 'HIGH',
           module: 'INVENTORY',
@@ -99,7 +100,7 @@ export class ErrorManager {
       return new BaseAppError({
         code: ErrorCode.ERR_UNKNOWN,
         message: error.message,
-        arabicMessage: defaultArabicMsg || error.message || DEFAULT_ARABIC_MESSAGES[ErrorCode.ERR_UNKNOWN],
+        arabicMessage: defaultArabicMsg || msg || DEFAULT_ARABIC_MESSAGES[ErrorCode.ERR_UNKNOWN],
         severity: 'MEDIUM',
         module: fallbackModule,
         originalError: error,

@@ -1,0 +1,61 @@
+export type PermissionCheck = (permission: string) => boolean;
+export type AnyPermissionCheck = (permissions: string[]) => boolean;
+
+export const VIEW_PERMISSION_REQUIREMENTS: Record<string, string[]> = {
+  sales: ['sales.pos.access'],
+  purchases: ['purchases.invoice.view'],
+  inventory: ['inventory.product.view'],
+  'inventory-audit': ['inventory.audit.view'],
+  suppliers: ['organization.view'],
+  logs: ['settings.audit.view'],
+  'audit-history': ['settings.audit.view'],
+  settings: ['settings.view'],
+  accounting: ['accounting.journal.view'],
+  reconciliation: ['accounting.reconcile'],
+  cashboxes: ['accounting.voucher.view'],
+  'system-health': ['settings.security.view'],
+  'invoices-archive': ['sales.invoice.view'],
+  'invoice-history': ['sales.invoice.view'],
+  'adjustments-archive': ['inventory.audit.view'],
+  'supplier-payment': ['accounting.voucher.view'],
+  'customer-receipt': ['accounting.voucher.view'],
+  vouchers: ['accounting.voucher.view'],
+  'aging-report': ['reports.aging.view'],
+  partners: ['organization.view'],
+  reports: ['reports.view'],
+  'advanced-reports': ['reports.view'],
+  backup: ['settings.backup.manage'],
+  'saas-portal': ['organization.view'],
+  'security-audit': ['settings.security.view'],
+  'fifo-audit-temp': ['inventory.audit.view'],
+  branches: ['branches.view'],
+  'branch-transfers': ['inventory.transfer.create'],
+  'branch-reports': ['reports.branch.view'],
+  consolidation: ['reports.financial.view'],
+  'reports/remaining-stock': ['reports.inventory.view'],
+  'reports/item-profits': ['reports.view'],
+  'reports/customer-profit': ['reports.customer.view'],
+  'reports/supplier-profit': ['reports.supplier.view'],
+  'reports/account-movement': ['reports.general_ledger.view'],
+  'reports/purchases-by-item': ['purchases.invoice.view'],
+  'reports/sales-by-item': ['sales.invoice.view'],
+  'reports/item-movement-details': ['reports.inventory.view'],
+  'reports/expiry-items': ['reports.inventory.view'],
+  'reports/financial-engine': ['reports.financial.view']
+};
+
+export const DASHBOARD_PERMISSION_REQUIREMENTS = [
+  'sales.invoice.view', 'purchases.invoice.view', 'inventory.product.view',
+  'accounting.journal.view', 'reports.view', 'organization.view', 'branches.view', 'settings.view'
+];
+
+export function hasNavigationPermission(
+  view: string,
+  hasPermission: PermissionCheck,
+  hasAnyPermission: AnyPermissionCheck
+): boolean {
+  if (['login', 'privacy', 'terms', '403'].includes(view)) return true;
+  if (view === 'dashboard') return hasAnyPermission(DASHBOARD_PERMISSION_REQUIREMENTS);
+  const required = VIEW_PERMISSION_REQUIREMENTS[view];
+  return Array.isArray(required) && required.length > 0 && required.some(hasPermission);
+}

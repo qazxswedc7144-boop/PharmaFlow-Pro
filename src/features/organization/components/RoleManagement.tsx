@@ -311,8 +311,8 @@ export const RoleManagement: React.FC = () => {
                   <div className="space-y-3">
                     {Object.entries(modulesGrouped).map(([modName, perms]) => (
                       <div key={modName} className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-xs font-black text-slate-700 uppercase tracking-wider">
+                        <div className="flex flex-col items-stretch gap-2 mb-3">
+                          <span className="block text-xs font-black text-slate-700 uppercase tracking-wider">
                             وحدة {modName} ({perms.length})
                           </span>
                           <button
@@ -327,20 +327,20 @@ export const RoleManagement: React.FC = () => {
                                 setSelectedPermissions(Array.from(newSet));
                               }
                             }}
-                            className="text-[10px] font-bold text-emerald-700 hover:underline"
+                            className="self-end text-[10px] font-bold text-emerald-700 hover:underline"
                           >
                             تحديد/إلغاء الكل
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
                           {perms.map(p => {
                             const isChecked = selectedPermissions.includes(p.key);
                             return (
                               <div
                                 key={p.key}
                                 onClick={() => togglePermission(p.key)}
-                                className={`p-2 rounded-xl text-xs cursor-pointer border transition-all flex items-center gap-2 ${
+                                className={`min-w-0 min-h-[62px] p-1.5 sm:p-2 rounded-xl text-[10px] cursor-pointer border transition-all flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2 text-center sm:text-right ${
                                   isChecked 
                                     ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-bold' 
                                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -351,9 +351,9 @@ export const RoleManagement: React.FC = () => {
                                 }`}>
                                   {isChecked && <Check size={11} />}
                                 </div>
-                                <div className="truncate">
-                                  <span className="block text-[11px] font-bold">{p.description}</span>
-                                  <span className="block text-[9px] font-mono text-slate-400">{p.key}</span>
+                                <div className="min-w-0 w-full">
+                                  <span className="block text-[9px] sm:text-[11px] leading-tight font-bold break-words">{p.description}</span>
+                                  <span className="hidden sm:block truncate text-[9px] font-mono text-slate-400">{p.key}</span>
                                 </div>
                               </div>
                             );

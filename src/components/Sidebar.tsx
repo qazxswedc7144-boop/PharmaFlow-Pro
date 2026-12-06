@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { useAuthStore } from '@/store/authStore';
+import { useUIStore } from '@/store/useUIStore';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -23,6 +24,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const location = useLocation();
   const { signOut, user } = useAuth();
   const hasPermission = useAuthStore((state) => state.hasPermission);
+  const addToast = useUIStore((state) => state.addToast);
 
   // قائمة المجموعات والعناصر بعد المبسّطة بدون تكرار
   const menuGroups = [
@@ -90,8 +92,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         {/* قائمة الأقسام */}
         <div className="flex-1 py-4 px-3 space-y-6">
           {menuGroups.map((group, groupIdx) => {
-            const visibleItems = group.items.filter((item) => hasPermission(item.permission));
-            if (visibleItems.length === 0) return null;
+            const visibleItems = group.items;
             return (
             <div key={groupIdx}>
               <h3 className="px-3 text-xs font-bold text-slate-400 mb-2">
@@ -105,6 +106,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                     <button
                       key={itemIdx}
                       onClick={() => {
+                        if (!hasPermission(item.permission)) {
+                          addToast('لا توجد صلاحية', 'error');
+                          return;
+                        }
                         navigate(item.path);
                         onClose();
                       }}
