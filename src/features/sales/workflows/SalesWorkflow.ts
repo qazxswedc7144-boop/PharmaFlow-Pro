@@ -357,16 +357,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
             periodVerification: verifiedPeriods[effectiveDate]
           }, tx);
 
-          const totalCost = mutationResults.reduce(
-            (sum, r) => sum + (Number(r.calculatedCost) || 0) * Math.abs(Number(r.delta) || 0),
-            0
-          );
-          const itemCosts: Record<string, number> = {};
-          for (const r of mutationResults) {
-            itemCosts[r.productId] = (itemCosts[r.productId] || 0)
-              + (Number(r.calculatedCost) || 0) * Math.abs(Number(r.delta) || 0);
-          }
-          costResult = { totalCost, itemCosts };
+          costResult = aggregateInventoryMutationCosts(mutationResults);
         }
       }
 
