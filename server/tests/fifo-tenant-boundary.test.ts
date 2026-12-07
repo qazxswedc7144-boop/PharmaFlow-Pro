@@ -81,7 +81,9 @@ describe("FifoService trusted tenant boundary", () => {
         "sale-1",
         "INVOICE",
         undefined,
-        ""
+        "",
+        undefined,
+        "BRANCH-A"
       )
     ).rejects.toThrow(/TRUSTED_TENANT_CONTEXT_REQUIRED/);
 
@@ -101,7 +103,9 @@ describe("FifoService trusted tenant boundary", () => {
           "sale-1",
           "INVOICE",
           undefined,
-          "TENANT-A"
+          "TENANT-A",
+          undefined,
+          "BRANCH-A"
         )
       ).rejects.toThrow(/INVALID_STOCK_QUANTITY/);
     }
