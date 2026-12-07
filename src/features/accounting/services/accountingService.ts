@@ -315,11 +315,8 @@ export const accountingService = {
       
       await AccountingRepository.addEntry(journalEntry as any);
       
-      // Integrated Balance Updates
-      for (const line of (journalEntry.lines || [])) {
-        await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-      }
-      
+      // AccountingRepository.addEntry owns the atomic journal + account balance update.
+
       if (partnerId) {
         if (type === 'دخل') {
           await db.updateCustomerBalance(partnerId, -amount);
