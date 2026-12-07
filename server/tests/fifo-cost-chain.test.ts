@@ -22,7 +22,8 @@ vi.mock("../middleware/auth.middleware.js", () => ({
     req.user = {
       userId: "p0-01-user",
       role: "ACCOUNTANT",
-      tenantId: "TENANT-P0-01"
+      tenantId: "TENANT-P0-01",
+      branchId: "BRANCH-P0-01"
     };
     next();
   },
@@ -36,6 +37,10 @@ vi.mock("../modules/saas/saas.service.js", () => ({
   }
 }));
 
+vi.mock("../services/rbac/authorization.service.js", () => ({
+  AuthorizationService: { can: vi.fn().mockResolvedValue(true) }
+}));
+
 import { invoiceRouter } from "../routes/invoice.routes.js";
 
 const TENANT_ID = "TENANT-P0-01";
@@ -44,8 +49,16 @@ const PRODUCT_ID = "8c0fce38-5f6e-4c76-9a2f-71e6cb87bfa1";
 function createAddStockTx() {
   return {
     $queryRaw: vi.fn().mockResolvedValue([{ id: PRODUCT_ID, tenantId: TENANT_ID }]),
+    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-P0-01" }) },
+    branchInventory: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      upsert: vi.fn().mockResolvedValue({ stockQuantity: 10 })
+    },
     inventoryLayer: {
       findFirst: vi.fn().mockResolvedValue(null),
+      aggregate: vi.fn()
+        .mockResolvedValueOnce({ _sum: { quantityRemaining: 0 } })
+        .mockResolvedValueOnce({ _sum: { quantityRemaining: 10 } }),
       create: vi.fn().mockResolvedValue({ id: "layer-25" })
     },
     inventoryBatch: {
@@ -142,7 +155,15 @@ function createDepleteTx() {
         expiryDate: null,
         createdAt: new Date("2026-01-01T00:00:00.000Z")
       }]),
+    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-P0-01" }) },
+    branchInventory: {
+      findUnique: vi.fn().mockResolvedValue({ stockQuantity: 10 }),
+      update: vi.fn()
+    },
     inventoryLayer: {
+      aggregate: vi.fn()
+        .mockResolvedValueOnce({ _sum: { quantityRemaining: 10 } })
+        .mockResolvedValueOnce({ _sum: { quantityRemaining: 0 } }),
       update: vi.fn(),
       findMany: vi.fn().mockResolvedValue([])
     },
@@ -172,6 +193,8 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     const tx = {
+      branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-P0-01" }) },
+      branchUser: { findFirst: vi.fn().mockResolvedValue({ id: "branch-user-p0-01" }) },
       invoice: {
         findFirst: mocks.invoiceFindFirst,
         create: mocks.invoiceCreate
