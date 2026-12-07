@@ -497,7 +497,8 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
         "PUR-INVALID",
         "INVOICE",
         "invalid cost test",
-        TENANT_ID
+        TENANT_ID,
+        "BRANCH-P0-01"
       )).rejects.toThrow(/FIFO_INVALID_COST/);
 
       expect(tx.$queryRaw).not.toHaveBeenCalled();
