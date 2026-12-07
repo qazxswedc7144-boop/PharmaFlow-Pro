@@ -1,13 +1,14 @@
 import { lazy } from 'react';
-import { 
-  Settings, Building2, Users, ShoppingCart, Truck, 
+import {
+  Settings, Building2, Users, ShoppingCart, Truck,
   Package, RefreshCw, ShieldCheck, Code,
-  CreditCard, Globe, Clock, Cpu, Shield, Landmark
+  CreditCard, Globe, Cpu, Shield
 } from 'lucide-react';
 import { SettingsGroup, SettingsSectionItem } from '../types/settingsNavigation.types';
 
-// Lazy load section tabs for optimal performance
 export const GeneralTab = lazy(() => import('../components/tabs/GeneralTab'));
+export const RegionalSettingsTab = lazy(() => import('../components/tabs/RegionalSettingsTab'));
+export const PerformanceTab = lazy(() => import('../components/tabs/PerformanceTab'));
 export const PharmacyTab = lazy(() => import('../components/tabs/PharmacyTab'));
 export const UsersTab = lazy(() => import('../components/tabs/UsersTab'));
 export const SalesTab = lazy(() => import('../components/tabs/SalesTab'));
@@ -29,7 +30,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
     id: 'i18n',
     title: 'التدويل والوقت',
-    description: 'العملات الإقليمية، فروق التوقيت، وصيغ التقويم',
+    description: 'العملة والمنطقة الزمنية وصيغ التاريخ والوقت',
     icon: Globe,
     colorClass: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/60'
   },
@@ -50,12 +51,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 ];
 
 export const SETTINGS_SECTIONS: SettingsSectionItem[] = [
-  // Group 1: النظام والأمان (System & Security)
   {
     id: 'general',
     groupId: 'system',
     title: 'إعدادات النظام العامة',
-    description: 'تخصيص الهوية واللغة والمظهر العام وتفضيلات الواجهة',
+    description: 'تخصيص اسم النظام واللغة الافتراضية ومظهر الواجهة',
     keywords: ['نظام', 'عام', 'مظهر', 'لغة', 'هوية', 'ليلي', 'نهاري', 'اسم', 'ثيم', 'system', 'general', 'theme', 'language'],
     icon: Settings,
     component: GeneralTab
@@ -96,28 +96,15 @@ export const SETTINGS_SECTIONS: SettingsSectionItem[] = [
     icon: Code,
     component: DeveloperTab
   },
-
-  // Group 2: التدويل والوقت (Internationalization & Time)
   {
-    id: 'currency',
+    id: 'regional',
     groupId: 'i18n',
-    title: 'العملة والمنطقة الزمنية',
-    description: 'تحديد العملة الأساسية، أسعار الصرف، وفروق التوقيت الإقليمي',
-    keywords: ['عملة', 'منطقة زمنية', 'دولار', 'ريال', 'جنيه', 'توقيت', 'فروق توقيت', 'currency', 'timezone', 'money'],
-    icon: Landmark,
-    component: GeneralTab
+    title: 'المنطقة والعملة والتاريخ والوقت',
+    description: 'تحديد العملة الأساسية والمنطقة الزمنية وصيغ التاريخ والوقت',
+    keywords: ['عملة', 'منطقة زمنية', 'دولار', 'ريال', 'جنيه', 'توقيت', 'فروق توقيت', 'تاريخ', 'وقت', 'ساعة', 'تقويم', 'تنسيق', 'صيغة', 'currency', 'timezone', 'money', 'date', 'time', 'calendar'],
+    icon: Globe,
+    component: RegionalSettingsTab
   },
-  {
-    id: 'datetime',
-    groupId: 'i18n',
-    title: 'التاريخ وصيغ الوقت',
-    description: 'صيغ عرض التواريخ، التقويم الهجري/الميلادي، ونظام 12/24 ساعة',
-    keywords: ['تاريخ', 'وقت', 'ساعة', 'تقويم', 'تنسيق', 'صيغة', 'date', 'time', 'calendar'],
-    icon: Clock,
-    component: GeneralTab
-  },
-
-  // Group 3: العمليات التجارية (Business Operations)
   {
     id: 'sales',
     groupId: 'business',
@@ -145,16 +132,14 @@ export const SETTINGS_SECTIONS: SettingsSectionItem[] = [
     icon: Package,
     component: InventoryTab
   },
-
-  // Group 4: الصيانة والحساب (Maintenance & Subscription)
   {
     id: 'performance',
     groupId: 'maintenance',
     title: 'الأداء وتوفير الموارد (Eco Mode)',
     description: 'وضع التوفير الاقتصادي للطاقة والذاكرة وسرعة استجابة الأجهزة',
-    keywords: ['أداء', 'أجهزة', 'طابعات', 'سرعة', 'توفير', 'بطارية', 'ذاكرة', 'eco', 'performance', 'hardware'],
+    keywords: ['أداء', 'أجهزة', 'سرعة', 'توفير', 'بطارية', 'ذاكرة', 'eco', 'performance', 'hardware'],
     icon: Cpu,
-    component: DeveloperTab
+    component: PerformanceTab
   },
   {
     id: 'backup',
@@ -175,4 +160,3 @@ export const SETTINGS_SECTIONS: SettingsSectionItem[] = [
     component: SubscriptionTab
   }
 ];
-
