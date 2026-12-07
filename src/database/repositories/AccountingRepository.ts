@@ -203,15 +203,23 @@ export const AccountingRepository = {
           (line.credit || 0);
 
         const account = await accTbl.get(lineAccId);
+        if (!account) {
+          throw new Error(
+            `ACCOUNT_BALANCE_ACCOUNT_NOT_FOUND: Account "${lineAccId}" referenced by journal entry "${entryId}" does not exist.`
+          );
+        }
 
-        if (account) {
-          assertWriteContext?.();
-          await accTbl.update(lineAccId, {
-            balance:
-              (account.balance || 0) +
-              amount,
-            updatedAt: now
-          });
+        assertWriteContext?.();
+        const updated = await accTbl.update(lineAccId, {
+          balance:
+            (Number(account.balance) || 0) +
+            amount,
+          updatedAt: now
+        });
+        if (updated !== 1) {
+          throw new Error(
+            `ACCOUNT_BALANCE_UPDATE_FAILED: Account "${lineAccId}" for journal entry "${entryId}" was not updated.`
+          );
         }
 
         assertWriteContext?.();
