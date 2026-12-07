@@ -47,12 +47,7 @@ export class PostingEngine {
     // 2. Generate Accounting Entry
     const entry = await AccountingEngine.generateSalesEntry(sale, sale.items);
     const signedEntry = await integrityVerifier.signEntry(entry);
-    await db.saveAccountingEntry(signedEntry);
-
-    // 3. Update Account Balances
-    for (const line of signedEntry.lines) {
-      await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-    }
+    await this.persistEntryAndBalances(signedEntry);
 
     // 4. Update Customer Balance
     await db.updateCustomerBalance(sale.customerId, sale.finalTotal);
@@ -97,11 +92,7 @@ export class PostingEngine {
     const originalEntry = entries.find(e => e.sourceId === saleId && e.sourceType === 'SALE');
     if (originalEntry) {
       const reversal = AccountingEngine.createReversalEntry(originalEntry, saleId, 'SALE');
-      await db.saveAccountingEntry(await integrityVerifier.signEntry(reversal));
-      
-      for (const line of reversal.lines) {
-        await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-      }
+      await this.persistEntryAndBalances(await integrityVerifier.signEntry(reversal));
     }
 
     // 3. Reverse Customer Balance
@@ -142,12 +133,7 @@ export class PostingEngine {
 
     // 2. Generate Accounting Entry
     const entry = await AccountingEngine.generatePurchaseEntry(purchase);
-    await db.saveAccountingEntry(await integrityVerifier.signEntry(entry));
-
-    // 3. Update Account Balances
-    for (const line of entry.lines) {
-      await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-    }
+    await this.persistEntryAndBalances(await integrityVerifier.signEntry(entry));
 
     // 4. Update Supplier Balance
     await db.updateSupplierBalance(purchase.partnerId, purchase.totalAmount);
@@ -227,11 +213,7 @@ export class PostingEngine {
       notes: voucher.notes
     });
 
-    await db.saveAccountingEntry(await integrityVerifier.signEntry(entry));
-
-    for (const line of entry.lines) {
-      await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-    }
+    await this.persistEntryAndBalances(await integrityVerifier.signEntry(entry));
 
     await this.validateTrialBalance();
   }
@@ -276,6 +258,23 @@ export class PostingEngine {
   static async repostPurchase(purchaseId: string): Promise<void> {
     await this.unpostPurchase(purchaseId);
     await this.postPurchase(purchaseId);
+  }
+
+  /**
+   * Persist the journal entry and every affected account balance atomically.
+   * Any missing account or failed update aborts the Dexie transaction.
+   */
+  private static async persistEntryAndBalances(entry: any): Promise<void> {
+    await db.runTransaction(async (tx) => {
+      await db.saveAccountingEntry(entry);
+      for (const line of entry.lines || []) {
+        await db.updateAccountBalance(
+          line.accountId || line.account_id,
+          line.debit - line.credit,
+          tx
+        );
+      }
+    }, ['journalEntries', 'journalLines', 'accounts']);
   }
 
   private static async validateTrialBalance(): Promise<void> {
