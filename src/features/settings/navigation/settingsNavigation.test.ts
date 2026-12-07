@@ -6,6 +6,7 @@ import {
   replaceSettingsDetailHistory,
   shouldShowSettingsLogout,
   SETTINGS_DETAIL_HISTORY_KEY,
+  isMobileSettingsDrillDown,
 } from './settingsNavigation';
 
 function createHistoryMock() {
@@ -33,6 +34,12 @@ function createHistoryMock() {
 }
 
 describe('Settings navigation history', () => {
+  it('limits drill-down header mode to mobile viewports', () => {
+    expect(isMobileSettingsDrillDown(true, true)).toBe(true);
+    expect(isMobileSettingsDrillDown(false, true)).toBe(false);
+    expect(isMobileSettingsDrillDown(true, false)).toBe(false);
+  });
+
   it('shows logout only on the settings card-list screen', () => {
     expect(shouldShowSettingsLogout(false)).toBe(true);
     expect(shouldShowSettingsLogout(true)).toBe(false);
