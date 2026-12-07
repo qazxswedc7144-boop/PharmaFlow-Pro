@@ -31,7 +31,9 @@ describe("FifoService trusted tenant boundary", () => {
         "sale-1",
         "INVOICE",
         "test sale",
-        "TENANT-A"
+        "TENANT-A",
+        undefined,
+        "BRANCH-A"
       )
     ).rejects.toThrow(/CROSS_TENANT_VIOLATION|PRODUCT_NOT_FOUND_OR_FORBIDDEN/);
 
@@ -56,7 +58,8 @@ describe("FifoService trusted tenant boundary", () => {
         "adjustment-1",
         "ADJUSTMENT",
         "test intake",
-        "TENANT-A"
+        "TENANT-A",
+        "BRANCH-A"
       )
     ).rejects.toThrow(/CROSS_TENANT_VIOLATION/);
 
