@@ -29,6 +29,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { 
     const init = async () => {
       try {
+        // db.init keeps required system defaults; demo records require an explicit development/demo build flag.
         await db.init();
       } catch (e) {
         console.warn("[AppContext] DB init notice:", e);
