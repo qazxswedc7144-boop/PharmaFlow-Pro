@@ -34,3 +34,7 @@ export function handleSettingsPopState(isDrillDown: boolean, returnToList: () =>
   returnToList();
   return true;
 }
+
+export function isMobileSettingsDrillDown(isMobileViewport: boolean, isDrillDown: boolean): boolean {
+  return isMobileViewport && isDrillDown;
+}
