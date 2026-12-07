@@ -393,7 +393,7 @@ export class AccountingEngine {
       lastModified: new Date().toISOString()
     };
       }
-    private static validateProvidedCOGSTotal(totalCost: number): number {
+  private static validateProvidedCOGSTotal(totalCost: number): number {
     if (typeof totalCost !== 'number' || !Number.isFinite(totalCost) || totalCost < 0) {
       throw new AccountingError({
         message: 'Invalid FIFO cost result supplied for sales journal posting.',
