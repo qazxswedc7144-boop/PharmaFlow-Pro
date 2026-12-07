@@ -4,7 +4,7 @@ on:
   push:
     branches: [ main, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
   pull_request:
-    branches: [ main, fix/sync-outbox-ownership-phase3 ]
+    branches: [ main, fix/sync-outbox-ownership-phase3, fix/settings-mobile-back-navigation-20261207 ]
   workflow_dispatch:
 
 jobs:
@@ -121,6 +121,7 @@ jobs:
           src/features/inventory/workflows/__tests__/InventoryAdjustmentWorkflow.failure-injection.test.ts
           server/tests/inventory-move-expiry-safety.test.ts
           src/features/settings/navigation/settingsNavigation.test.ts
+          src/features/settings/data/settingsSectionsMetadata.test.ts
         env:
           NODE_ENV: test
 
@@ -259,21 +260,18 @@ jobs:
         if: always()
         run: npx vitest run server/tests/invoice-isolation.integration.test.ts --reporter=verbose --maxWorkers=1
 
-      # Phase 3 reconciliation suite — isolated PostgreSQL test database only.
       - name: Run PostgreSQL Phase 3 Financial Reconciliation tests
         if: always()
         run: npx vitest run server/tests/financial-reconciliation.phase3.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
-      # Phase 4A FIFO provenance suite — isolated PostgreSQL test database only.
       - name: Run PostgreSQL Phase 4A FIFO Layer Cost Provenance tests
         if: always()
         run: npx vitest run server/tests/fifo-layer-cost-provenance.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
-      # Phase 4B payment allocation and voucher reversal suite — isolated PostgreSQL only.
       - name: Run PostgreSQL Phase 4B Voucher Allocation Posting tests
         if: always()
         run: npx vitest run server/tests/voucher-allocation-posting.integration.test.ts --reporter=verbose --maxWorkers=1
