@@ -32,9 +32,6 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
   if (!branchId) {
     return res.status(400).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", message: "يجب تحديد فرع موثوق لتنفيذ حركة المخزون." });
   }
-  if (req.user?.branchId && headerBranchId && String(headerBranchId).trim() !== req.user.branchId) {
-    return res.status(403).json({ error: "BRANCH_MISMATCH", message: "الفرع المطلوب لا يطابق الفرع المرتبط بجلسة المستخدم." });
-  }
   const branch = await prisma.branch.findFirst({
     where: { id: branchId, tenantId },
     select: { id: true }
