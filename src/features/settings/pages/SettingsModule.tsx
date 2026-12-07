@@ -12,6 +12,7 @@ import {
   isSettingsDetailHistoryState,
   pushSettingsDetailHistory,
   replaceSettingsDetailHistory,
+  isMobileSettingsDrillDown,
 } from '../navigation/settingsNavigation';
 
 import { useToast } from '@/hooks/useToast';
@@ -29,6 +30,17 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const detailHistoryInitializedRef = useRef(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches,
+  );
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 1023px)');
+    const syncViewport = () => setIsMobileViewport(mediaQuery.matches);
+    syncViewport();
+    mediaQuery.addEventListener('change', syncViewport);
+    return () => mediaQuery.removeEventListener('change', syncViewport);
+  }, []);
 
   useEffect(() => {
     if (!initialTab) return;
@@ -36,22 +48,24 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
     setActiveTab(initialTab);
     setMobileView('detail');
 
+    if (!isMobileViewport) return;
+
     if (!detailHistoryInitializedRef.current) {
       pushSettingsDetailHistory(window.history, initialTab, window.location.href);
       detailHistoryInitializedRef.current = true;
     } else if (isSettingsDetailHistoryState(window.history.state)) {
       replaceSettingsDetailHistory(window.history, initialTab, window.location.href);
     }
-  }, [initialTab]);
+  }, [initialTab, isMobileViewport]);
 
   useEffect(() => {
     const handlePopState = () => {
-      handleSettingsPopState(mobileView === 'detail', () => setMobileView('list'));
+      handleSettingsPopState(isMobileSettingsDrillDown(isMobileViewport, mobileView === 'detail'), () => setMobileView('list'));
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [mobileView]);
+  }, [isMobileViewport, mobileView]);
 
   const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -85,15 +99,20 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const ActiveComponent = activeSectionMeta.component;
 
   const handleSelectSection = (sectionId: string) => {
-    if (mobileView === 'list') {
-      pushSettingsDetailHistory(window.history, sectionId, window.location.href);
-    } else {
+    if (isMobileViewport) {
+      if (mobileView === 'list') {
+        pushSettingsDetailHistory(window.history, sectionId, window.location.href);
+      } else {
+        replaceSettingsDetailHistory(window.history, sectionId, window.location.href);
+      }
+
+      detailHistoryInitializedRef.current = true;
+      setMobileView('detail');
+    } else if (isSettingsDetailHistoryState(window.history.state)) {
       replaceSettingsDetailHistory(window.history, sectionId, window.location.href);
     }
 
-    detailHistoryInitializedRef.current = true;
     setActiveTab(sectionId);
-    setMobileView('detail');
   };
 
   const handleBackToCardList = () => {
@@ -127,7 +146,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
           isSaving={isSaving}
           onBackToDashboard={onNavigate ? () => onNavigate('dashboard', null, { replace: true }) : undefined}
           onBackToCardList={handleBackToCardList}
-          isMobileDrillDown={mobileView === 'detail'}
+          isMobileDrillDown={isMobileSettingsDrillDown(isMobileViewport, mobileView === 'detail')}
           activeSectionTitle={activeSectionMeta.title}
           activeSectionDescription={activeSectionMeta.description}
           activeSectionIcon={activeSectionMeta.icon}
