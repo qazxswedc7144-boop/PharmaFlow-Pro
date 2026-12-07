@@ -89,6 +89,7 @@ async function runVerification() {
   const result = await AtomicPostSaleService.executePostSaleCommand({
     payload,
     tenantId,
+    branchId,
     userId,
     ipAddress: "127.0.0.1"
   });
@@ -200,6 +201,7 @@ async function runVerification() {
     await AtomicPostSaleService.executePostSaleCommand({
       payload: tamperedPayload,
       tenantId,
+      branchId,
       userId,
       ipAddress: "127.0.0.1"
     });
