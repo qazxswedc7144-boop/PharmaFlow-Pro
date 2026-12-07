@@ -219,11 +219,7 @@ export class PostingEngine {
     const originalEntry = entries.find(e => e.sourceId === voucherId && e.sourceType === 'VOUCHER');
     if (originalEntry) {
       const reversal = AccountingEngine.createReversalEntry(originalEntry, voucherId, 'VOUCHER');
-      await db.saveAccountingEntry(await integrityVerifier.signEntry(reversal));
-      
-      for (const line of reversal.lines) {
-        await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-      }
+      await this.persistEntryAndBalances(await integrityVerifier.signEntry(reversal));
     }
   }
 
