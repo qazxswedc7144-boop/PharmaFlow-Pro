@@ -177,11 +177,7 @@ export class PostingEngine {
     const originalEntry = entries.find(e => e.sourceId === purchaseId && e.sourceType === 'PURCHASE');
     if (originalEntry) {
       const reversal = AccountingEngine.createReversalEntry(originalEntry, purchaseId, 'PURCHASE');
-      await db.saveAccountingEntry(await integrityVerifier.signEntry(reversal));
-      
-      for (const line of reversal.lines) {
-        await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-      }
+      await this.persistEntryAndBalances(await integrityVerifier.signEntry(reversal));
     }
 
     // 3. Reverse Supplier Balance
