@@ -276,7 +276,9 @@ export class AccountingEngine {
     }
 
     // Reverse COGS: Debit Inventory, Credit COGS
-    const totalCalculatedCost = await this.calculateTotalCOGS(items);
+    const totalCalculatedCost = costResult === undefined
+      ? await this.calculateTotalCOGS(items)
+      : this.validateProvidedCOGSTotal(costResult.totalCost);
     const { baseAmount: baseCost } = await CurrencyService.convertToBase(totalCalculatedCost, currencyCode, sale.date || new Date().toISOString());
     
     if (baseCost > 0) {
