@@ -28,13 +28,13 @@ describe('IndexedDB unavailable behavior', () => {
   });
 
   it('reports the database as closed when IndexedDB has failed', async () => {
-    db.emergencyReset();
+    await db.emergencyReset();
 
     expect(db.isOpen()).toBe(false);
   });
 
   it('rejects transaction callbacks instead of passing an empty transaction object', async () => {
-    db.emergencyReset();
+    await db.emergencyReset();
     const operation = vi.fn(async () => 'pretend-commit');
 
     await expect(db.transaction('rw', db.accounts, operation))
@@ -44,7 +44,7 @@ describe('IndexedDB unavailable behavior', () => {
   });
 
   it('rejects safeTransaction without invoking the operation with a fake transaction', async () => {
-    db.emergencyReset();
+    await db.emergencyReset();
     const operation = vi.fn(async () => 'pretend-commit');
 
     await expect(db.safeTransaction('rw', ['accounts'], operation))
@@ -54,7 +54,7 @@ describe('IndexedDB unavailable behavior', () => {
   });
 
   it('rejects settings and operational writes instead of storing them in the in-memory Map', async () => {
-    db.emergencyReset();
+    await db.emergencyReset();
 
     await expect(db.saveSetting('STORAGE_FAILURE_TEST', 'value'))
       .rejects.toMatchObject({ code: 'LOCAL_STORAGE_UNAVAILABLE' });
