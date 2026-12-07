@@ -430,8 +430,11 @@ export class SyncProcessorService {
         // Keep the accounting/FIFO posting graph out of ordinary Sync requests.
         // Load it only when a real SALE POST mutation reaches this branch.
         const { AtomicPostSaleService } = await import("../accounting/services/atomicPostSale.service.js");
+        if (!branchId) {
+          throw new Error("TRUSTED_BRANCH_CONTEXT_REQUIRED: Sale posting requires a verified sync branch.");
+        }
         const postResult = await AtomicPostSaleService.executePostSaleCommand({
-          payload: data, tenantId, userId: params.userId, userRole, ipAddress: "127.0.0.1", tx
+          payload: data, tenantId, branchId, userId: params.userId, userRole, ipAddress: "127.0.0.1", tx
         });
         return { id: mutationId, mutationId, status: "SUCCESS", success: true, serverVersion: version + 1, processedAt: new Date().toISOString(), details: postResult, effects: postResult.effects };
       } catch (err: any) {
