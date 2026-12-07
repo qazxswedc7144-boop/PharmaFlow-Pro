@@ -935,19 +935,6 @@ export class SyncProcessorService {
       );
     }
 
-    for (const item of normalizedItems) {
-      await tx.branchInventory.upsert({
-        where: { branchId_productId: { branchId, productId: item.productId } },
-        create: {
-          tenantId,
-          branchId,
-          productId: item.productId,
-          stockQuantity: item.qty
-        },
-        update: { stockQuantity: { increment: item.qty } }
-      });
-    }
-
     return {
       id: mutationId,
       mutationId,
