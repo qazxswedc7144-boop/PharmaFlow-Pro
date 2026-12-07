@@ -1958,9 +1958,8 @@ export class PharmaFlowDB extends Dexie {
           );
           await Promise.race([this.open(), timeoutPromise]);
         } catch (openErr) {
-          console.warn("[DB] Could not open IndexedDB during init, activating fallback:", openErr);
           isDbBlocked = true;
-          return true;
+          assertPersistentStorageAvailable('Database initialization');
         }
       }
       
@@ -2085,6 +2084,7 @@ export class PharmaFlowDB extends Dexie {
       return true;
     } catch (e) {
       console.warn("[DB] Init warning handled:", e);
+      if (isDbBlocked) assertPersistentStorageAvailable('Database initialization');
       return true;
     }
   }
@@ -2933,9 +2933,8 @@ export const dbProxy = new Proxy({} as any, {
           await Promise.race([dbInstance.open(), timeoutPromise]);
           return dbProxy;
         } catch (e) {
-          console.warn("Failed or timed out opening db via proxy open():", e);
           isDbBlocked = true;
-          return dbProxy;
+          assertPersistentStorageAvailable('Opening the database');
         }
       };
     }
