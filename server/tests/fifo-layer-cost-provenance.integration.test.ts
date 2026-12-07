@@ -130,6 +130,161 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
     }
   });
 
+  it("never consumes another branch's FIFO layer when branch A stock is insufficient", async () => {
+    assertTestDatabase();
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
+    const product = await prisma.product.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        name: `P4 FIFO BRANCH ${suffix}`,
+        sku: `P4-FIFO-BRANCH-${suffix}`,
+        barcode: `P4-FIFO-BRANCH-${suffix}`,
+        price: 30,
+        cost: 10,
+        stockQuantity: 0,
+      },
+    });
+    const branchB = await prisma.branch.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        code: `P4-BRANCH-B-${suffix}`,
+        name: `P4 FIFO Branch B ${suffix}`,
+      },
+    });
+
+    try {
+      const expiry = new Date("2099-12-31T00:00:00.000Z");
+      await prisma.$transaction(async (tx) => {
+        await FifoService.addStock(
+          tx, product.id, `BATCH-A-${suffix}`, 2, 10, expiry,
+          `PUR-A-${suffix}`, "INVOICE", "Branch A receipt",
+          ctx.tenantAId, ctx.branchAId, `LINE-A-${suffix}`,
+        );
+        await FifoService.addStock(
+          tx, product.id, `BATCH-B-${suffix}`, 5, 20, expiry,
+          `PUR-B-${suffix}`, "INVOICE", "Branch B receipt",
+          ctx.tenantAId, branchB.id, `LINE-B-${suffix}`,
+        );
+      });
+
+      await expect(prisma.$transaction(async (tx) => FifoService.depleteStock(
+        tx,
+        product.id,
+        4,
+        `SALE-A-${suffix}`,
+        "INVOICE",
+        "Branch A sale must not borrow Branch B stock",
+        ctx.tenantAId,
+        `SALE-LINE-A-${suffix}`,
+        ctx.branchAId,
+      ))).rejects.toThrow(/INSUFFICIENT_BRANCH_STOCK|INSUFFICIENT_FIFO_STOCK/);
+
+      const [layers, consumptions, branchAProjection, branchBProjection, productAfter] = await Promise.all([
+        prisma.inventoryLayer.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
+        prisma.fifoConsumption.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
+        prisma.branchInventory.findUnique({ where: { branchId_productId: { branchId: ctx.branchAId, productId: product.id } } }),
+        prisma.branchInventory.findUnique({ where: { branchId_productId: { branchId: branchB.id, productId: product.id } } }),
+        prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantAId } }),
+      ]);
+      expect(layers.find((layer) => layer.branchId === ctx.branchAId)?.quantityRemaining).toBe(2);
+      expect(layers.find((layer) => layer.branchId === branchB.id)?.quantityRemaining).toBe(5);
+      expect(consumptions).toHaveLength(0);
+      expect(branchAProjection?.stockQuantity).toBe(2);
+      expect(branchBProjection?.stockQuantity).toBe(5);
+      expect(productAfter?.stockQuantity).toBe(7);
+    } finally {
+      await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.inventoryLayer.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.branchInventory.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.inventoryBatch.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.product.deleteMany({ where: { id: product.id, tenantId: ctx.tenantAId } });
+      await prisma.branch.deleteMany({ where: { id: branchB.id, tenantId: ctx.tenantAId } });
+    }
+  });
+
+  it("refuses to consume legacy FIFO layers whose branchId is null", async () => {
+    assertTestDatabase();
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
+    const product = await prisma.product.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        name: `P4 FIFO LEGACY ${suffix}`,
+        sku: `P4-FIFO-LEGACY-${suffix}`,
+        barcode: `P4-FIFO-LEGACY-${suffix}`,
+        price: 30,
+        cost: 10,
+        stockQuantity: 3,
+      },
+    });
+    const batch = await prisma.inventoryBatch.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        productId: product.id,
+        batchNumber: `LEGACY-BATCH-${suffix}`,
+        initialQty: 3,
+        stockQuantity: 3,
+        cost: 10,
+        expiryDate: new Date("2099-12-31T00:00:00.000Z"),
+      },
+    });
+
+    try {
+      await prisma.branchInventory.create({
+        data: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: product.id, stockQuantity: 0 },
+      });
+      const legacyLayer = await prisma.inventoryLayer.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          productId: product.id,
+          batchId: batch.id,
+          batchNumber: batch.batchNumber,
+          sourceReferenceId: `LEGACY-${suffix}`,
+          sourceReferenceType: "LEGACY_IMPORT",
+          sourceKey: `legacy-fifo:${suffix}`,
+          quantityInitial: 3,
+          quantityRemaining: 3,
+          unitCost: 10,
+          expiryDate: batch.expiryDate,
+          branchId: null,
+          isLegacyBaseline: true,
+        },
+      });
+
+      await expect(prisma.$transaction(async (tx) => FifoService.depleteStock(
+        tx,
+        product.id,
+        1,
+        `SALE-LEGACY-${suffix}`,
+        "INVOICE",
+        "Legacy unassigned stock must be reconciled",
+        ctx.tenantAId,
+        `SALE-LINE-LEGACY-${suffix}`,
+        ctx.branchAId,
+      ))).rejects.toThrow(/FIFO_UNASSIGNED_STOCK_REQUIRES_RECONCILIATION/);
+
+      const [layerAfter, consumptionCount, movementCount] = await Promise.all([
+        prisma.inventoryLayer.findUnique({ where: { id: legacyLayer.id } }),
+        prisma.fifoConsumption.count({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
+        prisma.inventoryMovement.count({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
+      ]);
+      expect(layerAfter?.quantityRemaining).toBe(3);
+      expect(consumptionCount).toBe(0);
+      expect(movementCount).toBe(0);
+    } finally {
+      await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.inventoryLayer.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.branchInventory.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.inventoryBatch.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.product.deleteMany({ where: { id: product.id, tenantId: ctx.tenantAId } });
+    }
+  });
+
   it("prioritizes the earliest expiry before receipt age when both layers are eligible", async () => {
     assertTestDatabase();
     const ctx = getContext();
