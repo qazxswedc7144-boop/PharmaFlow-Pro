@@ -96,12 +96,13 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       expect(depletion?.totalCost).toBeCloseTo(expectedCost, 4);
       expect(depletion?.allocations.reduce((sum, allocation) => sum + allocation.qtyAllocated, 0)).toBe(12);
 
-      const [layersAfter, consumptions, batchAfter, productAfter, movements] = await Promise.all([
+      const [layersAfter, consumptions, batchAfter, productAfter, movements, branchInventoryAfter] = await Promise.all([
         prisma.inventoryLayer.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
         prisma.fifoConsumption.findMany({ where: { tenantId: ctx.tenantAId, referenceId: `SALE-P4-${suffix}` } }),
         prisma.inventoryBatch.findFirst({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
         prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantAId } }),
         prisma.inventoryMovement.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
+        prisma.branchInventory.findUnique({ where: { branchId_productId: { branchId: ctx.branchAId, productId: product.id } } }),
       ]);
       const remainingLayerQty = layersAfter.reduce((sum, layer) => sum + layer.quantityRemaining, 0);
       const consumedQty = consumptions.reduce((sum, row) => sum + row.quantity, 0);
@@ -118,6 +119,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       expect(batchAfter?.initialQty).toBe(15);
       expect(Number(batchAfter?.cost)).toBeCloseTo(remainingValue / remainingLayerQty, 4);
       expect(productAfter?.stockQuantity).toBe(3);
+      expect(branchInventoryAfter?.stockQuantity).toBe(3);
       expect(movements.reduce((sum, movement) => sum + movement.qty, 0)).toBe(3);
       expect(consumptions.every((row) => row.tenantId === ctx.tenantAId)).toBe(true);
       expect(new Set(consumptions.map((row) => row.idempotencyKey)).size).toBe(consumptions.length);
@@ -125,6 +127,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryLayer.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.branchInventory.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryBatch.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.product.deleteMany({ where: { id: product.id, tenantId: ctx.tenantAId } });
     }
@@ -339,6 +342,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryLayer.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.branchInventory.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryBatch.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.product.deleteMany({ where: { id: product.id, tenantId: ctx.tenantAId } });
     }
@@ -402,6 +406,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryLayer.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.branchInventory.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryBatch.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.product.deleteMany({ where: { id: product.id, tenantId: ctx.tenantAId } });
     }
@@ -471,6 +476,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryLayer.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.branchInventory.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryBatch.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.product.deleteMany({ where: { id: product.id, tenantId: ctx.tenantAId } });
     }
@@ -524,6 +530,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryLayer.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
+      await prisma.branchInventory.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryBatch.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.product.deleteMany({ where: { id: product.id, tenantId: ctx.tenantAId } });
     }
