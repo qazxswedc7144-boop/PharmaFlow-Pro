@@ -5,7 +5,7 @@ import { AccountingRepository } from '@/database/repositories/AccountingReposito
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { db } from '@/core/db';
 
-const ACCOUNTS: Record<string, string> = {
+const ACCOUNTS = {
   CASH: 'ACC-101',
   RECEIVABLE: 'ACC-103',
   SALES_REVENUE: 'ACC-401',
