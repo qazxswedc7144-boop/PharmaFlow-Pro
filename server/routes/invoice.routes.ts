@@ -72,6 +72,27 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
       });
     }
 
+    const branchHeader = req.headers["x-branch-id"] || req.headers["branch-id"];
+    const branchId = req.user?.branchId?.trim() ||
+      (typeof branchHeader === "string" ? branchHeader.trim() : "");
+    if (!branchId) {
+      return res.status(400).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", message: "يجب تحديد فرع موثوق لإنشاء الفاتورة." });
+    }
+    if (req.user?.branchId && branchHeader && String(branchHeader).trim() !== req.user.branchId) {
+      return res.status(403).json({ error: "BRANCH_MISMATCH", message: "الفرع المحدد لا يطابق الفرع المرتبط بجلسة المستخدم." });
+    }
+
+    const requiredPermission = data.type === "SALE" ? "sales.invoice.create" : "purchases.invoice.create";
+    const branchPermission = await AuthorizationService.can({
+      userId: req.user?.userId || "",
+      role: req.user?.role,
+      tenantId,
+      branchId
+    }, requiredPermission, { tenantId, branchId });
+    if (!branchPermission) {
+      return res.status(403).json({ error: "PERMISSION_DENIED", requiredPermission, branchId });
+    }
+
     if (data.type === "SALE") {
       const checkLimit = await SaasService.checkSubscriptionLimit(tenantId);
       if (!checkLimit.allowed) {
@@ -86,6 +107,25 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
     // must commit or roll back together. Client price/total values are never
     // used for SALE invoices.
     const invoice = await prisma.$transaction(async (tx: any) => {
+      const branch = await tx.branch.findFirst({
+        where: { id: branchId, tenantId },
+        select: { id: true }
+      });
+      if (!branch) {
+        const error: any = new Error("BRANCH_NOT_IN_TENANT");
+        error.code = "BRANCH_NOT_IN_TENANT";
+        throw error;
+      }
+      const membership = await tx.branchUser.findFirst({
+        where: { userId: req.user?.userId || "", branchId, tenantId },
+        select: { id: true }
+      });
+      if (!membership) {
+        const error: any = new Error("BRANCH_MEMBERSHIP_REQUIRED");
+        error.code = "BRANCH_MEMBERSHIP_REQUIRED";
+        throw error;
+      }
+
       const existing = await tx.invoice.findFirst({
         where: { tenantId, invoiceNumber: data.invoiceNumber },
         select: { id: true }
@@ -233,6 +273,7 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
           paymentStatus: data.paymentStatus,
           documentStatus: DocumentStatus.ACTIVE,
           tenantId,
+          branchId,
           items: { create: itemData }
         },
         include: { items: true }
@@ -262,6 +303,9 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
       invoice
     });
   } catch (err: any) {
+    if (err.code === "BRANCH_NOT_IN_TENANT" || err.code === "BRANCH_MEMBERSHIP_REQUIRED") {
+      return res.status(403).json({ error: err.code, message: "لا تملك عضوية معتمدة في الفرع المحدد." });
+    }
     if (err.code === "PRICE_OVERRIDE_FORBIDDEN") {
       return res.status(403).json({ error: "PRICE_OVERRIDE_FORBIDDEN", message: "لا تملك صلاحية تعديل سعر البيع." });
     }
