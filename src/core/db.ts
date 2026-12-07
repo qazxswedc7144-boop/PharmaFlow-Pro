@@ -2135,7 +2135,7 @@ function createMockCollection(results: any[], mutationGuard?: (item: any, change
     keys: () => Promise.resolve(results.map(r => r.id || r.key)),
     primaryKeys: () => Promise.resolve(results.map(r => r.id || r.key)),
     uniqueKeys: () => Promise.resolve(Array.from(new Set(results.map(r => r.id || r.key)))),
-    modify: (changesOrFn: any) => {
+    modify: async (changesOrFn: any) => {
       assertPersistentStorageAvailable('Collection update');
       let count = 0;
       results.forEach(item => {
@@ -2390,20 +2390,20 @@ function getMockTable(tableName: string) {
       return Promise.resolve(found ? { ...found } : null);
     },
     bulkGet: async (keys: any[]) => Promise.all(keys.map((key: any) => mockTable.get(key))),
-    put: (item: any) => {
+    put: async (item: any) => {
       const safeItem = assertWritable(item);
       const id = safeItem.id || safeItem.key || `mem-${Math.random().toString(36).substring(2, 10)}`;
       store.set(String(id), { ...safeItem, id });
       return Promise.resolve(id);
     },
-    add: (item: any) => {
+    add: async (item: any) => {
       const safeItem = assertWritable(item);
       const id = safeItem.id || safeItem.key || `mem-${Math.random().toString(36).substring(2, 10)}`;
       if (store.has(String(id))) throw new Error(`ConstraintError: Duplicate key in '${tableName}'.`);
       store.set(String(id), { ...safeItem, id });
       return Promise.resolve(id);
     },
-    update: (key: any, changes: any) => {
+    update: async (key: any, changes: any) => {
       assertPersistentStorageAvailable(`Update '${tableName}'`);
       const existing = store.get(String(key));
       if (!existing) return Promise.resolve(0);
@@ -2417,7 +2417,7 @@ function getMockTable(tableName: string) {
       store.set(String(key), { ...existing, ...changes, ...(tenantScoped ? { tenantId: existing.tenantId } : {}) });
       return Promise.resolve(1);
     },
-    delete: (key: any) => {
+    delete: async (key: any) => {
       assertPersistentStorageAvailable(`Delete '${tableName}'`);
       const existing = store.get(String(key));
       if (tenantScoped && (!getCurrentUserSession().tenantId || !existing || existing.tenantId !== getCurrentUserSession().tenantId)) {
