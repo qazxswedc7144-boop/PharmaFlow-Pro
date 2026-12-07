@@ -26,7 +26,7 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
     });
   }
   const key = `inventory:${data.productId}`;
-  const headerBranchId = req.headers["x-branch-id"] || req.headers["branch-id"];
+  const headerBranchId = req.headers["x-branch-id"];
   const branchId = typeof headerBranchId === "string" ? headerBranchId.trim() : req.user?.branchId?.trim() || "";
   const userId = req.user?.userId || "SYSTEM";
   if (!branchId) {
