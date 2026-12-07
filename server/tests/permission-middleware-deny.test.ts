@@ -42,6 +42,34 @@ describe("requirePermission branch scope and individual DENY", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it("keeps a multi-branch user's authorization bound to the authenticated session branch despite body, query, or header overrides", async () => {
+    // This user is assumed to have active BranchUser memberships in both branches.
+    // The authorization mock allows the requested permission in either branch;
+    // the middleware must still evaluate only the branch signed into the session.
+    mocks.can.mockResolvedValue(true);
+    const req: any = {
+      user: { userId: "multi-branch-user", username: "u", role: "ACCOUNTANT", tenantId: "tenant-1", branchId: "branch-session-a" },
+      headers: { "x-branch-id": "branch-member-b" },
+      query: { branchId: "branch-member-b", originBranchId: "branch-member-b" },
+      params: {},
+      body: { branchId: "branch-member-b" },
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requirePermission("accounting.journal.post")(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledOnce();
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "multi-branch-user", tenantId: "tenant-1", branchId: "branch-session-a" }),
+      "accounting.journal.post",
+      { tenantId: "tenant-1", branchId: "branch-session-a" },
+    );
+    expect(next).toHaveBeenCalledOnce();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
   it("keeps tenant-wide permission checks independent of the active/requested branch", async () => {
     mocks.can.mockResolvedValue(false);
     const req: any = {

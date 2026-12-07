@@ -97,7 +97,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
 
   it("Scenario 1: Authorized User (Member of Branch) -> PASS", async () => {
     // Branch exists in tenant
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
     // User is member of branch
     (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-1" });
     (prisma.userRole.findFirst as any).mockResolvedValue(null);
@@ -113,11 +113,35 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     expect(prisma.branch.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: branchId, tenantId }
     }));
+    const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
+    expect(AuthorizationService.getUserEffectivePermissions).toHaveBeenCalledWith(
+      tenantId, userId, "CASHIER", branchId
+    );
+  });
+
+  it("rejects sync to an inactive branch even when BranchUser membership still exists", async () => {
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: false });
+    (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-still-present" });
+
+    const response = await SyncProcessorService.processBatch({
+      envelope: defaultEnvelope,
+      authenticatedTenantId: tenantId,
+      authenticatedUserId: userId,
+      authenticatedUserRole: "CASHIER",
+    });
+
+    expect(response.success).toBe(false);
+    expect(response.errorCode).toBe("BRANCH_INACTIVE");
+    expect(prisma.branch.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: branchId, tenantId },
+      select: { id: true, isActive: true }
+    }));
+    expect(prisma.branchUser.findFirst).not.toHaveBeenCalled();
   });
 
   it("Scenario 2: Unauthorized User (Member of tenant but not that branch) -> FAIL (403)", async () => {
     // Branch exists in tenant
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
     // User is NOT member of branch
     (prisma.branchUser.findFirst as any).mockResolvedValue(null);
     (prisma.userRole.findFirst as any).mockResolvedValue(null);
@@ -150,7 +174,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
   });
 
   it("Scenario 4: TENANT_ADMIN without branchUser membership is rejected", async () => {
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
     (prisma.branchUser.findFirst as any).mockResolvedValue(null);
 
     const response = await SyncProcessorService.processBatch({
@@ -172,7 +196,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
     async (role) => {
       const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
       (AuthorizationService.getUserEffectivePermissions as any).mockResolvedValue(new Set());
-      (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+      (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
       (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-1" });
 
       const response = await SyncProcessorService.processBatch({
@@ -201,7 +225,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
   it("rejects a mutation when the effective permission set contains only a wildcard", async () => {
     const { AuthorizationService } = await import("../services/rbac/authorization.service.js");
     (AuthorizationService.getUserEffectivePermissions as any).mockResolvedValue(new Set(["*"]));
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
     (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-1" });
 
     const response = await SyncProcessorService.processBatch({
@@ -297,7 +321,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
         version: 1,
       }],
     };
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
     (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-1" });
     (prisma.product.findFirst as any).mockResolvedValue({
       id: "product-1",
@@ -342,7 +366,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
         version: 1,
       }],
     };
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
     (prisma.branchUser.findFirst as any).mockResolvedValue({ id: "membership-1" });
     (SyncIdempotencyService.check as any).mockResolvedValue({
       isDuplicate: true,
@@ -366,7 +390,7 @@ describe("Sync Branch Security Hardening Regression Tests", () => {
 
   it("Scenario 8: UserRole assignment alone does not replace branchUser membership", async () => {
      // Branch exists in tenant
-    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId });
+    (prisma.branch.findFirst as any).mockResolvedValue({ id: branchId, isActive: true });
     // User is NOT in branchUser
     (prisma.branchUser.findFirst as any).mockResolvedValue(null);
     // User IS in userRole for this branch

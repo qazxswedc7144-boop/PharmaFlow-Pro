@@ -9,6 +9,10 @@ on:
       - 'vitest.phase-c.config.ts'
       - 'server/tests/phase-c-setup.ts'
       - '.github/workflows/accounting-journal-identity.yml'
+      - 'server/middleware/permission.middleware.ts'
+      - 'server/modules/sync/sync-processor.service.ts'
+      - 'server/tests/permission-middleware-deny.test.ts'
+      - 'server/tests/sync-branch-security-hardening.test.ts'
 
 jobs:
   purchase-journal-identity:
