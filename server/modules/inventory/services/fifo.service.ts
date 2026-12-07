@@ -26,8 +26,8 @@ export class FifoService {
     referenceType: string,
     reason: string | undefined,
     expectedTenantId: string,
-    referenceLineId?: string,
-    branchId?: string | null
+    referenceLineId: string | undefined,
+    branchId: string
   ): Promise<DepletionResult> {
     if (!expectedTenantId || !expectedTenantId.trim()) {
       throw new Error("TRUSTED_TENANT_CONTEXT_REQUIRED: Expected tenantId is mandatory for stock depletion.");
@@ -311,7 +311,7 @@ export class FifoService {
     referenceType: string,
     reason: string | undefined,
     expectedTenantId: string,
-    branchId?: string | null,
+    branchId: string,
     sourceLineId?: string
   ): Promise<void> {
     if (!expectedTenantId || !expectedTenantId.trim()) {
