@@ -2086,10 +2086,9 @@ export class PharmaFlowDB extends Dexie {
             updatedAt: new Date(Date.now() - 86400000 * 5).toISOString()
           }
         ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Invoices seed warning:', err));
+      }
       } else {
         console.log('[DB] Demo seed data disabled; keeping tenant data empty until real records are created.');
-      }
-
       }
 
       return true;
