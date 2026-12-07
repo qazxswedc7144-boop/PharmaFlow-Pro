@@ -122,6 +122,30 @@ describe('AccountingEngine FIFO COGS alignment', () => {
     expect(addSpy).toHaveBeenCalledOnce();
   });
 
+  it('keeps edit reversals on the persisted-entry reversal path without recalculating FIFO', async () => {
+    const entriesTable = {
+      where: vi.fn(() => ({
+        equals: vi.fn(() => ({
+          and: vi.fn(() => ({ toArray: vi.fn().mockResolvedValue([]) }))
+        }))
+      }))
+    };
+    const tx = { table: vi.fn(() => entriesTable) };
+    const generateSpy = vi.spyOn(AccountingEngine, 'generateSalesEntry');
+
+    await AccountingEngine.postInvoice({
+      id: 'SALE-REVERSAL-001',
+      type: 'SALE',
+      isReversal: true,
+      tenantId: 'TENANT-FIFO-001',
+      branchId: 'BRANCH-FIFO-001',
+      transactionUuid: 'FIFO-REVERSAL-001'
+    } as any, { totalCost: 80 }, tx as any);
+
+    expect(tx.table).toHaveBeenCalledWith('journalEntries');
+    expect(generateSpy).not.toHaveBeenCalled();
+  });
+
   it('fails closed on an invalid supplied FIFO total instead of silently falling back', async () => {
     await expect(AccountingEngine.generateSalesEntry(
       makeSale(),
