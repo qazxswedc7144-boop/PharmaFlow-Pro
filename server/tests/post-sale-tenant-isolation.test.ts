@@ -64,6 +64,7 @@ describe('FinancialTransactionService - Tenant Isolation', () => {
     fakeTx.invoice.findFirst.mockResolvedValue({
       id: 'INV-1',
       tenantId: 'tenant-A',
+      branchId: 'branch-A',
       status: 'DRAFT',
       documentStatus: 'ACTIVE',
       invoiceNumber: 'INV-001',
@@ -142,6 +143,7 @@ describe('FinancialTransactionService - Tenant Isolation', () => {
     fakeTx.invoice.findFirst.mockResolvedValue({
       id: 'INV-1',
       tenantId: 'tenant-A',
+      branchId: 'branch-A',
       status: 'DRAFT',
       documentStatus: 'ACTIVE',
       invoiceNumber: 'INV-001',
