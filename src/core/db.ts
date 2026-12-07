@@ -1985,6 +1985,14 @@ export class PharmaFlowDB extends Dexie {
         }).catch((err) => console.warn('[DB] Default cashbox seed warning:', err));
       }
 
+      // Demo records must never be inserted into a real production database.
+      // Enable explicitly with VITE_ENABLE_DEMO_SEEDING=true in development
+      // or a dedicated Vite demo mode (vite --mode demo).
+      const demoSeedingEnabled =
+        import.meta.env.VITE_ENABLE_DEMO_SEEDING === 'true' &&
+        (import.meta.env.MODE === 'development' || import.meta.env.MODE === 'demo');
+
+      if (demoSeedingEnabled) {
       // Seed initial products for offline browsing if products table is empty
       const prodCount = await this.products.count().catch(() => 0);
       if (prodCount === 0) {
@@ -2078,6 +2086,10 @@ export class PharmaFlowDB extends Dexie {
             updatedAt: new Date(Date.now() - 86400000 * 5).toISOString()
           }
         ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Invoices seed warning:', err));
+      } else {
+        console.log('[DB] Demo seed data disabled; keeping tenant data empty until real records are created.');
+      }
+
       }
 
       return true;
