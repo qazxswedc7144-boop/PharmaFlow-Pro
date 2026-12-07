@@ -280,7 +280,9 @@ describe("Phase 0B — FIFO & Expiry safety regression", () => {
         update: vi.fn()
       },
       inventoryLayer: {
-        aggregate: vi.fn().mockResolvedValueOnce({ _sum: { quantityRemaining: 10 } })
+        aggregate: vi.fn()
+          .mockResolvedValueOnce({ _sum: { quantityRemaining: 10 } })
+          .mockResolvedValueOnce({ _sum: { quantityRemaining: 0 } })
       },
       inventoryBatch: { update: vi.fn() },
       inventoryMovement: { create: vi.fn() },
