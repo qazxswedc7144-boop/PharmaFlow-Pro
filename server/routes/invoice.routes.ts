@@ -72,7 +72,7 @@ invoiceRouter.post("/create", authenticateToken, requireRoles([Role.PLATFORM_OWN
       });
     }
 
-    const branchHeader = req.headers["x-branch-id"] || req.headers["branch-id"];
+    const branchHeader = req.headers["x-branch-id"];
     const branchId = req.user?.branchId?.trim() ||
       (typeof branchHeader === "string" ? branchHeader.trim() : "");
     if (!branchId) {
