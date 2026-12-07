@@ -14,7 +14,7 @@ function createHistoryMock() {
 
   return {
     entries,
-    get state() { return entries[index].state; },
+    get state() { return entries[index]!.state; },
     pushState(state: unknown, _title: string, url: string) {
       entries.splice(index + 1);
       entries.push({ state, url });
@@ -28,7 +28,7 @@ function createHistoryMock() {
       index -= 1;
       return entries[index];
     },
-    get currentUrl() { return entries[index].url; },
+    get currentUrl() { return entries[index]!.url; },
   };
 }
 
