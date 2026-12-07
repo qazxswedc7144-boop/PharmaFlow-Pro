@@ -15,6 +15,7 @@ import { TenantSalesPolicyService } from '@/features/sales/services/tenantSalesP
 import { LocalSalesPricingService } from '@/features/sales/services/localSalesPricing.service';
 import { toSaleSyncDTO } from '@/features/sync/saleSyncDto';
 import type { VerifiedPeriodSnapshot } from '@/services/transactions/PeriodLockEngine';
+import { aggregateInventoryMutationCosts } from './salesFifoCost';
 
 export interface SalesWorkflowInput {
   customerId?: string;
@@ -341,16 +342,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
             periodVerification: verifiedPeriods[effectiveDate]
           }, tx);
 
-          const totalCost = mutationResults.reduce(
-            (sum, r) => sum + (Number(r.calculatedCost) || 0) * Math.abs(Number(r.delta) || 0),
-            0
-          );
-          const itemCosts: Record<string, number> = {};
-          for (const r of mutationResults) {
-            itemCosts[r.productId] = (itemCosts[r.productId] || 0)
-              + (Number(r.calculatedCost) || 0) * Math.abs(Number(r.delta) || 0);
-          }
-          costResult = { totalCost, itemCosts };
+          costResult = aggregateInventoryMutationCosts(mutationResults);
         } else {
           const mutationResults = await engine.executeIssueSale({
             invoiceId: refId,
