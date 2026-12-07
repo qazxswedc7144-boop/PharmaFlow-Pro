@@ -1,4 +1,4 @@
-import { useState, Suspense, useMemo, useEffect } from 'react';
+import { useState, Suspense, useMemo, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { LoadingSkeleton } from '../components/shared/SettingsUI';
@@ -7,32 +7,52 @@ import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from '../data/settingsSectionsMeta
 import { SettingsHeader } from '../components/navigation/SettingsHeader';
 import { SettingsGroupCard } from '../components/navigation/SettingsGroupCard';
 import { SettingsSidebar } from '../components/navigation/SettingsSidebar';
+import {
+  handleSettingsPopState,
+  isSettingsDetailHistoryState,
+  pushSettingsDetailHistory,
+  replaceSettingsDetailHistory,
+} from '../navigation/settingsNavigation';
 
-// 👈 استيراد useToast العام (تأكد من صحة المسار في مشروعك)
 import { useToast } from '@/hooks/useToast';
 
 interface SettingsModuleProps {
-  onNavigate?: (view: string, params?: any) => void;
+  onNavigate?: (view: string, params?: any, options?: { replace?: boolean }) => void;
   initialTab?: string;
 }
 
 export default function SettingsModule({ onNavigate, initialTab }: SettingsModuleProps) {
-  // 👈 استخدام الإشعارات العامة بدلاً من الحالة المحلية
-  const { success, error } = useToast(); 
-  
+  const { success, error } = useToast();
+
   const [activeTab, setActiveTab] = useState<string>(initialTab || 'general');
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(initialTab ? 'detail' : 'list');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const detailHistoryInitializedRef = useRef(false);
 
   useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
-      setMobileView('detail');
+    if (!initialTab) return;
+
+    setActiveTab(initialTab);
+    setMobileView('detail');
+
+    if (!detailHistoryInitializedRef.current) {
+      pushSettingsDetailHistory(window.history, initialTab, window.location.href);
+      detailHistoryInitializedRef.current = true;
+    } else if (isSettingsDetailHistoryState(window.history.state)) {
+      replaceSettingsDetailHistory(window.history, initialTab, window.location.href);
     }
   }, [initialTab]);
 
-  // Filter sections based on search query matching title, description, or keywords
+  useEffect(() => {
+    const handlePopState = () => {
+      handleSettingsPopState(mobileView === 'detail', () => setMobileView('list'));
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [mobileView]);
+
   const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return SETTINGS_SECTIONS;
@@ -45,13 +65,11 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
     });
   }, [searchQuery]);
 
-  // 👈 حماية من الانهيار (Safe Fallback) بدلاً من throw Error
   const activeSectionMeta = useMemo(() => {
     const found = SETTINGS_SECTIONS.find((s) => s.id === activeTab);
     return found || SETTINGS_SECTIONS[0];
   }, [activeTab]);
 
-  // إذا لم يكن هناك أي إعدادات مهيأة في النظام
   if (!activeSectionMeta) {
     return (
       <div className="flex flex-col items-center justify-center h-full w-full p-6 text-center">
@@ -67,31 +85,32 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const ActiveComponent = activeSectionMeta.component;
 
   const handleSelectSection = (sectionId: string) => {
+    if (mobileView === 'list') {
+      pushSettingsDetailHistory(window.history, sectionId, window.location.href);
+    } else {
+      replaceSettingsDetailHistory(window.history, sectionId, window.location.href);
+    }
+
+    detailHistoryInitializedRef.current = true;
     setActiveTab(sectionId);
     setMobileView('detail');
   };
 
   const handleBackToCardList = () => {
+    if (isSettingsDetailHistoryState(window.history.state)) {
+      window.history.back();
+      return;
+    }
     setMobileView('list');
   };
 
-  // 👈 دالة حفظ حقيقية وجاهزة للربط بقاعدة البيانات
   const handleManualSave = async () => {
     setIsSaving(true);
     try {
-      // 1. إطلاق حدث المزامنة (Sync Event)
       window.dispatchEvent(new CustomEvent('SYNC_WAKEUP'));
-      
-      // 2. استدعاء خدمة الحفظ (مثال - قم بإلغاء التعليق عند ربطها)
-      // await SettingsService.saveAllSettings(); 
-      
-      // محاكاة تأخير بسيط (يمكن حذفه عند الربط الفعلي)
       await new Promise((resolve) => setTimeout(resolve, 800));
-      
-      // 3. إظهار إشعار النجاح العام
       success('تم حفظ الإعدادات بنجاح وتحديث المتغيرات في المنظومة');
     } catch (err: any) {
-      // 4. إظهار إشعار الخطأ في حال فشل الحفظ
       error(`فشل حفظ الإعدادات: ${err.message || 'خطأ غير متوقع'}`);
     } finally {
       setIsSaving(false);
@@ -100,15 +119,13 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
   return (
     <div className="w-full h-full flex flex-col overflow-hidden box-border font-cairo relative" dir="rtl">
-      
-      {/* Fixed Header Section (shrink-0) */}
       <div className="shrink-0 mb-3 sm:mb-4">
         <SettingsHeader
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSave={handleManualSave}
           isSaving={isSaving}
-          onBackToDashboard={onNavigate ? () => onNavigate('dashboard') : undefined}
+          onBackToDashboard={onNavigate ? () => onNavigate('dashboard', null, { replace: true }) : undefined}
           onBackToCardList={handleBackToCardList}
           isMobileDrillDown={mobileView === 'detail'}
           activeSectionTitle={activeSectionMeta.title}
@@ -117,16 +134,10 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
         />
       </div>
 
-      {/* Scrollable Content Container (flex-1 min-h-0 overflow-y-auto) */}
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
-        
-        {/* =======================================================================
-            MOBILE VIEW (< lg breakpoint)
-           ======================================================================= */}
         <div className="block lg:hidden w-full pb-28">
           {mobileView === 'list' ? (
             <div className="space-y-3.5">
-              {/* Search feedback indicator on mobile */}
               {searchQuery && (
                 <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between text-xs text-emerald-900 dark:text-emerald-200 font-bold">
                   <div className="flex items-center gap-2">
@@ -139,7 +150,6 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
                 </div>
               )}
 
-              {/* Vertical Grouped Cards Navigation */}
               {SETTINGS_GROUPS.map((group) => {
                 const itemsInGroup = filteredSections.filter((s) => s.groupId === group.id);
                 if (itemsInGroup.length === 0) return null;
@@ -156,7 +166,6 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
                 );
               })}
 
-              {/* Empty state when no sections match search query */}
               {filteredSections.length === 0 && (
                 <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl border border-slate-200 dark:border-slate-700 text-center space-y-2.5 shadow-xs">
                   <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center mx-auto text-slate-400">
@@ -172,28 +181,23 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
               )}
             </div>
           ) : (
-            /* Mobile Drill-Down Section Content View */
             <motion.div
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.15 }}
               className="space-y-3.5"
             >
-              {/* Group category breadcrumb indicator */}
               {(() => {
                 const parentGroup = SETTINGS_GROUPS.find((g) => g.id === activeSectionMeta.groupId);
-                return (
-                  parentGroup && (
-                    <div className="flex items-center justify-between px-1">
-                      <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${parentGroup.colorClass}`}>
-                        {parentGroup.title}
-                      </span>
-                    </div>
-                  )
-                );
+                return parentGroup ? (
+                  <div className="flex items-center justify-between px-1">
+                    <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${parentGroup.colorClass}`}>
+                      {parentGroup.title}
+                    </span>
+                  </div>
+                ) : null;
               })()}
 
-              {/* Lazy Section Tab Component */}
               <div className="w-full box-border">
                 <Suspense fallback={<LoadingSkeleton />}>
                   <ActiveComponent activeTab={activeTab} />
@@ -203,11 +207,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
           )}
         </div>
 
-        {/* =======================================================================
-            DESKTOP VIEW (lg: breakpoint and above)
-           ======================================================================= */}
         <div className="hidden lg:flex items-start gap-4 xl:gap-5 w-full h-full min-h-0 pb-6">
-          {/* Right Column: Sticky Sidebar with 4 Groups Accordion */}
           <SettingsSidebar
             groups={SETTINGS_GROUPS}
             sections={filteredSections}
@@ -216,9 +216,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
             searchQuery={searchQuery}
           />
 
-          {/* Left Column: Active Section Content Panel */}
           <main className="flex-1 min-w-0 h-full overflow-y-auto custom-scrollbar space-y-4 px-1">
-            {/* Active Section Banner Header */}
             {(() => {
               const ActiveIcon = activeSectionMeta.icon;
               const parentGroup = SETTINGS_GROUPS.find((g) => g.id === activeSectionMeta.groupId);
@@ -249,7 +247,6 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
               );
             })()}
 
-            {/* Lazy Component Tab Body */}
             <div className="w-full box-border">
               <Suspense fallback={<LoadingSkeleton />}>
                 <ActiveComponent activeTab={activeTab} />
