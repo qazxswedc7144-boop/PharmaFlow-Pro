@@ -27,7 +27,15 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
   }
   const key = `inventory:${data.productId}`;
   const headerBranchId = req.headers["x-branch-id"];
-  const branchId = typeof headerBranchId === "string" ? headerBranchId.trim() : req.user?.branchId?.trim() || "";
+  const queryBranchId =
+    typeof req.query?.branchId === "string"
+      ? req.query.branchId
+      : typeof req.query?.originBranchId === "string"
+        ? req.query.originBranchId
+        : "";
+  const branchId = typeof headerBranchId === "string"
+    ? headerBranchId.trim()
+    : queryBranchId.trim() || req.user?.branchId?.trim() || "";
   const userId = req.user?.userId || "SYSTEM";
   if (!branchId) {
     return res.status(400).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", message: "يجب تحديد فرع موثوق لتنفيذ حركة المخزون." });
