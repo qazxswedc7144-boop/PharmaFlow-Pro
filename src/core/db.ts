@@ -1832,13 +1832,21 @@ export class PharmaFlowDB extends Dexie {
     return all.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }
 
-  async updateAccountBalance(id: string, delta: number) {
-    const acc = await this.accounts.get(id);
-    if (acc) {
-      await this.accounts.update(id, {
-        balance: (acc.balance || 0) + delta,
-        updatedAt: new Date().toISOString()
-      });
+  async updateAccountBalance(id: string, delta: number, tx?: Transaction) {
+    if (!id || !Number.isFinite(delta)) {
+      throw new Error('ACCOUNT_BALANCE_UPDATE_INVALID: A valid account id and finite delta are required.');
+    }
+    const accountsTable = tx?.table ? tx.table('accounts') : this.accounts;
+    const account = await accountsTable.get(id);
+    if (!account) {
+      throw new Error(`ACCOUNT_BALANCE_ACCOUNT_NOT_FOUND: Account "${id}" does not exist.`);
+    }
+    const updated = await accountsTable.update(id, {
+      balance: (Number(account.balance) || 0) + delta,
+      updatedAt: new Date().toISOString()
+    });
+    if (updated !== 1) {
+      throw new Error(`ACCOUNT_BALANCE_UPDATE_FAILED: Account "${id}" was not updated.`);
     }
   }
 
@@ -3074,11 +3082,25 @@ export const dbProxy = new Proxy({} as any, {
     return newBalance;
   };
     }
-    if (prop === 'updateAccountBalance') return async (id: string, delta: number) => {
-      try {
-        const a = await dbProxy.accounts.get(id);
-        if (a) await dbProxy.accounts.update(id, { balance: (Number(a.balance) || 0) + delta });
-      } catch {}
+    if (prop === 'updateAccountBalance') return async (id: string, delta: number, tx?: Transaction) => {
+      if (!id || !Number.isFinite(delta)) {
+        throw new Error('ACCOUNT_BALANCE_UPDATE_INVALID: A valid account id and finite delta are required.');
+      }
+      const activeTransaction = tx || (Dexie as any).currentTransaction;
+      const accountsTable = activeTransaction?.table
+        ? activeTransaction.table('accounts')
+        : target.accounts;
+      const account = await accountsTable.get(id);
+      if (!account) {
+        throw new Error(`ACCOUNT_BALANCE_ACCOUNT_NOT_FOUND: Account "${id}" does not exist.`);
+      }
+      const updated = await accountsTable.update(id, {
+        balance: (Number(account.balance) || 0) + delta,
+        updatedAt: new Date().toISOString()
+      });
+      if (updated !== 1) {
+        throw new Error(`ACCOUNT_BALANCE_UPDATE_FAILED: Account "${id}" was not updated.`);
+      }
     };
     if (prop === 'recordCashFlow') return async (data: any) => dbProxy.cashFlow.add({ id: dbProxy.generateId('CF'), ...data });
     if (prop === 'saveAccountingEntry') return async (entry: any) => dbProxy.journalEntries.add(entry);
