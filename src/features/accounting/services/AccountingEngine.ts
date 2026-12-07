@@ -60,7 +60,7 @@ export class AccountingEngine {
     console.log('AccountingEngine.seedAccounts called - now managed via Dexie settings');
   }
 
-  static async generateSalesEntry(sale: Sale, items: InvoiceItem[]): Promise<AccountingEntry> {
+  static async generateSalesEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number }): Promise<AccountingEntry> {
     const cashAcc = await this.getCoreAccount('CASH');
     const arAcc = await this.getCoreAccount('RECEIVABLE');
     const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
@@ -132,7 +132,9 @@ export class AccountingEngine {
     }
 
     // 2. COGS Impact
-    const totalCalculatedCost = await this.calculateTotalCOGS(items);
+    const totalCalculatedCost = costResult === undefined
+      ? await this.calculateTotalCOGS(items)
+      : this.validateProvidedCOGSTotal(costResult.totalCost);
     const { baseAmount: baseCost } = await CurrencyService.convertToBase(totalCalculatedCost, currencyCode, sale.date || new Date().toISOString());
     
     if (baseCost > 0) {
@@ -248,7 +250,7 @@ export class AccountingEngine {
     };
   }
 
-  static async generateReturnEntry(sale: Sale, items: InvoiceItem[]): Promise<AccountingEntry> {
+  static async generateReturnEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number }): Promise<AccountingEntry> {
     const cashAcc = await this.getCoreAccount('CASH');
     const arAcc = await this.getCoreAccount('RECEIVABLE');
     const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
@@ -389,7 +391,19 @@ export class AccountingEngine {
       lastModified: new Date().toISOString()
     };
       }
-    private static async calculateTotalCOGS(items: InvoiceItem[]): Promise<number> {
+    private static validateProvidedCOGSTotal(totalCost: number): number {
+    if (typeof totalCost !== 'number' || !Number.isFinite(totalCost) || totalCost < 0) {
+      throw new AccountingError({
+        message: 'Invalid FIFO cost result supplied for sales journal posting.',
+        arabicMessage: 'قيمة تكلفة FIFO المقدمة لقيد المبيعات غير صالحة.',
+        module: 'ACCOUNTING',
+        metadata: { totalCost }
+      });
+    }
+    return totalCost;
+  }
+
+  private static async calculateTotalCOGS(items: InvoiceItem[]): Promise<number> {
     let totalCOGS = 0;
     for (const item of items) {
       let unitCost = 0;
@@ -445,7 +459,7 @@ export class AccountingEngine {
    */
   static async postInvoice(
     invoice: Sale | Purchase | UnifiedInvoice,
-    _costResult?: { totalCost: number },
+    costResult?: { totalCost: number },
     tx?: any
   ): Promise<void> {
     const type = ('type' in invoice && invoice.type) ? invoice.type : (('customerId' in invoice && invoice.customerId) ? 'SALE' : 'PURCHASE');
@@ -545,12 +559,14 @@ export class AccountingEngine {
       if (isReturn) {
         entry = await this.generateReturnEntry(
           saleObj,
-          saleObj.items || []
+          saleObj.items || [],
+          costResult
         );
       } else {
         entry = await this.generateSalesEntry(
           saleObj,
-          saleObj.items || []
+          saleObj.items || [],
+          costResult
         );
       }
     } else {
