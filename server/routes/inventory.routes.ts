@@ -3,8 +3,8 @@ import { Router, Response } from "express";
 import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
 import { FifoService } from "../modules/inventory/services/fifo.service.js";
-import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { Role } from "@prisma/client";
+import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { requirePermission } from "../middleware/permission.middleware.js";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
 import { StockMoveSchema } from "../../src/shared/validation/inventory.schema.js";
@@ -16,7 +16,7 @@ export const inventoryRouter = Router();
  * POST /api/inventory/move
  * Post custom inward stock additions or adjustments securely.
  */
-inventoryRouter.post("/move", authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN, Role.INVENTORY_MANAGER]), validateRequestBody(StockMoveSchema), async (req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.adjust"), validateRequestBody(StockMoveSchema), async (req: AuthenticatedRequest, res: Response) => {
   const data = req.body; // sanitized and verified by validateRequestBody
   const tenantId = req.user?.tenantId;
   if (!tenantId) {
@@ -26,8 +26,29 @@ inventoryRouter.post("/move", authenticateToken, requireRoles([Role.PLATFORM_OWN
     });
   }
   const key = `inventory:${data.productId}`;
-  const branchId = data.branchId || "BRH-MAIN-001";
+  const headerBranchId = req.headers["x-branch-id"] || req.headers["branch-id"];
+  const branchId = typeof headerBranchId === "string" ? headerBranchId.trim() : req.user?.branchId?.trim() || "";
   const userId = req.user?.userId || "SYSTEM";
+  if (!branchId) {
+    return res.status(400).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", message: "يجب تحديد فرع موثوق لتنفيذ حركة المخزون." });
+  }
+  if (req.user?.branchId && headerBranchId && String(headerBranchId).trim() !== req.user.branchId) {
+    return res.status(403).json({ error: "BRANCH_MISMATCH", message: "الفرع المطلوب لا يطابق الفرع المرتبط بجلسة المستخدم." });
+  }
+  const branch = await prisma.branch.findFirst({
+    where: { id: branchId, tenantId },
+    select: { id: true }
+  });
+  if (!branch) {
+    return res.status(403).json({ error: "BRANCH_NOT_IN_TENANT", message: "الفرع لا ينتمي إلى المؤسسة المصادق عليها." });
+  }
+  const membership = await prisma.branchUser.findFirst({
+    where: { userId, branchId, tenantId },
+    select: { id: true }
+  });
+  if (!membership) {
+    return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED", message: "لا توجد عضوية مستخدم معتمدة لهذا الفرع." });
+  }
 
   // Acquire Redis lock
   const lock = await LockingService.acquireLock({
@@ -61,7 +82,8 @@ inventoryRouter.post("/move", authenticateToken, requireRoles([Role.PLATFORM_OWN
           refId,
           "ADJUSTMENT",
           data.reason || "Manual Stock Intake Adjustment",
-          tenantId
+          tenantId,
+          branchId
         );
       } else {
         // Stock depletion / write off
@@ -72,7 +94,9 @@ inventoryRouter.post("/move", authenticateToken, requireRoles([Role.PLATFORM_OWN
           refId,
           "ADJUSTMENT",
           data.reason || "Manual Stock Depletion Adjustment",
-          tenantId
+          tenantId,
+          undefined,
+          branchId
         );
       }
 
