@@ -249,6 +249,7 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
     const body = await response.json() as any;
     expect(Number(body.invoice.items[0].cost)).toBe(25);
     expect(Number(body.invoice.items[0].price)).toBe(25);
+    expect(body.invoice.branchId).toBe("BRANCH-P0-01");
   });
 
   it("returns HTTP 422 for a PURCHASE with price zero", async () => {
@@ -306,6 +307,10 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
     const layerWrite = addTx.inventoryLayer.create.mock.calls[0][0].data;
     expect(Number(layerWrite.unitCost)).toBe(25);
     expect(layerWrite.quantityInitial).toBe(10);
+    expect(addTx.branchInventory.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { branchId_productId: { branchId: "BRANCH-P0-01", productId: PRODUCT_ID } },
+      create: expect.objectContaining({ branchId: "BRANCH-P0-01", productId: PRODUCT_ID, stockQuantity: 10 })
+    }));
 
     const postingTx = createPurchasePostingTx();
     const addStockSpy = vi.spyOn(FifoService, "addStock").mockResolvedValue(undefined);
