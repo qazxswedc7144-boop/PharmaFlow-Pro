@@ -40,7 +40,9 @@ export class AtomicPostSaleService {
     }
 
     // Tenant and branch identity come from the trusted server context, not the sales DTO.
-    const { tenantId: _payloadTenantId, branchId: _payloadBranchId, ...businessPayload } = payload || {};
+    const businessPayload = { ...(payload || {}) };
+    delete businessPayload.tenantId;
+    delete businessPayload.branchId;
 
     // 0. Sanitize input (Handle 'عميل نقدي' case)
     const sanitizedPayload = { ...businessPayload };
