@@ -349,7 +349,7 @@ export class PlatformService {
           subscriptionEndDate: new Date(Date.now() + 20 * 86400000).toISOString(),
           isTrial: true,
           branchesCount: 1,
-          usersCount: 2,
+          usersCount: 1,
           devicesCount: 1,
           lastSyncAt: new Date(Date.now() - 1800000).toISOString(),
           storageUsageKb: 850,
@@ -378,7 +378,7 @@ export class PlatformService {
           lastSyncAt: new Date(Date.now() - 86400000 * 6).toISOString(),
           storageUsageKb: 620,
           transactionCount: 190,
-          transactionLimit: 10000
+          transactionLimit: -1
         }
       ];
 
@@ -404,14 +404,15 @@ export class PlatformService {
     const summaries: PlatformTenantSummary[] = tenantsList.map((t: any) => {
       const activeSub = t.subscriptions?.[0];
       const planCode = activeSub?.plan?.code || 'TRIAL';
-      const planName = activeSub?.plan?.name || 'خطة تجريبية';
-      const isTrial = planCode === 'TRIAL';
+      const planDefinition = SAAS_PLAN_CATALOG[planCode as keyof typeof SAAS_PLAN_CATALOG] || SAAS_PLAN_CATALOG.TRIAL;
+      const planName = planDefinition.name;
+      const isTrial = planDefinition.code === 'TRIAL';
       const subEndDate = activeSub?.endDate ? new Date(activeSub.endDate).toISOString() : new Date(Date.now() + 30 * 86400000).toISOString();
 
       let status: TenantLifecycleStatus = 'ACTIVE';
       if (!t.isActive) status = 'SUSPENDED';
+      else if (new Date(subEndDate).getTime() <= now.getTime()) status = 'EXPIRED';
       else if (isTrial) status = 'TRIAL';
-      else if (new Date(subEndDate) < now) status = 'EXPIRED';
 
       return {
         id: t.id,
@@ -435,7 +436,7 @@ export class PlatformService {
         lastSyncAt: new Date().toISOString(),
         storageUsageKb: 1024 + (t.branches?.length || 1) * 512,
         transactionCount: t.usageCounters?.[0]?.transactionCount || 0,
-        transactionLimit: activeSub?.plan?.transactionLimit ?? 200
+        transactionLimit: planDefinition.transactionLimit
       };
     });
 
