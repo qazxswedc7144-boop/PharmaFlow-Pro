@@ -6,13 +6,13 @@ import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../security/jwtSecrets.js";
 
 /**
- * Route-level interceptor that filters all mutations (POST, PUT, DELETE).
+ * Route-level interceptor that filters all mutations (POST, PUT, PATCH, DELETE).
  * If a tenant has made >= 200 operations under trial/enforced limit,
  * abort mutations with a status code 402 Payment Required.
  */
 export async function subscriptionGuard(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   // Only intercept mutating methods
-  const isMutation = ["POST", "PUT", "DELETE"].includes(req.method);
+  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
   if (!isMutation) {
     return next();
   }
@@ -22,7 +22,7 @@ export async function subscriptionGuard(req: AuthenticatedRequest, res: Response
   if (
     path.includes("/saas/seed-plans") || 
     path.includes("/auth/") || 
-    path.includes("/saas/register-tenant") ||
+    path.includes("/saas/register-tenant") ||\n    path.includes("/saas/activate-subscription") ||
     path.includes("/saas/subscription-status")
   ) {
     return next();
