@@ -21,6 +21,10 @@ export class PostingEngine {
     const sale = await InvoiceRepository.getSaleById(saleId);
     if (!sale) throw new Error("Sale not found");
     if (sale.InvoiceStatus === 'POSTED') return;
+    if (!sale.customerId) throw new Error("CUSTOMER_ID_REQUIRED_FOR_SALE_POSTING");
+    if (typeof sale.finalTotal !== 'number' || !Number.isFinite(sale.finalTotal)) {
+      throw new Error("SALE_TOTAL_INVALID_FOR_BALANCE_POSTING");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(sale.date, 'ترحيل');
@@ -47,15 +51,11 @@ export class PostingEngine {
     // 2. Generate Accounting Entry
     const entry = await AccountingEngine.generateSalesEntry(sale, sale.items);
     const signedEntry = await integrityVerifier.signEntry(entry);
-    await db.saveAccountingEntry(signedEntry);
-
-    // 3. Update Account Balances
-    for (const line of signedEntry.lines) {
-      await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-    }
-
-    // 4. Update Customer Balance
-    await db.updateCustomerBalance(sale.customerId, sale.finalTotal);
+    await this.persistEntryAndBalances(signedEntry, {
+      type: 'customer',
+      id: sale.customerId,
+      delta: sale.finalTotal
+    });
 
     // 5. Update Sale Status
     await db.sales.update(saleId, { 
@@ -71,6 +71,10 @@ export class PostingEngine {
   static async unpostSale(saleId: string): Promise<void> {
     const sale = await InvoiceRepository.getSaleById(saleId);
     if (!sale || sale.InvoiceStatus !== 'POSTED') return;
+    if (!sale.customerId) throw new Error("CUSTOMER_ID_REQUIRED_FOR_SALE_UNPOSTING");
+    if (typeof sale.finalTotal !== 'number' || !Number.isFinite(sale.finalTotal)) {
+      throw new Error("SALE_TOTAL_INVALID_FOR_BALANCE_REVERSAL");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(sale.date, 'إلغاء ترحيل');
@@ -95,17 +99,16 @@ export class PostingEngine {
     // 2. Reverse Accounting Entry
     const entries = await db.getJournalEntries();
     const originalEntry = entries.find(e => e.sourceId === saleId && e.sourceType === 'SALE');
-    if (originalEntry) {
-      const reversal = AccountingEngine.createReversalEntry(originalEntry, saleId, 'SALE');
-      await db.saveAccountingEntry(await integrityVerifier.signEntry(reversal));
-      
-      for (const line of reversal.lines) {
-        await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-      }
-    }
-
-    // 3. Reverse Customer Balance
-    await db.updateCustomerBalance(sale.customerId, -sale.finalTotal);
+    const reversalEntry = originalEntry
+      ? await integrityVerifier.signEntry(
+          AccountingEngine.createReversalEntry(originalEntry, saleId, 'SALE')
+        )
+      : undefined;
+    await this.persistEntryAndBalances(reversalEntry, {
+      type: 'customer',
+      id: sale.customerId,
+      delta: -sale.finalTotal
+    });
 
     // 4. Update Sale Status
     await db.sales.update(saleId, { InvoiceStatus: 'DRAFT_EDIT' });
@@ -120,6 +123,10 @@ export class PostingEngine {
     const purchase = await InvoiceRepository.getPurchaseById(purchaseId);
     if (!purchase) throw new Error("Purchase not found");
     if (purchase.invoiceStatus === 'POSTED') return;
+    if (!purchase.partnerId) throw new Error("SUPPLIER_ID_REQUIRED_FOR_PURCHASE_POSTING");
+    if (typeof purchase.totalAmount !== 'number' || !Number.isFinite(purchase.totalAmount)) {
+      throw new Error("PURCHASE_TOTAL_INVALID_FOR_BALANCE_POSTING");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(purchase.date || new Date().toISOString(), 'ترحيل');
@@ -142,15 +149,11 @@ export class PostingEngine {
 
     // 2. Generate Accounting Entry
     const entry = await AccountingEngine.generatePurchaseEntry(purchase);
-    await db.saveAccountingEntry(await integrityVerifier.signEntry(entry));
-
-    // 3. Update Account Balances
-    for (const line of entry.lines) {
-      await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-    }
-
-    // 4. Update Supplier Balance
-    await db.updateSupplierBalance(purchase.partnerId, purchase.totalAmount);
+    await this.persistEntryAndBalances(await integrityVerifier.signEntry(entry), {
+      type: 'supplier',
+      id: purchase.partnerId,
+      delta: purchase.totalAmount
+    });
 
     // 5. Update Purchase Status
     await db.purchases.update(purchaseId, { 
@@ -165,6 +168,10 @@ export class PostingEngine {
   static async unpostPurchase(purchaseId: string): Promise<void> {
     const purchase = await InvoiceRepository.getPurchaseById(purchaseId);
     if (!purchase || purchase.invoiceStatus !== 'POSTED') return;
+    if (!purchase.partnerId) throw new Error("SUPPLIER_ID_REQUIRED_FOR_PURCHASE_UNPOSTING");
+    if (typeof purchase.totalAmount !== 'number' || !Number.isFinite(purchase.totalAmount)) {
+      throw new Error("PURCHASE_TOTAL_INVALID_FOR_BALANCE_REVERSAL");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(purchase.date || new Date().toISOString(), 'إلغاء ترحيل');
@@ -189,17 +196,16 @@ export class PostingEngine {
     // 2. Reverse Accounting
     const entries = await db.getJournalEntries();
     const originalEntry = entries.find(e => e.sourceId === purchaseId && e.sourceType === 'PURCHASE');
-    if (originalEntry) {
-      const reversal = AccountingEngine.createReversalEntry(originalEntry, purchaseId, 'PURCHASE');
-      await db.saveAccountingEntry(await integrityVerifier.signEntry(reversal));
-      
-      for (const line of reversal.lines) {
-        await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-      }
-    }
-
-    // 3. Reverse Supplier Balance
-    await db.updateSupplierBalance(purchase.partnerId, -(purchase.totalAmount || 0));
+    const reversalEntry = originalEntry
+      ? await integrityVerifier.signEntry(
+          AccountingEngine.createReversalEntry(originalEntry, purchaseId, 'PURCHASE')
+        )
+      : undefined;
+    await this.persistEntryAndBalances(reversalEntry, {
+      type: 'supplier',
+      id: purchase.partnerId,
+      delta: -(purchase.totalAmount || 0)
+    });
 
     // 4. Update Status
     await db.purchases.update(purchaseId, { invoiceStatus: 'DRAFT_EDIT' });
@@ -227,11 +233,7 @@ export class PostingEngine {
       notes: voucher.notes
     });
 
-    await db.saveAccountingEntry(await integrityVerifier.signEntry(entry));
-
-    for (const line of entry.lines) {
-      await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-    }
+    await this.persistEntryAndBalances(await integrityVerifier.signEntry(entry));
 
     await this.validateTrialBalance();
   }
@@ -241,11 +243,7 @@ export class PostingEngine {
     const originalEntry = entries.find(e => e.sourceId === voucherId && e.sourceType === 'VOUCHER');
     if (originalEntry) {
       const reversal = AccountingEngine.createReversalEntry(originalEntry, voucherId, 'VOUCHER');
-      await db.saveAccountingEntry(await integrityVerifier.signEntry(reversal));
-      
-      for (const line of reversal.lines) {
-        await db.updateAccountBalance(line.accountId, line.debit - line.credit);
-      }
+      await this.persistEntryAndBalances(await integrityVerifier.signEntry(reversal));
     }
   }
 
@@ -276,6 +274,40 @@ export class PostingEngine {
   static async repostPurchase(purchaseId: string): Promise<void> {
     await this.unpostPurchase(purchaseId);
     await this.postPurchase(purchaseId);
+  }
+
+  /**
+   * Persist the journal entry and every affected account balance atomically.
+   * Any missing account or failed update aborts the Dexie transaction.
+   */
+  private static async persistEntryAndBalances(
+    entry?: any,
+    partnerBalance?: { type: 'customer' | 'supplier'; id: string; delta: number }
+  ): Promise<void> {
+    const transactionTables = ['journalEntries', 'journalLines', 'accounts'];
+    if (partnerBalance?.type === 'customer') transactionTables.push('customers');
+    if (partnerBalance?.type === 'supplier') transactionTables.push('suppliers');
+
+    await db.safeTransaction('rw', transactionTables, async (tx) => {
+      if (entry) {
+        await db.saveAccountingEntry(entry);
+        for (const line of entry.lines || []) {
+          await db.updateAccountBalance(
+            line.accountId || line.account_id,
+            line.debit - line.credit,
+            tx
+          );
+        }
+      }
+
+      if (partnerBalance) {
+        if (partnerBalance.type === 'customer') {
+          await db.updateCustomerBalance(partnerBalance.id, partnerBalance.delta, tx);
+        } else {
+          await db.updateSupplierBalance(partnerBalance.id, partnerBalance.delta, tx);
+        }
+      }
+    });
   }
 
   private static async validateTrialBalance(): Promise<void> {
