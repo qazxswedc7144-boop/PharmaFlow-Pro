@@ -44,11 +44,12 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
       return;
     }
 
-    const [roles, userCount, branchCount, tenant] = await Promise.all([
+    const [roles, userCount, branchCount, tenant, subscription] = await Promise.all([
       RoleService.getRoles(tenantId),
       (prisma as any).user.count({ where: { tenantUsers: { some: { tenantId } } } }),
       (prisma as any).branch.count({ where: { tenantId } }),
-      (prisma as any).tenant.findUnique({ where: { id: tenantId }, select: { name: true } })
+      (prisma as any).tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
+      SaasService.getSubscriptionStatus(tenantId)
     ]);
     if (!tenant) {
       res.status(404).json({ success: false, error: "المؤسسة غير موجودة" });
@@ -60,7 +61,7 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
       data: {
         tenantId,
         tenantName: tenant.name,
-        plan: "UNKNOWN",
+        plan: subscription.plan,
         stats: {
           totalUsers: userCount,
           totalBranches: branchCount,
@@ -69,9 +70,9 @@ router.get("/dashboard", requirePermission("organization.view"), async (req, res
           complianceScore: 0
         },
         subscription: {
-          status: "UNKNOWN",
-          maxBranches: 0,
-          maxUsers: 0,
+          status: subscription.subscriptionStatus,
+          maxBranches: subscription.maxBranches,
+          maxUsers: subscription.maxUsers,
           offlineSync: false,
           auditRetentionDays: 0
         }
