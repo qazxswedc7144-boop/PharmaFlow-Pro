@@ -583,7 +583,7 @@ export default function SubscriptionTab() {
                       {selectedPlan === 'BASIC' && <CheckCircle2 size={16} className="text-blue-600" />}
                     </div>
                     <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-snug mb-3">
-                      للصيدليات الفردية: ${formatPlanLimit(SAAS_PLAN_CATALOG.BASIC.maxBranches)} فرع، ${formatPlanLimit(SAAS_PLAN_CATALOG.BASIC.maxUsers)} مستخدمين، عمليات غير محدودة.
+                      {`للصيدليات الفردية: ${formatPlanLimit(SAAS_PLAN_CATALOG.BASIC.maxBranches)} فرع، ${formatPlanLimit(SAAS_PLAN_CATALOG.BASIC.maxUsers)} مستخدمين، عمليات غير محدودة.`}
                     </p>
                   </div>
                   <div className="text-xs font-mono font-black text-slate-900 dark:text-white">
@@ -609,7 +609,7 @@ export default function SubscriptionTab() {
                       {selectedPlan === 'BUSINESS' && <CheckCircle2 size={16} className="text-emerald-600" />}
                     </div>
                     <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-snug mb-3">
-                      حتى ${formatPlanLimit(SAAS_PLAN_CATALOG.BUSINESS.maxBranches)} فروع، ${formatPlanLimit(SAAS_PLAN_CATALOG.BUSINESS.maxUsers)} مستخدم، الذكاء الاصطناعي والمزامنة اللحظية.
+                      {`حتى ${formatPlanLimit(SAAS_PLAN_CATALOG.BUSINESS.maxBranches)} فروع، ${formatPlanLimit(SAAS_PLAN_CATALOG.BUSINESS.maxUsers)} مستخدم، الذكاء الاصطناعي والمزامنة اللحظية.`}
                     </p>
                   </div>
                   <div className="text-xs font-mono font-black text-slate-900 dark:text-white">
@@ -632,7 +632,7 @@ export default function SubscriptionTab() {
                       {selectedPlan === 'ENTERPRISE' && <CheckCircle2 size={16} className="text-purple-600" />}
                     </div>
                     <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-snug mb-3">
-                      ${formatPlanLimit(SAAS_PLAN_CATALOG.ENTERPRISE.maxBranches)} الفروع و${formatPlanLimit(SAAS_PLAN_CATALOG.ENTERPRISE.maxUsers)} المستخدمين، خادم مخصص ودعم على مدار الساعة.
+                      {`${formatPlanLimit(SAAS_PLAN_CATALOG.ENTERPRISE.maxBranches)} الفروع و${formatPlanLimit(SAAS_PLAN_CATALOG.ENTERPRISE.maxUsers)} المستخدمين، خادم مخصص ودعم على مدار الساعة.`}
                     </p>
                   </div>
                   <div className="text-xs font-mono font-black text-slate-900 dark:text-white">
@@ -669,7 +669,7 @@ export default function SubscriptionTab() {
               {/* Action Buttons */}
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
                 <button
-                  id="btn-confirm-apply-license"
+                  id="btn-contact-subscription-support"
                   type="button"
                   onClick={handleApplyUpgradeOrRenewal}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white py-3 px-6 rounded-2xl font-black text-sm transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer"
