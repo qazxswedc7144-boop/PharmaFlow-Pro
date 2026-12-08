@@ -2001,99 +2001,110 @@ export class PharmaFlowDB extends Dexie {
         }).catch((err) => console.warn('[DB] Default cashbox seed warning:', err));
       }
 
-      // Seed initial products for offline browsing if products table is empty
-      const prodCount = await this.products.count().catch(() => 0);
-      if (prodCount === 0) {
-        await this.products.bulkPut([
-          { id: 'PRD-101', name: 'بانادول إكسترا 500 ملجم', Name: 'Panadol Extra 500mg', barcode: '628100011001', categoryId: 'CAT-1', supplierId: 'SUP-1', stock: 150, is_active: true, Is_Active: true, price: 18.5, cost: 12.0, updatedAt: new Date().toISOString() },
-          { id: 'PRD-102', name: 'أومول 500 ملجم أقراص', Name: 'Omol 500mg', barcode: '628100011002', categoryId: 'CAT-1', supplierId: 'SUP-1', stock: 200, is_active: true, Is_Active: true, price: 12.0, cost: 7.5, updatedAt: new Date().toISOString() },
-          { id: 'PRD-103', name: 'فيتامين سي 1000 ملجم فوار', Name: 'Vitamin C 1000mg', barcode: '628100011003', categoryId: 'CAT-2', supplierId: 'SUP-2', stock: 85, is_active: true, Is_Active: true, price: 25.0, cost: 16.0, updatedAt: new Date().toISOString() },
-          { id: 'PRD-104', name: 'أوجمنتين 1 جرام أقراص', Name: 'Augmentin 1g', barcode: '628100011004', categoryId: 'CAT-3', supplierId: 'SUP-2', stock: 60, is_active: true, Is_Active: true, price: 64.5, cost: 45.0, updatedAt: new Date().toISOString() },
-          { id: 'PRD-105', name: 'بخاخ أنف أوتروفين', Name: 'Otrivin Nasal Spray', barcode: '628100011005', categoryId: 'CAT-4', supplierId: 'SUP-3', stock: 110, is_active: true, Is_Active: true, price: 16.0, cost: 10.5, updatedAt: new Date().toISOString() },
-          { id: 'PRD-106', name: 'مرطب كيو في 500 جرام', Name: 'QV Cream 500g', barcode: '628100011006', categoryId: 'CAT-5', supplierId: 'SUP-3', stock: 40, is_active: true, Is_Active: true, price: 115.0, cost: 82.0, updatedAt: new Date().toISOString() }
-        ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Products seed warning:', err));
-      }
+      // Demo records must never be inserted into a real production database.
+      // Enable explicitly with VITE_ENABLE_DEMO_SEEDING=true in development
+      // or a dedicated Vite demo mode (vite --mode demo).
+      const demoSeedingEnabled =
+        import.meta.env.VITE_ENABLE_DEMO_SEEDING === 'true' &&
+        (import.meta.env.MODE === 'development' || import.meta.env.MODE === 'demo');
 
-      // Seed initial invoices (sales & purchases history) for offline browsing if empty
-      const invCount = await this.invoices.count().catch(() => 0);
-      if (invCount === 0) {
-        await this.invoices.bulkPut([
-          {
-            id: 'INV-1001',
-            invoiceNumber: 'INV-1001',
-            invoice_number: 'INV-1001',
-            date: new Date(Date.now() - 86400000 * 2).toISOString(),
-            partnerId: 'CUST-01',
-            partnerName: 'صيدلية الأمل المركزية',
-            type: 'SALE',
-            subtotal: 185.0,
-            tax: 0,
-            finalTotal: 185.0,
-            totalAmount: 185.0,
-            paidAmount: 185.0,
-            paymentStatus: 'Cash',
-            financialStatus: 'Paid',
-            documentStatus: 'POSTED',
-            items: [{ id: 'ITEM-1', parent_id: 'INV-1001', product_id: 'PRD-101', quantity: 10, unitPrice: 18.5, totalPrice: 185.0 }],
-            isReturn: false,
-            notes: 'افتتاحي',
-            is_synced: 1,
-            isSynced: true,
-            syncStatus: 'SYNCED',
-            createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-            updatedAt: new Date(Date.now() - 86400000 * 2).toISOString()
-          },
-          {
-            id: 'INV-1002',
-            invoiceNumber: 'INV-1002',
-            invoice_number: 'INV-1002',
-            date: new Date(Date.now() - 86400000 * 1).toISOString(),
-            partnerId: 'CUST-02',
-            partnerName: 'مستشفى الحياة التخصصي',
-            type: 'SALE',
-            subtotal: 645.0,
-            tax: 0,
-            finalTotal: 645.0,
-            totalAmount: 645.0,
-            paidAmount: 0,
-            paymentStatus: 'Credit',
-            financialStatus: 'Unpaid',
-            documentStatus: 'POSTED',
-            items: [{ id: 'ITEM-2', parent_id: 'INV-1002', product_id: 'PRD-104', quantity: 10, unitPrice: 64.5, totalPrice: 645.0 }],
-            isReturn: false,
-            notes: 'توريد مستشفى',
-            is_synced: 1,
-            isSynced: true,
-            syncStatus: 'SYNCED',
-            createdAt: new Date(Date.now() - 86400000 * 1).toISOString(),
-            updatedAt: new Date(Date.now() - 86400000 * 1).toISOString()
-          },
-          {
-            id: 'PUR-2001',
-            invoiceNumber: 'PUR-2001',
-            invoice_number: 'PUR-2001',
-            date: new Date(Date.now() - 86400000 * 5).toISOString(),
-            partnerId: 'SUP-01',
-            partnerName: 'شركة السقاف للخدمات الطبية',
-            type: 'PURCHASE',
-            subtotal: 2500.0,
-            tax: 0,
-            finalTotal: 2500.0,
-            totalAmount: 2500.0,
-            paidAmount: 2500.0,
-            paymentStatus: 'Cash',
-            financialStatus: 'Paid',
-            documentStatus: 'POSTED',
-            items: [{ id: 'ITEM-3', parent_id: 'PUR-2001', product_id: 'PRD-106', quantity: 20, unitPrice: 82.0, totalPrice: 1640.0 }],
-            isReturn: false,
-            notes: 'شحنة توريد عاجلة',
-            is_synced: 1,
-            isSynced: true,
-            syncStatus: 'SYNCED',
-            createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-            updatedAt: new Date(Date.now() - 86400000 * 5).toISOString()
-          }
-        ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Invoices seed warning:', err));
+      if (demoSeedingEnabled) {
+        // Seed initial products for offline browsing if products table is empty
+        const prodCount = await this.products.count().catch(() => 0);
+        if (prodCount === 0) {
+          await this.products.bulkPut([
+            { id: 'PRD-101', name: 'بانادول إكسترا 500 ملجم', Name: 'Panadol Extra 500mg', barcode: '628100011001', categoryId: 'CAT-1', supplierId: 'SUP-1', stock: 150, is_active: true, Is_Active: true, price: 18.5, cost: 12.0, updatedAt: new Date().toISOString() },
+            { id: 'PRD-102', name: 'أومول 500 ملجم أقراص', Name: 'Omol 500mg', barcode: '628100011002', categoryId: 'CAT-1', supplierId: 'SUP-1', stock: 200, is_active: true, Is_Active: true, price: 12.0, cost: 7.5, updatedAt: new Date().toISOString() },
+            { id: 'PRD-103', name: 'فيتامين سي 1000 ملجم فوار', Name: 'Vitamin C 1000mg', barcode: '628100011003', categoryId: 'CAT-2', supplierId: 'SUP-2', stock: 85, is_active: true, Is_Active: true, price: 25.0, cost: 16.0, updatedAt: new Date().toISOString() },
+            { id: 'PRD-104', name: 'أوجمنتين 1 جرام أقراص', Name: 'Augmentin 1g', barcode: '628100011004', categoryId: 'CAT-3', supplierId: 'SUP-2', stock: 60, is_active: true, Is_Active: true, price: 64.5, cost: 45.0, updatedAt: new Date().toISOString() },
+            { id: 'PRD-105', name: 'بخاخ أنف أوتروفين', Name: 'Otrivin Nasal Spray', barcode: '628100011005', categoryId: 'CAT-4', supplierId: 'SUP-3', stock: 110, is_active: true, Is_Active: true, price: 16.0, cost: 10.5, updatedAt: new Date().toISOString() },
+            { id: 'PRD-106', name: 'مرطب كيو في 500 جرام', Name: 'QV Cream 500g', barcode: '628100011006', categoryId: 'CAT-5', supplierId: 'SUP-3', stock: 40, is_active: true, Is_Active: true, price: 115.0, cost: 82.0, updatedAt: new Date().toISOString() }
+          ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Products seed warning:', err));
+        }
+  
+        // Seed initial invoices (sales & purchases history) for offline browsing if empty
+        const invCount = await this.invoices.count().catch(() => 0);
+        if (invCount === 0) {
+          await this.invoices.bulkPut([
+            {
+              id: 'INV-1001',
+              invoiceNumber: 'INV-1001',
+              invoice_number: 'INV-1001',
+              date: new Date(Date.now() - 86400000 * 2).toISOString(),
+              partnerId: 'CUST-01',
+              partnerName: 'صيدلية الأمل المركزية',
+              type: 'SALE',
+              subtotal: 185.0,
+              tax: 0,
+              finalTotal: 185.0,
+              totalAmount: 185.0,
+              paidAmount: 185.0,
+              paymentStatus: 'Cash',
+              financialStatus: 'Paid',
+              documentStatus: 'POSTED',
+              items: [{ id: 'ITEM-1', parent_id: 'INV-1001', product_id: 'PRD-101', quantity: 10, unitPrice: 18.5, totalPrice: 185.0 }],
+              isReturn: false,
+              notes: 'افتتاحي',
+              is_synced: 1,
+              isSynced: true,
+              syncStatus: 'SYNCED',
+              createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
+              updatedAt: new Date(Date.now() - 86400000 * 2).toISOString()
+            },
+            {
+              id: 'INV-1002',
+              invoiceNumber: 'INV-1002',
+              invoice_number: 'INV-1002',
+              date: new Date(Date.now() - 86400000 * 1).toISOString(),
+              partnerId: 'CUST-02',
+              partnerName: 'مستشفى الحياة التخصصي',
+              type: 'SALE',
+              subtotal: 645.0,
+              tax: 0,
+              finalTotal: 645.0,
+              totalAmount: 645.0,
+              paidAmount: 0,
+              paymentStatus: 'Credit',
+              financialStatus: 'Unpaid',
+              documentStatus: 'POSTED',
+              items: [{ id: 'ITEM-2', parent_id: 'INV-1002', product_id: 'PRD-104', quantity: 10, unitPrice: 64.5, totalPrice: 645.0 }],
+              isReturn: false,
+              notes: 'توريد مستشفى',
+              is_synced: 1,
+              isSynced: true,
+              syncStatus: 'SYNCED',
+              createdAt: new Date(Date.now() - 86400000 * 1).toISOString(),
+              updatedAt: new Date(Date.now() - 86400000 * 1).toISOString()
+            },
+            {
+              id: 'PUR-2001',
+              invoiceNumber: 'PUR-2001',
+              invoice_number: 'PUR-2001',
+              date: new Date(Date.now() - 86400000 * 5).toISOString(),
+              partnerId: 'SUP-01',
+              partnerName: 'شركة السقاف للخدمات الطبية',
+              type: 'PURCHASE',
+              subtotal: 2500.0,
+              tax: 0,
+              finalTotal: 2500.0,
+              totalAmount: 2500.0,
+              paidAmount: 2500.0,
+              paymentStatus: 'Cash',
+              financialStatus: 'Paid',
+              documentStatus: 'POSTED',
+              items: [{ id: 'ITEM-3', parent_id: 'PUR-2001', product_id: 'PRD-106', quantity: 20, unitPrice: 82.0, totalPrice: 1640.0 }],
+              isReturn: false,
+              notes: 'شحنة توريد عاجلة',
+              is_synced: 1,
+              isSynced: true,
+              syncStatus: 'SYNCED',
+              createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
+              updatedAt: new Date(Date.now() - 86400000 * 5).toISOString()
+            }
+          ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Invoices seed warning:', err));
+      }
+      } else {
+        console.log('[DB] Demo seed data disabled; keeping tenant data empty until real records are created.');
       }
 
       return true;
