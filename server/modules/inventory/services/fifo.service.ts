@@ -166,7 +166,12 @@ export class FifoService {
       if (!Number.isSafeInteger(available) || available <= 0) continue;
 
       const quantity = Math.min(available, remainingNeeded);
-      const unitCost = new Prisma.Decimal(String(layer.unitCost));
+      const rawUnitCost = Number(layer.unitCost);
+      if (!Number.isFinite(rawUnitCost) || rawUnitCost <= 0) {
+        throw new Error(`FIFO_INVALID_LAYER_COST: Layer ${layer.id} has invalid base-currency unitCost ${String(layer.unitCost)}.`);
+      }
+      // InventoryLayer.unitCost is stored in tenant base currency; it is never converted again during depletion.
+      const unitCost = new Prisma.Decimal(rawUnitCost);
       const totalCost = unitCost.mul(quantity);
       const newLayerQuantity = available - quantity;
 

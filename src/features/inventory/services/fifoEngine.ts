@@ -26,6 +26,12 @@ export class FIFOEngine {
    */
   static async addPurchaseLayer(item_id: string, quantity: number, unit_cost: number, reference_id: string, tenantId?: string, tx?: any, expiryDate?: string | null, batchNumber?: string | null): Promise<void> {
     if (tx && typeof tx.table !== 'function') throw new Error('INVALID_FIFO_TRANSACTION');
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw new Error('FIFO_INVALID_LAYER_QUANTITY: Layer quantity must be finite and greater than zero.');
+    }
+    if (!Number.isFinite(unit_cost) || unit_cost <= 0) {
+      throw new Error('FIFO_INVALID_LAYER_COST: Layer unit cost must be a finite base-currency amount greater than zero.');
+    }
     const inventoryLayers = tx ? tx.table('inventory_layers') : db.inventory_layers;
     const layerId = db.generateId('LYR');
     await inventoryLayers.add({
@@ -35,6 +41,7 @@ export class FIFOEngine {
       quantity_initial: Math.abs(quantity),
       quantity_remaining: Math.abs(quantity),
       unit_cost: unit_cost,
+      unit_cost_currency: 'BASE',
       reference_id: reference_id,
       purchase_id: reference_id,
       expiry_date: expiryDate && expiryDate.trim() ? expiryDate : null,
@@ -91,7 +98,14 @@ export class FIFOEngine {
       if (available <= 0) continue;
 
       const consumeQty = Math.min(available, remainingToConsume);
-      const layerCost = Number(layer.unit_cost ?? layer.unitCost ?? 0);
+      const layerCurrency = String(layer.unit_cost_currency ?? layer.unitCostCurrency ?? 'BASE').toUpperCase();
+      if (layerCurrency !== 'BASE') {
+        throw new Error(`FIFO_LAYER_CURRENCY_INVALID: Layer ${layer.id} is marked ${layerCurrency}; FIFO costs must be normalized to base currency before consumption.`);
+      }
+      const layerCost = Number(layer.unit_cost ?? layer.unitCost);
+      if (!Number.isFinite(layerCost) || layerCost <= 0) {
+        throw new Error(`FIFO_INVALID_LAYER_COST: Layer ${layer.id} has invalid unit cost ${String(layer.unit_cost ?? layer.unitCost)}.`);
+      }
 
       totalCost += consumeQty * layerCost;
       totalConsumed += consumeQty;
@@ -109,6 +123,7 @@ export class FIFOEngine {
         item_id: item_id,
         quantity_consumed: consumeQty,
         unit_cost: layerCost,
+        unit_cost_currency: 'BASE',
         created_at: new Date().toISOString(),
         ...(tenantId ? { tenant_id: tenantId, tenantId } : {})
       });
