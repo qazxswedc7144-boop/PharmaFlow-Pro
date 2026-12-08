@@ -109,7 +109,7 @@ export const useAuthStore = create<AuthState>()(
         branchId: context?.branchId ?? user?.branchId ?? user?.branch_id ?? null,
         roles: context?.roles ??
           (user as any)?.roles ??
-          (user?.role ? [user.role] : ['CASHIER']),
+          (user?.role ? [user.role] : []),
         permissions: [],
         permissionsLoaded: false,
         activeBranchIds: [],

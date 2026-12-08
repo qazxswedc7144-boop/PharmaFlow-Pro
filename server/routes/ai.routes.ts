@@ -1,11 +1,13 @@
 // server/routes/ai.routes.ts
 import { Router, Response } from "express";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
+import { requirePermission } from "../middleware/permission.middleware.js";
 import rateLimit from "express-rate-limit";
 import { prisma } from "../database/prisma.js";
 import { ServerAIPromptGuard } from "../services/ai-prompt-guard.js";
 
 export const aiRouter = Router();
+aiRouter.use(requirePermission("api.access"));
 
 // 1. Enterprise-grade Rate Limiting specifically for AI proxy requests to prevent DDoS & billing spikes
 const aiRateLimiter = rateLimit({

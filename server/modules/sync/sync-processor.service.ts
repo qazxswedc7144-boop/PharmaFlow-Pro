@@ -166,7 +166,7 @@ export class SyncProcessorService {
       if (targetBranchId) {
         const branchInTenant = await prisma.branch.findFirst({
           where: { id: targetBranchId, tenantId },
-          select: { id: true }
+          select: { id: true, isActive: true }
         });
 
         if (!branchInTenant) {
@@ -179,6 +179,20 @@ export class SyncProcessorService {
           return this.buildRejectResponse(
             "BRANCH_NOT_IN_TENANT",
             `انتهاك أمني: الفرع [${targetBranchId}] لا ينتمي لهذه المنشأة.`,
+            tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary
+          );
+        }
+
+        if (branchInTenant.isActive !== true) {
+          await SyncAuditService.logEvent({
+            tenantId, branchId: targetBranchId, userId: authenticatedUserId, deviceId: envelope.deviceId,
+            operation: "BRANCH_INACTIVE", result: "FAILURE",
+            error: "Requested branch is inactive; sync is not permitted",
+            metadata: { requestedBranch: targetBranchId }
+          });
+          return this.buildRejectResponse(
+            "BRANCH_INACTIVE",
+            "الفرع المستهدف معطل. تم رفض المزامنة.",
             tenantId, targetBranchId, serverTimestamp, envelope.mutations, summary
           );
         }

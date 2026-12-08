@@ -43,7 +43,17 @@ vi.mock("../middleware/tenant.middleware.js", () => ({
   }
 }));
 vi.mock("../middleware/permission.middleware.js", () => ({
-  requirePermission: () => (_req: any, _res: any, next: () => void) => next()
+  requirePermission: (permission: string) => async (req: any, res: any, next: () => void) => {
+    const allowed = await mocks.can(req.user, permission, {
+      tenantId: req.user?.tenantId,
+      branchId: req.user?.branchId || null
+    });
+    if (!allowed) {
+      res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+      return;
+    }
+    next();
+  }
 }));
 vi.mock("../database/prisma.js", () => ({
   prisma: {
@@ -233,7 +243,70 @@ describe("PUT /api/organization/users/:id/manage", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
+  it("rejects TENANT_ADMIN creation when the actor has users.create but not users.roles.manage", async () => {
+    mocks.can.mockImplementation(async (_user: any, permission: string) => permission === "users.create");
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "elevated-user",
+        password: "valid-password",
+        role: "TENANT_ADMIN",
+        branchId: "branch-new"
+      })
+    });
+    const body = await response.json();
+
+    expect(response.status, JSON.stringify(body)).toBe(403);
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.any(Object),
+      "users.create",
+      { tenantId: "TENANT-A", branchId: "branch-admin" }
+    );
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.any(Object),
+      "users.roles.manage",
+      { tenantId: "TENANT-A", branchId: "branch-admin" }
+    );
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.branchFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("never permits PLATFORM_OWNER or unknown OWNER roles through tenant user creation", async () => {
+    mocks.can.mockResolvedValue(true);
+    for (const role of ["PLATFORM_OWNER", "OWNER"]) {
+      const response = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          username: `blocked-${role.toLowerCase()}`,
+          password: "valid-password",
+          role,
+          branchId: "branch-new"
+        })
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it("rejects platform and emergency permissions before any write", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-old",
+        overrides: { "platform.users.manage": "ALLOW", "system.admin_reset": "ALLOW" }
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.can).not.toHaveBeenCalled();
+  });
+});  it("rejects platform and emergency permissions before any write", async () => {
     const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
       method: "PUT",
       headers: { "content-type": "application/json" },

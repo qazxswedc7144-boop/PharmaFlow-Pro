@@ -14,6 +14,9 @@ export function resolveAuthenticatedRole(
 
   // Platform roles are global identities, never valid TenantUser roles.
   if (!normalizedTenantRole || PLATFORM_ROLE_NAMES.has(normalizedTenantRole)) return null;
+
+  // An explicitly unassigned tenant membership must never inherit User.role.
+  if (normalizedTenantRole === "NO_ACCESS" || normalizedTenantRole === "UNASSIGNED") return "NO_ACCESS";
   if (PLATFORM_ROLE_NAMES.has(normalizedGlobalRole)) return normalizedGlobalRole;
 
   // Keep AuthorizationService's legacy STAFF compatibility rule identical:

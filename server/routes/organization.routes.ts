@@ -11,6 +11,17 @@ import { AuthorizationService } from "../services/rbac/authorization.service.js"
 
 const router = Router();
 
+const ASSIGNABLE_TENANT_ROLES = new Set([
+  "TENANT_ADMIN",
+  "ADMIN",
+  "ACCOUNTANT",
+  "PHARMACIST",
+  "CASHIER",
+  "AUDITOR",
+  "INVENTORY_MANAGER"
+]);
+const ELEVATED_TENANT_ROLES = new Set(["TENANT_ADMIN", "ADMIN"]);
+
 // Middleware chain
 router.use(authenticateToken);
 router.use(tenantContextMiddleware);
@@ -268,10 +279,38 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { username, password, role = "CASHIER", branchId, isActive = true } = req.body;
+    const roleIds = req.body?.roleIds === undefined ? [] : req.body.roleIds;
 
     if (!tenantId) {
       res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
       return;
+    }
+    if (typeof role !== "string" || !ASSIGNABLE_TENANT_ROLES.has(role)) {
+      res.status(400).json({ success: false, error: "INVALID_TENANT_ROLE" });
+      return;
+    }
+    if (!Array.isArray(roleIds) || roleIds.some((roleId: unknown) => typeof roleId !== "string" || !roleId.trim())) {
+      res.status(400).json({ success: false, error: "INVALID_ROLE_ASSIGNMENTS" });
+      return;
+    }
+    for (const roleId of roleIds as string[]) {
+      const assignedRole = await RoleService.getRoleById(roleId, tenantId);
+      if (!assignedRole || assignedRole.name.toUpperCase() === "PLATFORM_OWNER" ||
+        assignedRole.permissions.some((key: string) => key === "*" || key.startsWith("platform.") || key === "system.admin_reset")) {
+        res.status(400).json({ success: false, error: "FORBIDDEN_ROLE_ASSIGNMENT" });
+        return;
+      }
+    }
+    if (ELEVATED_TENANT_ROLES.has(role) || roleIds.length > 0) {
+      const canManageRoles = await AuthorizationService.can(
+        authReq.user,
+        "users.roles.manage",
+        { tenantId, branchId: authReq.user?.branchId || null }
+      );
+      if (!canManageRoles) {
+        res.status(403).json({ success: false, error: "PERMISSION_DENIED:users.roles.manage" });
+        return;
+      }
     }
     if (!username || typeof username !== "string" || !username.trim()) {
       res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
@@ -304,7 +343,6 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const roleIds = Array.isArray(req.body.roleIds) ? req.body.roleIds : [];
     const createdUser = await (prisma as any).$transaction(async (tx: any) => {
       const user = await tx.user.create({
         data: { username: username.trim(), passwordHash, role: role as any, isActive: true }

@@ -9,6 +9,10 @@ on:
       - 'vitest.phase-c.config.ts'
       - 'server/tests/phase-c-setup.ts'
       - '.github/workflows/accounting-journal-identity.yml'
+      - 'server/middleware/permission.middleware.ts'
+      - 'server/modules/sync/sync-processor.service.ts'
+      - 'server/tests/permission-middleware-deny.test.ts'
+      - 'server/tests/sync-branch-security-hardening.test.ts'
 
 jobs:
   purchase-journal-identity:
@@ -21,12 +25,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      - name: Remove stale lock file
-        run: rm -f package-lock.json
+          cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --legacy-peer-deps
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
         env:
           npm_config_cache: /tmp/.npm-cache
 

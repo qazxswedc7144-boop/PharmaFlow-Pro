@@ -4,7 +4,7 @@ import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { runInTransaction } from "../core/database/transactionGuard.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { requireAuthenticatedBranchPermission, requireTenantPermission } from "../middleware/permission.middleware.js";
+import { requireAuthenticatedBranchPermission, requirePermission, requireTenantPermission } from "../middleware/permission.middleware.js";
 import { Prisma } from "@prisma/client";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { AccountingEntrySchema } from "../../src/shared/validation/accounting.schema.js";
@@ -475,7 +475,7 @@ accountingRouter.post("/journal", authenticateToken, requireAuthenticatedBranchP
  * GET /api/reports/trial-balance
  * Generates an instantaneous Trial Balance report mapping all debit/credit ledgers
  */
-accountingRouter.get("/reports/trial-balance", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+accountingRouter.get("/reports/trial-balance", authenticateToken, requirePermission("accounting.journal.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const rawAccounts = await prisma.account.findMany({
       orderBy: { code: "asc" }
@@ -521,7 +521,7 @@ accountingRouter.get("/reports/trial-balance", authenticateToken, async (_req: A
  * GET /api/accounting/accounts
  * Fetch all registered chart of accounts
  */
-accountingRouter.get("/accounts", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+accountingRouter.get("/accounts", authenticateToken, requirePermission("accounting.account.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const accounts = await prisma.account.findMany({
       orderBy: { code: "asc" },

@@ -494,46 +494,49 @@ router.get("/users/:id/permission-breakdown", requirePermission("users.roles.man
  * GET /api/rbac/users/:id/effective-permissions
  * Get user computed effective permissions
  */
-router.get("/users/:id/effective-permissions", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.get("/users/:id/effective-permissions", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
+    const currentUserId = authReq.user?.userId;
     const { id } = req.params;
-    if (!id) {
-      res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
-      return;
-    }
-    const requesterRole = authReq.user?.role;
-    if (!requesterRole) {
-      res.status(403).json({ success: false, error: "دور المستخدم الطالب غير متوفر" });
-      return;
+    if (!tenantId || !currentUserId) {
+      return res.status(403).json({ success: false, error: "TRUSTED_AUTH_CONTEXT_REQUIRED" });
     }
 
-    const requestedBranchId =
-      typeof req.query.branchId === 'string' && req.query.branchId.trim()
+    const isSelf = id === currentUserId;
+    if (!isSelf) {
+      const canViewUsers = await AuthorizationService.can({
+        userId: currentUserId,
+        username: authReq.user?.username,
+        role: authReq.user?.role,
+        tenantId
+      }, "users.view", { tenantId, branchId: null });
+      if (!canViewUsers) {
+        return res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+      }
+    }
+
+    const requestedBranchId = isSelf
+      ? (authReq.user?.branchId || null)
+      : (typeof req.query.branchId === 'string' && req.query.branchId.trim()
         ? req.query.branchId.trim()
-        : null;
+        : null);
+    if (isSelf && typeof req.query.branchId === "string" &&
+        req.query.branchId.trim() !== String(authReq.user?.branchId || "")) {
+      return res.status(403).json({ success: false, error: "BRANCH_SCOPE_MISMATCH" });
+    }
 
     const permissions = await AuthorizationService.getUserEffectivePermissions(
-      tenantId as string,
-      id as string,
-      requesterRole as string,
-      requestedBranchId
+      tenantId, id, authReq.user?.role, requestedBranchId
     );
-
-    res.json({
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({
       success: true,
-      data: {
-        userId: id,
-        effectivePermissions: Array.from(permissions)
-      }
+      data: { userId: id, effectivePermissions: Array.from(permissions) }
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 

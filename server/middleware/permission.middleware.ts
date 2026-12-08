@@ -38,12 +38,11 @@ export function requirePermission(permission: string) {
       return;
     }
 
-    const branchId =
-      (req.headers["x-branch-id"] as string) ||
-      (typeof req.query?.branchId === "string" ? req.query.branchId : undefined) ||
-      (typeof req.query?.originBranchId === "string" ? req.query.originBranchId : undefined) ||
-      (req.body && req.body.branchId) ||
-      authReq.user.branchId || undefined;
+    // Generic permission checks are always bound to the branch authenticated in
+    // the signed session. Client-supplied branch selectors are operation data,
+    // never an authorization context override. Explicit branch-target operations
+    // must use a dedicated middleware that validates the target branch membership.
+    const branchId = authReq.user.branchId?.trim() || undefined;
 
     const userContext: UserIdentityContext = {
       userId: authReq.user.userId,

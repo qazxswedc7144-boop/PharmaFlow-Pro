@@ -3,6 +3,7 @@ import { PermissionService } from './permission.service.js';
 import { PolicyEngine } from './policy.engine.js';
 import { prisma } from '../../database/prisma.js';
 import { resolveAuthenticatedRole } from '../auth/tenant-session-role.js';
+import { getOpenTenantPermissionKeys, resolveTenantAccessMode } from './tenant-access-mode.js';
 import {
   applyPermissionOverrides,
   hasEffectivePermission,
@@ -95,6 +96,28 @@ export class AuthorizationService {
       throw new Error('TENANT_ROLE_INVALID');
     }
 
+    // Determine the access mode from authoritative, tenant-scoped database records.
+    // The first TENANT_ADMIN/ADMIN membership is the tenant's primary owner
+    // for legacy tenants created before the explicit OWNER role was introduced.
+    const [tenantUserCount, tenantBranchCount, firstTenantMembership] = await Promise.all([
+      prisma.tenantUser.count({ where: { tenantId } }),
+      prisma.branch.count({ where: { tenantId } }),
+      prisma.tenantUser.findFirst({
+        where: { tenantId },
+        orderBy: { createdAt: 'asc' },
+        select: { userId: true, role: true }
+      })
+    ]);
+    const isPrimaryTenantOwner =
+      firstTenantMembership?.userId === userId &&
+      ['TENANT_ADMIN', 'ADMIN', 'OWNER'].includes(normalizeRole(firstTenantMembership?.role));
+    const tenantAccessMode = resolveTenantAccessMode({
+      tenantRole,
+      isTenantOwner: isPrimaryTenantOwner,
+      tenantUserCount,
+      branchCount: tenantBranchCount
+    });
+
     let branchMembership: { updatedAt?: Date } | null = null;
     const scopedBranchId = branchId || null;
 
@@ -130,7 +153,10 @@ export class AuthorizationService {
       String(user.version ?? 0),
       dateVersion(user.updatedAt),
       dateVersion(membership.updatedAt),
-      dateVersion(branchMembership?.updatedAt)
+      dateVersion(branchMembership?.updatedAt),
+      String(tenantUserCount),
+      String(tenantBranchCount),
+      tenantAccessMode
     ].join(':');
 
     const cached = PermissionService.getCachedPermissions(
@@ -146,6 +172,16 @@ export class AuthorizationService {
 
     const effectivePermissions = new Set<string>();
     const rolesCollected: string[] = [tenantRole];
+
+    // OWNER and the initial single-user tenant receive all tenant-scoped
+    // permissions explicitly. Platform permissions and wildcard grants remain excluded.
+    const openTenantPermissionKeys = getOpenTenantPermissionKeys(
+      tenantAccessMode,
+      PermissionService.getAllPermissions().map((permission) => permission.key)
+    );
+    for (const key of openTenantPermissionKeys) {
+      effectivePermissions.add(key);
+    }
 
     for (const permission of PermissionService.getSystemRolePermissions(tenantRole)) {
       if (isTenantPermissionKey(permission)) {

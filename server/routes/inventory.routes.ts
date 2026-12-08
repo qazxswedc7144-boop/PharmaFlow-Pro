@@ -131,7 +131,7 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
  * GET /api/inventory/batches
  * Fetches all dynamic medicine physical inventory batches
  */
-inventoryRouter.get("/batches", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.get("/batches", authenticateToken, requirePermission("inventory.batch.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const batches = await prisma.inventoryBatch.findMany({
       where: {
@@ -159,7 +159,7 @@ inventoryRouter.get("/batches", authenticateToken, async (_req: AuthenticatedReq
  * GET /api/inventory/products
  * Fetch products and their current aggregate stock quantities
  */
-inventoryRouter.get("/products", authenticateToken, async (_req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.get("/products", authenticateToken, requirePermission("inventory.product.view"), async (_req: AuthenticatedRequest, res: Response) => {
   try {
     const products = await prisma.product.findMany({
       where: { deletedAt: null },

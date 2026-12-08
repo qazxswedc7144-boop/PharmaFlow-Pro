@@ -4,6 +4,7 @@ import { TokenProvider } from "@/services/auth/tokenProvider";
 import { generateIdempotencyKey } from "@/shared/network/idempotency";
 import { getActiveCorrelationId } from "@/core/observability/correlation";
 import { observabilityService } from "@/core/observability/observabilityService";
+import { extractApiErrorMessage } from "./errorMessage";
 import {
   Transport,
   RequestConfig,
@@ -242,8 +243,14 @@ export class UnifiedTransport implements Transport {
             }
           }
 
+          const fallbackMessage = status === 402
+            ? 'الاشتراك غير نشط أو تم بلوغ الحد المسموح به للاستخدام.'
+            : status === 403
+              ? 'لا توجد صلاحية'
+              : `تعذر إتمام الطلب (رمز ${status}).`;
+          const userMessage = extractApiErrorMessage(bodyText, fallbackMessage);
           const netErr = createNetworkError(
-            `HTTP ${status}: ${bodyText || response.statusText}`,
+            userMessage,
             errorCode,
             { status, requestId, retryable, originalError: bodyText }
           );
