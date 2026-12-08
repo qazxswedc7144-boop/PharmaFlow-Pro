@@ -243,21 +243,22 @@ describe("PUT /api/organization/users/:id/manage", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
-  it("rejects TENANT_ADMIN creation when the actor has users.create but not users.roles.manage", async () => {
+  it("rejects TENANT_ADMIN and ADMIN creation when the actor has users.create but not users.roles.manage", async () => {
     mocks.can.mockImplementation(async (_user: any, permission: string) => permission === "users.create");
-    const response = await fetch(`${baseUrl}/api/organization/users`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        username: "elevated-user",
-        password: "valid-password",
-        role: "TENANT_ADMIN",
-        branchId: "branch-new"
-      })
-    });
-    const body = await response.json();
-
-    expect(response.status, JSON.stringify(body)).toBe(403);
+    for (const role of ["TENANT_ADMIN", "ADMIN"]) {
+      const response = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          username: `elevated-${role.toLowerCase()}`,
+          password: "valid-password",
+          role,
+          branchId: "branch-new"
+        })
+      });
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(403);
+    }
     expect(mocks.can).toHaveBeenCalledWith(
       expect.any(Object),
       "users.create",
@@ -291,22 +292,6 @@ describe("PUT /api/organization/users/:id/manage", () => {
   });
 
   it("rejects platform and emergency permissions before any write", async () => {
-    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        username: "employee",
-        isActive: true,
-        roleIds: ["role-old"],
-        branchId: "branch-old",
-        overrides: { "platform.users.manage": "ALLOW", "system.admin_reset": "ALLOW" }
-      })
-    });
-    expect(response.status).toBe(400);
-    expect(mocks.transaction).not.toHaveBeenCalled();
-    expect(mocks.can).not.toHaveBeenCalled();
-  });
-});  it("rejects platform and emergency permissions before any write", async () => {
     const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
