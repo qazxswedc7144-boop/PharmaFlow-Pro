@@ -4,6 +4,8 @@ const { mockPrisma, mockSaas, mockAuthorization } = vi.hoisted(() => {
   const prisma: any = {
     $transaction: vi.fn(async (callback: (tx: any) => Promise<unknown>) => callback(prisma)),
     product: { findMany: vi.fn() },
+    branch: { findFirst: vi.fn().mockResolvedValue({ id: "branch-sales-a", isActive: true }) },
+    branchUser: { findFirst: vi.fn().mockResolvedValue({ id: "branch-user-sales-a" }) },
     tenantSalesPolicy: { findUnique: vi.fn() },
     invoice: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     auditLog: { create: vi.fn() },
@@ -63,7 +65,8 @@ async function invokeCreate(payload: Record<string, unknown>) {
 
   const req: any = {
     body: payload,
-    user: { tenantId, userId: "user-sales-a", role: "ADMIN" },
+    user: { tenantId, userId: "user-sales-a", role: "ADMIN", branchId: "branch-sales-a" },
+    headers: {},
     ip: "127.0.0.1",
   };
   const res = makeResponse();

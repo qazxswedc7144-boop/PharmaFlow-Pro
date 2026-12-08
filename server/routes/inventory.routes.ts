@@ -26,12 +26,26 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
     });
   }
   const key = `inventory:${data.productId}`;
-  // The authorization middleware validates this branch against the user's active BranchUser membership.
-  const branchId = (req.headers["x-branch-id"] as string | undefined) || req.user?.branchId;
+  // Branch scope is taken only from the authenticated session, never a client selector.
+  const branchId = req.user?.branchId?.trim();
   if (!branchId) {
-    return res.status(400).json({ error: "BRANCH_REQUIRED", message: "يجب تحديد فرع مصرح به قبل تعديل المخزون." });
+    return res.status(400).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", message: "يجب تحديد فرع موثوق لتنفيذ حركة المخزون." });
   }
   const userId = req.user?.userId || "SYSTEM";
+  const branch = await prisma.branch.findFirst({
+    where: { id: branchId, tenantId, isActive: true },
+    select: { id: true, isActive: true }
+  });
+  if (!branch || branch.isActive !== true) {
+    return res.status(403).json({ error: "BRANCH_INACTIVE_OR_FORBIDDEN" });
+  }
+  const membership = await prisma.branchUser.findFirst({
+    where: { userId, branchId, tenantId },
+    select: { id: true }
+  });
+  if (!membership) {
+    return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+  }
 
   // Acquire Redis lock
   const lock = await LockingService.acquireLock({
@@ -65,7 +79,8 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
           refId,
           "ADJUSTMENT",
           data.reason || "Manual Stock Intake Adjustment",
-          tenantId
+          tenantId,
+          branchId
         );
       } else {
         // Stock depletion / write off
@@ -76,7 +91,9 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
           refId,
           "ADJUSTMENT",
           data.reason || "Manual Stock Depletion Adjustment",
-          tenantId
+          tenantId,
+          undefined,
+          branchId
         );
       }
 

@@ -171,6 +171,12 @@ describe("SyncProcessorService — atomic transaction abort and ACCOUNTING_PERIO
       },
     });
 
+    expect(mocks.executePostSaleCommand).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId,
+      branchId,
+      userId,
+      tx: expect.any(Object)
+    }));
     expect(rolledBackCount).toBe(1);
     expect(committedCount).toBe(0);
     expect(mocks.recordIdempotency).not.toHaveBeenCalled();

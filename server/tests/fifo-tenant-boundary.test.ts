@@ -15,6 +15,9 @@ function createTx(productRows: any[]) {
     product: {
       findUnique: vi.fn(),
       update: vi.fn()
+    },
+    branch: {
+      findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-A", isActive: true })
     }
   } as any;
 }
@@ -31,7 +34,9 @@ describe("FifoService trusted tenant boundary", () => {
         "sale-1",
         "INVOICE",
         "test sale",
-        "TENANT-A"
+        "TENANT-A",
+        undefined,
+        "BRANCH-A"
       )
     ).rejects.toThrow(/CROSS_TENANT_VIOLATION|PRODUCT_NOT_FOUND_OR_FORBIDDEN/);
 
@@ -56,7 +61,8 @@ describe("FifoService trusted tenant boundary", () => {
         "adjustment-1",
         "ADJUSTMENT",
         "test intake",
-        "TENANT-A"
+        "TENANT-A",
+        "BRANCH-A"
       )
     ).rejects.toThrow(/CROSS_TENANT_VIOLATION/);
 
@@ -78,7 +84,9 @@ describe("FifoService trusted tenant boundary", () => {
         "sale-1",
         "INVOICE",
         undefined,
-        ""
+        "",
+        undefined,
+        "BRANCH-A"
       )
     ).rejects.toThrow(/TRUSTED_TENANT_CONTEXT_REQUIRED/);
 
@@ -98,7 +106,9 @@ describe("FifoService trusted tenant boundary", () => {
           "sale-1",
           "INVOICE",
           undefined,
-          "TENANT-A"
+          "TENANT-A",
+          undefined,
+          "BRANCH-A"
         )
       ).rejects.toThrow(/INVALID_STOCK_QUANTITY/);
     }
@@ -106,4 +116,45 @@ describe("FifoService trusted tenant boundary", () => {
     expect(tx.$queryRaw).not.toHaveBeenCalled();
     expect(tx.product.update).not.toHaveBeenCalled();
   });
+
+  it("rejects FIFO depletion when the trusted branch is inactive before any stock mutation", async () => {
+    const tx = createTx([{ id: "product-a", tenantId: "TENANT-A", stockQuantity: 20 }]);
+    tx.branch.findFirst.mockResolvedValue({ id: "BRANCH-A", isActive: false });
+
+    await expect(
+      FifoService.depleteStock(
+        tx, "product-a", 1, "sale-inactive-branch", "INVOICE",
+        undefined, "TENANT-A", undefined, "BRANCH-A"
+      )
+    ).rejects.toThrow(/BRANCH_INACTIVE_OR_FORBIDDEN/);
+
+    expect(tx.branch.findFirst).toHaveBeenCalledWith({
+      where: { id: "BRANCH-A", tenantId: "TENANT-A", isActive: true },
+      select: { id: true, isActive: true }
+    });
+    expect(tx.inventoryBatch.update).not.toHaveBeenCalled();
+    expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects FIFO stock addition when the trusted branch is inactive before creating stock", async () => {
+    const tx = createTx([{ id: "product-a", tenantId: "TENANT-A" }]);
+    tx.branch.findFirst.mockResolvedValue({ id: "BRANCH-A", isActive: false });
+
+    await expect(
+      FifoService.addStock(
+        tx, "product-a", "BATCH-INACTIVE", 2, 5, null,
+        "receipt-inactive-branch", "ADJUSTMENT", undefined, "TENANT-A", "BRANCH-A"
+      )
+    ).rejects.toThrow(/BRANCH_INACTIVE_OR_FORBIDDEN/);
+
+    expect(tx.branch.findFirst).toHaveBeenCalledWith({
+      where: { id: "BRANCH-A", tenantId: "TENANT-A", isActive: true },
+      select: { id: true, isActive: true }
+    });
+    expect(tx.inventoryBatch.create).not.toHaveBeenCalled();
+    expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+  });
+
 });

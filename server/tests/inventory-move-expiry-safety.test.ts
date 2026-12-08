@@ -1,5 +1,6 @@
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FifoService } from "../modules/inventory/services/fifo.service.js";
 
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
@@ -16,7 +17,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../database/tenantPrisma.js", () => ({
   tenantPrisma: {
     inventoryBatch: { findMany: vi.fn() },
-    product: { findMany: vi.fn() }
+    product: { findMany: vi.fn() },
+    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-A", isActive: true }) },
+    branchUser: { findFirst: vi.fn().mockResolvedValue({ id: "branch-user-a" }) }
   }
 }));
 
@@ -75,6 +78,16 @@ describe("POST /api/inventory/move — expired/NULL FEFO safety", () => {
     mocks.runInTransaction.mockImplementation(async (_service: string, callback: (tx: any) => Promise<any>) => {
       const tx = {
         $queryRaw: mocks.queryRaw,
+        branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-A", isActive: true }) },
+        branchInventory: {
+          findUnique: vi.fn().mockResolvedValue({ stockQuantity: 10 }),
+          update: vi.fn()
+        },
+        inventoryLayer: {
+          aggregate: vi.fn()
+            .mockResolvedValueOnce({ _sum: { quantityRemaining: 10 } })
+            .mockResolvedValueOnce({ _sum: { quantityRemaining: 0 } })
+        },
         inventoryBatch: { update: mocks.batchUpdate },
         inventoryMovement: { create: mocks.movementCreate },
         product: { update: mocks.productUpdate },
@@ -101,6 +114,31 @@ describe("POST /api/inventory/move — expired/NULL FEFO safety", () => {
         server!.close((error) => error ? reject(error) : resolve());
       });
       server = undefined;
+    }
+  });
+
+  it("passes the authenticated branch to FifoService for manual stock intake", async () => {
+    const addStockSpy = vi.spyOn(FifoService, "addStock").mockResolvedValue(undefined);
+    try {
+      const response = await fetch(`${baseUrl}/api/inventory/move`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          productId: "PRODUCT-A",
+          qty: 3,
+          batchNumber: "MANUAL-BATCH-A",
+          cost: 12,
+          reason: "manual branch intake test"
+        })
+      });
+      expect(response.status).toBe(200);
+      expect(addStockSpy).toHaveBeenCalledWith(
+        expect.any(Object), "PRODUCT-A", "MANUAL-BATCH-A", 3, 12, undefined,
+        expect.stringMatching(/^ADJ-/), "ADJUSTMENT", "manual branch intake test",
+        "TENANT-A", "BRANCH-A"
+      );
+    } finally {
+      addStockSpy.mockRestore();
     }
   });
 
