@@ -2,9 +2,9 @@ name: Run Tests
 
 on:
   push:
-    branches: [ main, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
+    branches: [ main, review/iam-001-clean-main-20261205, feat/iam-unified-permissions-20261206, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
   pull_request:
-    branches: [ main, fix/sync-outbox-ownership-phase3, fix/settings-mobile-back-navigation-20261207 ]
+    branches: [ main, review/iam-001-clean-main-20261205, fix/sync-outbox-ownership-phase3, fix/settings-mobile-back-navigation-20261207 ]
   workflow_dispatch:
 
 jobs:
