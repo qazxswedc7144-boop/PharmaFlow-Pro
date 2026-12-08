@@ -18,9 +18,9 @@ export const OrganizationDashboard: React.FC<{ onNavigateTab: (tab: string) => v
     complianceScore: 99.2
   });
   const [subscription, setSubscription] = useState<SubscriptionInfo>({
-    status: 'ACTIVE',
-    maxBranches: 10,
-    maxUsers: 50,
+    status: 'UNKNOWN',
+    maxBranches: 1,
+    maxUsers: 1,
     offlineSync: true,
     auditRetentionDays: 365
   });
@@ -59,7 +59,7 @@ export const OrganizationDashboard: React.FC<{ onNavigateTab: (tab: string) => v
                 <span>إصدار المؤسسات السحابي (Multi-Tenant Sovereign Edition)</span>
               </span>
               <span className="bg-white/10 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                {subscriptionPlan || 'ENTERPRISE'}
+                {subscriptionPlan || 'TRIAL'}
               </span>
             </div>
             <h2 className="text-xl md:text-2xl font-black">
