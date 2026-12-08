@@ -114,7 +114,7 @@ saasRouter.post("/seed-plans", authenticateToken, async (req: Request, res: Resp
     await SaasService.seedSubscriptionPlans();
     return res.json({
       success: true,
-      message: "تمت مراجعة خطط الاشتراك وإضافة الخطط المفقودة دون استبدال إعدادات الخطط الموجودة.",
+      message: "تم توحيد حدود العمليات والمدة التجريبية مع الحفاظ على الأسعار والبيانات التجارية الأخرى.",
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err.message });
