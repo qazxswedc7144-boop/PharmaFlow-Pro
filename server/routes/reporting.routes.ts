@@ -9,6 +9,7 @@ import { ReportAuditService } from "../services/reporting/report-audit.service.j
 import { authenticateToken } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { subscriptionGuard } from "../middleware/subscription.middleware.js";
+import { requirePermission } from "../middleware/permission.middleware.js";
 
 export const reportingRouter = Router();
 
@@ -16,6 +17,7 @@ export const reportingRouter = Router();
 reportingRouter.use(authenticateToken);
 reportingRouter.use(tenantContextMiddleware);
 reportingRouter.use(subscriptionGuard);
+reportingRouter.use(requirePermission("reports.view"));
 
 /**
  * Generic Report Generation Handler
@@ -116,7 +118,7 @@ reportingRouter.get("/cash-flow", (req, res) => handleReportGeneration("cash-flo
 reportingRouter.get("/dashboard-kpis", (req, res) => handleReportGeneration("dashboard-kpis", req, res));
 
 // 11. Report Audit Logs Endpoint
-reportingRouter.get("/audit-logs", (req, res) => {
+reportingRouter.get("/audit-logs", requirePermission("settings.audit.view"), (req, res) => {
   try {
     const user = (req as any).user;
     const tenantId = (req as any).tenantId || user?.tenantId;
@@ -140,7 +142,7 @@ reportingRouter.get("/audit-logs", (req, res) => {
 });
 
 // 12. Multi-Format Export Endpoint (PDF, Excel, CSV)
-reportingRouter.post("/export", async (req, res) => {
+reportingRouter.post("/export", requirePermission("reports.export"), async (req, res) => {
   try {
     const user = (req as any).user;
     const tenantId = (req as any).tenantId || user?.tenantId;
@@ -182,7 +184,7 @@ reportingRouter.post("/export", async (req, res) => {
 });
 
 // 13. Invalidate Report Cache Endpoint
-reportingRouter.post("/cache/clear", (req, res) => {
+reportingRouter.post("/cache/clear", requirePermission("reports.export"), (req, res) => {
   try {
     const user = (req as any).user;
     const tenantId = (req as any).tenantId || user?.tenantId;

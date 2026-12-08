@@ -53,6 +53,7 @@ describe('Sales Lifecycle Integrity Audit & Verification Suite', () => {
       branchId,
       roles: ['SuperAdmin'],
       permissions: ['ALL', 'sales.create', 'sales.edit', 'sales.return', 'sales.price.override', 'accounting.voucher.create', 'vouchers.create'],
+      permissionsLoaded: true,
       isAuthenticated: true
     });
   };

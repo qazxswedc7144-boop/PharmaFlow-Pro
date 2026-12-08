@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { configurationService } from '@/services/config/configurationService';
 import { useAuthStore } from '@/store/authStore';
+import { isAuthRequestContextCurrent } from '@/features/auth/utils/authContextRequestGuard';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { User } from '@/types/auth.types';
 import { db, upgradeOwnLegacyPassword } from '@/core/db';
@@ -69,6 +70,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [loading, setLoading] = useState(false);
+  const activeTenantId = useAuthStore((state) => state.tenantId);
+  const activeBranchId = useAuthStore((state) => state.branchId);
 
   // Sync state when authStore changes
   useEffect(() => {
@@ -105,6 +108,149 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     syncConfig();
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const requestContext = {
+      tenantId: activeTenantId,
+      branchId: activeBranchId,
+      token: accessToken,
+    };
+
+    const isCurrentContext = () => {
+      return isAuthRequestContextCurrent(
+        useAuthStore.getState(),
+        requestContext,
+        cancelled
+      );
+    };
+
+    const loadTrustedAuthorizationContext = async () => {
+      const currentUser = user as any;
+      const userId = currentUser?.id || currentUser?.user_id;
+      const offlineOnly =
+        Boolean(currentUser?.offlineOnly) ||
+        Boolean(accessToken?.startsWith('offline-local-'));
+
+      useAuthStore.getState().setServerPermissions([], false);
+      useAuthStore.getState().setActiveBranches([], false);
+
+      if (
+        !authenticationEnabled ||
+        !userId ||
+        !accessToken ||
+        offlineOnly ||
+        accessToken === 'local-admin-token'
+      ) {
+        if (isCurrentContext()) {
+          useAuthStore.getState().setServerPermissions([], true);
+          useAuthStore.getState().setActiveBranches([], true);
+        }
+        return;
+      }
+
+      let verifiedBranchId: string;
+      let verifiedBranchIds: string[];
+      try {
+        // Resolve the branch from the authenticated server session. Do not
+        // infer membership from an unverified tenant-wide branch listing.
+        const branchResponse: any = await unifiedTransport.get(
+          '/api/auth/branch-context'
+        );
+        const branch = branchResponse?.data;
+
+        if (
+          !branch ||
+          typeof branch.id !== 'string' ||
+          branch.id.length === 0 ||
+          branch.isActive !== true
+        ) {
+          throw new Error('INVALID_VERIFIED_BRANCH_CONTEXT');
+        }
+
+        if (!isCurrentContext()) return;
+
+        verifiedBranchId = branch.id;
+        if (activeBranchId !== verifiedBranchId) {
+          // The server may reconcile one stale branch selection only when
+          // exactly one active membership exists. Update context and reload.
+          useAuthStore.getState().setTenantContext({ branchId: verifiedBranchId });
+          return;
+        }
+
+        const branchListResponse: any = await unifiedTransport.get(
+          '/api/auth/branches'
+        );
+        const branchList = branchListResponse?.data;
+        if (!Array.isArray(branchList)) {
+          throw new Error('INVALID_ASSIGNED_BRANCH_LIST');
+        }
+        verifiedBranchIds = branchList
+          .map((branch: any) => branch?.id)
+          .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0);
+        if (!verifiedBranchIds.includes(verifiedBranchId)) {
+          throw new Error('VERIFIED_BRANCH_NOT_IN_ASSIGNED_BRANCH_LIST');
+        }
+      } catch (error) {
+        console.warn(
+          '[Auth] Verified branch context unavailable; access remains closed:',
+          error
+        );
+
+        if (isCurrentContext()) {
+          useAuthStore.getState().setServerPermissions([], true);
+          useAuthStore.getState().setActiveBranches([], true);
+        }
+        return;
+      }
+
+      try {
+        const effectivePermissionsUrl =
+          '/api/rbac/users/' +
+          encodeURIComponent(String(userId)) +
+          '/effective-permissions?branchId=' +
+          encodeURIComponent(verifiedBranchId);
+        const response: any = await unifiedTransport.get(effectivePermissionsUrl);
+        const effectivePermissions = response?.data?.effectivePermissions;
+
+        if (!Array.isArray(effectivePermissions)) {
+          throw new Error('INVALID_EFFECTIVE_PERMISSION_PAYLOAD');
+        }
+
+        if (!isCurrentContext()) return;
+
+        useAuthStore.getState().setServerPermissions(effectivePermissions, true);
+        // Only the branch returned by the authenticated branch-context
+        // endpoint is considered locally accessible in this session.
+        useAuthStore.getState().setActiveBranches(verifiedBranchIds, true);
+      } catch (error) {
+        console.warn(
+          '[Auth] Effective permissions unavailable; access remains closed:',
+          error
+        );
+
+        if (isCurrentContext()) {
+          useAuthStore.getState().setServerPermissions([], true);
+          useAuthStore.getState().setActiveBranches([], true);
+        }
+      }
+    };
+
+    void loadTrustedAuthorizationContext();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user?.id,
+    (user as any)?.user_id,
+    user?.tenantId,
+    user?.tenant_id,
+    activeTenantId,
+    activeBranchId,
+    accessToken,
+    authenticationEnabled,
+  ]);
   const logout = useCallback(async () => {
     setLoading(true);
     try {
@@ -132,13 +278,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [logout]);
 
   const login = useCallback(async (username: string, password: string) => {
+    const previousTenantId = TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
+    TokenProvider.clearSession();
+    setUser(null);
+    setAccessToken(null);
+    setRefreshTokenState(null);
     setLoading(true);
     try {
       const response: any = await unifiedTransport.post('/api/auth/login', { username, password });
       const data = response?.data || response || {};
-      const access = data.accessToken || data.token || 'auth-token';
+      const access = data.accessToken || data.token;
       const refresh = data.refreshToken || null;
-      const rawUser = data.user || { id: username, username, role: 'CASHIER' };
+      const rawUser = data.user;
+      if (!access || !rawUser || typeof rawUser !== 'object') throw new Error('INVALID_AUTH_RESPONSE');
       const u = rawUser as any;
       const activeStatus = u.Is_Active ?? u.isActive ?? u.active ?? true;
       const authenticatedUser = {
@@ -169,7 +321,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           // Local PBKDF2 credentials are an offline-only fallback. They are never
           // sent to the API and cannot be used as an online bearer credential.
-          const currentTenantId = TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
+          const currentTenantId = previousTenantId || TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
           if (!currentTenantId) {
             throw new Error('OFFLINE_LOGIN_REQUIRES_TENANT: لا توجد مؤسسة محفوظة وآمنة لتسجيل الدخول دون اتصال.');
           }
@@ -197,8 +349,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 id: String(localUser.id),
                 user_id: String(localUser.id),
                 username: localUser.username,
-                role: localUser.role || 'CASHIER',
-                Role: localUser.role || 'CASHIER',
+                role: localUser.role || 'NO_ACCESS',
+                Role: localUser.role || 'NO_ACCESS',
                 tenantId: localUser.tenantId,
                 tenant_id: localUser.tenantId,
                 branchId: localUser.branchId || localUser.branch || null,

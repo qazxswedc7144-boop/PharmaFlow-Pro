@@ -16,7 +16,7 @@ router.use(tenantContextMiddleware);
  * GET /api/rbac/permissions
  * List all available enterprise permissions
  */
-router.get("/permissions", async (_req, res: Response) => {
+router.get("/permissions", requirePermission("users.roles.manage"), async (_req, res: Response) => {
   try {
     const permissions = PermissionService.getAllPermissions();
     const byModule = PermissionService.getPermissionsByModule();
@@ -186,9 +186,9 @@ router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: 
     const matrix: Record<string, Record<string, boolean>> = {};
     for (const role of roles) {
       const roleMap: Record<string, boolean> = {};
-      const isWildcard = role.permissions.includes("*");
       for (const p of permissions) {
-        roleMap[p.key] = isWildcard || role.permissions.includes(p.key);
+        // Display only explicit role grants; wildcard is never treated as a grant.
+        roleMap[p.key] = role.permissions.includes(p.key);
       }
       matrix[role.name] = roleMap;
     }
@@ -266,24 +266,46 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
 router.get("/users/:id/effective-permissions", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const currentUserId = authReq.user?.userId;
     const { id } = req.params;
+    if (!tenantId || !currentUserId) {
+      return res.status(403).json({ success: false, error: "TRUSTED_AUTH_CONTEXT_REQUIRED" });
+    }
+
+    const isSelf = id === currentUserId;
+    if (!isSelf) {
+      const canViewUsers = await AuthorizationService.can({
+        userId: currentUserId,
+        username: authReq.user?.username,
+        role: authReq.user?.role,
+        tenantId
+      }, "users.view", { tenantId, branchId: null });
+      if (!canViewUsers) {
+        return res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+      }
+    }
+
+    const requestedBranchId = isSelf
+      ? (authReq.user?.branchId || null)
+      : (typeof req.query.branchId === 'string' && req.query.branchId.trim()
+        ? req.query.branchId.trim()
+        : null);
+    if (isSelf && typeof req.query.branchId === "string" &&
+        req.query.branchId.trim() !== String(authReq.user?.branchId || "")) {
+      return res.status(403).json({ success: false, error: "BRANCH_SCOPE_MISMATCH" });
+    }
 
     const permissions = await AuthorizationService.getUserEffectivePermissions(
-      tenantId,
-      id,
-      authReq.user?.role
+      tenantId, id, authReq.user?.role, requestedBranchId
     );
-
-    res.json({
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({
       success: true,
-      data: {
-        userId: id,
-        effectivePermissions: Array.from(permissions)
-      }
+      data: { userId: id, effectivePermissions: Array.from(permissions) }
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    return res.status(500).json({ success: false, error: error.message });
   }
 });
 

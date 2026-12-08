@@ -43,6 +43,7 @@ describe('Supplier Payment - Financial Integrity & Atomicity Verification Suite'
       token: 'test-access-token',
       roles: ['accountant'],
       permissions: ['accounting.voucher.create', 'vouchers.create', 'vouchers.manage'],
+      permissionsLoaded: true,
       isAuthenticated: true
     });
 

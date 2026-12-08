@@ -4,8 +4,9 @@
 import { Router, Response } from "express";
 import { randomUUID } from "crypto";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
+import { requirePermission, requireTenantPermission } from "../../middleware/permission.middleware.js";
 import { ConsolidationService } from "./consolidation.service.js";
-import { getCurrentTenantId, runWithTenantContext } from "../../context/tenantContext.js";
+import { runWithTenantContext } from "../../context/tenantContext.js";
 import { Role } from "@prisma/client";
 import { ConsolidationLogger } from "./consolidation.logger.js";
 import { ConsolidationMetrics } from "./consolidation.metrics.js";
@@ -35,7 +36,7 @@ function resolveRequestContext(req: AuthenticatedRequest, res: Response): Reques
   res.setHeader("x-correlation-id", correlationId);
   res.setHeader("x-request-id", requestId);
 
-  const rawTenantId = req.user?.tenantId || (req as any).tenantId || (req.headers["x-tenant-id"] as string) || getCurrentTenantId();
+  const rawTenantId = req.user?.tenantId;
   if (!rawTenantId || !rawTenantId.trim()) {
     throw new TenantIsolationError("Zero Data Leak Policy Violation: A valid non-empty tenantId is strictly required for financial consolidation.", {
       correlationId,
@@ -43,7 +44,10 @@ function resolveRequestContext(req: AuthenticatedRequest, res: Response): Reques
   }
 
   const tenantId = rawTenantId.trim();
-  const userId = req.user?.userId || "SYSTEM";
+  const userId = req.user?.userId;
+  if (!userId) {
+    throw new TenantIsolationError("An authenticated user identity is required for financial consolidation.", { correlationId });
+  }
   const role = req.user?.role;
 
   return {
@@ -60,7 +64,7 @@ function resolveRequestContext(req: AuthenticatedRequest, res: Response): Reques
  * GET /api/consolidation/summary
  * Retrieves master group financial summary
  */
-router.get("/summary", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/summary", authenticateToken, requirePermission("reports.financial.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -95,7 +99,7 @@ router.get("/summary", rbacGuards, async (req: AuthenticatedRequest, res: Respon
  * GET /api/consolidation/balance-sheet
  * Retrieves Consolidated Balance Sheet
  */
-router.get("/balance-sheet", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/balance-sheet", authenticateToken, requirePermission("reports.balance_sheet.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -130,7 +134,7 @@ router.get("/balance-sheet", rbacGuards, async (req: AuthenticatedRequest, res: 
  * GET /api/consolidation/income-statement
  * Retrieves Consolidated Income Statement
  */
-router.get("/income-statement", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/income-statement", authenticateToken, requirePermission("reports.profit_loss.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -165,7 +169,7 @@ router.get("/income-statement", rbacGuards, async (req: AuthenticatedRequest, re
  * GET /api/consolidation/cash-flow
  * Retrieves Consolidated Cash Flow
  */
-router.get("/cash-flow", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/cash-flow", authenticateToken, requirePermission("reports.cash_flow.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -200,7 +204,7 @@ router.get("/cash-flow", rbacGuards, async (req: AuthenticatedRequest, res: Resp
  * GET /api/consolidation/trial-balance
  * Retrieves Consolidated Trial Balance
  */
-router.get("/trial-balance", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/trial-balance", authenticateToken, requirePermission("reports.trial_balance.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -235,7 +239,7 @@ router.get("/trial-balance", rbacGuards, async (req: AuthenticatedRequest, res: 
  * GET /api/consolidation/inventory
  * Retrieves Consolidated Inventory Valuation and velocity analytics
  */
-router.get("/inventory", rbacGuards, async (req: AuthenticatedRequest, res: Response) => {
+router.get("/inventory", authenticateToken, requirePermission("reports.inventory.view"), async (req: AuthenticatedRequest, res: Response) => {
   let ctx: RequestContextInfo | undefined;
   try {
     ctx = resolveRequestContext(req, res);
@@ -293,14 +297,21 @@ router.get("/metrics", rbacGuards, async (req: AuthenticatedRequest, res: Respon
  * GET /api/consolidation/health
  * Lightweight liveness and financial integrity check
  */
-router.get("/health", rbacGuards, async (_req: AuthenticatedRequest, res: Response) => {
-  const snapshot = ConsolidationMetrics.getSnapshot();
-  res.json({
+router.get("/health", authenticateToken, requireTenantPermission("reports.financial.view"), async (req: AuthenticatedRequest, res: Response) => {
+  const tenantId = req.user?.tenantId?.trim();
+  if (!tenantId) {
+    return res.status(403).json({ error: "TENANT_REQUIRED" });
+  }
+
+  const snapshot = ConsolidationMetrics.getSnapshot(tenantId);
+  return res.json({
     status: "UP",
-    activeCalculations: snapshot.activeCalculations,
-    cacheHitRatio: snapshot.globalSummary.cacheHitRatio,
-    imbalanceCount: snapshot.globalSummary.imbalanceCount,
-    uptimeSeconds: snapshot.uptimeSeconds,
+    tenantId,
+    totalRequests: snapshot.tenantSummary?.totalRequests ?? 0,
+    cacheHits: snapshot.tenantSummary?.cacheHits ?? 0,
+    cacheMisses: snapshot.tenantSummary?.cacheMisses ?? 0,
+    cacheHitRatio: snapshot.tenantSummary?.cacheHitRatio ?? 0,
+    imbalanceCount: snapshot.tenantSummary?.imbalanceCount ?? 0,
     timestamp: new Date().toISOString(),
   });
 });

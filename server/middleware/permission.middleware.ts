@@ -3,6 +3,8 @@ import { Request, Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "./auth.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { UserIdentityContext } from "../services/rbac/types.js";
+import { resolveLockPermission, type InvoicePermissionAction } from "../services/rbac/route-permission.policy.js";
+import { authorizeInvoiceTypePermission } from "../services/rbac/route-permission.authorizer.js";
 
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -36,7 +38,11 @@ export function requirePermission(permission: string) {
       return;
     }
 
-    const branchId = (req.headers["x-branch-id"] as string) || (req.body && req.body.branchId) || undefined;
+    // Generic permission checks are always bound to the branch authenticated in
+    // the signed session. Client-supplied branch selectors are operation data,
+    // never an authorization context override. Explicit branch-target operations
+    // must use a dedicated middleware that validates the target branch membership.
+    const branchId = authReq.user.branchId?.trim() || undefined;
 
     const userContext: UserIdentityContext = {
       userId: authReq.user.userId,
@@ -55,6 +61,216 @@ export function requirePermission(permission: string) {
       res.status(403).json({
         error: "PERMISSION_DENIED",
         message: `ليس لديك الصلاحية الكافية لتنفيذ هذا الإجراء (${permission}).`,
+        requiredPermission: permission
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Checks a permission against a branch explicitly carried by this operation's
+ * validated request body, ignoring client branch headers and query overrides.
+ */
+export function requireBodyBranchPermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+    const branchId = typeof req.body?.branchId === "string" ? req.body.branchId.trim() : "";
+
+    if (!authReq.user || !tenantId || !authReq.user.userId || !branchId) {
+      res.status(403).json({ error: "BRANCH_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId
+    };
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: permission,
+        branchId
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Selects invoice create/approve permission from the validated invoice type.
+ * Unknown types, missing tenant, or missing authenticated branch fail closed.
+ */
+export function requireInvoiceTypePermission(action: InvoicePermissionAction) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+
+    if (!authReq.user || !tenantId || !authReq.user.userId) {
+      res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+
+    const branchId = authReq.user.branchId?.trim() ||
+      await AuthorizationService.resolveDefaultBranchId(tenantId, authReq.user.userId);
+    if (!branchId) {
+      res.status(403).json({ error: "INVOICE_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+    authReq.user.branchId = branchId;
+
+    const decision = await authorizeInvoiceTypePermission(
+      authReq.user,
+      req.body?.type,
+      action,
+      branchId
+    );
+    if (!decision.allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: decision.permission,
+        branchId
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Enforces a permission against the branch bound to the authenticated session.
+ * Client-provided branch headers/body fields cannot switch the authorization scope.
+ */
+export function requireAuthenticatedBranchPermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+
+    if (!authReq.user || !tenantId || !authReq.user.userId) {
+      res.status(403).json({ error: "AUTHENTICATED_BRANCH_REQUIRED" });
+      return;
+    }
+
+    const branchId = authReq.user.branchId?.trim() ||
+      await AuthorizationService.resolveDefaultBranchId(tenantId, authReq.user.userId);
+    if (!branchId) {
+      res.status(403).json({ error: "AUTHENTICATED_BRANCH_REQUIRED" });
+      return;
+    }
+    authReq.user.branchId = branchId;
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId
+    };
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: permission,
+        branchId
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Maps the operational lock domain to its corresponding permission and verifies
+ * membership in the exact target branch before acquiring the lock.
+ */
+export function requireLockTypePermission() {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+    const branchId = typeof req.body?.branchId === "string" ? req.body.branchId.trim() : "";
+    const permission = resolveLockPermission(req.body?.lockType);
+
+    if (!authReq.user || !tenantId || !authReq.user.userId || !branchId || !permission) {
+      res.status(403).json({ error: "LOCK_PERMISSION_CONTEXT_INVALID" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId
+    };
+
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        requiredPermission: permission,
+        branchId
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Enforces a tenant-wide permission without inheriting the user's active branch.
+ * The tenant is always taken from the authenticated session, never request headers.
+ */
+export function requireTenantPermission(permission: string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = authReq.user?.tenantId?.trim();
+
+    if (!authReq.user || !tenantId || !authReq.user.userId) {
+      res.status(401).json({ error: "TENANT_REQUIRED" });
+      return;
+    }
+
+    const userContext: UserIdentityContext = {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId,
+      branchId: null
+    };
+
+    const allowed = await AuthorizationService.can(userContext, permission, {
+      tenantId,
+      branchId: null
+    });
+
+    if (!allowed) {
+      res.status(403).json({
+        error: "PERMISSION_DENIED",
+        message: `ليس لديك الصلاحية المطلوبة لتنفيذ هذا الإجراء (${permission}).`,
         requiredPermission: permission
       });
       return;

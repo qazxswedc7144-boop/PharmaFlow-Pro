@@ -82,6 +82,227 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     expect(sessions).toBe(2);
   });
 
+  it("uses the selected TenantUser role for login and refresh without cross-tenant role leakage", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const originalUser = await prisma.user.findUniqueOrThrow({ where: { id: ctx.userAId }, select: { role: true } });
+    const originalMembershipA = await prisma.tenantUser.findFirstOrThrow({
+      where: { userId: ctx.userAId, tenantId: ctx.tenantAId },
+      select: { role: true },
+    });
+    let addedTenantBMembership = false;
+    let addedTenantBBranchMembership = false;
+
+    try {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { role: "CASHIER" } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "ACCOUNTANT" },
+      });
+      await prisma.tenantUser.create({
+        data: { tenantId: ctx.tenantBId, userId: ctx.userAId, role: "INVENTORY_MANAGER" },
+      });
+      addedTenantBMembership = true;
+      await prisma.branchUser.create({
+        data: { tenantId: ctx.tenantBId, userId: ctx.userAId, branchId: ctx.branchBId, isDefault: true },
+      });
+      addedTenantBBranchMembership = true;
+
+      // V1 must use the selected TenantUser role, never the global User.role.
+      const v1LoginA = await request(ctx, "/api/v1/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      });
+      expect(v1LoginA.status, JSON.stringify(v1LoginA.body)).toBe(200);
+      expect(v1LoginA.body.user.role).toBe("ACCOUNTANT");
+      const v1Payload = jwt.decode(v1LoginA.body.accessToken) as jwt.JwtPayload;
+      expect(v1Payload.role).toBe("ACCOUNTANT");
+      expect(v1Payload.tenantId).toBe(ctx.tenantAId);
+      expect(v1Payload.branchId).toBe(ctx.branchAId);
+
+      // Refresh must re-resolve the current membership role and preserve tenant/branch.
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "PHARMACIST" },
+      });
+      const v1Refresh = await request(ctx, "/api/v1/auth/refresh", {
+        method: "POST", body: { refreshToken: v1LoginA.body.refreshToken },
+      });
+      expect(v1Refresh.status, JSON.stringify(v1Refresh.body)).toBe(200);
+      expect((jwt.decode(v1Refresh.body.accessToken) as jwt.JwtPayload).role).toBe("PHARMACIST");
+      expect((jwt.decode(v1Refresh.body.accessToken) as jwt.JwtPayload).tenantId).toBe(ctx.tenantAId);
+      expect((jwt.decode(v1Refresh.body.accessToken) as jwt.JwtPayload).branchId).toBe(ctx.branchAId);
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "ACCOUNTANT" },
+      });
+
+      // A refresh token cannot survive loss of its tenant membership.
+      await prisma.tenant.update({ where: { id: ctx.tenantAId }, data: { isActive: false } });
+      const revokedMembershipRefresh = await request(ctx, "/api/v1/auth/refresh", {
+        method: "POST", body: { refreshToken: v1Refresh.body.refreshToken },
+      });
+      expect(revokedMembershipRefresh.status).toBe(403);
+      await prisma.tenant.update({ where: { id: ctx.tenantAId }, data: { isActive: true } });
+
+      const loginA = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      });
+      expect(loginA.status, JSON.stringify(loginA.body)).toBe(200);
+      expect(loginA.body.user.role).toBe("ACCOUNTANT");
+      expect((jwt.decode(loginA.body.accessToken) as jwt.JwtPayload).role).toBe("ACCOUNTANT");
+
+      const loginB = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantBId, branchId: ctx.branchBId },
+      });
+      expect(loginB.status, JSON.stringify(loginB.body)).toBe(200);
+      expect(loginB.body.user.role).toBe("INVENTORY_MANAGER");
+      expect((jwt.decode(loginB.body.accessToken) as jwt.JwtPayload).role).toBe("INVENTORY_MANAGER");
+
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantBId, userId: ctx.userAId } },
+        data: { role: "PHARMACIST" },
+      });
+      const refreshed = await request(ctx, "/api/auth/refresh", {
+        method: "POST",
+        body: { refreshToken: loginB.body.refreshToken },
+      });
+      expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
+      expect(refreshed.body.user.role).toBe("PHARMACIST");
+      expect((jwt.decode(refreshed.body.accessToken) as jwt.JwtPayload).role).toBe("PHARMACIST");
+
+      // STAFF + multiple memberships must not inherit the global User.role.
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { role: "ADMIN" } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "STAFF" },
+      });
+      const multiTenantStaffLogin = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      });
+      expect(multiTenantStaffLogin.status, JSON.stringify(multiTenantStaffLogin.body)).toBe(200);
+      expect(multiTenantStaffLogin.body.user.role).toBe("STAFF");
+      expect((jwt.decode(multiTenantStaffLogin.body.accessToken) as jwt.JwtPayload).role).toBe("STAFF");
+      const multiTenantStaffRefresh = await request(ctx, "/api/auth/refresh", {
+        method: "POST", body: { refreshToken: multiTenantStaffLogin.body.refreshToken },
+      });
+      expect(multiTenantStaffRefresh.status, JSON.stringify(multiTenantStaffRefresh.body)).toBe(200);
+      expect(multiTenantStaffRefresh.body.user.role).toBe("STAFF");
+      expect((jwt.decode(multiTenantStaffRefresh.body.accessToken) as jwt.JwtPayload).role).toBe("STAFF");
+
+      // Removing the second membership makes the legacy compatibility rule eligible.
+      await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantBId, userId: ctx.userAId, branchId: ctx.branchBId } });
+      await prisma.tenantUser.deleteMany({ where: { tenantId: ctx.tenantBId, userId: ctx.userAId } });
+      const singleTenantStaffLogin = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      });
+      expect(singleTenantStaffLogin.status, JSON.stringify(singleTenantStaffLogin.body)).toBe(200);
+      expect(singleTenantStaffLogin.body.user.role).toBe("ADMIN");
+      expect((jwt.decode(singleTenantStaffLogin.body.accessToken) as jwt.JwtPayload).role).toBe("ADMIN");
+      const singleTenantStaffRefresh = await request(ctx, "/api/auth/refresh", {
+        method: "POST", body: { refreshToken: singleTenantStaffLogin.body.refreshToken },
+      });
+      expect(singleTenantStaffRefresh.status, JSON.stringify(singleTenantStaffRefresh.body)).toBe(200);
+      expect(singleTenantStaffRefresh.body.user.role).toBe("ADMIN");
+      expect((jwt.decode(singleTenantStaffRefresh.body.accessToken) as jwt.JwtPayload).role).toBe("ADMIN");
+
+      // Explicit ACCOUNTANT remains authoritative for both Login and Refresh.
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "ACCOUNTANT" },
+      });
+      const accountantLogin = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+      });
+      expect(accountantLogin.status, JSON.stringify(accountantLogin.body)).toBe(200);
+      expect(accountantLogin.body.user.role).toBe("ACCOUNTANT");
+      expect((jwt.decode(accountantLogin.body.accessToken) as jwt.JwtPayload).role).toBe("ACCOUNTANT");
+      const accountantRefresh = await request(ctx, "/api/auth/refresh", {
+        method: "POST", body: { refreshToken: accountantLogin.body.refreshToken },
+      });
+      expect(accountantRefresh.status, JSON.stringify(accountantRefresh.body)).toBe(200);
+      expect(accountantRefresh.body.user.role).toBe("ACCOUNTANT");
+      expect((jwt.decode(accountantRefresh.body.accessToken) as jwt.JwtPayload).role).toBe("ACCOUNTANT");
+
+      for (const platformRole of ["PLATFORM_OWNER"]) {
+        await prisma.user.update({ where: { id: ctx.userAId }, data: { role: platformRole } });
+        const platformLogin = await request(ctx, "/api/auth/login", {
+          method: "POST",
+          body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId },
+        });
+        expect(platformLogin.status, JSON.stringify(platformLogin.body)).toBe(200);
+        expect(platformLogin.body.user.role).toBe(platformRole);
+        expect((jwt.decode(platformLogin.body.accessToken) as jwt.JwtPayload).role).toBe(platformRole);
+        const platformRefresh = await request(ctx, "/api/auth/refresh", {
+          method: "POST", body: { refreshToken: platformLogin.body.refreshToken },
+        });
+        expect(platformRefresh.status, JSON.stringify(platformRefresh.body)).toBe(200);
+        expect(platformRefresh.body.user.role).toBe(platformRole);
+        expect((jwt.decode(platformRefresh.body.accessToken) as jwt.JwtPayload).role).toBe(platformRole);
+      }
+    } finally {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { role: originalUser.role } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: originalMembershipA.role },
+      });
+      if (addedTenantBBranchMembership) {
+        await prisma.branchUser.deleteMany({ where: { tenantId: ctx.tenantBId, userId: ctx.userAId, branchId: ctx.branchBId } });
+      }
+      if (addedTenantBMembership) {
+        await prisma.tenantUser.deleteMany({ where: { tenantId: ctx.tenantBId, userId: ctx.userAId } });
+      }
+    }
+  });
+
+  it("resolves STAFF compatibility using active tenant memberships only", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const [originalUser, originalMembership, originalTenant] = await Promise.all([
+      prisma.user.findUniqueOrThrow({ where: { id: ctx.userAId }, select: { role: true } }),
+      prisma.tenantUser.findFirstOrThrow({
+        where: { userId: ctx.userAId, tenantId: ctx.tenantAId },
+        select: { role: true }
+      }),
+      prisma.tenant.findUniqueOrThrow({ where: { id: ctx.tenantBId }, select: { isActive: true } })
+    ]);
+
+    try {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { role: "ADMIN" } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: "STAFF" }
+      });
+      await prisma.tenant.update({ where: { id: ctx.tenantBId }, data: { isActive: false } });
+
+      const login = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: {
+          username: ctx.usernameA,
+          password: "Ci-Only-Password-2026!",
+          tenantId: ctx.tenantAId,
+          branchId: ctx.branchAId
+        }
+      });
+
+      expect(login.status, JSON.stringify(login.body)).toBe(200);
+      expect(login.body.user.role).toBe("ADMIN");
+      expect(login.body.user.permissions).toContain("sales.invoice.create");
+    } finally {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { role: originalUser.role } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { role: originalMembership.role }
+      });
+      await prisma.tenant.update({ where: { id: ctx.tenantBId }, data: { isActive: originalTenant.isActive } });
+    }
+  });
+
   it("rotates legacy refresh tokens without reusing a token issued in the same second", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
@@ -248,7 +469,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     }
   });
 
-  it("recreates a missing branch membership during legacy login and returns that branch in the JWT payload", async () => {
+  it("rejects legacy login when branch membership is missing and does not recreate it", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
 
@@ -256,17 +477,31 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       where: { userId: ctx.userAId, tenantId: ctx.tenantAId }
     });
 
-    const login = await request(ctx, "/api/auth/login", {
-      method: "POST",
-      body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!" }
-    });
+    try {
+      const login = await request(ctx, "/api/auth/login", {
+        method: "POST",
+        body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!" }
+      });
 
-    expect(login.status).toBe(200);
-    expect(login.body.branchId).toBe(ctx.branchAId);
-    const membership = await prisma.branchUser.findFirst({
-      where: { userId: ctx.userAId, tenantId: ctx.tenantAId, branchId: ctx.branchAId }
-    });
-    expect(membership).toBeTruthy();
+      expect(login.status).toBe(403);
+      expect(login.body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+      const membership = await prisma.branchUser.findFirst({
+        where: { userId: ctx.userAId, tenantId: ctx.tenantAId, branchId: ctx.branchAId }
+      });
+      expect(membership).toBeNull();
+    } finally {
+      // Restore the shared fixture even when an assertion fails, so following
+      // branch-context tests start with the membership they require.
+      await prisma.branchUser.createMany({
+        data: [{
+          tenantId: ctx.tenantAId,
+          branchId: ctx.branchAId,
+          userId: ctx.userAId,
+          isDefault: true
+        }],
+        skipDuplicates: true
+      });
+    }
   });
 
   it("resolves only the selected branch assigned to the authenticated tenant user", async () => {
@@ -283,6 +518,40 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     });
     expect(foreignBranch.status).toBe(403);
     expect(foreignBranch.body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+  });
+
+  it("lists only active branches explicitly assigned to the authenticated user", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const extraBranch = await prisma.branch.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        code: `A-EXTRA-${ctx.suffix}`,
+        name: "CI Extra Assigned Branch",
+        isActive: true
+      }
+    });
+    try {
+      await prisma.branchUser.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          branchId: extraBranch.id,
+          userId: ctx.userAId,
+          isDefault: false
+        }
+      });
+
+      const response = await request(ctx, "/api/auth/branches", { token: ctx.tokenA });
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      const ids = (response.body.data || []).map((branch: any) => branch.id).sort();
+      expect(ids).toEqual([ctx.branchAId, extraBranch.id].sort());
+      expect(ids).not.toContain(ctx.branchBId);
+    } finally {
+      await prisma.branchUser.deleteMany({
+        where: { tenantId: ctx.tenantAId, branchId: extraBranch.id, userId: ctx.userAId }
+      });
+      await prisma.branch.deleteMany({ where: { id: extraBranch.id } });
+    }
   });
 
   it("recovers from a stale same-tenant branch selection when the user has one active membership", async () => {

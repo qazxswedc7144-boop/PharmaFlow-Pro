@@ -308,13 +308,14 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
         branchId,
         role: 'accountant',
         roles: ['accountant'],
-        permissions: ['vouchers.manage', 'vouchers.delete']
+        permissions: ['accounting.voucher.delete', 'accounting.voucher.create']
       } as any,
       tenantId,
       branchId,
       token: 'test-access-token',
       roles: ['accountant'],
-      permissions: ['vouchers.manage', 'vouchers.delete'],
+      permissions: ['accounting.voucher.delete', 'accounting.voucher.create'],
+      permissionsLoaded: true,
       isAuthenticated: true
     });
 

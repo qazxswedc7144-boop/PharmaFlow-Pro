@@ -2,7 +2,7 @@ name: Run Tests
 
 on:
   push:
-    branches: [ main, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
+    branches: [ main, review/iam-001-clean-main-20261205, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
   pull_request:
     branches: [ main, fix/sync-outbox-ownership-phase3 ]
   workflow_dispatch:
@@ -19,12 +19,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      - name: Remove stale lock file
-        run: rm -f package-lock.json
+          cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --legacy-peer-deps
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
         env:
           npm_config_cache: /tmp/.npm-cache
 
@@ -66,6 +64,19 @@ jobs:
           server/tests/sync-queue-outbox-atomicity.phase1-1.test.ts
           server/tests/idempotency-lock-recovery.phase1-1.test.ts
           server/tests/jwt-secrets.test.ts
+          server/tests/auth-role-resolution.test.ts
+          server/tests/tenant-session-role.test.ts
+          server/services/auth/tenant-session-role.test.ts
+          server/services/rbac/tenant-access-mode.test.ts
+          server/modules/saas/saas.service.test.ts
+          apps/api/src/modules/auth/auth.middleware.test.ts
+          server/tests/permission-middleware-deny.test.ts
+          server/middleware/permission.middleware.test.ts
+          server/tests/route-permission-policy.test.ts
+          server/tests/authorization-policy.test.ts
+          src/utils/permissions.test.ts
+          src/utils/navigationPermissions.test.ts
+          src/shared/network/transport/errorMessage.test.ts
           server/tests/login-attempt-guard.test.ts
           server/tests/middleware-fail-closed.test.ts
           server/tests/sales-server-price-validation.test.ts
@@ -188,11 +199,8 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Remove stale lock file
-        run: rm -f package-lock.json
-
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --legacy-peer-deps
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
         env:
           npm_config_cache: /tmp/.npm-cache
 

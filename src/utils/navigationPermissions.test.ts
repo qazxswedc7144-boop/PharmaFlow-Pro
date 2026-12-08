@@ -1,0 +1,64 @@
+import { describe, expect, it, vi } from 'vitest';
+import { attemptNavigation, hasNavigationPermission, resolveNavigationTarget } from './navigationPermissions';
+
+describe('navigation authorization', () => {
+  const deny = () => false;
+  const allow = () => true;
+
+  it('denies NO_ACCESS on all critical operational sections', () => {
+    for (const section of ['sales', 'purchases', 'inventory', 'security-audit', 'audit-history', 'reconciliation', 'inventory-audit']) {
+      expect(hasNavigationPermission(section, deny, deny)).toBe(false);
+    }
+  });
+
+  it('requires read permission rather than create or POS access', () => {
+    expect(hasNavigationPermission('sales', (key) => key === 'sales.invoice.view', deny)).toBe(true);
+    expect(hasNavigationPermission('sales', (key) => key === 'sales.pos.access', deny)).toBe(false);
+    expect(hasNavigationPermission('purchases', (key) => key === 'purchases.invoice.view', deny)).toBe(true);
+    expect(hasNavigationPermission('purchases', (key) => key === 'purchases.invoice.create', deny)).toBe(false);
+    expect(hasNavigationPermission('inventory', (key) => key === 'inventory.product.view', deny)).toBe(true);
+    expect(hasNavigationPermission('inventory', (key) => key === 'inventory.stock.adjust', deny)).toBe(false);
+    expect(hasNavigationPermission('security-audit', (key) => key === 'settings.security.view', deny)).toBe(true);
+    expect(hasNavigationPermission('audit-history', (key) => key === 'settings.audit.view', deny)).toBe(true);
+    expect(hasNavigationPermission('reconciliation', (key) => key === 'accounting.reconcile', deny)).toBe(true);
+  });
+
+  it('keeps dashboard as the safe authenticated landing page', () => {
+    expect(hasNavigationPermission('dashboard', deny, deny)).toBe(true);
+  });
+
+  it('denies unknown routes', () => {
+    expect(hasNavigationPermission('unmapped-section', allow, allow)).toBe(false);
+  });
+
+  it.each(['sales', 'purchases', 'inventory', 'security-audit', 'reconciliation', 'inventory-audit'])(
+    'blocks a click on %s before opening the page and emits the exact toast',
+    (section) => {
+      const toast = vi.fn();
+      const openPage = vi.fn();
+      const allowed = attemptNavigation(section, deny, deny, () => toast('لا توجد صلاحية'));
+      if (allowed) openPage(section);
+      expect(allowed).toBe(false);
+      expect(openPage).not.toHaveBeenCalled();
+      expect(toast).toHaveBeenCalledOnce();
+      expect(toast).toHaveBeenCalledWith('لا توجد صلاحية');
+    }
+  );
+
+  it('allows navigation when the read permission is explicitly granted', () => {
+    expect(attemptNavigation('sales', (key) => key === 'sales.invoice.view', deny, vi.fn())).toBe(true);
+  });
+});
+
+describe('direct URL authorization', () => {
+  it.each(['sales', 'purchases', 'inventory', 'audit-history', 'reconciliation', 'inventory-audit'])(
+    'redirects a direct URL for %s to dashboard and reports the same denial',
+    (route) => {
+      const toast = vi.fn();
+      const target = resolveNavigationTarget(route, () => false, () => false, () => toast('لا توجد صلاحية'));
+      expect(target).toBe('dashboard');
+      expect(toast).toHaveBeenCalledOnce();
+      expect(toast).toHaveBeenCalledWith('لا توجد صلاحية');
+    }
+  );
+});

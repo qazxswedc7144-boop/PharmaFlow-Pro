@@ -11,12 +11,33 @@ import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middle
 import { requirePermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
+import { resolveAuthenticatedRole } from "../services/auth/tenant-session-role.js";
 
 import { verifyPasswordHash } from '../security/passwordHash.js';
 import { getJwtSecret, getJwtRefreshSecret } from "../security/jwtSecrets.js";
 import { loginAttemptGuard, releaseLoginAttempt, recordFailedLoginAttempt, LoginAttemptAuditError, LoginAttemptStoreError } from "../security/loginAttemptGuard.js";
 
 export const authRouter = Router();
+
+authRouter.get("/me", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId?.trim();
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) return res.status(403).json({ success: false, error: "TRUSTED_AUTH_CONTEXT_REQUIRED" });
+    const effectivePermissions = Array.from(await AuthorizationService.getUserEffectivePermissions(
+      tenantId, userId, req.user?.role, req.user?.branchId || null
+    )).filter((key) => typeof key === "string" && key !== "*");
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({
+      success: true,
+      user: { id: userId, username: req.user?.username, role: req.user?.role, tenantId, branchId: req.user?.branchId || null, permissions: effectivePermissions },
+      effectivePermissions,
+      permissions: effectivePermissions
+    });
+  } catch {
+    return res.status(403).json({ success: false, error: "AUTHORIZATION_CONTEXT_UNAVAILABLE" });
+  }
+});
 
 /**
  * GET /api/auth/branch-context
@@ -35,6 +56,14 @@ authRouter.get("/branch-context", authenticateToken, async (req: AuthenticatedRe
         error: "TRUSTED_TENANT_CONTEXT_REQUIRED",
         message: "The authenticated session has no trusted tenant context."
       });
+    }
+
+    const tenantMembership = await prisma.tenantUser.findUnique({
+      where: { tenantId_userId: { tenantId, userId: req.user!.userId } },
+      select: { id: true }
+    });
+    if (!tenantMembership) {
+      return res.status(403).json({ success: false, error: "TENANT_MEMBERSHIP_REQUIRED" });
     }
 
     let membership = requestedBranchId
@@ -115,6 +144,59 @@ authRouter.get("/branch-context", authenticateToken, async (req: AuthenticatedRe
 });
 
 
+
+/**
+ * GET /api/auth/branches
+ * Lists only active branch memberships belonging to the authenticated user and tenant.
+ */
+authRouter.get("/branches", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) {
+      return res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
+    }
+
+    const tenant = await prisma.tenant.findFirst({
+      where: { id: tenantId, isActive: true },
+      select: { id: true }
+    });
+    if (!tenant) {
+      return res.status(403).json({ success: false, error: "TENANT_INACTIVE_OR_UNAVAILABLE" });
+    }
+
+    const tenantMembership = await prisma.tenantUser.findUnique({
+      where: { tenantId_userId: { tenantId, userId } },
+      select: { id: true }
+    });
+    if (!tenantMembership) {
+      return res.status(403).json({ success: false, error: "TENANT_MEMBERSHIP_REQUIRED" });
+    }
+
+    const memberships = await prisma.branchUser.findMany({
+      where: { userId, tenantId },
+      include: {
+        branch: {
+          select: { id: true, code: true, name: true, isActive: true, tenantId: true }
+        }
+      }
+    });
+    const branches = memberships
+      .filter((membership: any) =>
+        membership.branch?.isActive === true &&
+        membership.branch?.tenantId === tenantId
+      )
+      .map((membership: any) => membership.branch);
+
+    return res.json({ success: true, data: branches });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "BRANCH_LIST_UNAVAILABLE",
+      message: err.message || "Failed to list assigned branches."
+    });
+  }
+});
 
 /**
  * GET /api/auth/bootstrap-status
@@ -253,7 +335,7 @@ authRouter.post("/bootstrap", async (req: Request, res: Response) => {
  * POST /api/auth/register
  * Only log-certified ADMIN can construct and register new users
  */
-authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+authRouter.post("/register", authenticateToken, requirePermission("users.create"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { username, password, role, branchId } = req.body;
     // The authenticated token is the sole source of tenant authority.
@@ -281,7 +363,9 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
       });
     }
 
-    if (req.user?.role === Role.ADMIN &&
+    const hasAssignedRole = typeof role === "string" && role.trim().length > 0 && role.trim().toUpperCase() !== "NO_ACCESS";
+    const actorRole = String(req.user?.role || "").toUpperCase();
+    if (hasAssignedRole && (actorRole === "ADMIN" || actorRole === "TENANT_ADMIN") &&
         ["PLATFORM_OWNER", "TENANT_ADMIN", "SUPER_ADMIN"].includes(String(role).toUpperCase())) {
       return res.status(403).json({
         error: "PRIVILEGE_ESCALATION_FORBIDDEN",
@@ -290,7 +374,7 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
     }
 
     const validRoles = Object.values(Role);
-    if (!role || !validRoles.includes(role as Role)) {
+    if (hasAssignedRole && !validRoles.includes(role as Role)) {
       return res.status(400).json({
         error: "INVALID_INPUT",
         message: `Role is required and must be one of: ${validRoles.join(", ")}.`
@@ -335,7 +419,7 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
         data: {
           username: username.trim(),
           passwordHash,
-          role: role as Role
+          ...(hasAssignedRole ? { role: role as Role } : {})
         },
         select: {
           id: true,
@@ -349,7 +433,7 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
         data: {
           tenantId: targetTenantId,
           userId: newUser.id,
-          role: "STAFF"
+          role: hasAssignedRole ? "STAFF" : "NO_ACCESS"
         }
       });
 
@@ -376,7 +460,8 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
         after: JSON.stringify({
           id: user.id,
           username: user.username,
-          role: user.role,
+          role: hasAssignedRole ? user.role : "NO_ACCESS",
+          tenantRole: hasAssignedRole ? "STAFF" : "NO_ACCESS",
           tenantId: targetTenantId,
           branchId,
           createdBy: req.user?.username || "SYSTEM"
@@ -387,7 +472,7 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
 
     return res.status(201).json({
       success: true,
-      user
+      user: { ...user, role: hasAssignedRole ? user.role : "NO_ACCESS" }
     });
   } catch (err: any) {
     return res.status(500).json({ error: "INTERNAL_ERROR", message: err.message });
@@ -400,261 +485,183 @@ authRouter.post("/register", authenticateToken, requireRoles([Role.ADMIN]), asyn
  */
 authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, async (req: Request, res: Response) => {
   try {
-    const { username, password } = req.body;
-
-    // 1. Find user by username
-    const user = await prisma.user.findUnique({
-      where: { username }
-    });
-
+    const { username, password, tenantId: requestedTenantId, branchId: requestedBranchId } = req.body;
+    const user = await prisma.user.findUnique({ where: { username } });
     if (!user) {
       await recordFailedLoginAttempt(String(username), req.ip || req.socket.remoteAddress || "unknown");
-      return res.status(401).json({
-        error: "INVALID_CREDENTIALS",
-        message: "اسم المستخدم أو كلمة المرور غير صحيحة."
-      });
+      return res.status(401).json({ error: "INVALID_CREDENTIALS", message: "اسم المستخدم أو كلمة المرور غير صحيحة." });
     }
-
-    // 2. Verify bcrypt legacy or PBKDF2 temporary password hash
     if (!user.passwordHash) {
       await recordFailedLoginAttempt(String(username), req.ip || req.socket.remoteAddress || "unknown", user.id);
-      return res.status(401).json({
-        error: "INVALID_CREDENTIALS",
-        message: "اسم المستخدم أو كلمة المرور غير صحيحة."
-      });
+      return res.status(401).json({ error: "INVALID_CREDENTIALS", message: "اسم المستخدم أو كلمة المرور غير صحيحة." });
     }
-    const isPasswordValid = await verifyPasswordHash(String(password || ''), String(user.passwordHash));
+    const isPasswordValid = await verifyPasswordHash(String(password || ""), String(user.passwordHash));
     if (!isPasswordValid) {
       await recordFailedLoginAttempt(String(username), req.ip || req.socket.remoteAddress || "unknown", user.id);
-      return res.status(401).json({
-        error: "INVALID_CREDENTIALS",
-        message: "اسم المستخدم أو كلمة المرور غير صحيحة."
-      });
+      return res.status(401).json({ error: "INVALID_CREDENTIALS", message: "اسم المستخدم أو كلمة المرور غير صحيحة." });
     }
-
-    // A valid password must not consume a failed-login reservation.
     await releaseLoginAttempt(req);
-
-    // Tenant membership is checked only after password verification and guard release.
-    const tUser = await prisma.tenantUser.findFirst({
-      where: { userId: user.id }
+    if (!user.isActive) {
+      return res.status(403).json({ error: "ACCOUNT_DISABLED", message: "Account is disabled." });
+    }
+    const activeTenantMemberships = await prisma.tenantUser.findMany({
+      where: { userId: user.id, tenant: { isActive: true } },
+      select: { tenantId: true, role: true }
     });
-
-    if (!tUser) {
+    if (activeTenantMemberships.length === 0) {
       await prisma.auditLog.create({
         data: {
-          userId: user.id,
-          action: "CREATE",
-          entity: "LOGIN_REJECTED_NO_TENANT",
-          entityId: user.id,
-          after: JSON.stringify({
-            eventType: "LOGIN_REJECTED_NO_TENANT",
-            userId: user.id,
-            ip: req.ip
-          }),
+          userId: user.id, action: "CREATE", entity: "LOGIN_REJECTED_NO_TENANT", entityId: user.id,
+          after: JSON.stringify({ eventType: "LOGIN_REJECTED_NO_TENANT", userId: user.id, ip: req.ip }),
           ipAddress: req.ip
         }
       });
-      return res.status(403).json({
-        error: "TENANT_UNASSIGNED",
-        message: "This user is not assigned to a tenant. Contact a platform owner."
-      });
+      return res.status(403).json({ error: "TENANT_UNASSIGNED", message: "This user is not assigned to an active tenant." });
     }
-
-    const tenantId = tUser.tenantId;
-
-    // 3. Reject inactive users after credentials and tenant membership are verified.
-    if (!user.isActive) {
-      return res.status(403).json({
-        error: "ACCOUNT_DISABLED",
-        message: "Account is disabled."
-      });
+    const requestedTenant = typeof requestedTenantId === "string" ? requestedTenantId.trim() : "";
+    let selectedTenantMembership;
+    if (requestedTenant) {
+      selectedTenantMembership = activeTenantMemberships.find((m) => m.tenantId === requestedTenant);
+      if (!selectedTenantMembership) {
+        return res.status(403).json({ error: "TENANT_ACCESS_DENIED", message: "The selected tenant is not assigned to this user." });
+      }
+    } else if (activeTenantMemberships.length === 1) {
+      selectedTenantMembership = activeTenantMemberships[0];
+    } else {
+      return res.status(409).json({ error: "TENANT_SELECTION_REQUIRED", message: "Select an active tenant before signing in." });
     }
-
-    // TODO: P0-06 - Branch Auto-Link requires separate analysis
-    // Look up branch registration link for isolation support (with dynamic self-healing)
-    let bUser = await prisma.branchUser.findFirst({
-      where: { userId: user.id, tenantId }
+    const tenantId = selectedTenantMembership.tenantId;
+    const tenantMembershipRole = selectedTenantMembership.role?.trim() || null;
+    const authenticatedRole = resolveAuthenticatedRole(user.role, tenantMembershipRole, activeTenantMemberships.length);
+    if (!authenticatedRole) {
+      return res.status(403).json({ error: "TENANT_ROLE_REQUIRED", message: "The selected tenant membership does not have a valid operational role." });
+    }
+    const branchMemberships = await prisma.branchUser.findMany({
+      where: { userId: user.id, tenantId },
+      select: { branchId: true, isDefault: true }
     });
-    if (!bUser) {
-      console.warn(`⚠️ User "${username}" lacks branch association. Securing default branch...`);
-      let branch = await prisma.branch.findFirst({
-        where: { tenantId, isActive: true }
-      });
-      if (!branch) {
-        const branchCode = `BRH-${tenantId.slice(0, 4).toUpperCase()}-101`;
-        branch = await prisma.branch.create({
-          data: {
-            code: branchCode,
-            name: "الفرع الرئيسي",
-            isActive: true,
-            tenantId,
-          }
-        });
-        await prisma.branchSettings.create({
-          data: {
-            branchId: branch.id,
-            enableAutoMatching: true,
-            strictFifo: true,
-            ledgerSyncEnabled: true,
-            dualAuthLimit: 10000.00,
-            allowedIpRanges: "*",
-          }
-        }).catch(() => {});
+    const activeBranches = branchMemberships.length > 0
+      ? await prisma.branch.findMany({
+          where: { tenantId, isActive: true, id: { in: branchMemberships.map((m) => m.branchId) } },
+          select: { id: true }
+        })
+      : [];
+    const activeBranchIds = new Set(activeBranches.map((b) => b.id));
+    const activeBranchMemberships = branchMemberships.filter((m) => activeBranchIds.has(m.branchId));
+    const requestedBranch = typeof requestedBranchId === "string" ? requestedBranchId.trim() : "";
+    let branchId: string | null = null;
+    if (requestedBranch) {
+      const requestedMembership = branchMemberships.find((m) => m.branchId === requestedBranch);
+      if (!requestedMembership) {
+        return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED", message: "The selected branch is not assigned to this user in the selected tenant." });
       }
-
-      // Keep the newly-created membership in bUser so the JWT is issued with
-      // the verified branchId. Previously the write was fire-and-forget while
-      // bUser remained null, producing a branch-less authenticated session.
-      try {
-        bUser = await prisma.branchUser.create({
-          data: {
-            tenantId,
-            branchId: branch.id,
-            userId: user.id,
-            isDefault: true,
-          }
-        });
-      } catch (createError) {
-        // Handle a concurrent login that created the same membership first.
-        bUser = await prisma.branchUser.findFirst({
-          where: { userId: user.id, tenantId, branchId: branch.id }
-        });
-        if (!bUser) throw createError;
+      if (!activeBranchIds.has(requestedBranch)) {
+        return res.status(403).json({ error: "BRANCH_INACTIVE", message: "The selected branch is not active in the selected tenant." });
+      }
+      branchId = requestedBranch;
+    } else {
+      const defaultMemberships = activeBranchMemberships.filter((m) => m.isDefault);
+      if (defaultMemberships.length === 1) {
+        branchId = defaultMemberships[0].branchId;
+      } else if (defaultMemberships.length > 1) {
+        return res.status(409).json({ error: "BRANCH_SELECTION_REQUIRED", message: "More than one default branch is assigned. Select a branch." });
+      } else if (activeBranchMemberships.length === 1) {
+        branchId = activeBranchMemberships[0].branchId;
+      } else if (activeBranchMemberships.length > 1) {
+        return res.status(409).json({ error: "BRANCH_SELECTION_REQUIRED", message: "Select a branch before signing in." });
+      } else {
+        return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED", message: "No active branch membership is assigned to this user." });
       }
     }
-
-    const branchId = bUser?.branchId || null;
     let subscriptionPlan = "ENTERPRISE";
     try {
-      const sub = await prisma.tenantSubscription.findFirst({
-        where: { tenantId, isActive: true },
-        include: { plan: true },
-        orderBy: { endDate: "desc" }
-      }).catch(() => null);
-      if (sub?.plan?.code) {
-        subscriptionPlan = sub.plan.code;
-      }
+      const sub = await prisma.tenantSubscription.findFirst({ where: { tenantId, isActive: true }, include: { plan: true }, orderBy: { endDate: "desc" } });
+      if (sub?.plan?.code) subscriptionPlan = sub.plan.code;
     } catch {}
-
-    // 4. Generate: accessToken and refreshToken with full tenant & RBAC context
     const accessToken = jwt.sign(
-      { userId: user.id, username: user.username, role: user.role, tenantId, branchId, subscriptionPlan, jti: crypto.randomUUID() },
-      getJwtSecret(),
-      { expiresIn: "4h" }
+      { userId: user.id, username: user.username, role: authenticatedRole, tenantId, branchId, subscriptionPlan, jti: crypto.randomUUID() },
+      getJwtSecret(), { expiresIn: "4h" }
     );
-
     const refreshToken = jwt.sign(
       { userId: user.id, tenantId, branchId, jti: crypto.randomUUID() },
-      getJwtRefreshSecret(),
-      { expiresIn: "7d" }
+      getJwtRefreshSecret(), { expiresIn: "7d" }
     );
-
-    // 5. Store refresh token hash
     const refreshTokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7); // 7 days expiration
-
-    await prisma.refreshToken.create({
-      data: {
-        userId: user.id,
-        token: refreshTokenHash,
-        expiresAt
-      }
-    });
-
-    // 6. Update lastLoginAt
+    expiresAt.setDate(expiresAt.getDate() + 7);
+    await prisma.refreshToken.create({ data: { userId: user.id, token: refreshTokenHash, expiresAt } });
     const now = new Date();
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: now }
-    });
-
-    // 7. Create audit log
+    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: now } });
     await prisma.auditLog.create({
       data: {
-        userId: user.id,
-        action: "USER_LOGIN",
-        entity: "User",
-        entityId: user.id,
-        before: null,
-        after: JSON.stringify({
-          username: user.username,
-          tenantId,
-          branchId,
-          subscriptionPlan,
-          lastLoginAt: now
-        }),
+        userId: user.id, action: "USER_LOGIN", entity: "User", entityId: user.id, before: null,
+        after: JSON.stringify({ username: user.username, tenantId, branchId, subscriptionPlan, lastLoginAt: now }),
         ipAddress: req.ip
       }
     });
-
-    // Fetch user permissions using AuthorizationService and PermissionService
-    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, user.role).catch(() => new Set<string>());
-    let permissionCodes = Array.from(permissionCodesSet);
-    if (permissionCodes.length === 0) {
-      const fallbackPerms = PermissionService.getSystemRolePermissions(user.role);
-      for (const p of fallbackPerms) permissionCodes.push(p);
-    }
+    const permissionCodesSet = await AuthorizationService.getUserEffectivePermissions(tenantId, user.id, tenantMembershipRole, branchId);
     const allPerms = PermissionService.getAllPermissions();
-    const permissions = allPerms.filter(p => permissionCodes.includes(p.key) || permissionCodes.includes('*'));
-
-    // Response structure
+    const permissionCodes = Array.from(permissionCodesSet).filter(
+      (code) => typeof code === "string" && code !== "*" && allPerms.some((p) => p.key === code)
+    );
+    const permissions = allPerms.filter((p) => permissionCodes.includes(p.key));
     return res.json({
-      accessToken,
-      refreshToken,
-      tenantId,
-      branchId,
-      subscriptionPlan,
-      user: {
-        id: user.id,
-        username: user.username,
-        role: user.role,
-        tenantId,
-        branchId,
-        subscriptionPlan,
-        permissions: permissionCodes,
-        isActive: user.isActive,
-        lastLoginAt: now
-      },
+      accessToken, refreshToken, tenantId, branchId, subscriptionPlan,
+      user: { id: user.id, username: user.username, role: authenticatedRole, tenantId, branchId, subscriptionPlan, permissions: permissionCodes, isActive: user.isActive, lastLoginAt: now },
       permissions
     });
   } catch (err: any) {
     if (err instanceof LoginAttemptAuditError || err instanceof LoginAttemptStoreError) {
-      return res.status(503).json({
-        error: "AUTH_TEMPORARILY_UNAVAILABLE",
-        message: "تعذر تسجيل محاولة الدخول بأمان. يرجى المحاولة لاحقاً."
-      });
+      return res.status(503).json({ error: "AUTH_TEMPORARILY_UNAVAILABLE", message: "تعذر تسجيل محاولة الدخول بأمان. يرجى المحاولة لاحقاً." });
     }
     return res.status(500).json({ error: "INTERNAL_ERROR", message: process.env.NODE_ENV === "production" ? "Internal server error." : err.message });
   }
 });
 
-/**
- * POST /api/auth/refresh
- * Refreshes an access token using a valid, stored refresh token with rotation.
- */
 authRouter.post("/refresh", async (req: Request, res: Response) => {
   try {
     const { refreshToken } = req.body;
-    if (!refreshToken) {
-      return res.status(400).json({ error: "REFRESH_TOKEN_REQUIRED", message: "Refresh token is required." });
+
+    if (!refreshToken || typeof refreshToken !== "string") {
+      return res.status(400).json({
+        error: "REFRESH_TOKEN_REQUIRED",
+        message: "Refresh token is required."
+      });
     }
 
     let decoded: any;
     try {
       decoded = jwt.verify(refreshToken, getJwtRefreshSecret());
-    } catch (err) {
-      return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "Invalid or expired refresh token." });
+    } catch {
+      return res.status(401).json({
+        error: "INVALID_REFRESH_TOKEN",
+        message: "Invalid or expired refresh token."
+      });
+    }
+
+    if (!decoded || typeof decoded.userId !== "string" || !decoded.userId) {
+      return res.status(401).json({
+        error: "INVALID_REFRESH_TOKEN",
+        message: "Refresh token payload is invalid."
+      });
     }
 
     const refreshTokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+
     const record = await prisma.refreshToken.findUnique({
       where: { token: refreshTokenHash }
     });
 
-    if (!record || record.revoked || record.expiresAt < new Date()) {
-      return res.status(401).json({ error: "INVALID_REFRESH_TOKEN", message: "Refresh token is invalid, revoked, or expired." });
+    if (
+      !record ||
+      record.userId !== decoded.userId ||
+      record.revoked ||
+      record.expiresAt <= new Date()
+    ) {
+      return res.status(401).json({
+        error: "INVALID_REFRESH_TOKEN",
+        message: "Refresh token is invalid, revoked, expired, or does not match its user."
+      });
     }
 
     const user = await prisma.user.findUnique({
@@ -662,106 +669,207 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
     });
 
     if (!user) {
-      return res.status(401).json({ error: "USER_NOT_FOUND", message: "User not found." });
+      return res.status(401).json({
+        error: "USER_NOT_FOUND",
+        message: "User not found."
+      });
     }
 
     if (!user.isActive) {
-      return res.status(403).json({ error: "ACCOUNT_SUSPENDED", message: "Account is suspended." });
+      return res.status(403).json({
+        error: "ACCOUNT_SUSPENDED",
+        message: "Account is suspended."
+      });
     }
 
-    const tUser = await prisma.tenantUser.findFirst({
-      where: { userId: user.id }
+    const activeTenantMemberships = await prisma.tenantUser.findMany({
+      where: {
+        userId: user.id,
+        tenant: { isActive: true }
+      },
+      select: {
+        tenantId: true,
+        role: true
+      }
     });
-    const tenantId = tUser?.tenantId || null;
-    if (!tenantId) {
+
+    if (activeTenantMemberships.length === 0) {
       return res.status(403).json({
         error: "TRUSTED_TENANT_CONTEXT_REQUIRED",
         message: "No active tenant membership is available for this authenticated user."
       });
     }
 
-    // Preserve the current branch only when the user still has an active
-    // membership in that tenant. Otherwise use an active default membership.
-    const requestedBranchId = String(req.headers["x-branch-id"] || decoded.branchId || "").trim() || null;
-    const requestedBranchHeader = String(req.headers["x-branch-id"] || "").trim();
-    const requestedMembership = requestedBranchId
-      ? await prisma.branchUser.findFirst({
-          where: { userId: user.id, tenantId, branchId: requestedBranchId }
-        })
-      : null;
+    const tokenTenantId = typeof decoded.tenantId === "string"
+      ? decoded.tenantId.trim()
+      : "";
 
-    if (requestedBranchHeader && !requestedMembership) {
-      return res.status(403).json({
-        error: "BRANCH_MEMBERSHIP_REQUIRED",
-        message: "The selected branch is not assigned to this user in the authenticated tenant."
-      });
-    }
+    let selectedTenantMembership;
 
-    const requestedActiveBranch = requestedMembership
-      ? await prisma.branch.findFirst({
-          where: { id: requestedMembership.branchId, tenantId, isActive: true },
-          select: { id: true }
-        })
-      : null;
+    if (tokenTenantId) {
+      selectedTenantMembership = activeTenantMemberships.find(
+        (membership) => membership.tenantId === tokenTenantId
+      );
 
-    if (requestedBranchHeader && !requestedActiveBranch) {
-      return res.status(403).json({
-        error: "BRANCH_INACTIVE",
-        message: "The selected branch is not active in the authenticated tenant."
-      });
-    }
-
-    const fallbackMembership = requestedActiveBranch
-      ? requestedMembership
-      : await prisma.branchUser.findFirst({
-          where: { userId: user.id, tenantId, isDefault: true }
-        }) || await prisma.branchUser.findFirst({
-          where: { userId: user.id, tenantId }
+      if (!selectedTenantMembership) {
+        return res.status(403).json({
+          error: "TENANT_MEMBERSHIP_REQUIRED",
+          message: "The refresh token tenant is no longer assigned to this user."
         });
-    const activeBranch = requestedActiveBranch || (fallbackMembership
-      ? await prisma.branch.findFirst({
-          where: { id: fallbackMembership.branchId, tenantId, isActive: true },
-          select: { id: true }
-        })
-      : null);
-    const branchId = activeBranch?.id || null;
-
-    if (!tenantId || !branchId) {
-      return res.status(403).json({
-        error: "TRUSTED_BRANCH_CONTEXT_REQUIRED",
-        message: "No active branch membership is available for this authenticated tenant."
+      }
+    } else if (activeTenantMemberships.length === 1) {
+      // Legacy token without tenant context: allow only one active membership.
+      selectedTenantMembership = activeTenantMemberships[0];
+    } else {
+      return res.status(409).json({
+        error: "TENANT_SELECTION_REQUIRED",
+        message: "The refresh token has no unambiguous tenant context."
       });
     }
 
-    // Generate fresh access token with the same verified tenant + branch context.
+    const tenantId = selectedTenantMembership.tenantId;
+    const tenantMembershipRole = selectedTenantMembership.role?.trim() || null;
+
+    const authenticatedRole = resolveAuthenticatedRole(
+      user.role,
+      tenantMembershipRole,
+      activeTenantMemberships.length
+    );
+
+    if (!authenticatedRole) {
+      return res.status(403).json({
+        error: "TENANT_ROLE_REQUIRED",
+        message: "The authenticated tenant membership does not have a valid operational role."
+      });
+    }
+
+    const requestedBranchHeader = typeof req.headers["x-branch-id"] === "string"
+      ? req.headers["x-branch-id"].trim()
+      : "";
+
+    const tokenBranchId = typeof decoded.branchId === "string"
+      ? decoded.branchId.trim()
+      : "";
+
+    const requestedBranchId = requestedBranchHeader || tokenBranchId;
+
+    const branchMemberships = await prisma.branchUser.findMany({
+      where: { userId: user.id, tenantId },
+      select: {
+        branchId: true,
+        isDefault: true
+      }
+    });
+
+    const activeBranches = branchMemberships.length > 0
+      ? await prisma.branch.findMany({
+          where: {
+            tenantId,
+            isActive: true,
+            id: { in: branchMemberships.map((membership) => membership.branchId) }
+          },
+          select: { id: true }
+        })
+      : [];
+
+    const activeBranchIds = new Set(activeBranches.map((branch) => branch.id));
+
+    const activeBranchMemberships = branchMemberships.filter(
+      (membership) => activeBranchIds.has(membership.branchId)
+    );
+
+    let branchId: string | null = null;
+
+    if (requestedBranchId) {
+      const requestedMembership = branchMemberships.find(
+        (membership) => membership.branchId === requestedBranchId
+      );
+
+      if (!requestedMembership) {
+        return res.status(403).json({
+          error: "BRANCH_MEMBERSHIP_REQUIRED",
+          message: "The selected branch is not assigned to this user in the authenticated tenant."
+        });
+      }
+
+      if (!activeBranchIds.has(requestedBranchId)) {
+        return res.status(403).json({
+          error: "BRANCH_INACTIVE",
+          message: "The selected branch is not active in the authenticated tenant."
+        });
+      }
+
+      branchId = requestedBranchId;
+    } else {
+      const defaultMemberships = activeBranchMemberships.filter(
+        (membership) => membership.isDefault
+      );
+
+      if (defaultMemberships.length === 1) {
+        branchId = defaultMemberships[0].branchId;
+      } else if (defaultMemberships.length > 1) {
+        return res.status(409).json({
+          error: "BRANCH_SELECTION_REQUIRED",
+          message: "More than one default branch is assigned. Select a branch."
+        });
+      } else if (activeBranchMemberships.length === 1) {
+        branchId = activeBranchMemberships[0].branchId;
+      } else if (activeBranchMemberships.length > 1) {
+        return res.status(409).json({
+          error: "BRANCH_SELECTION_REQUIRED",
+          message: "Select a branch before refreshing the session."
+        });
+      } else {
+        return res.status(403).json({
+          error: "TRUSTED_BRANCH_CONTEXT_REQUIRED",
+          message: "No active branch membership is available for this authenticated user."
+        });
+      }
+    }
+
     const accessToken = jwt.sign(
-      { userId: user.id, username: user.username, role: user.role, tenantId, branchId, jti: crypto.randomUUID() },
+      {
+        userId: user.id,
+        username: user.username,
+        role: authenticatedRole,
+        tenantId,
+        branchId,
+        jti: crypto.randomUUID()
+      },
       getJwtSecret(),
       { expiresIn: "4h" }
     );
 
-    // Rotate refresh token while preserving the verified branch context.
     const newRefreshToken = jwt.sign(
-      { userId: user.id, tenantId, branchId, jti: crypto.randomUUID() },
+      {
+        userId: user.id,
+        tenantId,
+        branchId,
+        jti: crypto.randomUUID()
+      },
       getJwtRefreshSecret(),
       { expiresIn: "7d" }
     );
+
     const newRefreshTokenHash = crypto.createHash("sha256").update(newRefreshToken).digest("hex");
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
-    // Consume the old token exactly once and persist its replacement atomically.
+    // Consume the old token and create its replacement atomically.
     const rotationSucceeded = await prisma.$transaction(async (tx) => {
       const consumed = await tx.refreshToken.deleteMany({
         where: {
           id: record.id,
+          userId: user.id,
           token: refreshTokenHash,
           revoked: false,
           expiresAt: { gt: new Date() }
         }
       });
 
-      if (consumed.count !== 1) return false;
+      if (consumed.count !== 1) {
+        return false;
+      }
 
       await tx.refreshToken.create({
         data: {
@@ -770,6 +878,7 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
           expiresAt
         }
       });
+
       return true;
     });
 
@@ -786,7 +895,7 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
       user: {
         id: user.id,
         username: user.username,
-        role: user.role,
+        role: authenticatedRole,
         tenantId,
         branchId,
         isActive: user.isActive,
@@ -794,14 +903,12 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
       }
     });
   } catch (err: any) {
-    return res.status(500).json({ error: "INTERNAL_ERROR", message: err.message });
+    return res.status(500).json({
+      error: "INTERNAL_ERROR",
+      message: process.env.NODE_ENV === "production" ? "Internal server error." : err.message
+    });
   }
 });
-
-/**
- * POST /api/auth/logout
- * Destroys session / refresh token
- */
 authRouter.post("/logout", async (req: Request, res: Response) => {
   try {
     const { refreshToken } = req.body;

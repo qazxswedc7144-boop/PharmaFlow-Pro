@@ -5,8 +5,9 @@ import fs from 'fs/promises';
 import crypto from 'crypto';
 import { EncryptionService } from '../security/encryption.service.js';
 import { prisma } from '../database/prisma.js';
-import { authenticateToken, requireRoles, AuthenticatedRequest } from '../middleware/auth.middleware.js';
-import { Role } from '@prisma/client';
+import { authenticateToken, AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { AuthorizationService } from '../services/rbac/authorization.service.js';
+import { requirePermission } from '../middleware/permission.middleware.js';
 
 const router = Router();
 
@@ -30,7 +31,52 @@ const heavyOperationLimiter = rateLimit({
   message: { status: 'error', code: 'SEC_HEAVY_RATE_LIMIT_EXCEEDED', message: 'عدد كبير من العمليات الثقيلة. يرجى الانتظار.' }
 });
 
+
 router.use(standardRateLimiter);
+
+/**
+ * Backups are tenant-scoped by default. Cross-tenant backup access is a
+ * platform capability and must use platform.backup.manage, never a tenant role.
+ */
+async function requireBackupManagement(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const authReq = req as AuthenticatedRequest;
+  if (!authReq.user) {
+    res.status(401).json({ status: 'error', code: 'UNAUTHORIZED' });
+    return;
+  }
+
+  const targetTenantId = String(
+    req.body?.tenantId || req.query?.tenantId || authReq.user.tenantId || ''
+  ).trim();
+  if (!targetTenantId) {
+    res.status(400).json({ status: 'error', code: 'BACKUP_TENANT_REQUIRED' });
+    return;
+  }
+
+  const sameTenant = Boolean(authReq.user.tenantId && authReq.user.tenantId === targetTenantId);
+  const requiredPermission = sameTenant ? 'settings.backup.manage' : 'platform.backup.manage';
+  const allowed = await AuthorizationService.can(
+    {
+      userId: authReq.user.userId,
+      username: authReq.user.username,
+      role: authReq.user.role,
+      tenantId: authReq.user.tenantId
+    },
+    requiredPermission,
+    { tenantId: authReq.user.tenantId || undefined }
+  );
+
+  if (!allowed) {
+    res.status(403).json({
+      status: 'error',
+      code: 'BACKUP_PERMISSION_DENIED',
+      requiredPermission
+    });
+    return;
+  }
+
+  next();
+}
 
 const validateRawPayload = (req: Request, res: Response, next: NextFunction): void => {
   const { text } = req.body;
@@ -41,7 +87,7 @@ const validateRawPayload = (req: Request, res: Response, next: NextFunction): vo
   next();
 };
 
-router.post('/encrypt', authenticateToken, validateRawPayload, (req: Request, res: Response) => {
+router.post('/encrypt', authenticateToken, requirePermission("settings.security.view"), validateRawPayload, (req: Request, res: Response) => {
   try {
     const { text } = req.body;
     const encrypted = EncryptionService.encrypt(text);
@@ -51,7 +97,7 @@ router.post('/encrypt', authenticateToken, validateRawPayload, (req: Request, re
   }
 });
 
-router.post('/decrypt', authenticateToken, (req: Request, res: Response) => {
+router.post('/decrypt', authenticateToken, requirePermission("settings.security.view"), (req: Request, res: Response) => {
   try {
     const { iv, encryptedData, authTag } = req.body;
     if (!iv || !encryptedData || !authTag) {
@@ -64,7 +110,7 @@ router.post('/decrypt', authenticateToken, (req: Request, res: Response) => {
   }
 });
 
-router.post('/encrypt-backup', authenticateToken, heavyOperationLimiter, validateRawPayload, (req: Request, res: Response) => {
+router.post('/encrypt-backup', authenticateToken, requirePermission("settings.security.view"), heavyOperationLimiter, validateRawPayload, (req: Request, res: Response) => {
   try {
     const { text, password } = req.body;
     const encrypted = EncryptionService.encryptBackup(text, password);
@@ -74,7 +120,7 @@ router.post('/encrypt-backup', authenticateToken, heavyOperationLimiter, validat
   }
 });
 
-router.post('/decrypt-backup', authenticateToken, heavyOperationLimiter, (req: Request, res: Response) => {
+router.post('/decrypt-backup', authenticateToken, requirePermission("settings.security.view"), heavyOperationLimiter, (req: Request, res: Response) => {
   try {
     const { salt, iv, encrypted_data, password } = req.body;
     if (!salt || !iv || !encrypted_data) {
@@ -87,7 +133,7 @@ router.post('/decrypt-backup', authenticateToken, heavyOperationLimiter, (req: R
   }
 });
 
-router.post('/crash', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/crash', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { branchId, route, deviceFingerprint, appVersion, stackTrace, errorMessage, timestamp } = req.body;
     const tenantId = req.user!.tenantId;
@@ -115,7 +161,7 @@ router.post('/crash', authenticateToken, async (req: AuthenticatedRequest, res: 
   }
 });
 
-router.post('/device/register', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/device/register', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceId, branchId, deviceName, androidVersion, appVersion } = req.body;
     const tenantId = req.user!.tenantId;
@@ -173,7 +219,7 @@ router.post('/device/register', authenticateToken, async (req: AuthenticatedRequ
   }
 });
 
-router.get('/device/status/:deviceId', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/device/status/:deviceId', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceId } = req.params;
     const tenantId = req.user!.tenantId;
@@ -188,7 +234,7 @@ router.get('/device/status/:deviceId', authenticateToken, async (req: Authentica
   }
 });
 
-router.get('/devices', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.get('/devices', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId;
     const devices = await prisma.deviceRegistration.findMany({ where: { tenantId }, orderBy: { lastSync: 'desc' } });
@@ -198,7 +244,7 @@ router.get('/devices', authenticateToken, async (req: AuthenticatedRequest, res:
   }
 });
 
-router.post('/license/generate', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/license/generate', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceFingerprint, expiryDate } = req.body;
     const tenantId = req.user!.tenantId;
@@ -218,7 +264,7 @@ router.post('/license/generate', authenticateToken, async (req: AuthenticatedReq
     return res.status(500).json({ status: 'error', code: 'LICENSE_GENERATE_FAIL', message: 'Failed to generate signature.' });
   }
 });
-router.post('/license/verify', authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/license/verify', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceFingerprint, expiryDate, signature } = req.body;
     const tenantId = req.user!.tenantId;
@@ -243,15 +289,11 @@ router.post('/license/verify', authenticateToken, async (req: AuthenticatedReque
   }
 });
 
-router.post('/backup/upload', authenticateToken, heavyOperationLimiter, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/backup/upload', authenticateToken, heavyOperationLimiter, requireBackupManagement, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { tenantId, filename, payload } = req.body;
     if (!tenantId || !filename || !payload) {
       return res.status(400).json({ status: 'error', code: 'BACKUP_UPLOAD_BAD_INPUT', message: 'Missing parameters.' });
-    }
-
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
-      return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized access.' });
     }
 
     const safeTenantId = path.basename(String(tenantId).trim());
@@ -305,14 +347,10 @@ router.post('/backup/upload', authenticateToken, heavyOperationLimiter, requireR
   }
 });
 
-router.get('/backup/list', authenticateToken, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.get('/backup/list', authenticateToken, requireBackupManagement, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = (req.query.tenantId as string) || req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ status: 'error', code: 'BACKUP_LIST_MISSING_TENANT', message: 'tenantId required.' });
-
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
-      return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized.' });
-    }
 
     const safeTenantId = path.basename(String(tenantId).trim());
     const baseDir = path.join('/tmp', 'backups_cloud_simulated');
@@ -335,7 +373,7 @@ router.get('/backup/list', authenticateToken, requireRoles([Role.PLATFORM_OWNER,
   }
 });
 
-router.get('/backup/download', authenticateToken, heavyOperationLimiter, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.get('/backup/download', authenticateToken, heavyOperationLimiter, requireBackupManagement, async (req: AuthenticatedRequest, res: Response) => {
   let tenantId = '';
   let filename = '';
   try {
@@ -343,10 +381,6 @@ router.get('/backup/download', authenticateToken, heavyOperationLimiter, require
     filename = req.query.filename as string || '';
 
     if (!tenantId || !filename) return res.status(400).json({ status: 'error', code: 'BACKUP_DOWNLOAD_BAD_INPUT', message: 'Missing parameters.' });
-
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
-      return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized.' });
-    }
 
     const safeTenantId = path.basename(String(tenantId).trim());
     const safeFilename = path.basename(String(filename).trim());
@@ -377,7 +411,7 @@ router.get('/backup/download', authenticateToken, heavyOperationLimiter, require
   }
 });
 
-router.get('/backup/verify', authenticateToken, heavyOperationLimiter, requireRoles([Role.PLATFORM_OWNER, Role.TENANT_ADMIN, Role.ADMIN]), async (req: AuthenticatedRequest, res: Response) => {
+router.get('/backup/verify', authenticateToken, heavyOperationLimiter, requireBackupManagement, async (req: AuthenticatedRequest, res: Response) => {
   let tenantId = '';
   let filename = '';
   try {
@@ -386,10 +420,6 @@ router.get('/backup/verify', authenticateToken, heavyOperationLimiter, requireRo
     const expectedChecksum = (req.query.checksum as string) || '';
 
     if (!tenantId || !filename) return res.status(400).json({ status: 'error', code: 'BACKUP_VERIFY_BAD_INPUT', message: 'Missing parameters.' });
-
-    if (req.user?.tenantId && req.user.tenantId !== tenantId && req.user.role !== Role.PLATFORM_OWNER) {
-      return res.status(403).json({ status: 'error', code: 'TENANT_MISMATCH', message: 'Unauthorized.' });
-    }
 
     const safeTenantId = path.basename(String(tenantId).trim());
     const safeFilename = path.basename(String(filename).trim());

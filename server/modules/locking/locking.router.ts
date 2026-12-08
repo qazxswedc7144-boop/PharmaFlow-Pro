@@ -2,6 +2,7 @@
 
 import { Router, Response } from "express";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
+import { requireLockTypePermission } from "../../middleware/permission.middleware.js";
 import { Role } from "@prisma/client";
 import { LockingService } from "./locking.service.js";
 
@@ -16,7 +17,7 @@ lockingRouter.use(authenticateToken);
  */
 lockingRouter.post(
   "/acquire",
-  requireRoles([Role.ADMIN, Role.INVENTORY_MANAGER, Role.ACCOUNTANT]),
+  requireLockTypePermission(),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { key, branchId, ttl, lockType, idempotencyKey } = req.body;

@@ -26,6 +26,18 @@ describe('ProductApplicationWorkflow local commit boundary', () => {
     })).rejects.toThrow('PRODUCT_PERMISSION_REQUIRED:');
   });
 
+  it('does not treat a legacy ALL claim as a product permission grant', async () => {
+    vi.spyOn(useAuthStore, 'getState').mockReturnValue({
+      hasPermission: () => false,
+      user: { permissions: ['ALL'] }
+    } as any);
+
+    await expect(productApplicationWorkflow.validateBusinessRules({
+      product: { id: 'PROD-ALL-1', name: 'Test product' } as any,
+      isNew: true
+    })).rejects.toThrow('PRODUCT_PERMISSION_REQUIRED:');
+  });
+
   it('owns product sync enqueue inside the same local transaction', () => {
     expect(productApplicationWorkflow.syncHandledInDomainTransaction).toBe(true);
     expect(typeof productApplicationWorkflow.localExecutionGuard).toBe('function');
