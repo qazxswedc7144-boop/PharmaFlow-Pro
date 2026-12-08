@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_SECTIONS, GeneralTab, RegionalSettingsTab, PerformanceTab, DeveloperTab, SubscriptionTab } from './settingsSectionsMetadata';
+import { SETTINGS_SECTIONS, GeneralTab, RegionalSettingsTab, PerformanceTab, DeveloperTab, SubscriptionTab, normalizeSettingsSectionId } from './settingsSectionsMetadata';
 
 const section = (id: string) => SETTINGS_SECTIONS.find((item) => item.id === id);
 
@@ -37,4 +37,15 @@ describe('Settings sections separation', () => {
     const components = ['general', 'regional', 'performance', 'developer'].map((id) => section(id)?.component);
     expect(new Set(components).size).toBe(4);
   });
+  it('normalizes legacy currency and datetime route identifiers to the regional section', () => {
+    expect(normalizeSettingsSectionId('currency')).toBe('regional');
+    expect(normalizeSettingsSectionId('datetime')).toBe('regional');
+    expect(normalizeSettingsSectionId('regional')).toBe('regional');
+  });
+
+  it('falls back to general for an unknown or empty section identifier', () => {
+    expect(normalizeSettingsSectionId('unknown-section')).toBe('general');
+    expect(normalizeSettingsSectionId(undefined)).toBe('general');
+  });
+
 });

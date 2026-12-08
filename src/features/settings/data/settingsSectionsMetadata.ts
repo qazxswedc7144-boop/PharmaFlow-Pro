@@ -160,3 +160,17 @@ export const SETTINGS_SECTIONS: SettingsSectionItem[] = [
     component: SubscriptionTab
   }
 ];
+
+
+// Backward-compatible route aliases for links and persisted navigation state.
+const SETTINGS_SECTION_ALIASES: Record<string, string> = {
+  currency: 'regional',
+  datetime: 'regional'
+};
+
+export const normalizeSettingsSectionId = (sectionId?: string | null): string => {
+  const normalized = String(sectionId || '').trim().toLowerCase();
+  if (!normalized) return 'general';
+  const canonical = SETTINGS_SECTION_ALIASES[normalized] || normalized;
+  return SETTINGS_SECTIONS.some(section => section.id === canonical) ? canonical : 'general';
+};

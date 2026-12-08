@@ -2,7 +2,7 @@ import { useState, Suspense, useMemo, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { LoadingSkeleton } from '../components/shared/SettingsUI';
-import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from '../data/settingsSectionsMetadata';
+import { SETTINGS_GROUPS, SETTINGS_SECTIONS, normalizeSettingsSectionId } from '../data/settingsSectionsMetadata';
 
 import { SettingsHeader } from '../components/navigation/SettingsHeader';
 import { SettingsGroupCard } from '../components/navigation/SettingsGroupCard';
@@ -25,7 +25,7 @@ interface SettingsModuleProps {
 export default function SettingsModule({ onNavigate, initialTab }: SettingsModuleProps) {
   const { success, error } = useToast();
 
-  const [activeTab, setActiveTab] = useState<string>(initialTab || 'general');
+  const [activeTab, setActiveTab] = useState<string>(() => normalizeSettingsSectionId(initialTab));
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(initialTab ? 'detail' : 'list');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -45,16 +45,17 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   useEffect(() => {
     if (!initialTab) return;
 
-    setActiveTab(initialTab);
+    const canonicalTab = normalizeSettingsSectionId(initialTab);
+    setActiveTab(canonicalTab);
     setMobileView('detail');
 
     if (!isMobileViewport) return;
 
     if (!detailHistoryInitializedRef.current) {
-      pushSettingsDetailHistory(window.history, initialTab, window.location.href);
+      pushSettingsDetailHistory(window.history, canonicalTab, window.location.href);
       detailHistoryInitializedRef.current = true;
     } else if (isSettingsDetailHistoryState(window.history.state)) {
-      replaceSettingsDetailHistory(window.history, initialTab, window.location.href);
+      replaceSettingsDetailHistory(window.history, canonicalTab, window.location.href);
     }
   }, [initialTab, isMobileViewport]);
 
