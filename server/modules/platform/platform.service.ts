@@ -19,6 +19,7 @@ import { PlatformAuditService } from './platform-audit.service.js';
 import { DeviceService } from '../sync/device.service.js';
 import { SyncMetricsService } from '../sync/sync-metrics.service.js';
 import { SaasService } from '../saas/saas.service.js';
+import { getSubscriptionPlanDefinition, SAAS_PLAN_CATALOG } from '../../../src/shared/saas/planCatalog.js';
 
 export class PlatformService {
   // In-memory states for operations when database is in transition or cached
@@ -348,7 +349,7 @@ export class PlatformService {
           subscriptionEndDate: new Date(Date.now() + 20 * 86400000).toISOString(),
           isTrial: true,
           branchesCount: 1,
-          usersCount: 2,
+          usersCount: 1,
           devicesCount: 1,
           lastSyncAt: new Date(Date.now() - 1800000).toISOString(),
           storageUsageKb: 850,
@@ -377,7 +378,7 @@ export class PlatformService {
           lastSyncAt: new Date(Date.now() - 86400000 * 6).toISOString(),
           storageUsageKb: 620,
           transactionCount: 190,
-          transactionLimit: 10000
+          transactionLimit: -1
         }
       ];
 
@@ -403,14 +404,15 @@ export class PlatformService {
     const summaries: PlatformTenantSummary[] = tenantsList.map((t: any) => {
       const activeSub = t.subscriptions?.[0];
       const planCode = activeSub?.plan?.code || 'TRIAL';
-      const planName = activeSub?.plan?.name || 'خطة تجريبية';
-      const isTrial = planCode === 'TRIAL';
+      const planDefinition = SAAS_PLAN_CATALOG[planCode as keyof typeof SAAS_PLAN_CATALOG] || SAAS_PLAN_CATALOG.TRIAL;
+      const planName = planDefinition.name;
+      const isTrial = planDefinition.code === 'TRIAL';
       const subEndDate = activeSub?.endDate ? new Date(activeSub.endDate).toISOString() : new Date(Date.now() + 30 * 86400000).toISOString();
 
       let status: TenantLifecycleStatus = 'ACTIVE';
       if (!t.isActive) status = 'SUSPENDED';
+      else if (new Date(subEndDate).getTime() <= now.getTime()) status = 'EXPIRED';
       else if (isTrial) status = 'TRIAL';
-      else if (new Date(subEndDate) < now) status = 'EXPIRED';
 
       return {
         id: t.id,
@@ -434,7 +436,7 @@ export class PlatformService {
         lastSyncAt: new Date().toISOString(),
         storageUsageKb: 1024 + (t.branches?.length || 1) * 512,
         transactionCount: t.usageCounters?.[0]?.transactionCount || 0,
-        transactionLimit: activeSub?.plan?.transactionLimit ?? 200
+        transactionLimit: planDefinition.transactionLimit
       };
     });
 
@@ -494,8 +496,8 @@ export class PlatformService {
       licenseKey: `LIC-${tenantId.slice(0, 6).toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`,
       planCode: summary.planCode,
       status: summary.isActive ? 'ACTIVE' : 'SUSPENDED',
-      maxBranches: summary.planCode === 'ENTERPRISE' ? 20 : summary.planCode === 'BUSINESS' ? 5 : 2,
-      maxUsers: summary.planCode === 'ENTERPRISE' ? 100 : summary.planCode === 'BUSINESS' ? 20 : 5,
+      maxBranches: SAAS_PLAN_CATALOG[summary.planCode as keyof typeof SAAS_PLAN_CATALOG]?.maxBranches ?? SAAS_PLAN_CATALOG.TRIAL.maxBranches,
+      maxUsers: SAAS_PLAN_CATALOG[summary.planCode as keyof typeof SAAS_PLAN_CATALOG]?.maxUsers ?? SAAS_PLAN_CATALOG.TRIAL.maxUsers,
       maxDevices: summary.planCode === 'ENTERPRISE' ? 50 : summary.planCode === 'BUSINESS' ? 10 : 3,
       features: ['FHIR_API', 'MULTI_BRANCH', 'OFFLINE_SYNC', 'FINANCIAL_REPORTS', 'AI_COPILOT'],
       issuedAt: summary.createdAt,
@@ -546,7 +548,7 @@ export class PlatformService {
     const saltRounds = 10;
     const pwd = data.adminPassword || 'Admin@123456';
     const passwordHash = await bcrypt.hash(pwd, saltRounds);
-    const planCode = data.planCode || 'TRIAL';
+    const planCode = 'TRIAL';
 
     // Execute standard SaaS registration workflow
     const result = await SaasService.registerTenantWorkflow({
@@ -557,7 +559,7 @@ export class PlatformService {
       planCode
     });
 
-    const licenseSignature = this.generateLicenseSignature(result.tenant.id, planCode, new Date(Date.now() + (data.trialDays || 30) * 86400000).toISOString());
+    const licenseSignature = this.generateLicenseSignature(result.tenant.id, 'TRIAL', new Date(Date.now() + 30 * 86400000).toISOString());
 
     // Record Platform Audit
     await PlatformAuditService.recordEvent({
@@ -652,50 +654,18 @@ export class PlatformService {
     if (!params.tenantId || !params.newPlanCode) {
       throw new Error('معرف المستأجر ورمز الخطة مطلوبان.');
     }
-
-    await SaasService.seedSubscriptionPlans().catch(() => {});
-
-    let plan: any = null;
-    if (prisma.isConnected && prisma.isConnected() && (prisma as any).subscriptionPlan) {
-      plan = await (prisma as any).subscriptionPlan.findUnique({
-        where: { code: params.newPlanCode }
-      }).catch(() => null);
+    const definition = getSubscriptionPlanDefinition(params.newPlanCode);
+    const requestedDays = params.durationDays ?? definition.durationDays;
+    if (!Number.isInteger(requestedDays) || requestedDays < 1 || requestedDays > 1825) {
+      throw new Error('مدة الاشتراك غير صالحة.');
     }
+    const durationMonths = Math.max(1, Math.min(60, Math.round(requestedDays / 30)));
+    const activation = await SaasService.activateSubscription({
+      tenantId: params.tenantId,
+      planCode: definition.code,
+      durationMonths,
+    });
 
-    if (!plan) {
-      plan = {
-        id: `plan_${params.newPlanCode.toLowerCase()}`,
-        code: params.newPlanCode,
-        name: params.newPlanCode === 'ENTERPRISE' ? 'خطة المؤسسات القوية' : params.newPlanCode === 'BUSINESS' ? 'خطة الأعمال' : 'خطة أساسية',
-        durationDays: params.durationDays || (params.newPlanCode === 'ENTERPRISE' ? 365 : 30)
-      };
-    }
-
-    const startDate = new Date();
-    const endDate = new Date();
-    endDate.setDate(endDate.getDate() + (params.durationDays || plan.durationDays || 30));
-
-    let subRecord: any = { tenantId: params.tenantId, planId: plan.id, startDate, endDate, isActive: true };
-
-    if (prisma.isConnected && prisma.isConnected() && (prisma as any).tenantSubscription) {
-      try {
-        subRecord = await (prisma as any).tenantSubscription.create({
-          data: {
-            tenantId: params.tenantId,
-            planId: plan.id,
-            startDate,
-            endDate,
-            isActive: true
-          }
-        });
-      } catch (err: any) {
-        console.warn('[PlatformService] DB subscription create warning:', err.message);
-      }
-    }
-
-    const newSig = this.generateLicenseSignature(params.tenantId, params.newPlanCode, endDate.toISOString());
-
-    // Record Audit
     await PlatformAuditService.recordEvent({
       actorId: params.actorId,
       actorUsername: params.actorUsername,
@@ -704,22 +674,23 @@ export class PlatformService {
       resourceId: params.tenantId,
       tenantId: params.tenantId,
       after: {
-        newPlan: params.newPlanCode,
-        startDate: startDate.toISOString(),
-        endDate: endDate.toISOString(),
-        reason: params.reason
+        newPlan: definition.code,
+        durationMonths,
+        startDate: activation.startsAt.toISOString(),
+        endDate: activation.expiresAt.toISOString(),
+        reason: params.reason,
       },
       severity: 'MEDIUM',
-      ipAddress: params.ipAddress
+      ipAddress: params.ipAddress,
     });
 
     return {
       success: true,
-      subscription: subRecord,
+      subscription: activation.subscription,
       license: {
-        signature: newSig,
-        expiresAt: endDate.toISOString()
-      }
+        licenseKey: activation.licenseKey,
+        expiresAt: activation.expiresAt.toISOString(),
+      },
     };
   }
 

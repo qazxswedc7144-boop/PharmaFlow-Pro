@@ -1,138 +1,291 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  planUpsert: vi.fn(),
-  planFindUnique: vi.fn(),
-  tenantCreate: vi.fn(),
-  userCreate: vi.fn(),
-  tenantUserCreate: vi.fn(),
-  branchCreate: vi.fn(),
-  branchSettingsCreate: vi.fn(),
-  branchUserCreate: vi.fn(),
-  tenantSubscriptionCreate: vi.fn(),
-  licenseCreate: vi.fn(),
-  usageCounterCreate: vi.fn(),
-  accountCreate: vi.fn(),
-  subscriptionFindFirst: vi.fn(),
-  usageCounterFindUnique: vi.fn()
-}));
+const mocks = vi.hoisted(() => {
+  const tx = {
+    subscriptionPlan: { upsert: vi.fn(), findUnique: vi.fn() },
+    tenant: { create: vi.fn(), findUnique: vi.fn() },
+    user: { create: vi.fn(), findUnique: vi.fn() },
+    tenantUser: { create: vi.fn() },
+    branch: { create: vi.fn(), findFirst: vi.fn() },
+    branchSettings: { create: vi.fn() },
+    branchUser: { create: vi.fn() },
+    tenantSubscription: { create: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn() },
+    license: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+    usageCounter: { create: vi.fn(), findUnique: vi.fn() },
+    account: { create: vi.fn() },
+  };
+  return {
+    tx,
+    transaction: vi.fn(),
+    planUpsert: tx.subscriptionPlan.upsert,
+    planFindUnique: tx.subscriptionPlan.findUnique,
+    tenantCreate: tx.tenant.create,
+    tenantFindUnique: tx.tenant.findUnique,
+    userCreate: tx.user.create,
+    userFindUnique: tx.user.findUnique,
+    tenantUserCreate: tx.tenantUser.create,
+    branchCreate: tx.branch.create,
+    branchFindFirst: tx.branch.findFirst,
+    branchSettingsCreate: tx.branchSettings.create,
+    branchUserCreate: tx.branchUser.create,
+    tenantSubscriptionCreate: tx.tenantSubscription.create,
+    tenantSubscriptionUpdateMany: tx.tenantSubscription.updateMany,
+    subscriptionFindFirst: tx.tenantSubscription.findFirst,
+    licenseCreate: tx.license.create,
+    licenseFindFirst: tx.license.findFirst,
+    licenseUpdate: tx.license.update,
+    licenseUpdateMany: tx.license.updateMany,
+    usageCounterCreate: tx.usageCounter.create,
+    usageCounterFindUnique: tx.usageCounter.findUnique,
+    accountCreate: tx.account.create,
+  };
+});
 
 vi.mock("../../database/prisma.js", () => ({
   prisma: {
-    subscriptionPlan: {
-      upsert: mocks.planUpsert,
-      findUnique: mocks.planFindUnique
-    },
-    tenant: { create: mocks.tenantCreate },
-    user: { create: mocks.userCreate },
+    $transaction: mocks.transaction,
+    subscriptionPlan: { upsert: mocks.planUpsert, findUnique: mocks.planFindUnique },
+    tenant: { create: mocks.tenantCreate, findUnique: mocks.tenantFindUnique, count: vi.fn() },
+    user: { create: mocks.userCreate, findUnique: mocks.userFindUnique },
     tenantUser: { create: mocks.tenantUserCreate },
-    branch: { create: mocks.branchCreate },
+    branch: { create: mocks.branchCreate, findFirst: mocks.branchFindFirst, count: vi.fn() },
     branchSettings: { create: mocks.branchSettingsCreate },
     branchUser: { create: mocks.branchUserCreate },
     tenantSubscription: {
       create: mocks.tenantSubscriptionCreate,
-      findFirst: mocks.subscriptionFindFirst
+      updateMany: mocks.tenantSubscriptionUpdateMany,
+      findFirst: mocks.subscriptionFindFirst,
+      count: vi.fn(),
+      findMany: vi.fn(),
     },
-    license: { create: mocks.licenseCreate },
-    usageCounter: {
-      create: mocks.usageCounterCreate,
-      findUnique: mocks.usageCounterFindUnique
-    },
-    account: { create: mocks.accountCreate }
-  }
+    license: { create: mocks.licenseCreate, findFirst: mocks.licenseFindFirst, update: mocks.licenseUpdate, updateMany: mocks.licenseUpdateMany },
+    usageCounter: { create: mocks.usageCounterCreate, findUnique: mocks.usageCounterFindUnique, findMany: vi.fn() },
+    account: { create: mocks.accountCreate },
+    product: { count: vi.fn() },
+    invoice: { count: vi.fn() },
+  },
 }));
 
 import { SaasService } from "./saas.service.js";
+import { SAAS_PLAN_CATALOG, SAAS_WARNING_THRESHOLD } from "../../../src/shared/saas/planCatalog.js";
 
-describe("SaaS trial subscription provisioning", () => {
+describe("SaaS subscription plan catalog and provisioning", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
     mocks.planUpsert.mockResolvedValue({});
-    mocks.planFindUnique.mockResolvedValue({
-      id: "trial-plan-id",
-      code: "TRIAL",
-      name: "خطة تجريبية",
-      durationDays: 30,
-      transactionLimit: 200
-    });
+    mocks.planFindUnique.mockImplementation(async ({ where }: any) => ({
+      id: `${where.code.toLowerCase()}-plan-id`,
+      code: where.code,
+      name: where.code === "TRIAL" ? "خطة تجريبية" : where.code,
+      durationDays: SAAS_PLAN_CATALOG[where.code as keyof typeof SAAS_PLAN_CATALOG]?.durationDays || 30,
+      transactionLimit: SAAS_PLAN_CATALOG[where.code as keyof typeof SAAS_PLAN_CATALOG]?.transactionLimit ?? -1,
+    }));
     mocks.tenantCreate.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
     mocks.userCreate.mockResolvedValue({ id: "owner-preview-test", username: "preview_owner", role: "TENANT_ADMIN" });
+    mocks.userFindUnique.mockResolvedValue({ role: "PLATFORM_OWNER", isActive: true });
     mocks.tenantUserCreate.mockResolvedValue({});
     mocks.branchCreate.mockResolvedValue({ id: "branch-preview-test", code: "BRH-TEST", name: "Main" });
+    mocks.branchFindFirst.mockResolvedValue({ name: "Main" });
     mocks.branchSettingsCreate.mockResolvedValue({});
     mocks.branchUserCreate.mockResolvedValue({});
-    mocks.tenantSubscriptionCreate.mockResolvedValue({});
+    mocks.tenantSubscriptionCreate.mockResolvedValue({ id: "subscription-1" });
+    mocks.tenantSubscriptionUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.subscriptionFindFirst.mockResolvedValue(null);
     mocks.licenseCreate.mockResolvedValue({});
+    mocks.licenseFindFirst.mockResolvedValue(null);
+    mocks.licenseUpdate.mockResolvedValue({});
+    mocks.licenseUpdateMany.mockResolvedValue({ count: 1 });
     mocks.usageCounterCreate.mockResolvedValue({});
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 0 });
     mocks.accountCreate.mockResolvedValue({});
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
+  afterEach(() => vi.restoreAllMocks());
+
+  it("defines the exact canonical plan limits", () => {
+    expect(SAAS_PLAN_CATALOG.TRIAL).toMatchObject({
+      transactionLimit: 200, warningThreshold: 180, durationDays: 30, maxBranches: 1, maxUsers: 1
+    });
+    expect(SAAS_PLAN_CATALOG.BASIC).toMatchObject({ transactionLimit: -1, maxBranches: 1, maxUsers: 3 });
+    expect(SAAS_PLAN_CATALOG.BUSINESS).toMatchObject({ transactionLimit: -1, maxBranches: 5, maxUsers: 15 });
+    expect(SAAS_PLAN_CATALOG.ENTERPRISE).toMatchObject({ transactionLimit: -1, maxBranches: -1, maxUsers: -1 });
+    expect(SAAS_WARNING_THRESHOLD).toBe(180);
   });
 
-  it("provisions a new tenant with an active TRIAL subscription and a fresh usage counter", async () => {
+  it("creates only missing plan rows without overwriting existing plan values", async () => {
+    await SaasService.seedSubscriptionPlans();
+    expect(mocks.planUpsert).toHaveBeenCalledTimes(4);
+    const trialUpsert = mocks.planUpsert.mock.calls.find(([args]: any[]) => args.where.code === "TRIAL")?.[0];
+    const basicUpsert = mocks.planUpsert.mock.calls.find(([args]: any[]) => args.where.code === "BASIC")?.[0];
+    expect(trialUpsert.update).toEqual({ transactionLimit: 200, durationDays: 30 });
+    expect(basicUpsert.update).toEqual({ transactionLimit: -1 });
+    expect(basicUpsert.update).not.toHaveProperty("price");
+    expect(basicUpsert.update).not.toHaveProperty("name");
+  });
+
+  it("provisions a new tenant, branch, owner, trial subscription and license atomically", async () => {
     await SaasService.registerTenantWorkflow({
       username: "preview_owner",
       passwordHash: "test-hash",
       tenantName: "Preview Test Tenant",
       branchName: "Main",
-      planCode: "TRIAL"
+      planCode: "BUSINESS",
     });
 
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.planFindUnique).toHaveBeenCalledWith({ where: { code: "TRIAL" } });
     expect(mocks.tenantSubscriptionCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         tenantId: "tenant-preview-test",
         planId: "trial-plan-id",
-        isActive: true
-      })
+        isActive: true,
+      }),
     });
     expect(mocks.usageCounterCreate).toHaveBeenCalledWith({
-      data: { tenantId: "tenant-preview-test", transactionCount: 0 }
+      data: { tenantId: "tenant-preview-test", transactionCount: 0 },
     });
     expect(mocks.licenseCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        tenantId: "tenant-preview-test",
-        isActive: true
-      })
+      data: expect.objectContaining({ tenantId: "tenant-preview-test", isActive: true }),
     });
   });
 
-  it("allows mutations for an active trial tenant while it remains below its transaction limit", async () => {
+  it("allows an active trial below 200 operations and reports the canonical limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
-      plan: { code: "TRIAL", transactionLimit: 200 }
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "TRIAL", transactionLimit: 200 },
     });
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 12 });
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
+      allowed: true, current: 12, limit: 200, status: "TRIAL",
+    });
+  });
 
-    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toEqual({
+  it("returns WARNING at exactly 180 operations and the canonical tenant limits", async () => {
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      startDate: new Date(Date.now() - 86400000),
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "TRIAL", transactionLimit: 200 },
+    });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 180 });
+    const status = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(status).toMatchObject({
+      plan: "TRIAL",
+      subscriptionStatus: "WARNING",
+      currentUsage: 180,
+      transactionLimit: 200,
+      warningThreshold: 180,
+      maxBranches: 1,
+      maxUsers: 1,
+      isWarning: true,
+      isBlocked: false,
+    });
+  });
+
+  it("keeps an active subscription with no endDate unexpired, matching the guard and plan-limit checks", async () => {
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      startDate: new Date(Date.now() - 86400000),
+      endDate: null,
+      plan: { code: "BUSINESS", transactionLimit: -1 },
+    });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 0 });
+
+    const status = await SaasService.getSubscriptionStatus("tenant-preview-test");
+
+    expect(status).toMatchObject({
+      plan: "BUSINESS",
+      subscriptionStatus: "ACTIVE",
+      isBlocked: false,
       allowed: true,
-      current: 12,
-      limit: 200
+      expiresAt: null,
     });
   });
 
   it("blocks trial mutations at the configured 200-operation limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
-      plan: { code: "TRIAL", transactionLimit: 200 }
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "TRIAL", transactionLimit: 200 },
     });
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 200 });
-
-    const result = await SaasService.checkSubscriptionLimit("tenant-preview-test");
-    expect(result.allowed).toBe(false);
-    expect(result.current).toBe(200);
-    expect(result.limit).toBe(200);
-    expect(result.reason).toContain("200");
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
+      allowed: false, current: 200, limit: 200, status: "BLOCKED",
+    });
   });
 
   it("fails closed when a tenant has no active subscription", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue(null);
-
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
-      allowed: false,
-      current: 0,
-      limit: 0
+      allowed: false, current: 0, limit: 0, status: "EXPIRED",
     });
+  });
+
+  it("returns canonical branch and user limits from the server catalog", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "BUSINESS", transactionLimit: -1 },
+    });
+    await expect(SaasService.getTenantPlanLimits("tenant-preview-test")).resolves.toMatchObject({
+      allowed: true, planCode: "BUSINESS", maxBranches: 5, maxUsers: 15,
+    });
+  });
+
+  it("fails closed when the stored subscription plan code is unknown", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "UNKNOWN_PLAN", transactionLimit: -1 },
+    });
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
+      allowed: false, limit: 0, status: "EXPIRED",
+    });
+  });
+
+  it("blocks an expired subscription even when isActive is true and the plan is unlimited", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      endDate: new Date(Date.now() - 1000),
+      plan: { code: "BUSINESS", transactionLimit: -1 },
+    });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 2 });
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
+      allowed: false, current: 2, limit: -1, status: "EXPIRED",
+    });
+  });
+
+  it("activates a subscription and license together in one transaction", async () => {
+    mocks.licenseFindFirst.mockResolvedValue({ id: "license-1" });
+    const result = await SaasService.activateSubscription({
+      tenantId: "tenant-preview-test", planCode: "BUSINESS", durationMonths: 6,
+    });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.tenantSubscriptionUpdateMany).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-preview-test", isActive: true }, data: { isActive: false },
+    });
+    expect(mocks.licenseUpdateMany).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-preview-test", isActive: true }, data: { isActive: false },
+    });
+    expect(mocks.tenantSubscriptionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ tenantId: "tenant-preview-test", planId: "business-plan-id", isActive: true }),
+    });
+    expect(mocks.licenseUpdate).toHaveBeenCalledWith({
+      where: { id: "license-1" }, data: expect.objectContaining({ isActive: true }),
+    });
+    expect(result.planCode).toBe("BUSINESS");
+  });
+
+  it("recognizes PLATFORM_OWNER only from the active database user record", async () => {
+    await expect(SaasService.isPlatformOwner("platform-user")).resolves.toBe(true);
+    mocks.userFindUnique.mockResolvedValueOnce({ role: "ADMIN", isActive: true });
+    await expect(SaasService.isPlatformOwner("admin-user")).resolves.toBe(false);
+    mocks.userFindUnique.mockResolvedValueOnce({ role: "PLATFORM_OWNER", isActive: false });
+    await expect(SaasService.isPlatformOwner("disabled-owner")).resolves.toBe(false);
   });
 });

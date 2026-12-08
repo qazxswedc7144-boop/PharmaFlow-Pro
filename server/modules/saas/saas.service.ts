@@ -1,27 +1,22 @@
 // server/modules/saas/saas.service.ts
+import { randomUUID } from "node:crypto";
 import { prisma } from "../../database/prisma.js";
-import { Role } from "@prisma/client";
+import { SAAS_PLAN_CATALOG, SAAS_WARNING_THRESHOLD, getSubscriptionPlanDefinition } from "../../../src/shared/saas/planCatalog.js";
+
+type PrismaLike = any;
 
 export class SaasService {
   /**
-   * Automatically seed subscription plans if they don't exist
+   * Keep only canonical entitlement columns synchronized. Prices and other
+   * commercial metadata on existing rows are deliberately preserved.
    */
-  static async seedSubscriptionPlans() {
-    const plans = [
-      { code: "TRIAL", name: "خطة تجريبية", price: 0.00, durationDays: 30, transactionLimit: 200 },
-      { code: "BASIC", name: "خطة أساسية", price: 99.00, durationDays: 30, transactionLimit: -1 },
-      { code: "BUSINESS", name: "خطة الأعمال", price: 199.00, durationDays: 365, transactionLimit: -1 },
-      { code: "ENTERPRISE", name: "خطة المؤسسات القوية", price: 499.00, durationDays: 365, transactionLimit: -1 },
-    ];
-
-    for (const plan of plans) {
-      await prisma.subscriptionPlan.upsert({
+  static async seedSubscriptionPlans(client: PrismaLike = prisma): Promise<void> {
+    for (const plan of Object.values(SAAS_PLAN_CATALOG)) {
+      await client.subscriptionPlan.upsert({
         where: { code: plan.code },
         update: {
-          name: plan.name,
-          price: plan.price,
-          durationDays: plan.durationDays,
           transactionLimit: plan.transactionLimit,
+          ...(plan.code === "TRIAL" ? { durationDays: 30 } : {}),
         },
         create: {
           code: plan.code,
@@ -35,8 +30,8 @@ export class SaasService {
   }
 
   /**
-   * Core SaaS tenant registration workflow
-   * User Registration → Tenant Creation → Main Branch Creation → Admin User Creation
+   * Public registration always provisions TRIAL. The complete tenant graph is
+   * created atomically; partial tenant/user/branch/license records cannot remain.
    */
   static async registerTenantWorkflow(data: {
     username: string;
@@ -45,163 +40,157 @@ export class SaasService {
     branchName: string;
     planCode: string;
   }) {
-    // 1. Ensure plans are seeded
-    await this.seedSubscriptionPlans();
+    return prisma.$transaction(async (tx: PrismaLike) => {
+      await this.seedSubscriptionPlans(tx);
+      const plan = await tx.subscriptionPlan.findUnique({ where: { code: "TRIAL" } });
+      if (!plan) throw new Error("TRIAL_PLAN_UNAVAILABLE");
 
-    // 2. Fetch selected plan
-    const finalPlanCode = data.planCode || "TRIAL";
-    const plan = await prisma.subscriptionPlan.findUnique({
-      where: { code: finalPlanCode },
-    });
-    if (!plan) {
-      throw new Error(`Subscription plan ${finalPlanCode} does not exist`);
-    }
-
-    // 3. Create Tenant
-    const tenant = await prisma.tenant.create({
-      data: {
-        name: data.tenantName,
-        isActive: true,
-      },
-    });
-
-    // 4. Create User (TENANT_ADMIN role)
-    const user = await prisma.user.create({
-      data: {
-        username: data.username,
-        passwordHash: data.passwordHash,
-        role: "TENANT_ADMIN" as Role,
-        isActive: true,
-      },
-    });
-
-    // 5. Connect User to Tenant
-    await prisma.tenantUser.create({
-      data: {
-        tenantId: tenant.id,
-        userId: user.id,
-        role: "TENANT_ADMIN",
-      },
-    });
-
-    // 6. Create main branch for tenant
-    const branchCode = `BRH-${tenant.id.slice(0, 4).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-    const branch = await prisma.branch.create({
-      data: {
-        code: branchCode,
-        name: data.branchName || "الفرع الرئيسي",
-        isActive: true,
-        tenantId: tenant.id,
-      },
-    });
-
-    // Create branch setting & connect user to branch
-    await prisma.branchSettings.create({
-      data: {
-        branchId: branch.id,
-      },
-    });
-
-    await prisma.branchUser.create({
-      data: {
-        tenantId: tenant.id,
-        branchId: branch.id,
-        userId: user.id,
-        isDefault: true,
-      },
-    });
-
-    // 7. Create tenant subscription
-    const startDate = new Date();
-    const endDate = new Date();
-    endDate.setDate(endDate.getDate() + plan.durationDays);
-
-    await prisma.tenantSubscription.create({
-      data: {
-        tenantId: tenant.id,
-        planId: plan.id,
-        startDate,
-        endDate,
-        isActive: true,
-      },
-    });
-
-    // 8. Create license
-    const serial = `LIC-${tenant.id.slice(0, 4).toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`;
-    await prisma.license.create({
-      data: {
-        tenantId: tenant.id,
-        licenseKey: serial,
-        expiresAt: endDate,
-        isActive: true,
-      },
-    });
-
-    // 9. Create usage counter
-    await prisma.usageCounter.create({
-      data: {
-        tenantId: tenant.id,
-        transactionCount: 0,
-      },
-    });
-
-    // Seed basic default accounts for the new tenant
-    await this.seedDefaultTenantAccounts(tenant.id);
-
-    return {
-      tenant,
-      user,
-      branch,
-      plan,
-      licenseKey: serial
-    };
-  }
-
-  /**
-   * Seeds minimal default accounting ledger context for new multi-tenant SaaS branches
-   */
-  private static async seedDefaultTenantAccounts(tenantId: string) {
-    const basicAccounts = [
-      { code: `1001-${tenantId.slice(0, 4)}`, name: "الحساب النقدي - الخزن", type: "ASSET" },
-      { code: `1002-${tenantId.slice(0, 4)}`, name: "حساب البنوك", type: "ASSET" },
-      { code: `1101-${tenantId.slice(0, 4)}`, name: "المخزون السلعي", type: "ASSET" },
-      { code: `4001-${tenantId.slice(0, 4)}`, name: "إيرادات المبيعات", type: "REVENUE" },
-      { code: `5001-${tenantId.slice(0, 4)}`, name: "تكلفة البضاعة المباعة", type: "EXPENSE" },
-    ];
-
-    try {
-      for (const acc of basicAccounts) {
-        await prisma.account.create({
-          data: {
-            code: acc.code,
-            name: acc.name,
-            type: acc.type as any,
-            isSystem: true,
-            tenantId,
-          },
-        });
-      }
-    } catch (e: any) {
-      console.warn(`[SaaS Service] Failed to seed default accounts for tenant ${tenantId}: ${e.message}`);
-    }
-  }
-
-  /**
-   * Tracks and increments usage transactions for strict multi-tenant limits
-   */
-  static async incrementUsage(tenantId: string): Promise<boolean> {
-    try {
-      const counter = await prisma.usageCounter.findUnique({
-        where: { tenantId },
+      const tenant = await tx.tenant.create({
+        data: { name: data.tenantName, isActive: true },
+      });
+      const user = await tx.user.create({
+        data: {
+          username: data.username,
+          passwordHash: data.passwordHash,
+          role: "TENANT_ADMIN",
+          isActive: true,
+        },
+      });
+      await tx.tenantUser.create({
+        data: { tenantId: tenant.id, userId: user.id, role: "TENANT_ADMIN" },
       });
 
-      if (!counter) {
-        await prisma.usageCounter.create({
-          data: { tenantId, transactionCount: 1 },
+      const branchCode = `BRH-${tenant.id.slice(0, 4).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+      const branch = await tx.branch.create({
+        data: {
+          code: branchCode,
+          name: data.branchName || "الفرع الرئيسي",
+          isActive: true,
+          tenantId: tenant.id,
+        },
+      });
+      await tx.branchSettings.create({ data: { branchId: branch.id } });
+      await tx.branchUser.create({
+        data: { tenantId: tenant.id, branchId: branch.id, userId: user.id, isDefault: true },
+      });
+
+      const startDate = new Date();
+      const endDate = new Date(startDate.getTime() + 30 * 24 * 60 * 60 * 1000);
+      await tx.tenantSubscription.create({
+        data: {
+          tenantId: tenant.id,
+          planId: plan.id,
+          startDate,
+          endDate,
+          isActive: true,
+        },
+      });
+
+      const licenseKey = `LIC-${tenant.id.slice(0, 4).toUpperCase()}-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+      await tx.license.create({
+        data: { tenantId: tenant.id, licenseKey, expiresAt: endDate, isActive: true },
+      });
+      await tx.usageCounter.create({ data: { tenantId: tenant.id, transactionCount: 0 } });
+      await this.seedDefaultTenantAccounts(tenant.id, tx);
+
+      return { tenant, user, branch, plan, licenseKey };
+    }, { isolationLevel: "Serializable" });
+  }
+
+  private static async seedDefaultTenantAccounts(tenantId: string, client: PrismaLike): Promise<void> {
+    const suffix = tenantId.slice(0, 4);
+    const accounts = [
+      { code: `1001-${suffix}`, name: "الحساب النقدي - الخزن", type: "ASSET" },
+      { code: `1002-${suffix}`, name: "حساب البنوك", type: "ASSET" },
+      { code: `1101-${suffix}`, name: "المخزون السلعي", type: "ASSET" },
+      { code: `4001-${suffix}`, name: "إيرادات المبيعات", type: "REVENUE" },
+      { code: `5001-${suffix}`, name: "تكلفة البضاعة المباعة", type: "EXPENSE" },
+    ];
+    for (const account of accounts) {
+      await client.account.create({
+        data: { ...account, type: account.type as any, isSystem: true, tenantId },
+      });
+    }
+  }
+
+  static async isPlatformOwner(userId?: string): Promise<boolean> {
+    if (!userId) return false;
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: true, isActive: true },
+    });
+    return Boolean(user?.isActive && user.role === "PLATFORM_OWNER");
+  }
+
+  static async activateSubscription(input: {
+    tenantId: string;
+    planCode: string;
+    durationMonths: number;
+  }) {
+    const planDefinition = getSubscriptionPlanDefinition(input.planCode);
+    if (!Number.isInteger(input.durationMonths) || input.durationMonths < 1 || input.durationMonths > 60) {
+      throw new Error("INVALID_SUBSCRIPTION_DURATION");
+    }
+
+    return prisma.$transaction(async (tx: PrismaLike) => {
+      await this.seedSubscriptionPlans(tx);
+      const tenant = await tx.tenant.findUnique({ where: { id: input.tenantId }, select: { id: true } });
+      if (!tenant) throw new Error("TENANT_NOT_FOUND");
+      const plan = await tx.subscriptionPlan.findUnique({ where: { code: planDefinition.code } });
+      if (!plan) throw new Error("SUBSCRIPTION_PLAN_UNAVAILABLE");
+
+      const startsAt = new Date();
+      const expiresAt = new Date(startsAt);
+      const originalDay = expiresAt.getUTCDate();
+      expiresAt.setUTCDate(1);
+      expiresAt.setUTCMonth(expiresAt.getUTCMonth() + input.durationMonths);
+      const lastDayOfTargetMonth = new Date(Date.UTC(expiresAt.getUTCFullYear(), expiresAt.getUTCMonth() + 1, 0)).getUTCDate();
+      expiresAt.setUTCDate(Math.min(originalDay, lastDayOfTargetMonth));
+
+      await tx.tenantSubscription.updateMany({
+        where: { tenantId: input.tenantId, isActive: true },
+        data: { isActive: false },
+      });
+      const subscription = await tx.tenantSubscription.create({
+        data: {
+          tenantId: input.tenantId,
+          planId: plan.id,
+          startDate: startsAt,
+          endDate: expiresAt,
+          isActive: true,
+        },
+      });
+
+      const licenseKey = `LIC-${input.tenantId.slice(0, 4).toUpperCase()}-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+      await tx.license.updateMany({
+        where: { tenantId: input.tenantId, isActive: true },
+        data: { isActive: false },
+      });
+      const existingLicense = await tx.license.findFirst({
+        where: { tenantId: input.tenantId },
+        orderBy: { createdAt: "desc" },
+      });
+      if (existingLicense) {
+        await tx.license.update({
+          where: { id: existingLicense.id },
+          data: { licenseKey, expiresAt, isActive: true },
         });
+      } else {
+        await tx.license.create({
+          data: { tenantId: input.tenantId, licenseKey, expiresAt, isActive: true },
+        });
+      }
+      return { subscription, licenseKey, planCode: planDefinition.code, startsAt, expiresAt };
+    }, { isolationLevel: "Serializable" });
+  }
+
+  static async incrementUsage(tenantId: string): Promise<boolean> {
+    try {
+      const counter = await prisma.usageCounter.findUnique({ where: { tenantId } });
+      if (!counter) {
+        await prisma.usageCounter.create({ data: { tenantId, transactionCount: 1 } });
         return true;
       }
-
       await prisma.usageCounter.update({
         where: { tenantId },
         data: { transactionCount: { increment: 1 } },
@@ -213,83 +202,160 @@ export class SaasService {
     }
   }
 
-  /**
-   * Validates if a tenant has breached the Trial subscription plan absolute transaction limit
-   */
   static async checkSubscriptionLimit(tenantId: string): Promise<{
     allowed: boolean;
     reason?: string;
     current: number;
     limit: number;
+    status?: "ACTIVE" | "TRIAL" | "WARNING" | "BLOCKED" | "EXPIRED";
   }> {
     const activeSub = await prisma.tenantSubscription.findFirst({
       where: { tenantId, isActive: true },
       include: { plan: true },
     });
-
     if (!activeSub) {
-      return { allowed: false, reason: "لا يوجد اشتراك نشط لهذه المؤسسة.", current: 0, limit: 0 };
+      return { allowed: false, reason: "لا يوجد اشتراك نشط لهذه المؤسسة.", current: 0, limit: 0, status: "EXPIRED" };
     }
 
-    const plan = activeSub.plan;
-    if (plan.transactionLimit === -1) {
-      return { allowed: true, current: 0, limit: -1 }; // unlimited
+    const counter = await prisma.usageCounter.findUnique({ where: { tenantId } });
+    const current = counter?.transactionCount || 0;
+    const planDefinition = SAAS_PLAN_CATALOG[activeSub.plan.code as keyof typeof SAAS_PLAN_CATALOG];
+    if (!planDefinition) {
+      return { allowed: false, reason: "خطة الاشتراك غير معروفة؛ تم إيقاف العمليات احترازياً.", current, limit: 0, status: "EXPIRED" };
     }
+    const limit = planDefinition.transactionLimit;
 
-    const counter = await prisma.usageCounter.findUnique({
-      where: { tenantId },
-    });
-
-    const currentUsage = counter?.transactionCount || 0;
-    if (currentUsage >= plan.transactionLimit) {
+    if (activeSub.endDate && new Date(activeSub.endDate).getTime() <= Date.now()) {
       return {
         allowed: false,
-        reason: `لقد تجاوزت الحد المسموح به للحركات المالية في الخطة التجريبية (${plan.transactionLimit} حركة). يرجى الترقية لتفعيل عمليات الإدخال والاستيراد.`,
-        current: currentUsage,
-        limit: plan.transactionLimit,
+        reason: "انتهت صلاحية الاشتراك. يرجى تجديد الخطة للمتابعة.",
+        current,
+        limit,
+        status: "EXPIRED",
       };
     }
-
-    return { allowed: true, current: currentUsage, limit: plan.transactionLimit };
+    if (limit === -1) {
+      return { allowed: true, current, limit: -1, status: activeSub.plan.code === "TRIAL" ? "TRIAL" : "ACTIVE" };
+    }
+    if (current >= limit) {
+      return {
+        allowed: false,
+        reason: `لقد تم بلوغ الحد المسموح به للحركات في الخطة (${limit} عملية). يرجى ترقية الاشتراك للمتابعة.`,
+        current,
+        limit,
+        status: "BLOCKED",
+      };
+    }
+    return {
+      allowed: true,
+      current,
+      limit,
+      status: activeSub.plan.code === "TRIAL" && current >= SAAS_WARNING_THRESHOLD ? "WARNING" : activeSub.plan.code === "TRIAL" ? "TRIAL" : "ACTIVE",
+    };
   }
 
-  /**
-   * Collect critical aggregation metrics specifically for the Platform Owner role Dashboard
-   */
+  static async getTenantPlanLimits(tenantId: string, client: PrismaLike = prisma): Promise<{
+    allowed: boolean;
+    planCode: string | null;
+    maxBranches: number;
+    maxUsers: number;
+    reason?: string;
+  }> {
+    const subscription = await client.tenantSubscription.findFirst({
+      where: { tenantId, isActive: true },
+      include: { plan: true },
+    });
+    if (!subscription) {
+      return { allowed: false, planCode: null, maxBranches: 0, maxUsers: 0, reason: "لا يوجد اشتراك نشط للمؤسسة." };
+    }
+    if (subscription.endDate && new Date(subscription.endDate).getTime() <= Date.now()) {
+      return { allowed: false, planCode: subscription.plan.code, maxBranches: 0, maxUsers: 0, reason: "انتهت صلاحية الاشتراك." };
+    }
+    const definition = SAAS_PLAN_CATALOG[subscription.plan.code as keyof typeof SAAS_PLAN_CATALOG];
+    if (!definition) {
+      return { allowed: false, planCode: subscription.plan.code, maxBranches: 0, maxUsers: 0, reason: "خطة الاشتراك غير معروفة." };
+    }
+    return {
+      allowed: true,
+      planCode: definition.code,
+      maxBranches: definition.maxBranches,
+      maxUsers: definition.maxUsers,
+    };
+  }
+
+  static async getSubscriptionStatus(tenantId: string) {
+    const [tenant, subscription, counter, branch] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true } }),
+      prisma.tenantSubscription.findFirst({
+        where: { tenantId },
+        orderBy: { updatedAt: "desc" },
+        include: { plan: true },
+      }),
+      prisma.usageCounter.findUnique({ where: { tenantId } }),
+      prisma.branch.findFirst({
+        where: { tenantId, isActive: true },
+        orderBy: { createdAt: "asc" },
+        select: { name: true },
+      }),
+    ]);
+    if (!tenant) throw new Error("TENANT_NOT_FOUND");
+
+    const definition = subscription
+      ? SAAS_PLAN_CATALOG[subscription.plan.code as keyof typeof SAAS_PLAN_CATALOG]
+      : SAAS_PLAN_CATALOG.TRIAL;
+    if (!definition) throw new Error("UNKNOWN_SUBSCRIPTION_PLAN");
+
+    const currentUsage = counter?.transactionCount || 0;
+    const isExpired = !subscription || !subscription.isActive ||
+      (subscription.endDate && new Date(subscription.endDate).getTime() <= Date.now());
+    const isBlocked = isExpired || (definition.transactionLimit !== -1 && currentUsage >= definition.transactionLimit);
+    const status = isExpired ? "EXPIRED"
+      : isBlocked ? "BLOCKED"
+      : definition.code === "TRIAL" && currentUsage >= definition.warningThreshold ? "WARNING"
+      : definition.code === "TRIAL" ? "TRIAL" : "ACTIVE";
+
+    return {
+      tenantId,
+      tenantName: tenant.name,
+      branchName: branch?.name || null,
+      plan: definition.code,
+      planName: definition.name,
+      subscriptionStatus: status,
+      currentUsage,
+      transactionLimit: definition.transactionLimit,
+      warningThreshold: definition.warningThreshold,
+      maxBranches: definition.maxBranches,
+      maxUsers: definition.maxUsers,
+      startsAt: subscription?.startDate?.toISOString?.() || null,
+      expiresAt: subscription?.endDate?.toISOString?.() || null,
+      isTrial: definition.code === "TRIAL",
+      isBlocked,
+      isWarning: status === "WARNING",
+      allowed: !isBlocked,
+    };
+  }
+
   static async getPlatformOwnerMetrics() {
     const totalTenants = await prisma.tenant.count();
     const activeSubAndTenants = await prisma.tenant.count({ where: { isActive: true } });
     const totalBranches = await prisma.branch.count();
     const activeSubscriptions = await prisma.tenantSubscription.count({ where: { isActive: true } });
-
-    // Aggregate simulated/real revenue
-    const plansWithPrice = await prisma.tenantSubscription.findMany({
-      include: { plan: true },
-    });
+    const plansWithPrice = await prisma.tenantSubscription.findMany({ include: { plan: true } });
     const totalRevenue = plansWithPrice.reduce((sum, item) => sum + Number(item.plan.price), 0);
-
-    // Collect global platform statistics
     const totalProducts = await prisma.product.count();
     const totalInvoices = await prisma.invoice.count();
-    const tenantUsageCounters = await prisma.usageCounter.findMany({
-      include: { tenant: true },
-    });
-
-    const usageStats = tenantUsageCounters.map(c => ({
-      tenantName: c.tenant.name,
-      transactions: c.transactionCount,
+    const tenantUsageCounters = await prisma.usageCounter.findMany({ include: { tenant: true } });
+    const usageStats = tenantUsageCounters.map((counter: any) => ({
+      tenantName: counter.tenant.name,
+      transactions: counter.transactionCount,
     }));
-
     return {
       totalTenants,
       activeTenants: activeSubAndTenants,
       totalBranches,
       activeSubscriptions,
-      revenue: totalRevenue || 3499.00, // standard fallback default indicator
-      globalStats: {
-        totalProducts,
-        totalInvoices,
-      },
+      revenue: totalRevenue || 3499.00,
+      globalStats: { totalProducts, totalInvoices },
       usageStats,
     };
   }

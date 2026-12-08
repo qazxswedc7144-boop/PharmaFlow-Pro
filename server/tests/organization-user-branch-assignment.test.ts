@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   isConnected: vi.fn(),
   branchFindFirst: vi.fn(),
+  userCount: vi.fn(),
+  getTenantPlanLimits: vi.fn(),
   userCreate: vi.fn(),
   userFindFirst: vi.fn(),
   userDelete: vi.fn(),
@@ -38,11 +40,14 @@ vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: mocks.isConnected,
     $transaction: mocks.transaction,
-    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, delete: mocks.userDelete },
+    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, delete: mocks.userDelete, count: mocks.userCount },
     branch: { findFirst: mocks.branchFindFirst },
     tenantUser: { create: mocks.tenantUserCreate },
     branchUser: { create: mocks.branchUserCreate, deleteMany: mocks.branchUserDeleteMany }
   }
+}));
+vi.mock("../modules/saas/saas.service.js", () => ({
+  SaasService: { getTenantPlanLimits: mocks.getTenantPlanLimits }
 }));
 vi.mock("../services/rbac/role.service.js", () => ({
   RoleService: { assignUserRoles: mocks.assignUserRoles, getUserRoles: mocks.getUserRoles, getRoleById: mocks.getRoleById }
@@ -72,11 +77,14 @@ describe("Organization user branch assignment", () => {
     mocks.isConnected.mockReturnValue(true);
     mocks.can.mockResolvedValue(true);
     mocks.branchFindFirst.mockResolvedValue({ id: "branch-a-1" });
+    mocks.userCount.mockResolvedValue(0);
+    mocks.getTenantPlanLimits.mockResolvedValue({ allowed: true, planCode: "BASIC", maxBranches: 1, maxUsers: 3 });
     mocks.userCreate.mockResolvedValue({
       id: "db-user-uuid-1", username: "cashier_1", role: "CASHIER", isActive: true, createdAt: new Date("2026-01-01T00:00:00Z")
     });
     mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback({
-      user: { create: mocks.userCreate },
+      user: { create: mocks.userCreate, count: mocks.userCount },
+      branch: { findFirst: mocks.branchFindFirst },
       tenantUser: { create: mocks.tenantUserCreate },
       branchUser: { create: mocks.branchUserCreate, deleteMany: mocks.branchUserDeleteMany }
     }));
@@ -131,7 +139,8 @@ describe("Organization user branch assignment", () => {
       body: JSON.stringify({ username: "cashier_2", password: "Passw0rd!", role: "CASHIER", branchId: "branch-from-other-tenant" })
     });
     expect(response.status).toBe(404);
-    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.transaction).toHaveBeenCalled();
+    expect(mocks.userCreate).not.toHaveBeenCalled();
   });
 
   it("requires exactly one branch when creating a tenant employee", async () => {

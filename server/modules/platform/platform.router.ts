@@ -5,6 +5,7 @@ import { Router, Request, Response } from 'express';
 import { authenticateToken, AuthenticatedRequest } from '../../middleware/auth.middleware.js';
 import { requirePermission } from '../../middleware/permission.middleware.js';
 import { PlatformService } from './platform.service.js';
+import { SaasService } from '../saas/saas.service.js';
 import { PlatformAuditService } from './platform-audit.service.js';
 import { DeviceService } from '../sync/device.service.js';
 
@@ -173,7 +174,14 @@ platformRouter.put('/tenants/:id/status', requirePermission('platform.tenants.su
 platformRouter.post('/tenants/:id/plan', requirePermission('platform.subscriptions.manage'), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const actorId = authReq.user?.userId || 'PLATFORM_OWNER';
+    if (
+      authReq.user?.role !== 'PLATFORM_OWNER' ||
+      !(await SaasService.isPlatformOwner(authReq.user.userId))
+    ) {
+      res.status(403).json({ success: false, error: 'هذا الإجراء مخصص لمالك المنصة الموثّق فقط.' });
+      return;
+    }
+    const actorId = authReq.user.userId;
     const actorUsername = authReq.user?.username || 'SuperAdmin';
     const ipAddress = req.ip || req.socket.remoteAddress;
 

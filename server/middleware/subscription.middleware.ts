@@ -6,25 +6,33 @@ import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../security/jwtSecrets.js";
 
 /**
- * Route-level interceptor that filters all mutations (POST, PUT, DELETE).
+ * Route-level interceptor that filters all mutations (POST, PUT, PATCH, DELETE).
  * If a tenant has made >= 200 operations under trial/enforced limit,
  * abort mutations with a status code 402 Payment Required.
  */
 export async function subscriptionGuard(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   // Only intercept mutating methods
-  const isMutation = ["POST", "PUT", "DELETE"].includes(req.method);
+  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
   if (!isMutation) {
     return next();
   }
 
-  // Exempt billing, payment, plans, and oauth/auth paths so we can upgrade or login
-  const path = req.path || "";
-  if (
-    path.includes("/saas/seed-plans") || 
-    path.includes("/auth/") || 
-    path.includes("/saas/register-tenant") ||
-    path.includes("/saas/subscription-status")
-  ) {
+  // Exempt only the exact public/authentication and subscription-management endpoints.
+  // Decode once and match the complete pathname; query strings are not part of req.path.
+  let normalizedPath = "";
+  try {
+    normalizedPath = decodeURIComponent(req.path || "/");
+  } catch {
+    normalizedPath = "";
+  }
+  normalizedPath = normalizedPath.replace(/\/+$/, "") || "/";
+  const exemptPathPatterns = [
+    /^\/(?:api\/)?auth\/(?:login|refresh|logout)$/,
+    /^\/(?:api\/)?v1\/auth\/(?:login|refresh|logout)$/,
+    /^\/(?:api\/)?saas\/(?:register-tenant|seed-plans|activate-subscription|subscription-status(?:\/[^/]+)?)$/,
+    /^\/(?:api\/)?platform\/tenants\/[^/]+\/plan$/,
+  ];
+  if (exemptPathPatterns.some((pattern) => pattern.test(normalizedPath))) {
     return next();
   }
 
