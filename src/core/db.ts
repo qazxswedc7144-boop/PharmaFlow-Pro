@@ -719,6 +719,11 @@ import {
  * Robust, production-grade Dexie implementation with strict schema versioning.
  */
 
+function resolveActiveTransactionTable(tx: any, tableName: string, fallback: any): any {
+  const activeTransaction = tx || (Dexie as any).currentTransaction;
+  return activeTransaction?.table ? activeTransaction.table(tableName) : fallback;
+}
+
 export class PharmaFlowDB extends Dexie {
   // Strongly typed tables
   products!: Table<Product>;
@@ -1515,34 +1520,36 @@ export class PharmaFlowDB extends Dexie {
     }));
   }
   async updateSupplierBalance(id: string, delta: number, tx?: any) {
-  const suppliersTable = tx ? tx.table('suppliers') : this.suppliers;
-
-  const supp = await suppliersTable.get(id);
-
-  if (!supp) {
-    throw new Error(
-      `SUPPLIER_NOT_FOUND: المورد [${id}] غير موجود لتحديث الرصيد.`
-    );
-  }
-
-  const newBalance =
-    Math.round(((Number(supp.balance) || 0) + delta) * 100) / 100;
-
-  await suppliersTable.update(id, {
-    balance: newBalance
-  });
-
-  return newBalance;
+    if (!id || !Number.isFinite(delta)) {
+      throw new Error('SUPPLIER_BALANCE_UPDATE_INVALID: A valid supplier id and finite delta are required.');
+    }
+    const suppliersTable = resolveActiveTransactionTable(tx, 'suppliers', this.suppliers);
+    const supplier = await suppliersTable.get(id);
+    if (!supplier) {
+      throw new Error(`SUPPLIER_NOT_FOUND: المورد [${id}] غير موجود لتحديث الرصيد.`);
+    }
+    const newBalance = Math.round(((Number(supplier.balance) || 0) + delta) * 100) / 100;
+    const updated = await suppliersTable.update(id, { balance: newBalance });
+    if (updated !== 1) {
+      throw new Error(`SUPPLIER_BALANCE_UPDATE_FAILED: المورد [${id}] لم يتم تحديث رصيده.`);
+    }
+    return newBalance;
   }
   async saveMedicineAlert(alert: Record<string, unknown>) { return await this.systemAlerts.add(alert); }
   async persist() { return true; }
   
   async updateCustomerBalance(id: string, delta: number, tx?: any) {
-    const customersTable = tx ? tx.table('customers') : this.customers;
-    const cust = await customersTable.get(id);
-    if (!cust) throw new Error(`CUSTOMER_NOT_FOUND: العميل [${id}] غير موجود لتحديث الرصيد.`);
-    const newBalance = Math.round(((Number(cust.balance) || 0) + delta) * 100) / 100;
-    await customersTable.update(id, { balance: newBalance });
+    if (!id || !Number.isFinite(delta)) {
+      throw new Error('CUSTOMER_BALANCE_UPDATE_INVALID: A valid customer id and finite delta are required.');
+    }
+    const customersTable = resolveActiveTransactionTable(tx, 'customers', this.customers);
+    const customer = await customersTable.get(id);
+    if (!customer) throw new Error(`CUSTOMER_NOT_FOUND: العميل [${id}] غير موجود لتحديث الرصيد.`);
+    const newBalance = Math.round(((Number(customer.balance) || 0) + delta) * 100) / 100;
+    const updated = await customersTable.update(id, { balance: newBalance });
+    if (updated !== 1) {
+      throw new Error(`CUSTOMER_BALANCE_UPDATE_FAILED: العميل [${id}] لم يتم تحديث رصيده.`);
+    }
     return newBalance;
   }
   
@@ -1836,7 +1843,7 @@ export class PharmaFlowDB extends Dexie {
     if (!id || !Number.isFinite(delta)) {
       throw new Error('ACCOUNT_BALANCE_UPDATE_INVALID: A valid account id and finite delta are required.');
     }
-    const accountsTable = tx?.table ? tx.table('accounts') : this.accounts;
+    const accountsTable = resolveActiveTransactionTable(tx, 'accounts', this.accounts);
     const account = await accountsTable.get(id);
     if (!account) {
       throw new Error(`ACCOUNT_BALANCE_ACCOUNT_NOT_FOUND: Account "${id}" does not exist.`);
@@ -3053,43 +3060,34 @@ export const dbProxy = new Proxy({} as any, {
     if (prop === 'persist') return async () => true;
     if (prop === 'resetResilientMode') return () => { isDbBlocked = false; };
     if (prop === 'updateCustomerBalance') return async (id: string, delta: number, tx?: any) => {
-      const customersTable = tx ? tx.table('customers') : dbProxy.customers;
-      const c = await customersTable.get(id);
-      if (!c) throw new Error(`CUSTOMER_NOT_FOUND: العميل [${id}] غير موجود لتحديث الرصيد.`);
-      const newBalance = Math.round(((Number(c.balance) || 0) + delta) * 100) / 100;
-      await customersTable.update(id, { balance: newBalance });
+      if (!id || !Number.isFinite(delta)) {
+        throw new Error('CUSTOMER_BALANCE_UPDATE_INVALID: A valid customer id and finite delta are required.');
+      }
+      const customersTable = resolveActiveTransactionTable(tx, 'customers', target.customers);
+      const customer = await customersTable.get(id);
+      if (!customer) throw new Error(`CUSTOMER_NOT_FOUND: العميل [${id}] غير موجود لتحديث الرصيد.`);
+      const newBalance = Math.round(((Number(customer.balance) || 0) + delta) * 100) / 100;
+      const updated = await customersTable.update(id, { balance: newBalance });
+      if (updated !== 1) throw new Error(`CUSTOMER_BALANCE_UPDATE_FAILED: العميل [${id}] لم يتم تحديث رصيده.`);
       return newBalance;
     };
-    if (prop === 'updateSupplierBalance') {
-  return async (id: string, delta: number, tx?: any) => {
-      const suppliersTable = tx ? tx.table('suppliers') : dbProxy.suppliers;
-
-    const s = await suppliersTable.get(id);
-
-    if (!s) {
-      throw new Error(
-        `SUPPLIER_NOT_FOUND: المورد [${id}] غير موجود لتحديث الرصيد.`
-      );
-    }
-
-    const newBalance =
-      Math.round(((Number(s.balance) || 0) + delta) * 100) / 100;
-
-    await suppliersTable.update(id, {
-      balance: newBalance
-    });
-
-    return newBalance;
-  };
-    }
+    if (prop === 'updateSupplierBalance') return async (id: string, delta: number, tx?: any) => {
+      if (!id || !Number.isFinite(delta)) {
+        throw new Error('SUPPLIER_BALANCE_UPDATE_INVALID: A valid supplier id and finite delta are required.');
+      }
+      const suppliersTable = resolveActiveTransactionTable(tx, 'suppliers', target.suppliers);
+      const supplier = await suppliersTable.get(id);
+      if (!supplier) throw new Error(`SUPPLIER_NOT_FOUND: المورد [${id}] غير موجود لتحديث الرصيد.`);
+      const newBalance = Math.round(((Number(supplier.balance) || 0) + delta) * 100) / 100;
+      const updated = await suppliersTable.update(id, { balance: newBalance });
+      if (updated !== 1) throw new Error(`SUPPLIER_BALANCE_UPDATE_FAILED: المورد [${id}] لم يتم تحديث رصيده.`);
+      return newBalance;
+    };
     if (prop === 'updateAccountBalance') return async (id: string, delta: number, tx?: Transaction) => {
       if (!id || !Number.isFinite(delta)) {
         throw new Error('ACCOUNT_BALANCE_UPDATE_INVALID: A valid account id and finite delta are required.');
       }
-      const activeTransaction = tx || (Dexie as any).currentTransaction;
-      const accountsTable = activeTransaction?.table
-        ? activeTransaction.table('accounts')
-        : target.accounts;
+      const accountsTable = resolveActiveTransactionTable(tx, 'accounts', target.accounts);
       const account = await accountsTable.get(id);
       if (!account) {
         throw new Error(`ACCOUNT_BALANCE_ACCOUNT_NOT_FOUND: Account "${id}" does not exist.`);

@@ -305,7 +305,7 @@ export const accountingService = {
       await dataValidator.validateSettlement(simpleAllocations, type === 'دخل' ? 'SALE' : 'PURCHASE', amount);
     }
 
-    return await db.runTransaction(async () => {
+    return await db.runTransaction(async (tx) => {
       if (!name || amount <= 0) throw new Error("بيانات السند غير مكتملة.");
       const voucherId = db.generateId('V');
       
@@ -319,9 +319,9 @@ export const accountingService = {
 
       if (partnerId) {
         if (type === 'دخل') {
-          await db.updateCustomerBalance(partnerId, -amount);
+          await db.updateCustomerBalance(partnerId, -amount, tx);
         } else {
-          await db.updateSupplierBalance(partnerId, -amount);
+          await db.updateSupplierBalance(partnerId, -amount, tx);
         }
       }
 
@@ -389,7 +389,7 @@ export const accountingService = {
       }
       
       return voucherId;
-    }, ['vouchers', 'voucherInvoiceLinks', 'journalEntries', 'journalLines', 'accounts', 'suppliers', 'auditLogs', 'settings']);
+    }, ['vouchers', 'voucherInvoiceLinks', 'journalEntries', 'journalLines', 'accounts', 'customers', 'suppliers', 'auditLogs', 'settings']);
   },
 
   performAutoAdjustment: async (pointId: string, diff: number) => {
@@ -428,7 +428,7 @@ export const accountingService = {
       });
 
       return entryId;
-    }, ['vouchers', 'voucherInvoiceLinks', 'journalEntries', 'journalLines', 'accounts', 'suppliers', 'auditLogs', 'settings']);
+    }, ['vouchers', 'voucherInvoiceLinks', 'journalEntries', 'journalLines', 'accounts', 'customers', 'suppliers', 'auditLogs', 'settings']);
   },
 
   getCashFlow: async (): Promise<CashFlow[]> => await CashFlowRepository.getAll(),
@@ -470,7 +470,7 @@ export const accountingService = {
     // PHASE 3 — AUTO BACKUP RULES
     await BackupService.createBackup(`Auto Backup before Delete Voucher #${voucherId}`, 'PRE_VOUCHER_DELETE', true);
 
-    return await db.runTransaction(async () => {
+    return await db.runTransaction(async (tx) => {
       // 1. Find the Journal Entry to reverse balances
       const entry = await db.journalEntries.where('sourceId').equals(voucherId).first();
       let partnerId: string | null = null;
@@ -478,7 +478,7 @@ export const accountingService = {
       if (entry) {
         // Reverse Account Balances
         for (const line of entry.lines) {
-          await db.updateAccountBalance(line.accountId, line.credit - line.debit);
+          await db.updateAccountBalance(line.accountId, line.credit - line.debit, tx);
         }
 
         // 2. Reverse Partner Balances
@@ -490,9 +490,9 @@ export const accountingService = {
           
           if (partnerId) {
             if (settlements[0].type === 'RECEIPT') {
-              await db.updateCustomerBalance(partnerId, totalSettled);
+              await db.updateCustomerBalance(partnerId, totalSettled, tx);
             } else {
-              await db.updateSupplierBalance(partnerId, totalSettled);
+              await db.updateSupplierBalance(partnerId, totalSettled, tx);
             }
           }
         } else {

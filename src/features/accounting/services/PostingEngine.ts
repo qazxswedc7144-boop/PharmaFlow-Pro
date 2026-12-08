@@ -47,10 +47,11 @@ export class PostingEngine {
     // 2. Generate Accounting Entry
     const entry = await AccountingEngine.generateSalesEntry(sale, sale.items);
     const signedEntry = await integrityVerifier.signEntry(entry);
-    await this.persistEntryAndBalances(signedEntry);
-
-    // 4. Update Customer Balance
-    await db.updateCustomerBalance(sale.customerId, sale.finalTotal);
+    await this.persistEntryAndBalances(signedEntry, {
+      type: 'customer',
+      id: sale.customerId,
+      delta: sale.finalTotal
+    });
 
     // 5. Update Sale Status
     await db.sales.update(saleId, { 
@@ -90,13 +91,16 @@ export class PostingEngine {
     // 2. Reverse Accounting Entry
     const entries = await db.getJournalEntries();
     const originalEntry = entries.find(e => e.sourceId === saleId && e.sourceType === 'SALE');
-    if (originalEntry) {
-      const reversal = AccountingEngine.createReversalEntry(originalEntry, saleId, 'SALE');
-      await this.persistEntryAndBalances(await integrityVerifier.signEntry(reversal));
-    }
-
-    // 3. Reverse Customer Balance
-    await db.updateCustomerBalance(sale.customerId, -sale.finalTotal);
+    const reversalEntry = originalEntry
+      ? await integrityVerifier.signEntry(
+          AccountingEngine.createReversalEntry(originalEntry, saleId, 'SALE')
+        )
+      : undefined;
+    await this.persistEntryAndBalances(reversalEntry, {
+      type: 'customer',
+      id: sale.customerId,
+      delta: -sale.finalTotal
+    });
 
     // 4. Update Sale Status
     await db.sales.update(saleId, { InvoiceStatus: 'DRAFT_EDIT' });
@@ -133,10 +137,11 @@ export class PostingEngine {
 
     // 2. Generate Accounting Entry
     const entry = await AccountingEngine.generatePurchaseEntry(purchase);
-    await this.persistEntryAndBalances(await integrityVerifier.signEntry(entry));
-
-    // 4. Update Supplier Balance
-    await db.updateSupplierBalance(purchase.partnerId, purchase.totalAmount);
+    await this.persistEntryAndBalances(await integrityVerifier.signEntry(entry), {
+      type: 'supplier',
+      id: purchase.partnerId,
+      delta: purchase.totalAmount
+    });
 
     // 5. Update Purchase Status
     await db.purchases.update(purchaseId, { 
@@ -175,13 +180,16 @@ export class PostingEngine {
     // 2. Reverse Accounting
     const entries = await db.getJournalEntries();
     const originalEntry = entries.find(e => e.sourceId === purchaseId && e.sourceType === 'PURCHASE');
-    if (originalEntry) {
-      const reversal = AccountingEngine.createReversalEntry(originalEntry, purchaseId, 'PURCHASE');
-      await this.persistEntryAndBalances(await integrityVerifier.signEntry(reversal));
-    }
-
-    // 3. Reverse Supplier Balance
-    await db.updateSupplierBalance(purchase.partnerId, -(purchase.totalAmount || 0));
+    const reversalEntry = originalEntry
+      ? await integrityVerifier.signEntry(
+          AccountingEngine.createReversalEntry(originalEntry, purchaseId, 'PURCHASE')
+        )
+      : undefined;
+    await this.persistEntryAndBalances(reversalEntry, {
+      type: 'supplier',
+      id: purchase.partnerId,
+      delta: -(purchase.totalAmount || 0)
+    });
 
     // 4. Update Status
     await db.purchases.update(purchaseId, { invoiceStatus: 'DRAFT_EDIT' });
@@ -256,17 +264,34 @@ export class PostingEngine {
    * Persist the journal entry and every affected account balance atomically.
    * Any missing account or failed update aborts the Dexie transaction.
    */
-  private static async persistEntryAndBalances(entry: any): Promise<void> {
+  private static async persistEntryAndBalances(
+    entry?: any,
+    partnerBalance?: { type: 'customer' | 'supplier'; id: string; delta: number }
+  ): Promise<void> {
+    const transactionTables = ['journalEntries', 'journalLines', 'accounts'];
+    if (partnerBalance?.type === 'customer') transactionTables.push('customers');
+    if (partnerBalance?.type === 'supplier') transactionTables.push('suppliers');
+
     await db.runTransaction(async (tx) => {
-      await db.saveAccountingEntry(entry);
-      for (const line of entry.lines || []) {
-        await db.updateAccountBalance(
-          line.accountId || line.account_id,
-          line.debit - line.credit,
-          tx
-        );
+      if (entry) {
+        await db.saveAccountingEntry(entry);
+        for (const line of entry.lines || []) {
+          await db.updateAccountBalance(
+            line.accountId || line.account_id,
+            line.debit - line.credit,
+            tx
+          );
+        }
       }
-    }, ['journalEntries', 'journalLines', 'accounts']);
+
+      if (partnerBalance) {
+        if (partnerBalance.type === 'customer') {
+          await db.updateCustomerBalance(partnerBalance.id, partnerBalance.delta, tx);
+        } else {
+          await db.updateSupplierBalance(partnerBalance.id, partnerBalance.delta, tx);
+        }
+      }
+    }, transactionTables);
   }
 
   private static async validateTrialBalance(): Promise<void> {
