@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   assignUserRoles: vi.fn(),
   getUserRoles: vi.fn(),
-  invalidateUserCache: vi.fn()
+  invalidateUserCache: vi.fn(),
+  can: vi.fn()
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -48,6 +49,9 @@ vi.mock("../services/rbac/role.service.js", () => ({
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: { invalidateUserCache: mocks.invalidateUserCache }
 }));
+vi.mock("../services/rbac/authorization.service.js", () => ({
+  AuthorizationService: { can: mocks.can }
+}));
 
 import organizationRouter from "../routes/organization.routes.js";
 
@@ -65,6 +69,7 @@ describe("Organization user branch assignment", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.isConnected.mockReturnValue(true);
+    mocks.can.mockResolvedValue(true);
     mocks.branchFindFirst.mockResolvedValue({ id: "branch-a-1" });
     mocks.userCreate.mockResolvedValue({
       id: "db-user-uuid-1", username: "cashier_1", role: "CASHIER", isActive: true, createdAt: new Date("2026-01-01T00:00:00Z")
