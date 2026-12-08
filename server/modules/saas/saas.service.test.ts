@@ -186,6 +186,27 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("keeps an active subscription with no endDate unexpired, matching the guard and plan-limit checks", async () => {
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      startDate: new Date(Date.now() - 86400000),
+      endDate: null,
+      plan: { code: "BUSINESS", transactionLimit: -1 },
+    });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 0 });
+
+    const status = await SaasService.getSubscriptionStatus("tenant-preview-test");
+
+    expect(status).toMatchObject({
+      plan: "BUSINESS",
+      subscriptionStatus: "ACTIVE",
+      isBlocked: false,
+      allowed: true,
+      expiresAt: null,
+    });
+  });
+
   it("blocks trial mutations at the configured 200-operation limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
