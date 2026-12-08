@@ -7,14 +7,17 @@ type PrismaLike = any;
 
 export class SaasService {
   /**
-   * Create missing catalog rows only. Existing commercial configuration is never
-   * overwritten by a seed operation.
+   * Keep only canonical entitlement columns synchronized. Prices and other
+   * commercial metadata on existing rows are deliberately preserved.
    */
   static async seedSubscriptionPlans(client: PrismaLike = prisma): Promise<void> {
     for (const plan of Object.values(SAAS_PLAN_CATALOG)) {
       await client.subscriptionPlan.upsert({
         where: { code: plan.code },
-        update: {},
+        update: {
+          transactionLimit: plan.transactionLimit,
+          ...(plan.code === "TRIAL" ? { durationDays: 30 } : {}),
+        },
         create: {
           code: plan.code,
           name: plan.name,
@@ -138,7 +141,11 @@ export class SaasService {
 
       const startsAt = new Date();
       const expiresAt = new Date(startsAt);
+      const originalDay = expiresAt.getUTCDate();
+      expiresAt.setUTCDate(1);
       expiresAt.setUTCMonth(expiresAt.getUTCMonth() + input.durationMonths);
+      const lastDayOfTargetMonth = new Date(Date.UTC(expiresAt.getUTCFullYear(), expiresAt.getUTCMonth() + 1, 0)).getUTCDate();
+      expiresAt.setUTCDate(Math.min(originalDay, lastDayOfTargetMonth));
 
       await tx.tenantSubscription.updateMany({
         where: { tenantId: input.tenantId, isActive: true },
@@ -155,6 +162,10 @@ export class SaasService {
       });
 
       const licenseKey = `LIC-${input.tenantId.slice(0, 4).toUpperCase()}-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+      await tx.license.updateMany({
+        where: { tenantId: input.tenantId, isActive: true },
+        data: { isActive: false },
+      });
       const existingLicense = await tx.license.findFirst({
         where: { tenantId: input.tenantId },
         orderBy: { createdAt: "desc" },
