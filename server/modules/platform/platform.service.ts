@@ -558,7 +558,7 @@ export class PlatformService {
       planCode
     });
 
-    const licenseSignature = this.generateLicenseSignature(result.tenant.id, planCode, new Date(Date.now() + (data.trialDays || 30) * 86400000).toISOString());
+    const licenseSignature = this.generateLicenseSignature(result.tenant.id, 'TRIAL', new Date(Date.now() + 30 * 86400000).toISOString());
 
     // Record Platform Audit
     await PlatformAuditService.recordEvent({
