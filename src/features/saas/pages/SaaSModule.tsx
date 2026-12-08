@@ -7,7 +7,7 @@ import {
   Calendar, AlertTriangle, ShieldAlert, Database, Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 import { TenantSecurityService } from '../security/tenantSecurity';
 import { FHIRService } from '../integrations/fhirService';
 import { ApiGatewayService, ApiKeyConfig } from '../api/apiGateway';
@@ -25,7 +25,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const [activeTab, setActiveTab] = useState<'dev' | 'saas'>('saas');
 
   // Tenant Information
-  const tenantId = "TEN_MAIN_DALLAH_09";
+  const tenantId = getCurrentUserSession()?.tenantId || "";
   const [tenantKey, setTenantKey] = useState<string>('');
   
   // API Keys state
@@ -62,17 +62,20 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const [regPassword, setRegPassword] = useState('');
   const [regTenantName, setRegTenantName] = useState('');
   const [regBranchName, setRegBranchName] = useState('');
-  const [regPlan, setRegPlan] = useState('TRIAL');
   const [isRegistering, setIsRegistering] = useState(false);
   const [registrationSuccessData, setRegistrationSuccessData] = useState<any>(null);
   const [registrationError, setRegistrationError] = useState('');
 
   // ACTIVE TENANT SUBSCRIPTION STATUS (FOR PHASE 5.1 TRIAL MONITOR)
   const [subLimitData, setSubLimitData] = useState<any>({
-    allowed: true,
-    current: 45, // default simulation representation
+    allowed: false,
+    current: 0,
     limit: 200,
-    reason: ""
+    status: "UNKNOWN",
+    plan: "TRIAL",
+    isBlocked: true,
+    isWarning: false,
+    reason: "لم يتم التحقق من الاشتراك بعد."
   });
 
   const availableScopes = [
@@ -154,21 +157,28 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   };
 
   /**
-   * Fetch subscription limit status for the demo active tenant
+   * Read the authenticated tenant's subscription from the server source of truth.
    */
   const fetchSubscriptionLimitStatus = async () => {
+    if (!tenantId) return;
     try {
-      const data: any = await unifiedTransport.get(`/api/saas/subscription-status/${tenantId}`);
-      if (data && data.success) {
+      const response: any = await unifiedTransport.get('/api/saas/subscription-status');
+      const data = response?.data;
+      if (response?.success && data) {
         setSubLimitData({
           allowed: data.allowed,
-          current: data.current,
-          limit: data.limit,
-          reason: data.reason
+          current: data.currentUsage,
+          limit: data.transactionLimit,
+          status: data.subscriptionStatus,
+          plan: data.plan,
+          isBlocked: data.isBlocked,
+          isWarning: data.isWarning,
+          reason: data.reason || ""
         });
       }
     } catch (err) {
-      console.warn("Could not load real subscription limits, rendering simulated data.", err);
+      console.warn("تعذر التحقق من الاشتراك من الخادم؛ لن يتم استخدام بيانات ترخيص محلية.", err);
+      setSubLimitData((current: any) => ({ ...current, allowed: false, isBlocked: true, status: "UNVERIFIED" }));
     }
   };
 
@@ -205,7 +215,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
         password: regPassword,
         tenantName: regTenantName,
         branchName: regBranchName || "الفرع الرئيسي",
-        planCode: regPlan
+        planCode: 'TRIAL'
       });
 
       if (resData && resData.success) {
@@ -460,7 +470,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
           >
             {/* Subscription Limit Enforcer Visual Monitor (Trial Limit Enforcer Phase 5.1 Preview) */}
             <div className={`p-5 rounded-2xl border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
-              subLimitData.current >= subLimitData.limit
+              subLimitData.isBlocked
                 ? 'bg-red-50 dark:bg-red-950/20 border-red-200 text-red-800 dark:text-red-200'
                 : 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 text-amber-800 dark:text-amber-200'
             }`}>
@@ -481,24 +491,31 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                     className={`h-full transition-all duration-500 ${
                       subLimitData.current >= subLimitData.limit ? 'bg-red-600' : 'bg-amber-500'
                     }`} 
-                    style={{ width: `${Math.min(100, (subLimitData.current / subLimitData.limit) * 100)}%` }}
+                    style={{ width: `${Math.min(100, (subLimitData.current / Math.max(1, subLimitData.limit)) * 100)}%` }}
                   />
                 </div>
                 <span className="text-[11px] font-mono block mt-1 font-bold">
-                  الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.current}</span> / {subLimitData.limit} حركة حاسمة.
+                  الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.current}</span> / {subLimitData.{subLimitData.limit === -1 ? 'عمليات غير محدودة' : `${subLimitData.limit} حركة حاسمة`}.
                 </span>
               </div>
               
               <div className="shrink-0 flex flex-col items-center justify-center p-3 bg-white dark:bg-gray-800 rounded-xl border border-slate-100 dark:border-gray-700 text-center shadow-xs">
                 <span className="text-[10px] text-slate-400 font-bold">رخصة الخيار</span>
-                <span className="text-sm font-black text-slate-700 dark:text-white mt-1">BASIC / ACTIVE</span>
+                <span className="text-sm font-black text-slate-700 dark:text-white mt-1">{subLimitData.plan} / {subLimitData.status}</span>
                 <button 
                   onClick={async () => {
-                    await unifiedTransport.post('/api/saas/seed-plans');
-                    // Increment and refresh
-                    const d: any = await unifiedTransport.get(`/api/saas/subscription-status/${tenantId}`);
-                    if (d?.success) setSubLimitData(d);
-                    NotificationService.success("تم تنشيط رخصة الاشتراك وتعديل الأرصدة التراكمية.");
+                    try {
+                      if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+                      await unifiedTransport.post('/api/saas/activate-subscription', {
+                        tenantId,
+                        planCode: 'BASIC',
+                        durationMonths: 1
+                      });
+                      await fetchSubscriptionLimitStatus();
+                      NotificationService.success("تم تفعيل الاشتراك من الخادم وتحديث الترخيص.");
+                    } catch (error: any) {
+                      NotificationService.error(error?.message || "تعذر التفعيل؛ يلزم صلاحية مالك المنصة الموثّق.");
+                    }
                   }}
                   className="mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[10px] px-3 py-1 rounded-lg transition"
                 >
@@ -876,18 +893,8 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                     </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-slate-500 block">خطة الاشتراك وترقيب الرخصة المنشأة</label>
-                    <select 
-                      className="w-full bg-slate-50 dark:bg-gray-700 border border-slate-100 dark:border-gray-600 px-3 py-2.5 rounded-xl text-xs font-bold"
-                      value={regPlan}
-                      onChange={(e) => setRegPlan(e.target.value)}
-                    >
-                      <option value="TRIAL">خطة تجريبية (TRIAL LIMIT: 200 Transactions)</option>
-                      <option value="BASIC">الاشتراك الأساسي الميسر (BASIC)</option>
-                      <option value="BUSINESS">اشتراك صيدليات الأعمال الذكي (BUSINESS)</option>
-                      <option value="ENTERPRISE">ترخيص شبكات الصيدليات الكبرى (ENTERPRISE - Unlimited)</option>
-                    </select>
+                  <div className="rounded-xl border border-indigo-100 dark:border-indigo-900 bg-indigo-50/60 dark:bg-indigo-950/20 px-3 py-2.5 text-xs font-bold">
+                    باقة التسجيل الافتراضية: TRIAL — 200 عملية، 30 يوماً، فرع واحد ومستخدم واحد. تُفعّل الباقات المدفوعة لاحقاً عبر مالك المنصة بعد التحقق.
                   </div>
 
                   {registrationError && (
