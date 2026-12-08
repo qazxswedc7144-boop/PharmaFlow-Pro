@@ -21,8 +21,9 @@ export { SubscriptionContactFooter, SubscriptionWelcomeModal, SubscriptionOnboar
  * Top Global Usage Ribbon Component
  * Displays real-time progress of the trial transactions with dynamic color coding:
  * - 0 to 100: Emerald Green
- * - 101 to 170: Amber Orange
- * - 171 to 200: Crimson Red
+ * - 0 to 179: Normal
+ * - 180 to 199: Amber Warning
+ * - 200+: Crimson Blockade
  */
 export function SubscriptionGlobalUsageRibbon({ onUpgrade }: { onUpgrade: () => void }) {
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
@@ -51,10 +52,10 @@ export function SubscriptionGlobalUsageRibbon({ onUpgrade }: { onUpgrade: () => 
   // Compute color states matching thresholds specified
   let ribbonColors = "text-emerald-600 bg-emerald-500/10 border-emerald-500/20";
   let ribbonProgressColor = "bg-emerald-500";
-  if (entitlement.currentUsage >= 101 && entitlement.currentUsage <= 170) {
+  if (entitlement.isWarning) {
     ribbonColors = "text-amber-600 bg-amber-500/10 border-amber-500/20";
     ribbonProgressColor = "bg-amber-500";
-  } else if (entitlement.currentUsage > 170) {
+  } else if (entitlement.isBlocked) {
     ribbonColors = "text-rose-600 bg-rose-500/10 border-rose-500/20";
     ribbonProgressColor = "bg-rose-500";
   }
