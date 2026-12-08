@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   completeLoginNavigation,
+  hasAuthenticatedSessionChangedSinceBoot,
   shouldDeferAuthenticatedNavigation,
 } from './loginNavigation';
 
@@ -22,5 +23,33 @@ describe('post-login navigation', () => {
     expect(shouldDeferAuthenticatedNavigation('privacy', false)).toBe(false);
     expect(shouldDeferAuthenticatedNavigation('terms', false)).toBe(false);
     expect(shouldDeferAuthenticatedNavigation('403', false)).toBe(false);
+  });
+});
+
+describe('startup authentication race protection', () => {
+  const emptyBootSession = {
+    token: null,
+    refreshToken: null,
+    userId: null,
+  };
+
+  it('preserves a newly completed login when boot began without a session', () => {
+    expect(hasAuthenticatedSessionChangedSinceBoot(emptyBootSession, {
+      token: 'new-access-token',
+      refreshToken: 'new-refresh-token',
+      userId: 'user-1',
+      isAuthenticated: true,
+    })).toBe(true);
+  });
+
+  it('does not preserve an unchanged or unauthenticated session', () => {
+    expect(hasAuthenticatedSessionChangedSinceBoot(emptyBootSession, {
+      ...emptyBootSession,
+      isAuthenticated: false,
+    })).toBe(false);
+    expect(hasAuthenticatedSessionChangedSinceBoot(emptyBootSession, {
+      ...emptyBootSession,
+      isAuthenticated: true,
+    })).toBe(false);
   });
 });
