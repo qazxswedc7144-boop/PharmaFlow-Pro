@@ -283,7 +283,7 @@ export class SaasService {
     };
   }
 
-  static async getSubscriptionStatus(tenantId: string) {
+  static async getSubscriptionStatus(tenantId: string, currentBranchId?: string) {
     const [tenant, subscription, counter, branch] = await Promise.all([
       prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true } }),
       prisma.tenantSubscription.findFirst({
@@ -293,7 +293,7 @@ export class SaasService {
       }),
       prisma.usageCounter.findUnique({ where: { tenantId } }),
       prisma.branch.findFirst({
-        where: { tenantId, isActive: true },
+        where: { tenantId, isActive: true, ...(currentBranchId ? { id: currentBranchId } : {}) },
         orderBy: { createdAt: "asc" },
         select: { name: true },
       }),
@@ -344,13 +344,21 @@ export class SaasService {
     const totalRevenue = plansWithPrice.reduce((sum, item) => sum + Number(item.plan.price), 0);
     const totalProducts = await prisma.product.count();
     const totalInvoices = await prisma.invoice.count();
-    const tenantUsageCounters = await prisma.usageCounter.findMany({ include: { tenant: true } });
+    const [tenantUsageCounters, tenants] = await Promise.all([
+      prisma.usageCounter.findMany({ include: { tenant: true } }),
+      prisma.tenant.findMany({
+        select: { id: true, name: true },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
     const usageStats = tenantUsageCounters.map((counter: any) => ({
+      tenantId: counter.tenantId,
       tenantName: counter.tenant.name,
       transactions: counter.transactionCount,
     }));
     return {
       totalTenants,
+      tenants,
       activeTenants: activeSubAndTenants,
       totalBranches,
       activeSubscriptions,
