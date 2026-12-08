@@ -359,15 +359,61 @@ invoiceRouter.post("/post", authenticateToken, requireRoles([Role.PLATFORM_OWNER
     }
 
     const { invoiceId } = bodyValidation.data;
+    const tenantId = req.user?.tenantId?.trim();
+    const userId = req.user?.userId?.trim();
+    if (!tenantId || !userId) {
+      return res.status(403).json({ error: "TENANT_REQUIRED" });
+    }
 
-    const key = `sales:${invoiceId}`;
-    const branchId = "BRH-MAIN-001";
-    const userId = req.user?.userId || "SYSTEM";
+    // Resolve the branch from the persisted invoice, never from a client header
+    // or a hardcoded default. Posting is allowed only for an active, member branch.
+    const invoiceRecord = await prisma.invoice.findFirst({
+      where: { id: invoiceId, tenantId },
+      select: { id: true, type: true, branchId: true }
+    });
+    if (!invoiceRecord) {
+      return res.status(404).json({ error: "INVOICE_NOT_FOUND" });
+    }
+
+    const branchId = invoiceRecord.branchId?.trim();
+    if (!branchId) {
+      return res.status(403).json({ error: "INVOICE_BRANCH_REQUIRED" });
+    }
+
+    const branch = await prisma.branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true, isActive: true }
+    });
+    if (!branch || branch.isActive !== true) {
+      return res.status(403).json({ error: "BRANCH_INACTIVE_OR_FORBIDDEN" });
+    }
+
+    const membership = await prisma.branchUser.findFirst({
+      where: { userId, branchId, tenantId },
+      select: { id: true }
+    });
+    if (!membership) {
+      return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+    }
+
+    const isSalesInvoice = invoiceRecord.type === "SALE" || invoiceRecord.type === "RETURN_SALE";
+    const requiredPermission = isSalesInvoice ? "sales.invoice.approve" : "purchases.invoice.approve";
+    const allowed = await AuthorizationService.can(
+      { userId, role: req.user?.role, tenantId, branchId },
+      requiredPermission,
+      { tenantId, branchId }
+    );
+    if (!allowed) {
+      return res.status(403).json({ error: "PERMISSION_DENIED", requiredPermission, branchId });
+    }
+
+    const key = `${isSalesInvoice ? "sales" : "purchases"}:${invoiceId}`;
+    const lockType = isSalesInvoice ? "SALES" : "PURCHASE";
 
     const lock = await LockingService.acquireLock({
       key,
       branchId,
-      lockType: "SALES",
+      lockType,
       ownerId: userId,
       ttl: 20000
     });
@@ -384,30 +430,30 @@ invoiceRouter.post("/post", authenticateToken, requireRoles([Role.PLATFORM_OWNER
         invoiceId,
         req.user?.userId || null,
         req.ip || "127.0.0.1",
-        req.user?.tenantId || null,
+        tenantId,
         req.user?.role
       );
 
       // Distribute replication events in real-time
       try {
-        const invoice = await prisma.invoice.findUnique({
-          where: { id: invoiceId },
+        const postedInvoice = await prisma.invoice.findFirst({
+          where: { id: invoiceId, tenantId },
           include: { items: true }
         });
 
-        if (invoice) {
-          const type = (invoice.type === "SALE" || invoice.type === "RETURN_SALE") ? "InvoicePosted" : "PurchasePosted";
+        if (postedInvoice) {
+          const type = (postedInvoice.type === "SALE" || postedInvoice.type === "RETURN_SALE") ? "InvoicePosted" : "PurchasePosted";
           await ReplicationPublisher.publish({
             type,
-            branchId: invoice.branchId || "BRH-MAIN-001",
-            userId: req.user?.userId || "SYSTEM",
-            tenantId: invoice.tenantId || req.user?.tenantId,
+            branchId,
+            userId,
+            tenantId,
             payload: {
-              invoiceId: invoice.id,
-              invoiceNumber: invoice.invoiceNumber,
-              totalAmount: Number(invoice.totalAmount),
-              type: invoice.type,
-              itemsCount: invoice.items.length,
+              invoiceId: postedInvoice.id,
+              invoiceNumber: postedInvoice.invoiceNumber,
+              totalAmount: Number(postedInvoice.totalAmount),
+              type: postedInvoice.type,
+              itemsCount: postedInvoice.items.length,
             }
           });
         }
