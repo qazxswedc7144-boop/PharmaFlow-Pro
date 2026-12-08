@@ -307,7 +307,7 @@ export class SaasService {
 
     const currentUsage = counter?.transactionCount || 0;
     const isExpired = !subscription || !subscription.isActive ||
-      new Date(subscription.endDate).getTime() <= Date.now();
+      (subscription.endDate && new Date(subscription.endDate).getTime() <= Date.now());
     const isBlocked = isExpired || (definition.transactionLimit !== -1 && currentUsage >= definition.transactionLimit);
     const status = isExpired ? "EXPIRED"
       : isBlocked ? "BLOCKED"
