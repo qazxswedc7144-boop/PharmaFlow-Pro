@@ -105,7 +105,7 @@ export class SaasService {
     ];
     for (const account of accounts) {
       await client.account.create({
-        data: { ...account, isSystem: true, tenantId },
+        data: { ...account, type: account.type as any, isSystem: true, tenantId },
       });
     }
   }
