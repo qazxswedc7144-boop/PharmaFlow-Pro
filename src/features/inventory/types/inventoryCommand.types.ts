@@ -53,7 +53,9 @@ export interface ReceivePurchaseStockCommand extends BaseInventoryCommand {
 
 export interface ProcessSalesReturnStockCommand extends BaseInventoryCommand {
   returnInvoiceId: string;
+  /** Optional source invoice; when absent, the latest posted sale for customer/item is resolved. */
   originalSaleId?: string;
+  customerId?: string;
   warehouseId: string;
   items: InventoryItemMutationInput[];
 }

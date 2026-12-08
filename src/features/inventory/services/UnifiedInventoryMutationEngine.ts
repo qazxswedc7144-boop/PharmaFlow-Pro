@@ -64,6 +64,9 @@ export interface InternalItemMutationParams {
   notes?: string;
   timestamp: string;
   reversedMovementId?: string;
+  /** Original sale and FIFO layer provenance for partial sales returns. */
+  originalReferenceId?: string;
+  originalLayerId?: string;
   periodVerification?: VerifiedPeriodSnapshot;
 }
 
@@ -175,6 +178,145 @@ export class UnifiedInventoryMutationEngine {
   /**
    * 3. Process Sales Return (Customer return -> stock IN)
    */
+  private async resolveSalesReturnCostSlices(
+    command: ProcessSalesReturnStockCommand,
+    item: { productId: string; quantity: number },
+    tx: any
+  ): Promise<Array<{ quantity: number; unitCost: number; originalReferenceId: string; originalLayerId: string }>> {
+    const returnQuantity = Math.abs(Number(item.quantity));
+    if (!Number.isFinite(returnQuantity) || returnQuantity <= 0) {
+      throw new Error('INVALID_SALES_RETURN_QUANTITY: Return quantity must be finite and greater than zero.');
+    }
+
+    const invoicesTable = tx.table('invoices');
+    let originalSale: any;
+
+    if (command.originalSaleId) {
+      originalSale = await invoicesTable.get(command.originalSaleId);
+      if (!originalSale) {
+        originalSale = await invoicesTable.where('invoice_number').equals(command.originalSaleId).first();
+      }
+      if (!originalSale) {
+        throw new Error(`ORIGINAL_SALE_NOT_FOUND: Source sale ${command.originalSaleId} does not exist.`);
+      }
+    } else if (command.customerId) {
+      const customerSales = await invoicesTable.where('partnerId').equals(command.customerId).toArray();
+      originalSale = customerSales
+        .filter((sale: any) => {
+          const saleItems = Array.isArray(sale.items) ? sale.items : [];
+          const status = String(sale.documentStatus || sale.document_status || sale.InvoiceStatus || sale.invoiceStatus || 'POSTED').toUpperCase();
+          return sale.tenantId === command.tenantId &&
+            String(sale.type || '').toUpperCase() === 'SALE' &&
+            sale.isReturn !== true &&
+            ['POSTED', 'CONFIRMED', 'LOCKED'].includes(status) &&
+            saleItems.some((saleItem: any) => (saleItem.productId || saleItem.product_id) === item.productId);
+        })
+        .sort((a: any, b: any) => {
+          const aTime = new Date(a.date || a.createdAt || 0).getTime();
+          const bTime = new Date(b.date || b.createdAt || 0).getTime();
+          return bTime - aTime;
+        })[0];
+    }
+
+    if (originalSale) {
+      const saleItems = Array.isArray(originalSale.items) ? originalSale.items : [];
+      const status = String(originalSale.documentStatus || originalSale.document_status || originalSale.InvoiceStatus || originalSale.invoiceStatus || 'POSTED').toUpperCase();
+      if (
+        originalSale.tenantId !== command.tenantId ||
+        String(originalSale.type || '').toUpperCase() !== 'SALE' ||
+        originalSale.isReturn === true ||
+        (command.customerId && originalSale.partnerId !== command.customerId) ||
+        !['POSTED', 'CONFIRMED', 'LOCKED'].includes(status) ||
+        !saleItems.some((saleItem: any) => (saleItem.productId || saleItem.product_id) === item.productId)
+      ) {
+        throw new Error('ORIGINAL_SALE_NOT_ELIGIBLE: Source sale must be a posted sale for this tenant, customer, and product.');
+      }
+
+      const consumptionLogs = await tx.table('fifo_consumption_log')
+        .where('sale_id').equals(originalSale.id).toArray();
+      const sourceLayers = consumptionLogs
+        .filter((log: any) =>
+          (log.product_id || log.item_id) === item.productId &&
+          (log.tenant_id || log.tenantId) === command.tenantId
+        )
+        .sort((a: any, b: any) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
+
+      if (sourceLayers.length > 0) {
+        const returnRows = await tx.table('inventoryTransactions').toArray();
+        const previouslyReturnedByLayer = new Map<string, number>();
+        for (const row of returnRows) {
+          const sourceReference = row.originalReferenceId || row.original_reference_id;
+          const sourceLayerId = row.originalLayerId || row.original_layer_id;
+          const sourceDocId = row.SourceDocumentID || row.sourceDocId || row.source_doc_id;
+          const sourceDocType = String(row.SourceDocumentType || row.sourceDocType || row.source_doc_type || '').toUpperCase();
+          const rowProductId = row.productId || row.product_id;
+          const rowTenantId = row.tenantId || row.tenant_id;
+          if (
+            sourceReference !== originalSale.id ||
+            !sourceLayerId ||
+            rowProductId !== item.productId ||
+            rowTenantId !== command.tenantId ||
+            sourceDocType !== 'SALE_RETURN' ||
+            sourceDocId === command.returnInvoiceId
+          ) continue;
+          const returnedQty = Math.max(0, Number(row.QuantityChange ?? row.quantityChange ?? 0));
+          previouslyReturnedByLayer.set(sourceLayerId, (previouslyReturnedByLayer.get(sourceLayerId) || 0) + returnedQty);
+        }
+
+        let remaining = returnQuantity;
+        const slices: Array<{ quantity: number; unitCost: number; originalReferenceId: string; originalLayerId: string }> = [];
+        for (const log of sourceLayers) {
+          const layerId = String(log.layer_id || log.layerId || '');
+          const layerQuantity = Number(log.quantity_consumed ?? log.quantityConsumed);
+          const unitCost = Number(log.unit_cost ?? log.unitCost);
+          const currency = String(log.unit_cost_currency ?? log.unitCostCurrency ?? 'BASE').toUpperCase();
+          if (currency !== 'BASE' || !layerId || !Number.isFinite(layerQuantity) || layerQuantity <= 0 || !Number.isFinite(unitCost) || unitCost <= 0) {
+            throw new Error(`FIFO_INVALID_ORIGINAL_CONSUMPTION: Source sale ${originalSale.id} has an invalid FIFO consumption record.`);
+          }
+          const available = Math.max(0, layerQuantity - (previouslyReturnedByLayer.get(layerId) || 0));
+          const quantity = Math.min(available, remaining);
+          if (quantity > 0) {
+            slices.push({ quantity, unitCost, originalReferenceId: originalSale.id, originalLayerId: layerId });
+            remaining -= quantity;
+          }
+          if (remaining <= 0) break;
+        }
+        if (remaining > 0.000001) {
+          throw new Error('SALES_RETURN_EXCEEDS_ORIGINAL_FIFO_QUANTITY: Return quantity exceeds the unreturned FIFO quantity of the original sale.');
+        }
+        return slices;
+      }
+    }
+
+    // No source FIFO consumption is available: use the latest valid non-zero FIFO layer.
+    const layers = await tx.table('inventory_layers').toArray();
+    const latestValidLayer = layers
+      .filter((layer: any) => {
+        const productId = layer.product_id || layer.item_id;
+        const tenantId = layer.tenant_id || layer.tenantId;
+        const unitCost = Number(layer.unit_cost ?? layer.unitCost);
+        const currency = String(layer.unit_cost_currency ?? layer.unitCostCurrency ?? 'BASE').toUpperCase();
+        return productId === item.productId &&
+          tenantId === command.tenantId &&
+          Number.isFinite(unitCost) && unitCost > 0 &&
+          currency === 'BASE';
+      })
+      .sort((a: any, b: any) =>
+        new Date(b.created_at || b.createdAt || 0).getTime() - new Date(a.created_at || a.createdAt || 0).getTime()
+      )[0];
+
+    if (!latestValidLayer) {
+      throw new Error(`FIFO_RETURN_COST_UNAVAILABLE: No valid non-zero base-currency FIFO cost exists for product ${item.productId}.`);
+    }
+
+    return [{
+      quantity: returnQuantity,
+      unitCost: Number(latestValidLayer.unit_cost ?? latestValidLayer.unitCost),
+      originalReferenceId: originalSale?.id || `FIFO_FALLBACK:${latestValidLayer.id}`,
+      originalLayerId: String(latestValidLayer.id)
+    }];
+  }
+
   public async executeSalesReturn(command: ProcessSalesReturnStockCommand, tx: any): Promise<InventoryMutationResult[]> {
     if (!tx || typeof tx.table !== 'function') throw new Error('TRANSACTION_REQUIRED');
     await this.validateCommandBasics(command, 'ProcessSalesReturn');
@@ -186,17 +328,32 @@ export class UnifiedInventoryMutationEngine {
     for (let i = 0; i < command.items.length; i++) {
       const item = command.items[i]!;
       const itemKey = `${command.transactionUuid}-${item.productId}-${i}`;
-      const res = await this.mutateSingleItem({
-        productId: item.productId, warehouseId: command.warehouseId,
-        delta: Math.abs(item.quantity), docType: 'SALE_RETURN', docId: command.returnInvoiceId,
-        movementType: 'RETURN', unitCost: item.unitCost, batchId: item.batchId,
-        batchNumber: item.batchNumber, expiryDate: item.expiryDate,
-        userId: command.userId, tenantId: command.tenantId, branchId: command.branchId,
-        idempotencyKey: itemKey, notes: command.notes || `مرتجع مبيعات #${command.returnInvoiceId}`,
-        timestamp,
-        periodVerification: command.periodVerification
-      }, tx);
-      results.push(res);
+      const costSlices = await this.resolveSalesReturnCostSlices(command, item, tx);
+      for (let sliceIndex = 0; sliceIndex < costSlices.length; sliceIndex++) {
+        const slice = costSlices[sliceIndex]!;
+        const res = await this.mutateSingleItem({
+          productId: item.productId,
+          warehouseId: command.warehouseId,
+          delta: slice.quantity,
+          docType: 'SALE_RETURN',
+          docId: command.returnInvoiceId,
+          movementType: 'RETURN',
+          unitCost: slice.unitCost,
+          batchId: item.batchId,
+          batchNumber: item.batchNumber,
+          expiryDate: item.expiryDate,
+          userId: command.userId,
+          tenantId: command.tenantId,
+          branchId: command.branchId,
+          idempotencyKey: `${itemKey}-fifo-${slice.originalLayerId}-${sliceIndex}`,
+          originalReferenceId: slice.originalReferenceId,
+          originalLayerId: slice.originalLayerId,
+          notes: command.notes || `مرتجع مبيعات #${command.returnInvoiceId} — FIFO ${slice.originalLayerId}`,
+          timestamp,
+          periodVerification: command.periodVerification
+        }, tx);
+        results.push(res);
+      }
     }
     return results;
   }
@@ -716,7 +873,9 @@ export class UnifiedInventoryMutationEngine {
       branchId,
       idempotencyKey,
       notes,
-      timestamp
+      timestamp,
+      originalReferenceId,
+      originalLayerId
     } = params;
 
     const productsTable = tx ? tx.table('products') : db.products;
@@ -955,6 +1114,7 @@ export class UnifiedInventoryMutationEngine {
       before_qty: beforeWarehouseQty,
       after_qty: afterWarehouseQty,
       unit_cost: resolvedUnitCost,
+      unit_cost_currency: 'BASE',
       unit_price: unitPrice ?? 0,
       total_cost: Math.abs(delta) * resolvedUnitCost,
       TransactionDate: timestamp,
@@ -968,7 +1128,11 @@ export class UnifiedInventoryMutationEngine {
       notes: notes || `[UnifiedEngine] ${movementType}: ${delta}`,
       idempotencyKey: idempotencyKey || null,
       reversedMovementId: params.reversedMovementId || null,
-      reversal_of_id: params.reversedMovementId || null
+      reversal_of_id: params.reversedMovementId || null,
+      originalReferenceId: originalReferenceId || null,
+      original_reference_id: originalReferenceId || null,
+      originalLayerId: originalLayerId || null,
+      original_layer_id: originalLayerId || null
     };
 
     await inventoryTransactionsTable.add(ledgerRecord);

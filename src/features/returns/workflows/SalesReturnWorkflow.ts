@@ -3,7 +3,10 @@ import { InvoiceItem, InvoiceStatus } from '@/types';
 import { salesWorkflow } from '@features/sales/workflows/SalesWorkflow';
 
 export interface SalesReturnInput {
+  /** Optional source sale identifier; returns are valid without it. */
   originalSaleId?: string;
+  /** Optional legacy invoice-number alias; also never required. */
+  originalInvoiceId?: string;
   customerId?: string;
   items: InvoiceItem[];
   total: number;

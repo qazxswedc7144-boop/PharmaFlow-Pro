@@ -504,4 +504,28 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
       expect(tx.inventoryBatch.create).not.toHaveBeenCalled();
     }
   });
+
+  it("rejects a zero-cost Prisma InventoryLayer before updating the layer, batch, movement, or product", async () => {
+    const tx = createDepleteTx();
+    tx.$queryRaw.mockReset()
+      .mockResolvedValueOnce([{ id: PRODUCT_ID, tenantId: TENANT_ID, stockQuantity: 10, version: 0 }])
+      .mockResolvedValueOnce([{
+        id: "layer-zero",
+        batchId: "batch-zero",
+        batchNumber: "BATCH-ZERO",
+        quantityRemaining: 10,
+        unitCost: 0,
+        expiryDate: null,
+        createdAt: new Date("2026-01-01T00:00:00.000Z")
+      }]);
+
+    await expect(FifoService.depleteStock(tx, PRODUCT_ID, 1, "return-zero-cost", "SALE", undefined, TENANT_ID, undefined, "BRANCH-P0-01"))
+      .rejects.toThrow("FIFO_INVALID_LAYER_COST");
+
+    expect(tx.inventoryLayer.update).not.toHaveBeenCalled();
+    expect(tx.inventoryBatch.update).not.toHaveBeenCalled();
+    expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+  });
+
 });

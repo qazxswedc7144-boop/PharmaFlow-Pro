@@ -15,6 +15,7 @@ import { TenantSalesPolicyService } from '@/features/sales/services/tenantSalesP
 import { LocalSalesPricingService } from '@/features/sales/services/localSalesPricing.service';
 import { toSaleSyncDTO } from '@/features/sync/saleSyncDto';
 import type { VerifiedPeriodSnapshot } from '@/services/transactions/PeriodLockEngine';
+import { aggregateInventoryMutationCosts } from './salesFifoCost';
 
 export interface SalesWorkflowInput {
   customerId?: string;
@@ -32,6 +33,8 @@ export interface SalesWorkflowInput {
   isEdit?: boolean;
   warehouseId?: string;
   originalSaleId?: string;
+  /** Optional legacy UI alias; never required to create a return. */
+  originalInvoiceId?: string;
   discountPercent?: number;
   subtotalAmount?: number;
   discountAmount?: number;
@@ -271,7 +274,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
     }
 
     const refId = (savedDoc as any)?.id || docId;
-    let costResult = { totalCost: 0, itemCosts: {} as Record<string, number> };
+    let costResult = { totalCost: 0, itemCosts: {} as Record<string, number>, currency: 'BASE' as const };
 
     if (isPosting) {
       // 1. Resolve Warehouse (Explicit priority: input -> context -> configuration -> default WH-MAIN)
@@ -329,7 +332,8 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
         if (isReturn) {
           const mutationResults = await engine.executeSalesReturn({
             returnInvoiceId: refId,
-            originalSaleId: input.originalSaleId,
+            originalSaleId: input.originalSaleId || input.originalInvoiceId,
+            customerId: input.customerId,
             warehouseId,
             items: inventoryItems,
             transactionUuid,
@@ -341,12 +345,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
             periodVerification: verifiedPeriods[effectiveDate]
           }, tx);
 
-          const totalCost = mutationResults.reduce((sum, r) => sum + (r.calculatedCost || 0), 0);
-          const itemCosts: Record<string, number> = {};
-          for (const r of mutationResults) {
-            itemCosts[r.productId] = r.calculatedCost || 0;
-          }
-          costResult = { totalCost, itemCosts };
+          costResult = aggregateInventoryMutationCosts(mutationResults);
         } else {
           const mutationResults = await engine.executeIssueSale({
             invoiceId: refId,
@@ -361,12 +360,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
             periodVerification: verifiedPeriods[effectiveDate]
           }, tx);
 
-          const totalCost = mutationResults.reduce((sum, r) => sum + (r.calculatedCost || 0), 0);
-          const itemCosts: Record<string, number> = {};
-          for (const r of mutationResults) {
-            itemCosts[r.productId] = r.calculatedCost || 0;
-          }
-          costResult = { totalCost, itemCosts };
+          costResult = aggregateInventoryMutationCosts(mutationResults);
         }
       }
 
