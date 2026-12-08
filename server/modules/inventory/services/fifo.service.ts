@@ -62,11 +62,11 @@ export class FifoService {
       throw new Error("TRUSTED_BRANCH_CONTEXT_REQUIRED: Branch ID is mandatory for FIFO depletion.");
     }
     const branch = await tx.branch.findFirst({
-      where: { id: trustedBranchId, tenantId },
-      select: { id: true }
+      where: { id: trustedBranchId, tenantId, isActive: true },
+      select: { id: true, isActive: true }
     });
-    if (!branch) {
-      throw new Error("BRANCH_NOT_FOUND_OR_FORBIDDEN: Branch does not belong to the authenticated tenant.");
+    if (!branch || branch.isActive !== true) {
+      throw new Error("BRANCH_INACTIVE_OR_FORBIDDEN: FIFO operations require an active branch in the authenticated tenant.");
     }
 
     const branchInventory = await tx.branchInventory.findUnique({
@@ -352,11 +352,11 @@ export class FifoService {
       throw new Error("TRUSTED_BRANCH_CONTEXT_REQUIRED: Branch ID is mandatory for FIFO stock addition.");
     }
     const branch = await tx.branch.findFirst({
-      where: { id: trustedBranchId, tenantId },
-      select: { id: true }
+      where: { id: trustedBranchId, tenantId, isActive: true },
+      select: { id: true, isActive: true }
     });
-    if (!branch) {
-      throw new Error("BRANCH_NOT_FOUND_OR_FORBIDDEN: Branch does not belong to the authenticated tenant.");
+    if (!branch || branch.isActive !== true) {
+      throw new Error("BRANCH_INACTIVE_OR_FORBIDDEN: FIFO operations require an active branch in the authenticated tenant.");
     }
 
     // Never let a new receipt silently repair or overwrite a divergent legacy
