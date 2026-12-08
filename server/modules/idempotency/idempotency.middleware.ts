@@ -153,19 +153,27 @@ export async function idempotencyMiddleware(req: Request, res: Response, next: N
         return this;
       }
 
-      // Persist to DB if successful (status < 500)
-      if (responseStatus < 500) {
-        IdempotencyService.resolveRequest(key, responseStatus, parsedBody, tenantId).catch((err) => {
-          console.error(`[Idempotency] Failed to resolve key cache for: ${key}`, err);
-        });
-      } else {
-        // Release lock on server errors for retries
-        IdempotencyService.releaseLock(key, tenantId).catch((err) => {
-          console.error(`[Idempotency] Failed to release lock on server error for: ${key}`, err);
-        });
-      }
+      // Finalize idempotency state before acknowledging the response. Otherwise,
+      // an immediate retry/replay can race the asynchronous cache write and be
+      // rejected by the process-local in-flight guard with a false 409.
+      const sendArgs = arguments;
+      const finalization = responseStatus < 500
+        ? IdempotencyService.resolveRequest(key, responseStatus, parsedBody, tenantId)
+        : IdempotencyService.releaseLock(key, tenantId);
 
-      return originalSend.apply(this, arguments as any);
+      finalization
+        .catch((err) => {
+          if (responseStatus < 500) {
+            console.error(`[Idempotency] Failed to resolve key cache for: ${key}`, err);
+          } else {
+            console.error(`[Idempotency] Failed to release lock on server error for: ${key}`, err);
+          }
+        })
+        .finally(() => {
+          originalSend.apply(this, sendArgs as any);
+        });
+
+      return this;
     };
 
     // Connection closed prematurely safety
