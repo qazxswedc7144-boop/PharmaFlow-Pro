@@ -23,6 +23,8 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   onBackToCardList,
   isMobileDrillDown = false,
   activeSectionTitle,
+  activeSectionDescription,
+  activeSectionIcon,
 }) => {
   const handleBack = () => {
     if (isMobileDrillDown && onBackToCardList) {
@@ -33,7 +35,9 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   };
 
   const backTitle = isMobileDrillDown ? "العودة لقائمة الإعدادات" : "العودة للرئيسية";
-  const displayTitle = isMobileDrillDown && activeSectionTitle ? activeSectionTitle : "الإعدادات";
+  const displayTitle = activeSectionTitle || "الإعدادات";
+  const displaySubtitle = activeSectionDescription || "إدارة وضبط إعدادات النظام";
+  const IconComponent = activeSectionIcon || Settings;
   const { signOut } = useAuth();
   const [isSigningOut, setIsSigningOut] = React.useState(false);
 
@@ -75,14 +79,14 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <BackButton onClick={handleBack} title={backTitle} variant="emerald" size="md" />
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-emerald-950/70 text-emerald-300 flex items-center justify-center shrink-0 border border-emerald-500/30 shadow-inner">
-            <Settings size={22} className="shrink-0" />
+            <IconComponent size={22} className="shrink-0 transition-transform duration-500 hover:rotate-45" />
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="text-sm sm:text-base md:text-lg font-black text-white font-cairo leading-tight truncate">
               {displayTitle}
             </h1>
             <p className="text-[11px] sm:text-xs text-emerald-100/75 font-cairo hidden sm:block truncate mt-0.5 font-medium">
-              إدارة وضبط إعدادات النظام
+              {displaySubtitle}
             </p>
           </div>
         </div>
