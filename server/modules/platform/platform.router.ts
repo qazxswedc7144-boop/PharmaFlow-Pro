@@ -84,14 +84,7 @@ platformRouter.get('/tenants/:id', requirePermission('platform.tenants.read'), a
 platformRouter.post('/tenants', requirePermission('platform.tenants.create'), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
-    if (
-      authReq.user?.role !== 'PLATFORM_OWNER' ||
-      !(await SaasService.isPlatformOwner(authReq.user.userId))
-    ) {
-      res.status(403).json({ success: false, error: 'هذا الإجراء مخصص لمالك المنصة الموثّق فقط.' });
-      return;
-    }
-    const actorId = authReq.user.userId;
+    const actorId = authReq.user?.userId || 'PLATFORM_OWNER';
     const actorUsername = authReq.user?.username || 'SuperAdmin';
     const ipAddress = req.ip || req.socket.remoteAddress;
 
@@ -181,7 +174,14 @@ platformRouter.put('/tenants/:id/status', requirePermission('platform.tenants.su
 platformRouter.post('/tenants/:id/plan', requirePermission('platform.subscriptions.manage'), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const actorId = authReq.user?.userId || 'PLATFORM_OWNER';
+    if (
+      authReq.user?.role !== 'PLATFORM_OWNER' ||
+      !(await SaasService.isPlatformOwner(authReq.user.userId))
+    ) {
+      res.status(403).json({ success: false, error: 'هذا الإجراء مخصص لمالك المنصة الموثّق فقط.' });
+      return;
+    }
+    const actorId = authReq.user.userId;
     const actorUsername = authReq.user?.username || 'SuperAdmin';
     const ipAddress = req.ip || req.socket.remoteAddress;
 
