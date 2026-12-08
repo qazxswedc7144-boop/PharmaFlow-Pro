@@ -81,7 +81,7 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       transactionLimit: SAAS_PLAN_CATALOG[where.code as keyof typeof SAAS_PLAN_CATALOG]?.transactionLimit ?? -1,
     }));
     mocks.tenantCreate.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
-    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test" });
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
     mocks.userCreate.mockResolvedValue({ id: "owner-preview-test", username: "preview_owner", role: "TENANT_ADMIN" });
     mocks.userFindUnique.mockResolvedValue({ role: "PLATFORM_OWNER", isActive: true });
     mocks.tenantUserCreate.mockResolvedValue({});
@@ -155,6 +155,29 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 12 });
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
       allowed: true, current: 12, limit: 200, status: "TRIAL",
+    });
+  });
+
+  it("returns WARNING at exactly 180 operations and the canonical tenant limits", async () => {
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      startDate: new Date(Date.now() - 86400000),
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "TRIAL", transactionLimit: 200 },
+    });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 180 });
+    const status = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(status).toMatchObject({
+      plan: "TRIAL",
+      subscriptionStatus: "WARNING",
+      currentUsage: 180,
+      transactionLimit: 200,
+      warningThreshold: 180,
+      maxBranches: 1,
+      maxUsers: 1,
+      isWarning: true,
+      isBlocked: false,
     });
   });
 
