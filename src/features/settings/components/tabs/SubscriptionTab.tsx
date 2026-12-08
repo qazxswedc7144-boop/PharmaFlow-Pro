@@ -124,7 +124,8 @@ export default function SubscriptionTab() {
   const daysRemaining = calculateDaysRemaining(entitlement.expiresAt);
 
   // Progress Bar for Trial
-  const usagePercentage = Math.min(100, Math.max(0, (entitlement.currentUsage / entitlement.trialLimit) * 100));
+  const operationLimit = entitlement.transactionLimit ?? entitlement.trialLimit;
+  const usagePercentage = operationLimit === -1 ? 0 : Math.min(100, Math.max(0, (entitlement.currentUsage / Math.max(1, operationLimit)) * 100));
   let progressColor = "bg-emerald-500";
   let statusBadgeColor = "text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300";
   if (entitlement.isWarning) {
@@ -259,7 +260,7 @@ export default function SubscriptionTab() {
                     العمليات المتبقية
                   </span>
                   <span className={`text-sm font-black ${entitlement.remaining <= 20 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                    {entitlement.remaining} عملية
+                    {operationLimit === -1 ? 'غير محدود' : `${entitlement.remaining} عملية`}
                   </span>
                   <div className="mt-2 text-[10px] text-slate-400">
                     {entitlement.isBlocked ? 'انتهت العمليات المتاحة' : 'عملية مجانية متبقية'}
@@ -271,7 +272,7 @@ export default function SubscriptionTab() {
               <div className="bg-slate-50 dark:bg-slate-900/40 p-4 rounded-xl border border-slate-100 dark:border-slate-800 space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
                   <span>مؤشر استهلاك العمليات التجريبية</span>
-                  <span className="font-mono">{entitlement.currentUsage} / 200 ({usagePercentage.toFixed(0)}%)</span>
+                  <span className="font-mono">{entitlement.currentUsage} / {operationLimit === -1 ? 'غير محدود' : operationLimit} ({operationLimit === -1 ? '∞' : `${usagePercentage.toFixed(0)}%`})</span>
                 </div>
                 <div className="w-full bg-slate-200 dark:bg-slate-700 h-2.5 rounded-full overflow-hidden">
                   <div 
@@ -282,7 +283,7 @@ export default function SubscriptionTab() {
                 <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5">
                   <span>0 عملية (بداية التجربة)</span>
                   <span>100 عملية (طبيعي)</span>
-                  <span>170 عملية (تحذير)</span>
+                  <span>180 عملية (تحذير)</span>
                   <span>200 عملية (قفل)</span>
                 </div>
               </div>
@@ -460,10 +461,11 @@ export default function SubscriptionTab() {
             <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-800">
               <span className="text-slate-500 dark:text-slate-400">معرف المستأجر (Tenant ID):</span>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-slate-900 dark:text-white">{entitlement.tenantId || 'TEN_MAIN_DALLAH_09'}</span>
+                <span className="font-mono text-slate-900 dark:text-white">{entitlement.tenantId || 'غير متاح'}</span>
                 <button
                   type="button"
-                  onClick={() => handleCopy(entitlement.tenantId || 'TEN_MAIN_DALLAH_09', 'tenant')}
+                  onClick={() => entitlement.tenantId && handleCopy(entitlement.tenantId, 'tenant')}
+                  disabled={!entitlement.tenantId}
                   className="text-slate-400 hover:text-emerald-600 cursor-pointer p-1"
                   title="نسخ"
                 >
