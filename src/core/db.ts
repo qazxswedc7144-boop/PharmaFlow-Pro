@@ -1320,7 +1320,9 @@ export class PharmaFlowDB extends Dexie {
     operation: (trans: Transaction) => Promise<T>
   ): Promise<T> {
     try {
+      assertPersistentStorageAvailable('Safe transaction');
       if (!this.isOpen()) await this.open();
+      assertPersistentStorageAvailable('Safe transaction');
       
       const existingTableNames = this.getExistingTableNames();
       const safeTables = tables || [];
@@ -1877,6 +1879,7 @@ export class PharmaFlowDB extends Dexie {
   }
 
   async saveSetting(key: string, value: any) {
+    assertPersistentStorageAvailable('Saving settings');
     await this.settings.put({ key, value });
   }
 
@@ -1960,8 +1963,7 @@ export class PharmaFlowDB extends Dexie {
       return true;
     }
     if (isDbBlocked) {
-      console.log("[DB] Operating in resilient in-memory mode for init.");
-      return true;
+      assertPersistentStorageAvailable('Database initialization');
     }
     try {
       if (!this.isOpen()) {
@@ -1971,9 +1973,8 @@ export class PharmaFlowDB extends Dexie {
           );
           await Promise.race([this.open(), timeoutPromise]);
         } catch (openErr) {
-          console.warn("[DB] Could not open IndexedDB during init, activating fallback:", openErr);
           isDbBlocked = true;
-          return true;
+          assertPersistentStorageAvailable('Database initialization');
         }
       }
       
@@ -2098,6 +2099,7 @@ export class PharmaFlowDB extends Dexie {
       return true;
     } catch (e) {
       console.warn("[DB] Init warning handled:", e);
+      if (isDbBlocked) assertPersistentStorageAvailable('Database initialization');
       return true;
     }
   }
@@ -2120,6 +2122,13 @@ export class PharmaFlowDB extends Dexie {
 let isDbBlocked = false;
 const memDb: Record<string, Map<string, any>> = {};
 
+function assertPersistentStorageAvailable(operation: string): void {
+  if (!isDbBlocked) return;
+  const error = new Error(`LOCAL_STORAGE_UNAVAILABLE: IndexedDB is unavailable; ${operation} was not saved. Restore browser storage and retry.`);
+  (error as any).code = 'LOCAL_STORAGE_UNAVAILABLE';
+  throw error;
+}
+
 function createMockCollection(results: any[], mutationGuard?: (item: any, changes: any) => void) {
   const cloneRecord = (record: any) => record && typeof record === 'object' ? { ...record } : record;
   const coll: any = {
@@ -2141,7 +2150,8 @@ function createMockCollection(results: any[], mutationGuard?: (item: any, change
     keys: () => Promise.resolve(results.map(r => r.id || r.key)),
     primaryKeys: () => Promise.resolve(results.map(r => r.id || r.key)),
     uniqueKeys: () => Promise.resolve(Array.from(new Set(results.map(r => r.id || r.key)))),
-    modify: (changesOrFn: any) => {
+    modify: async (changesOrFn: any) => {
+      assertPersistentStorageAvailable('Collection update');
       let count = 0;
       results.forEach(item => {
         mutationGuard?.(item, changesOrFn);
@@ -2156,7 +2166,10 @@ function createMockCollection(results: any[], mutationGuard?: (item: any, change
       });
       return Promise.resolve(count);
     },
-    delete: () => Promise.resolve(results.length),
+    delete: () => {
+      assertPersistentStorageAvailable('Collection delete');
+      return Promise.resolve(results.length);
+    },
     each: (fn: (item: any) => void) => {
       results.forEach(item => fn(cloneRecord(item)));
       return Promise.resolve();
@@ -2179,6 +2192,7 @@ function getMockTable(tableName: string) {
     return rows.filter(item => item?.tenantId === tenantId);
   };
   const assertWritable = (item: any, key?: any) => {
+    assertPersistentStorageAvailable(`Write to '${tableName}'`);
     if (!tenantScoped) return item;
     const tenantId = getCurrentUserSession().tenantId;
     if (!tenantId) throw new Error(`FAIL_CLOSED: In-memory write blocked on '${tableName}' without an active tenant session.`);
@@ -2192,7 +2206,9 @@ function getMockTable(tableName: string) {
     }
     return { ...item, tenantId };
   };
-  const createVisibleCollection = (rows: any[]) => createMockCollection(rows, tenantScoped ? (item, changes) => {
+  const createVisibleCollection = (rows: any[]) => createMockCollection(rows, (item, changes) => {
+    assertPersistentStorageAvailable(`Collection update on '${tableName}'`);
+    if (!tenantScoped) return;
     const tenantId = getCurrentUserSession().tenantId;
     if (!tenantId || item?.tenantId !== tenantId) {
       throw new Error(`FAIL_CLOSED: In-memory collection mutation blocked on '${tableName}'.`);
@@ -2200,7 +2216,7 @@ function getMockTable(tableName: string) {
     if (typeof changes === 'object' && changes !== null && changes.tenantId !== undefined && changes.tenantId !== item.tenantId) {
       throw new Error('FAIL_CLOSED: tenantId modification is forbidden.');
     }
-  } : undefined);
+  });
 
   const whereMock = (indexOrProp?: any) => {
     // If an object criteria is passed, e.g. table.where({ code: '101' })
@@ -2389,20 +2405,21 @@ function getMockTable(tableName: string) {
       return Promise.resolve(found ? { ...found } : null);
     },
     bulkGet: async (keys: any[]) => Promise.all(keys.map((key: any) => mockTable.get(key))),
-    put: (item: any) => {
+    put: async (item: any) => {
       const safeItem = assertWritable(item);
       const id = safeItem.id || safeItem.key || `mem-${Math.random().toString(36).substring(2, 10)}`;
       store.set(String(id), { ...safeItem, id });
       return Promise.resolve(id);
     },
-    add: (item: any) => {
+    add: async (item: any) => {
       const safeItem = assertWritable(item);
       const id = safeItem.id || safeItem.key || `mem-${Math.random().toString(36).substring(2, 10)}`;
       if (store.has(String(id))) throw new Error(`ConstraintError: Duplicate key in '${tableName}'.`);
       store.set(String(id), { ...safeItem, id });
       return Promise.resolve(id);
     },
-    update: (key: any, changes: any) => {
+    update: async (key: any, changes: any) => {
+      assertPersistentStorageAvailable(`Update '${tableName}'`);
       const existing = store.get(String(key));
       if (!existing) return Promise.resolve(0);
       const activeTenantId = getCurrentUserSession().tenantId;
@@ -2415,7 +2432,8 @@ function getMockTable(tableName: string) {
       store.set(String(key), { ...existing, ...changes, ...(tenantScoped ? { tenantId: existing.tenantId } : {}) });
       return Promise.resolve(1);
     },
-    delete: (key: any) => {
+    delete: async (key: any) => {
+      assertPersistentStorageAvailable(`Delete '${tableName}'`);
       const existing = store.get(String(key));
       if (tenantScoped && (!getCurrentUserSession().tenantId || !existing || existing.tenantId !== getCurrentUserSession().tenantId)) {
         throw new Error(`FAIL_CLOSED: In-memory cross-tenant delete blocked on '${tableName}'.`);
@@ -2438,6 +2456,7 @@ function getMockTable(tableName: string) {
       return Promise.all(safeItems.map(item => mockTable.put(item)));
     },
     bulkDelete: async (keys: any[]) => {
+      assertPersistentStorageAvailable(`Bulk delete '${tableName}'`);
       if (!Array.isArray(keys)) throw new TypeError('bulkDelete expects an array of keys.');
       if (tenantScoped) {
         const tenantId = getCurrentUserSession().tenantId;
@@ -2450,6 +2469,7 @@ function getMockTable(tableName: string) {
       return Promise.all(keys.map(key => mockTable.delete(key)));
     },
     clear: async () => {
+      assertPersistentStorageAvailable(`Clear '${tableName}'`);
       if (!tenantScoped) { store.clear(); return; }
       const tenantId = getCurrentUserSession().tenantId;
       if (!tenantId) throw new Error(`FAIL_CLOSED: In-memory clear blocked on '${tableName}'.`);
@@ -2900,16 +2920,13 @@ export const dbProxy = new Proxy({} as any, {
     if (prop === 'init') {
       return async () => {
         try {
-          if (isDbBlocked) {
-            console.log("[DB] Operating in resilient in-memory mode for init.");
-            return true;
-          }
+          if (isDbBlocked) assertPersistentStorageAvailable('Database initialization');
           if (typeof target.init === 'function') {
             return await target.init();
           }
         } catch (err) {
-          console.warn("[DB Proxy] Init notice handled:", err);
           isDbBlocked = true;
+          throw err;
         }
         return true;
       };
@@ -2922,7 +2939,7 @@ export const dbProxy = new Proxy({} as any, {
     if (prop === 'open') {
       return async () => {
         if (isDbBlocked) {
-          return dbProxy;
+          assertPersistentStorageAvailable('Opening the database');
         }
         try {
           const timeoutPromise = new Promise((_, reject) =>
@@ -2931,31 +2948,31 @@ export const dbProxy = new Proxy({} as any, {
           await Promise.race([dbInstance.open(), timeoutPromise]);
           return dbProxy;
         } catch (e) {
-          console.warn("Failed or timed out opening db via proxy open():", e);
           isDbBlocked = true;
-          return dbProxy;
+          assertPersistentStorageAvailable('Opening the database');
         }
       };
     }
 
     if (prop === 'isOpen') {
       return () => {
-        if (isDbBlocked) return true;
+        if (isDbBlocked) return false;
         try {
           return dbInstance.isOpen();
         } catch {
-          return true;
+          return false;
         }
       };
     }
 
     if (prop === 'ensureOpen') {
       return async () => {
-        if (isDbBlocked) return;
+        if (isDbBlocked) assertPersistentStorageAvailable('Opening the database');
         try {
           if (!dbInstance.isOpen()) await dbInstance.open();
         } catch {
           isDbBlocked = true;
+          assertPersistentStorageAvailable('Opening the database');
         }
       };
     }
@@ -3137,7 +3154,7 @@ export const dbProxy = new Proxy({} as any, {
           }
         }
         if (isDbBlocked) {
-          return operation ? await operation({} as any) : undefined;
+          assertPersistentStorageAvailable('Database transaction');
         }
 
         const rawTableArgs = args.slice(0, args.length - 1);
@@ -3182,7 +3199,7 @@ export const dbProxy = new Proxy({} as any, {
           }
         }
         if (isDbBlocked) {
-          return operation ? await operation({} as any) : undefined;
+          assertPersistentStorageAvailable(prop === 'safeTransaction' ? 'Safe transaction' : 'Database transaction');
         }
         let thrownError: any = null;
         try {
@@ -3237,20 +3254,17 @@ export const dbProxy = new Proxy({} as any, {
     if (prop === 'saveSetting') {
       return async (key: string, value: any) => {
         if (isDbBlocked) {
-          const settingsTable = getMockTable('settings');
-          await settingsTable.put({ key, value });
-          return;
+          assertPersistentStorageAvailable('Saving settings');
         }
         try {
           if (typeof target.saveSetting === 'function') {
             return await target.saveSetting(key, value);
           }
         } catch (err) {
-          console.warn("[DB RESILIENT] Failed to run target.saveSetting, falling back to mock:", err);
           isDbBlocked = true;
+          assertPersistentStorageAvailable('Saving settings');
         }
-        const settingsTable = getMockTable('settings');
-        await settingsTable.put({ key, value });
+        assertPersistentStorageAvailable('Saving settings');
       };
     }
 
