@@ -15,7 +15,8 @@
 
 import { UsageMeterService } from './usageMeterService';
 import { getCurrentUserSession } from '@/core/db';
-import { configurationService } from '@/services/config/configurationService';
+import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
+import { SAAS_PLAN_CATALOG, SAAS_WARNING_THRESHOLD, getSubscriptionPlanDefinition } from '@/shared/saas/planCatalog';
 import { useUIStore } from '@/store/useUIStore';
 
 export type SubscriptionPlanCode = 'TRIAL' | 'BASIC' | 'BUSINESS' | 'ENTERPRISE';
@@ -38,6 +39,11 @@ export interface SubscriptionEntitlement {
   allowedUsers: number;
   enforcementReason?: string;
   sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER';
+  serverVerified?: boolean;
+  warningThreshold?: number;
+  transactionLimit?: number;
+  tenantName?: string;
+  branchName?: string | null;
 }
 
 export class SubscriptionBlockadeError extends Error {
@@ -66,111 +72,89 @@ export class SubscriptionEntitlementService {
     if (!activeTenant) {
       throw new Error('TRUSTED_TENANT_CONTEXT_REQUIRED: Cannot retrieve entitlement without a valid tenant context.');
     }
-    
-    // 1. Fetch persistent, tamper-proof usage metrics
-    const currentUsage = await UsageMeterService.getAuthoritativeUsageCount(activeTenant);
 
-    // 2. Check for verified paid license record in DB settings
-    let verifiedPlan: SubscriptionPlanCode = 'TRIAL';
-    let verifiedExpiry = '2027-12-31T23:59:59.000Z';
-    let startsAt = '2026-01-01T00:00:00.000Z';
-    
     try {
-      const settingRecord = await configurationService.get<any>(`tenant_license_${activeTenant}`).catch(() => null);
-      if (settingRecord) {
-        const val = typeof settingRecord === 'object' && settingRecord.value ? settingRecord.value : settingRecord;
-        if (val && ['TRIAL', 'BASIC', 'BUSINESS', 'ENTERPRISE'].includes(val.plan)) {
-          verifiedPlan = val.plan;
-        }
-        if (val && val.expiresAt) verifiedExpiry = val.expiresAt;
-        if (val && val.startsAt) startsAt = val.startsAt;
-      }
-    } catch {
-      // Fall back to TRIAL
+      const response = await unifiedTransport.get<{
+        success: boolean;
+        data?: {
+          tenantId: string;
+          tenantName: string;
+          branchName: string | null;
+          plan: SubscriptionPlanCode;
+          planName: string;
+          subscriptionStatus: SubscriptionStatusCode;
+          currentUsage: number;
+          transactionLimit: number;
+          warningThreshold: number;
+          maxBranches: number;
+          maxUsers: number;
+          startsAt: string | null;
+          expiresAt: string | null;
+          isTrial: boolean;
+          isBlocked: boolean;
+          isWarning: boolean;
+        };
+      }>('/api/saas/subscription-status');
+
+      if (!response?.success || !response.data) throw new Error('SUBSCRIPTION_STATUS_UNAVAILABLE');
+      const remote = response.data;
+      const definition = getSubscriptionPlanDefinition(remote.plan);
+      const limit = remote.transactionLimit;
+      const isTrial = remote.plan === 'TRIAL';
+      const isBlocked = remote.isBlocked || remote.subscriptionStatus === 'EXPIRED' || remote.subscriptionStatus === 'BLOCKED';
+
+      return {
+        tenantId: remote.tenantId,
+        tenantName: remote.tenantName,
+        branchName: remote.branchName,
+        subscriptionStatus: remote.subscriptionStatus,
+        plan: remote.plan,
+        planName: remote.planName || definition.name,
+        trialLimit: definition.transactionLimit === -1 ? 200 : definition.transactionLimit,
+        currentUsage: remote.currentUsage,
+        remaining: limit === -1 ? 999999 : Math.max(0, limit - remote.currentUsage),
+        startsAt: remote.startsAt || '',
+        expiresAt: remote.expiresAt || '',
+        isTrial,
+        isWarning: remote.isWarning,
+        isBlocked,
+        allowedBranches: remote.maxBranches,
+        allowedUsers: remote.maxUsers,
+        warningThreshold: remote.warningThreshold,
+        transactionLimit: limit,
+        sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
+        serverVerified: true,
+      };
+    } catch (error: any) {
+      const networkOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const networkFailure = !error?.status && ['NETWORK_OFFLINE', 'NETWORK_TIMEOUT', 'UNKNOWN_NETWORK_ERROR'].includes(error?.code);
+      if (!networkOffline && !networkFailure) throw error;
+
+      // Offline mode is display-only: never read a local paid license or grant
+      // a paid entitlement. The server remains mandatory for every mutation.
+      const currentUsage = await UsageMeterService.getAuthoritativeUsageCount(activeTenant);
+      return {
+        tenantId: activeTenant,
+        subscriptionStatus: 'EXPIRED',
+        plan: 'TRIAL',
+        planName: 'تعذر التحقق من الاشتراك دون اتصال',
+        trialLimit: SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
+        currentUsage,
+        remaining: Math.max(0, SAAS_PLAN_CATALOG.TRIAL.transactionLimit - currentUsage),
+        startsAt: '',
+        expiresAt: '',
+        isTrial: true,
+        isWarning: currentUsage >= SAAS_WARNING_THRESHOLD && currentUsage < SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
+        isBlocked: true,
+        allowedBranches: SAAS_PLAN_CATALOG.TRIAL.maxBranches,
+        allowedUsers: SAAS_PLAN_CATALOG.TRIAL.maxUsers,
+        warningThreshold: SAAS_WARNING_THRESHOLD,
+        transactionLimit: SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
+        enforcementReason: 'تعذر التحقق من الترخيص السحابي. العرض متاح، لكن لا يمكن اعتماد أو ترقية الاشتراك دون اتصال.',
+        sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
+        serverVerified: false,
+      };
     }
-
-    // 3. Plan Configuration Limits
-    let maxLimit = this.DEFAULT_TRIAL_LIMIT;
-    let planName = 'نسخة تجريبية مجانية';
-    let allowedBranches = 1;
-    let allowedUsers = 1;
-
-    if (verifiedPlan === 'BASIC') {
-      maxLimit = 10000;
-      planName = 'الخطة الأساسية';
-      allowedBranches = 2;
-      allowedUsers = 4;
-    } else if (verifiedPlan === 'BUSINESS') {
-      maxLimit = 50000;
-      planName = 'خطة الأعمال المتقدمة';
-      allowedBranches = 4;
-      allowedUsers = 12;
-    } else if (verifiedPlan === 'ENTERPRISE') {
-      maxLimit = -1; // Unlimited
-      planName = 'خطة المؤسسات الشاملة';
-      allowedBranches = 12;
-      allowedUsers = 50;
-    }
-
-    const isTrial = verifiedPlan === 'TRIAL';
-    const effectiveLimit = isTrial ? this.DEFAULT_TRIAL_LIMIT : maxLimit;
-    const remaining = effectiveLimit === -1 ? 999999 : Math.max(0, effectiveLimit - currentUsage);
-
-    // Check expiration date
-    const nowTime = Date.now();
-    const expiryTime = new Date(verifiedExpiry).getTime();
-    const isExpired = !isNaN(expiryTime) && nowTime > expiryTime;
-
-    // License blockade evaluation
-    let isBlocked = false;
-    let isWarning = false;
-    let subscriptionStatus: SubscriptionStatusCode = 'TRIAL';
-    let enforcementReason: string | undefined;
-
-    if (isExpired) {
-      isBlocked = true;
-      subscriptionStatus = 'EXPIRED';
-      enforcementReason = 'انتهت صلاحية ترخيص الاشتراك السحابي. يرجى تجديد الاشتراك للمتابعة.';
-    } else if (isTrial) {
-      if (currentUsage >= this.DEFAULT_TRIAL_LIMIT) {
-        isBlocked = true;
-        subscriptionStatus = 'BLOCKED';
-        enforcementReason = `تم استهلاك الحد الأقصى للعمليات التجريبية (${this.DEFAULT_TRIAL_LIMIT} عملية). يرجى الترقية للمتابعة.`;
-      } else if (currentUsage >= this.WARNING_THRESHOLD) {
-        isWarning = true;
-        subscriptionStatus = 'WARNING';
-        enforcementReason = `تحذير: شارف مخزون العمليات التجريبية على الانتهاء (${currentUsage}/${this.DEFAULT_TRIAL_LIMIT}).`;
-      } else {
-        subscriptionStatus = 'TRIAL';
-      }
-    } else {
-      if (effectiveLimit !== -1 && currentUsage >= effectiveLimit) {
-        isBlocked = true;
-        subscriptionStatus = 'BLOCKED';
-        enforcementReason = `تم استهلاك الحد الأقصى لخطة ${planName} (${effectiveLimit} عملية).`;
-      } else {
-        subscriptionStatus = 'ACTIVE';
-      }
-    }
-
-    return {
-      tenantId: activeTenant,
-      subscriptionStatus,
-      plan: verifiedPlan,
-      planName,
-      trialLimit: this.DEFAULT_TRIAL_LIMIT,
-      currentUsage,
-      remaining,
-      startsAt,
-      expiresAt: verifiedExpiry,
-      isTrial,
-      isWarning,
-      isBlocked,
-      allowedBranches,
-      allowedUsers,
-      enforcementReason,
-      sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER'
-    };
   }
 
   /**
@@ -261,19 +245,14 @@ export class SubscriptionEntitlementService {
   /**
    * Securely saves verified server-issued license record into DB
    */
-  static async applyVerifiedLicense(license: {
+  /** Client-side license writes are deliberately disabled. Paid plans are issued by the server. */
+  static async applyVerifiedLicense(_license: {
     tenantId: string;
     plan: SubscriptionPlanCode;
     startsAt?: string;
     expiresAt?: string;
   }): Promise<void> {
-    await configurationService.set(`tenant_license_${license.tenantId}`, {
-      plan: license.plan,
-      startsAt: license.startsAt || new Date().toISOString(),
-      expiresAt: license.expiresAt || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-      updatedAt: new Date().toISOString()
-    });
-    UsageMeterService.invalidate(license.tenantId);
+    throw new Error('SERVER_LICENSE_ACTIVATION_REQUIRED');
   }
 }
 
