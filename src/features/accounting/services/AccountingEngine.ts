@@ -135,6 +135,7 @@ export class AccountingEngine {
     const totalCalculatedCost = costResult === undefined
       ? await this.calculateTotalCOGS(items)
       : this.validateProvidedCOGSTotal(costResult.totalCost, costResult.itemCosts);
+    // Internal FIFO and batch costs are already in tenant base currency; only explicitly tagged invoice-currency costs convert.
     const baseCost = costResult?.currency === 'INVOICE'
       ? (await CurrencyService.convertToBase(totalCalculatedCost, currencyCode, sale.date || new Date().toISOString())).baseAmount
       : totalCalculatedCost;
