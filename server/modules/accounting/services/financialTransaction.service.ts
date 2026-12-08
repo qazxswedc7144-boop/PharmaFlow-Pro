@@ -287,6 +287,10 @@ export class FinancialTransactionService {
 
     // 3. Process Inventory depletion or inclusion & map COGS/Stock entries
     if (invoice.type === InvoiceType.SALE) {
+      const fifoBranchId = invoice.branchId?.trim();
+      if (!fifoBranchId) {
+        throw new Error("TRUSTED_BRANCH_CONTEXT_REQUIRED: A SALE invoice must have a verified branch before FIFO depletion.");
+      }
       // SALE: Deplete stock from FIFO batches and calculate actual Cost of Goods Sold
       for (const item of invoice.items) {
         const fifoResult = await FifoService.depleteStock(
@@ -298,7 +302,7 @@ export class FinancialTransactionService {
           `صرف مبيعات - فاتورة #${invoice.invoiceNumber}`,
           tenantId,
           item.id,
-          invoice.branchId
+          fifoBranchId
         );
         
         const fifoCost = new Prisma.Decimal(fifoResult.totalCost.toString());
@@ -362,6 +366,10 @@ export class FinancialTransactionService {
       }
 
     } else if (invoice.type === InvoiceType.PURCHASE) {
+      const fifoBranchId = invoice.branchId?.trim();
+      if (!fifoBranchId) {
+        throw new Error("TRUSTED_BRANCH_CONTEXT_REQUIRED: A PURCHASE invoice must have a verified branch before FIFO stock addition.");
+      }
       // PURCHASE: Increase inventory layers
       for (const item of invoice.items) {
         const itemCost = new Prisma.Decimal(item.cost);
@@ -385,7 +393,7 @@ export class FinancialTransactionService {
           "INVOICE",
           `توريد مشتريات - فاتورة #${invoice.invoiceNumber}`,
           tenantId,
-          invoice.branchId,
+          fifoBranchId,
           item.id
         );
       }

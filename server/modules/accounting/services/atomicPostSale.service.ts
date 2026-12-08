@@ -22,15 +22,30 @@ export class AtomicPostSaleService {
   static async executePostSaleCommand(params: {
     payload: any;
     tenantId: string;
+    branchId: string;
     userId: string;
     userRole?: string;
     ipAddress: string;
     tx?: any;
   }) {
-    const { payload, tenantId, userId, userRole, ipAddress, tx: providedTx } = params;
+    const { payload, tenantId, branchId, userId, userRole, ipAddress, tx: providedTx } = params;
+    if (!branchId?.trim()) {
+      throw new Error("TRUSTED_BRANCH_CONTEXT_REQUIRED: A verified branch context is mandatory for sale posting.");
+    }
+    if (payload?.tenantId && payload.tenantId !== tenantId) {
+      throw new Error("TENANT_MISMATCH: Sale payload tenant does not match the authenticated tenant.");
+    }
+    if (payload?.branchId && payload.branchId !== branchId) {
+      throw new Error("BRANCH_MISMATCH: Sale payload branch does not match the authenticated branch.");
+    }
+
+    // Tenant and branch identity come from the trusted server context, not the sales DTO.
+    const businessPayload = { ...(payload || {}) };
+    delete businessPayload.tenantId;
+    delete businessPayload.branchId;
 
     // 0. Sanitize input (Handle 'عميل نقدي' case)
-    const sanitizedPayload = { ...payload };
+    const sanitizedPayload = { ...businessPayload };
     if (sanitizedPayload.partnerId === "عميل نقدي") {
       sanitizedPayload.partnerId = null;
     }
@@ -152,6 +167,7 @@ export class AtomicPostSaleService {
               : null,
           documentStatus: DocumentStatus.ACTIVE,
           tenantId,
+          branchId,
           items: {
             create: itemsData
           }

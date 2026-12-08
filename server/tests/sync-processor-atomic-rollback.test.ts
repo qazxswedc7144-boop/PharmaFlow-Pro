@@ -98,7 +98,7 @@ describe("SyncProcessorService — atomic transaction abort and ACCOUNTING_PERIO
 
     mocks.verifyDevice.mockResolvedValue({ allowed: true, status: "ACTIVE" });
     mocks.touchDevice.mockResolvedValue(undefined);
-    mocks.branchFindFirst.mockResolvedValue({ id: branchId, tenantId });
+    mocks.branchFindFirst.mockResolvedValue({ id: branchId, tenantId, isActive: true });
     mocks.branchUserFindFirst.mockResolvedValue({ id: "bu-1", tenantId, branchId, userId });
     mocks.getUserEffectivePermissions.mockResolvedValue(
       new Set([
@@ -171,6 +171,12 @@ describe("SyncProcessorService — atomic transaction abort and ACCOUNTING_PERIO
       },
     });
 
+    expect(mocks.executePostSaleCommand).toHaveBeenCalledWith(expect.objectContaining({
+      tenantId,
+      branchId,
+      userId,
+      tx: expect.any(Object)
+    }));
     expect(rolledBackCount).toBe(1);
     expect(committedCount).toBe(0);
     expect(mocks.recordIdempotency).not.toHaveBeenCalled();

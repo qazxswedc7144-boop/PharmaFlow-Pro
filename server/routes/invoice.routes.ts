@@ -74,6 +74,11 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
       });
     }
 
+    const branchId = req.user?.branchId?.trim();
+    if (!branchId) {
+      return res.status(403).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+    }
+
     if (data.type === "SALE") {
       const checkLimit = await SaasService.checkSubscriptionLimit(tenantId);
       if (!checkLimit.allowed) {
@@ -88,6 +93,25 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
     // must commit or roll back together. Client price/total values are never
     // used for SALE invoices.
     const invoice = await prisma.$transaction(async (tx: any) => {
+      const branch = await tx.branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true, isActive: true }
+      });
+      if (!branch || branch.isActive !== true) {
+        const error: any = new Error("BRANCH_INACTIVE_OR_FORBIDDEN");
+        error.code = "BRANCH_INACTIVE_OR_FORBIDDEN";
+        throw error;
+      }
+      const membership = await tx.branchUser.findFirst({
+        where: { userId: req.user?.userId || "", branchId, tenantId },
+        select: { id: true }
+      });
+      if (!membership) {
+        const error: any = new Error("BRANCH_MEMBERSHIP_REQUIRED");
+        error.code = "BRANCH_MEMBERSHIP_REQUIRED";
+        throw error;
+      }
+
       const existing = await tx.invoice.findFirst({
         where: { tenantId, invoiceNumber: data.invoiceNumber },
         select: { id: true }
@@ -235,7 +259,7 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
           paymentStatus: data.paymentStatus,
           documentStatus: DocumentStatus.ACTIVE,
           tenantId,
-          branchId: req.user?.branchId || null,
+          branchId,
           items: { create: itemData }
         },
         include: { items: true }
@@ -265,6 +289,9 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
       invoice
     });
   } catch (err: any) {
+    if (err.code === "BRANCH_INACTIVE_OR_FORBIDDEN" || err.code === "BRANCH_MEMBERSHIP_REQUIRED") {
+      return res.status(403).json({ error: err.code });
+    }
     if (err.code === "PRICE_OVERRIDE_FORBIDDEN") {
       return res.status(403).json({ error: "PRICE_OVERRIDE_FORBIDDEN", message: "لا تملك صلاحية تعديل سعر البيع." });
     }
@@ -331,9 +358,23 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
       return res.status(404).json({ error: "INVOICE_NOT_FOUND" });
     }
 
-    const branchId = invoiceRecord.branchId;
+    const branchId = invoiceRecord.branchId?.trim();
     if (!branchId) {
       return res.status(403).json({ error: "INVOICE_BRANCH_REQUIRED" });
+    }
+    const activeBranch = await prisma.branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true, isActive: true }
+    });
+    if (!activeBranch || activeBranch.isActive !== true) {
+      return res.status(403).json({ error: "BRANCH_INACTIVE_OR_FORBIDDEN" });
+    }
+    const membership = await prisma.branchUser.findFirst({
+      where: { userId: req.user.userId, branchId, tenantId },
+      select: { id: true }
+    });
+    if (!membership) {
+      return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
     }
     const decision = await authorizeInvoiceTypePermission(
       req.user,
