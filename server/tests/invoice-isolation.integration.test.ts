@@ -640,6 +640,56 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     const afterReplayProduct = await prisma.product.findUnique({ where: { id: ctx.productAId } });
     expect(afterReplayProduct?.stockQuantity).toBe((beforeProduct?.stockQuantity ?? 0) - 1);
   });
+
+
+  it("rejects posting an invoice whose active branch has no membership for the caller", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const unauthorizedBranch = await prisma.branch.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        code: `NO-MEMBER-${ctx.suffix}`,
+        name: "Unassigned Posting Branch",
+        isActive: true
+      }
+    });
+
+    const created = await request(ctx, "/api/invoices/create", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: {
+        invoiceNumber: `UNAUTHORIZED-BRANCH-${ctx.suffix}`,
+        type: "SALE",
+        totalAmount: 10,
+        paymentStatus: "UNPAID",
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
+      }
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+
+    await prisma.invoice.update({
+      where: { id: created.body.invoice.id },
+      data: { branchId: unauthorizedBranch.id }
+    });
+
+    const rejected = await request(ctx, "/api/invoices/post", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: { invoiceId: created.body.invoice.id }
+    });
+    expect(rejected.status).toBe(403);
+    expect(rejected.body.error).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+
+    const unchanged = await prisma.invoice.findUnique({ where: { id: created.body.invoice.id } });
+    expect(unchanged?.status).toBe("DRAFT");
+    expect(unchanged?.documentStatus).toBe("ACTIVE");
+    expect(await prisma.journalEntry.count({
+      where: { tenantId: ctx.tenantAId, sourceId: created.body.invoice.id, sourceType: "INVOICE" }
+    })).toBe(0);
+  });
+
 }, { includeInvoiceRoutes: true, includeAccountingRoutes: true });
 
 
