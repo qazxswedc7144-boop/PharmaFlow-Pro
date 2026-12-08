@@ -85,6 +85,7 @@ jobs:
           server/tests/role-service-tenant-role-isolation.test.ts
           src/utils/permissions.test.ts
           src/utils/navigationPermissions.test.ts
+          src/features/auth/utils/loginNavigation.test.ts
           src/shared/network/transport/errorMessage.test.ts
           server/tests/login-attempt-guard.test.ts
           server/tests/middleware-fail-closed.test.ts
