@@ -34,28 +34,49 @@ export function buildApp(options: BuildAppOptions = {}): express.Express {
   app.set("trust proxy", 1);
   app.disable('x-powered-by');
 
-  // 1. Health check endpoints (Public)
-  app.all(["/api/health", "/health", "/healthz", "/ready", "/live", "/_ah/health", "/_ah/start", "/ping"], async (_req, res) => {
-    let dbStatus = "NOT_CONFIGURED";
-    try {
-      if (process.env.DATABASE_URL) {
-        await prisma.$queryRaw`SELECT 1`;
-        dbStatus = "CONNECTED";
-      } else {
-        dbStatus = "OFFLINE_FALLBACK";
-      }
-    } catch (err: any) {
-      console.warn("[Health] Database query check notice:", err?.message || err);
-      dbStatus = "OFFLINE_FALLBACK";
+  // 1. Health checks (Public): liveness must not depend on external services.
+  const livenessResponse = () => ({
+    status: "ok",
+    version: "1.2.0-prod",
+    timestamp: new Date().toISOString(),
+  });
+
+  app.all(["/live", "/ping", "/_ah/start"], (_req, res) => {
+    res.status(200).json(livenessResponse());
+  });
+
+  // Readiness is successful only when the configured database answers a lightweight query.
+  app.all(["/api/health", "/health", "/healthz", "/ready", "/_ah/health"], async (_req, res) => {
+    const responseBase = {
+      env: process.env.NODE_ENV || "development",
+      version: "1.2.0-prod",
+      timestamp: new Date().toISOString(),
+    };
+
+    if (!process.env.DATABASE_URL?.trim()) {
+      res.status(503).json({
+        status: "unavailable",
+        database: "NOT_CONFIGURED",
+        ...responseBase,
+      });
+      return;
     }
 
-    res.status(200).json({ 
-      status: "ok", 
-      env: process.env.NODE_ENV || "development", 
-      database: dbStatus,
-      version: "1.2.0-prod",
-      timestamp: new Date().toISOString()
-    });
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.status(200).json({
+        status: "ok",
+        database: "CONNECTED",
+        ...responseBase,
+      });
+    } catch {
+      // Never expose database errors, connection strings, or stack traces in health responses/logs.
+      res.status(503).json({
+        status: "degraded",
+        database: "UNAVAILABLE",
+        ...responseBase,
+      });
+    }
   });
 
   if (options.logHttp) {
