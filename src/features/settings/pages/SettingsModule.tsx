@@ -147,9 +147,9 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
           onBackToDashboard={onNavigate ? () => onNavigate('dashboard', null, { replace: true }) : undefined}
           onBackToCardList={handleBackToCardList}
           isMobileDrillDown={isMobileSettingsDrillDown(isMobileViewport, mobileView === 'detail')}
-          activeSectionTitle={activeSectionMeta.title}
-          activeSectionDescription={activeSectionMeta.description}
-          activeSectionIcon={activeSectionMeta.icon}
+          activeSectionTitle={mobileView === 'detail' ? activeSectionMeta.title : undefined}
+          activeSectionDescription={mobileView === 'detail' ? activeSectionMeta.description : undefined}
+          activeSectionIcon={mobileView === 'detail' ? activeSectionMeta.icon : undefined}
         />
       </div>
 
