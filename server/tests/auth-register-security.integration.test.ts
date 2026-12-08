@@ -75,8 +75,10 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — /api/auth/register security", 
       }
     });
 
-    // The permission guard rejects the foreign branch context before the route handler.
-    expect(response.status, JSON.stringify(response.body)).toBe(403);
+    // The generic permission guard remains bound to the authenticated session branch.
+    // The route then rejects the requested branch because it belongs to another tenant.
+    expect(response.status, JSON.stringify(response.body)).toBe(400);
+    expect(response.body.error).toBe("BRANCH_NOT_FOUND");
     expect(await prisma.user.findUnique({ where: { username } })).toBeNull();
   });
 });

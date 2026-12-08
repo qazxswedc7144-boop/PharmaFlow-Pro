@@ -275,10 +275,10 @@ describe("requirePermission branch scope and individual DENY", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it("binds replication replay authorization to the requested origin branch", async () => {
+  it("does not let originBranchId override the authenticated branch for generic sync.view permission checks", async () => {
     mocks.can.mockResolvedValue(false);
     const req: any = {
-      user: { userId: "user-1", username: "u", role: "ACCOUNTANT", tenantId: "tenant-1" },
+      user: { userId: "user-1", username: "u", role: "ACCOUNTANT", tenantId: "tenant-1", branchId: "branch-session" },
       headers: {},
       query: { originBranchId: "branch-origin" },
       params: {},
@@ -291,9 +291,9 @@ describe("requirePermission branch scope and individual DENY", () => {
     await requirePermission("sync.view")(req, res, next);
 
     expect(mocks.can).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: "branch-origin" }),
+      expect.objectContaining({ userId: "user-1", tenantId: "tenant-1", branchId: "branch-session" }),
       "sync.view",
-      { tenantId: "tenant-1", branchId: "branch-origin" },
+      { tenantId: "tenant-1", branchId: "branch-session" },
     );
     expect(res.status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
