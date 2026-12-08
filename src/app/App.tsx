@@ -145,6 +145,7 @@ const FifoAuditTempPage = lazyWithRetry(() => import('@features/inventory/pages/
 
 import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
+import { completeLoginNavigation, shouldDeferAuthenticatedNavigation } from '@features/auth/utils/loginNavigation';
 import { useAuthStore } from '@/store/authStore';
 import { attemptNavigation, resolveNavigationTarget } from '@/utils/navigationPermissions';
 import { MODULES } from '@/constants/navigation';
@@ -193,6 +194,12 @@ function MainLayout() {
   const [riskScore, setRiskScore] = useState<number>(0);
   const [isLocked, setIsLocked] = useState(false);
   const [isReady, setIsReady] = useState(false);
+
+  const handleLoginSuccess = useCallback(() => {
+    completeLoginNavigation((hash) => {
+      window.location.hash = hash;
+    });
+  }, []);
 
   // Reset scroll on view change
   useEffect(() => {
@@ -553,7 +560,7 @@ function MainLayout() {
         view = 'login';
       } else {
         // Do not render the requested route while authoritative permissions load.
-        if (!permissionsLoaded) return;
+        if (shouldDeferAuthenticatedNavigation(view, permissionsLoaded)) return;
         const authorizedView = resolveNavigationTarget(
           view,
           hasPermission,
@@ -794,7 +801,7 @@ function MainLayout() {
 
   // Enforce secure authentications and reject unauthorized routing
   if (!user || !accessToken || user.Is_Active === false) {
-    return <LoginPage onSuccess={() => handleNav('dashboard')} />;
+    return <LoginPage onSuccess={handleLoginSuccess} />;
   }
 
   return (
@@ -1103,7 +1110,7 @@ function MainLayout() {
                   case 'reports/expiry-items': return <ExpiryItemsReport onNavigate={handleNav} />;
                   case 'reports/financial-engine': return <FinancialEngineReport onNavigate={handleNav} initialTab={viewParams?.tab} initialCategory={viewParams?.category} />;
                   
-                  case 'login': return <LoginPage onSuccess={() => handleNav('dashboard')} />;
+                  case 'login': return <LoginPage onSuccess={handleLoginSuccess} />;
                   case 'backup': return <BackupManagement />;
                   case '403': return <Dashboard lang="ar" onNavigate={handleNav} />;
  
