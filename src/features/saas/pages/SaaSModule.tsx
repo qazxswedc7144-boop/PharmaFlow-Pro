@@ -475,7 +475,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                 <div className="w-full bg-slate-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden mt-3 max-w-xl">
                   <div 
                     className={`h-full transition-all duration-500 ${
-                      subLimitData.current >= subLimitData.limit ? 'bg-red-600' : 'bg-amber-500'
+                      subLimitData.isBlocked ? 'bg-red-600' : subLimitData.isWarning ? 'bg-amber-500' : 'bg-emerald-500'
                     }`} 
                     style={{ width: `${subLimitData.limit === -1 ? 100 : Math.min(100, (subLimitData.current / Math.max(1, subLimitData.limit)) * 100)}%` }}
                   />
@@ -488,25 +488,27 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
               <div className="shrink-0 flex flex-col items-center justify-center p-3 bg-white dark:bg-gray-800 rounded-xl border border-slate-100 dark:border-gray-700 text-center shadow-xs">
                 <span className="text-[10px] text-slate-400 font-bold">رخصة الخيار</span>
                 <span className="text-sm font-black text-slate-700 dark:text-white mt-1">{subLimitData.plan} / {subLimitData.status}</span>
-                <button 
-                  onClick={async () => {
-                    try {
-                      if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-                      await unifiedTransport.post('/api/saas/activate-subscription', {
-                        tenantId,
-                        planCode: 'BASIC',
-                        durationMonths: 1
-                      });
-                      await fetchSubscriptionLimitStatus();
-                      NotificationService.success("تم تفعيل الاشتراك من الخادم وتحديث الترخيص.");
-                    } catch (error: any) {
-                      NotificationService.error(error?.message || "تعذر التفعيل؛ يلزم صلاحية مالك المنصة الموثّق.");
-                    }
-                  }}
-                  className="mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[10px] px-3 py-1 rounded-lg transition"
-                >
-                  ترقية ترخيص التجربة الآن
-                </button>
+                {platformMetrics && (
+                  <button
+                    onClick={async () => {
+                      try {
+                        if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
+                        await unifiedTransport.post('/api/saas/activate-subscription', {
+                          tenantId,
+                          planCode: 'BASIC',
+                          durationMonths: 1
+                        });
+                        await fetchSubscriptionLimitStatus();
+                        NotificationService.success("تم تفعيل الاشتراك من الخادم وتحديث الترخيص.");
+                      } catch (error: any) {
+                        NotificationService.error(error?.message || "تعذر التفعيل؛ يلزم صلاحية مالك المنصة الموثّق.");
+                      }
+                    }}
+                    className="mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[10px] px-3 py-1 rounded-lg transition"
+                  >
+                    تفعيل BASIC عبر مالك المنصة
+                  </button>
+                )}
               </div>
             </div>
 
