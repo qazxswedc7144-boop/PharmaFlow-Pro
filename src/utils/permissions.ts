@@ -216,6 +216,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'branches.transfer',
     'branches.report',
     'partners.directory.view',
+    'partners.view',
     'partners.customer.view',
     'partners.customer.create',
     'partners.customer.update',
