@@ -6,7 +6,6 @@ import {
 import {
   SubscriptionEntitlementService,
   type SubscriptionEntitlement,
-  type SubscriptionPlanCode,
 } from '@/services/saas/subscriptionEntitlementService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from '@/features/saas/components/SubscriptionContactFooter';
 import { SAAS_PLAN_CATALOG, formatPlanLimit } from '@/shared/saas/planCatalog';

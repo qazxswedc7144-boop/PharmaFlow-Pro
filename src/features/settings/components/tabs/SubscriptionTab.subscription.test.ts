@@ -23,7 +23,8 @@ describe('Subscription upgrade request and display safeguards', () => {
     expect(request.url).toContain(encodeURIComponent('Tenant ID: tenant-123:ABC'));
     expect(request.url).toContain(encodeURIComponent('الباقة المطلوبة: BUSINESS'));
     expect(request.url).toContain(encodeURIComponent('المدة: 6 شهر'));
-    expect(decodeURIComponent(request.url.split('?text=')[1])).toBe(request.message);
+    const encodedMessage = request.url.slice(request.url.indexOf('?text=') + 6);
+    expect(decodeURIComponent(encodedMessage)).toBe(request.message);
   });
 
   it('formats a null end date as open-ended without Invalid Date or NaN', () => {
