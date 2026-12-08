@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => {
     branchSettings: { create: vi.fn() },
     branchUser: { create: vi.fn() },
     tenantSubscription: { create: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn() },
-    license: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+    license: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     usageCounter: { create: vi.fn(), findUnique: vi.fn() },
     account: { create: vi.fn() },
   };
@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => {
     licenseCreate: tx.license.create,
     licenseFindFirst: tx.license.findFirst,
     licenseUpdate: tx.license.update,
+    licenseUpdateMany: tx.license.updateMany,
     usageCounterCreate: tx.usageCounter.create,
     usageCounterFindUnique: tx.usageCounter.findUnique,
     accountCreate: tx.account.create,
@@ -57,7 +58,7 @@ vi.mock("../../database/prisma.js", () => ({
       count: vi.fn(),
       findMany: vi.fn(),
     },
-    license: { create: mocks.licenseCreate, findFirst: mocks.licenseFindFirst, update: mocks.licenseUpdate },
+    license: { create: mocks.licenseCreate, findFirst: mocks.licenseFindFirst, update: mocks.licenseUpdate, updateMany: mocks.licenseUpdateMany },
     usageCounter: { create: mocks.usageCounterCreate, findUnique: mocks.usageCounterFindUnique, findMany: vi.fn() },
     account: { create: mocks.accountCreate },
     product: { count: vi.fn() },
@@ -95,6 +96,7 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     mocks.licenseCreate.mockResolvedValue({});
     mocks.licenseFindFirst.mockResolvedValue(null);
     mocks.licenseUpdate.mockResolvedValue({});
+    mocks.licenseUpdateMany.mockResolvedValue({ count: 1 });
     mocks.usageCounterCreate.mockResolvedValue({});
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 0 });
     mocks.accountCreate.mockResolvedValue({});
@@ -115,9 +117,12 @@ describe("SaaS subscription plan catalog and provisioning", () => {
   it("creates only missing plan rows without overwriting existing plan values", async () => {
     await SaasService.seedSubscriptionPlans();
     expect(mocks.planUpsert).toHaveBeenCalledTimes(4);
-    for (const call of mocks.planUpsert.mock.calls) {
-      expect(call[0].update).toEqual({});
-    }
+    const trialUpsert = mocks.planUpsert.mock.calls.find(([args]: any[]) => args.where.code === "TRIAL")?.[0];
+    const basicUpsert = mocks.planUpsert.mock.calls.find(([args]: any[]) => args.where.code === "BASIC")?.[0];
+    expect(trialUpsert.update).toEqual({ transactionLimit: 200, durationDays: 30 });
+    expect(basicUpsert.update).toEqual({ transactionLimit: -1 });
+    expect(basicUpsert.update).not.toHaveProperty("price");
+    expect(basicUpsert.update).not.toHaveProperty("name");
   });
 
   it("provisions a new tenant, branch, owner, trial subscription and license atomically", async () => {
@@ -219,6 +224,9 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.tenantSubscriptionUpdateMany).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-preview-test", isActive: true }, data: { isActive: false },
+    });
+    expect(mocks.licenseUpdateMany).toHaveBeenCalledWith({
       where: { tenantId: "tenant-preview-test", isActive: true }, data: { isActive: false },
     });
     expect(mocks.tenantSubscriptionCreate).toHaveBeenCalledWith({
