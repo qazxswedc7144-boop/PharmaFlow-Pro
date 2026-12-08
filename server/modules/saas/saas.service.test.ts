@@ -205,6 +205,28 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("returns canonical branch and user limits from the server catalog", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "BUSINESS", transactionLimit: -1 },
+    });
+    await expect(SaasService.getTenantPlanLimits("tenant-preview-test")).resolves.toMatchObject({
+      allowed: true, planCode: "BUSINESS", maxBranches: 5, maxUsers: 15,
+    });
+  });
+
+  it("fails closed when the stored subscription plan code is unknown", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      endDate: new Date(Date.now() + 86400000),
+      plan: { code: "UNKNOWN_PLAN", transactionLimit: -1 },
+    });
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
+      allowed: false, limit: 0, status: "EXPIRED",
+    });
+  });
+
   it("blocks an expired subscription even when isActive is true and the plan is unlimited", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
