@@ -21,6 +21,10 @@ export class PostingEngine {
     const sale = await InvoiceRepository.getSaleById(saleId);
     if (!sale) throw new Error("Sale not found");
     if (sale.InvoiceStatus === 'POSTED') return;
+    if (!sale.customerId) throw new Error("CUSTOMER_ID_REQUIRED_FOR_SALE_POSTING");
+    if (typeof sale.finalTotal !== 'number' || !Number.isFinite(sale.finalTotal)) {
+      throw new Error("SALE_TOTAL_INVALID_FOR_BALANCE_POSTING");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(sale.date, 'ترحيل');
@@ -67,6 +71,10 @@ export class PostingEngine {
   static async unpostSale(saleId: string): Promise<void> {
     const sale = await InvoiceRepository.getSaleById(saleId);
     if (!sale || sale.InvoiceStatus !== 'POSTED') return;
+    if (!sale.customerId) throw new Error("CUSTOMER_ID_REQUIRED_FOR_SALE_UNPOSTING");
+    if (typeof sale.finalTotal !== 'number' || !Number.isFinite(sale.finalTotal)) {
+      throw new Error("SALE_TOTAL_INVALID_FOR_BALANCE_REVERSAL");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(sale.date, 'إلغاء ترحيل');
@@ -115,6 +123,10 @@ export class PostingEngine {
     const purchase = await InvoiceRepository.getPurchaseById(purchaseId);
     if (!purchase) throw new Error("Purchase not found");
     if (purchase.invoiceStatus === 'POSTED') return;
+    if (!purchase.partnerId) throw new Error("SUPPLIER_ID_REQUIRED_FOR_PURCHASE_POSTING");
+    if (typeof purchase.totalAmount !== 'number' || !Number.isFinite(purchase.totalAmount)) {
+      throw new Error("PURCHASE_TOTAL_INVALID_FOR_BALANCE_POSTING");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(purchase.date || new Date().toISOString(), 'ترحيل');
@@ -156,6 +168,10 @@ export class PostingEngine {
   static async unpostPurchase(purchaseId: string): Promise<void> {
     const purchase = await InvoiceRepository.getPurchaseById(purchaseId);
     if (!purchase || purchase.invoiceStatus !== 'POSTED') return;
+    if (!purchase.partnerId) throw new Error("SUPPLIER_ID_REQUIRED_FOR_PURCHASE_UNPOSTING");
+    if (typeof purchase.totalAmount !== 'number' || !Number.isFinite(purchase.totalAmount)) {
+      throw new Error("PURCHASE_TOTAL_INVALID_FOR_BALANCE_REVERSAL");
+    }
 
     // 4. Accounting Period Lock Check
     await PeriodLockEngine.validateOperation(purchase.date || new Date().toISOString(), 'إلغاء ترحيل');
