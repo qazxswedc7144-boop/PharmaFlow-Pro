@@ -25,6 +25,7 @@ import {
 } from '@/services/saas/subscriptionEntitlementService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from '@/features/saas/components/SubscriptionContactFooter';
 import { db } from '@/core/db';
+import { SAAS_PLAN_CATALOG, formatPlanLimit } from '@/shared/saas/planCatalog';
 
 export default function SubscriptionTab() {
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
@@ -32,8 +33,6 @@ export default function SubscriptionTab() {
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>('BUSINESS');
   const [selectedPeriodMonths, setSelectedPeriodMonths] = useState<number>(12);
-  const [isProcessingUpgrade, setIsProcessingUpgrade] = useState(false);
-  const [upgradeSuccessMessage, setUpgradeSuccessMessage] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
   // Live Local DB Stats
@@ -97,41 +96,9 @@ export default function SubscriptionTab() {
     setTimeout(() => setCopiedText(null), 2000);
   };
 
-  const handleApplyUpgradeOrRenewal = async () => {
-    if (!entitlement) return;
-    setIsProcessingUpgrade(true);
-    try {
-      const now = new Date();
-      const expiresAt = new Date(now.getTime() + selectedPeriodMonths * 30 * 24 * 60 * 60 * 1000).toISOString();
-
-      await SubscriptionEntitlementService.applyVerifiedLicense({
-        tenantId: entitlement.tenantId || 'TEN_MAIN_DALLAH_09',
-        plan: selectedPlan,
-        startsAt: now.toISOString(),
-        expiresAt: expiresAt
-      });
-
-      window.dispatchEvent(new CustomEvent('saas-usage-updated'));
-      await fetchEntitlement();
-
-      const planArabicNames: Record<SubscriptionPlanCode, string> = {
-        TRIAL: 'التجربة المجانية',
-        BASIC: 'الباقة الأساسية',
-        BUSINESS: 'باقة الأعمال المتقدمة',
-        ENTERPRISE: 'باقة المؤسسات والشركات'
-      };
-
-      setUpgradeSuccessMessage(`تم تفعيل ${planArabicNames[selectedPlan]} بنجاح لمدة ${selectedPeriodMonths} شهر!`);
-      setTimeout(() => {
-        setIsUpgradeModalOpen(false);
-        setUpgradeSuccessMessage(null);
-      }, 1800);
-    } catch (err: any) {
-      console.error('[SubscriptionTab] Upgrade failed:', err);
-      alert('حدث خطأ أثناء ترقية الاشتراك: ' + (err?.message || 'يرجى المحاولة مجدداً'));
-    } finally {
-      setIsProcessingUpgrade(false);
-    }
+  const handleApplyUpgradeOrRenewal = () => {
+    // Paid activation is performed only by a verified PLATFORM_OWNER on the server.
+    window.location.href = `tel:${UNIFIED_SUPPORT_NUMBER}`;
   };
 
   const calculateDaysRemaining = (expiresAtStr?: string) => {
@@ -160,10 +127,10 @@ export default function SubscriptionTab() {
   const usagePercentage = Math.min(100, Math.max(0, (entitlement.currentUsage / entitlement.trialLimit) * 100));
   let progressColor = "bg-emerald-500";
   let statusBadgeColor = "text-emerald-700 bg-emerald-50 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300";
-  if (entitlement.currentUsage >= 101 && entitlement.currentUsage <= 170) {
+  if (entitlement.isWarning) {
     progressColor = "bg-amber-500";
     statusBadgeColor = "text-amber-700 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300";
-  } else if (entitlement.currentUsage > 170 || entitlement.isBlocked) {
+  } else if (entitlement.isBlocked) {
     progressColor = "bg-rose-500";
     statusBadgeColor = "text-rose-700 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300";
   }
@@ -599,14 +566,6 @@ export default function SubscriptionTab() {
                 </div>
               </div>
 
-              {/* Success Notification */}
-              {upgradeSuccessMessage && (
-                <div className="mb-4 p-4 bg-emerald-500 text-white rounded-2xl text-xs font-black flex items-center gap-2 animate-bounce">
-                  <CheckCircle2 size={18} />
-                  <span>{upgradeSuccessMessage}</span>
-                </div>
-              )}
-
               {/* Plans Selection Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
                 {/* Plan 1: BASIC */}
@@ -624,7 +583,7 @@ export default function SubscriptionTab() {
                       {selectedPlan === 'BASIC' && <CheckCircle2 size={16} className="text-blue-600" />}
                     </div>
                     <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-snug mb-3">
-                      للصيدليات الفردية: فرع واحد، 3 مستخدمين، عمليات غير محدودة.
+                      للصيدليات الفردية: ${formatPlanLimit(SAAS_PLAN_CATALOG.BASIC.maxBranches)} فرع، ${formatPlanLimit(SAAS_PLAN_CATALOG.BASIC.maxUsers)} مستخدمين، عمليات غير محدودة.
                     </p>
                   </div>
                   <div className="text-xs font-mono font-black text-slate-900 dark:text-white">
@@ -650,7 +609,7 @@ export default function SubscriptionTab() {
                       {selectedPlan === 'BUSINESS' && <CheckCircle2 size={16} className="text-emerald-600" />}
                     </div>
                     <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-snug mb-3">
-                      حتى 5 فروع، 15 مستخدم، الذكاء الاصطناعي والمزامنة اللحظية.
+                      حتى ${formatPlanLimit(SAAS_PLAN_CATALOG.BUSINESS.maxBranches)} فروع، ${formatPlanLimit(SAAS_PLAN_CATALOG.BUSINESS.maxUsers)} مستخدم، الذكاء الاصطناعي والمزامنة اللحظية.
                     </p>
                   </div>
                   <div className="text-xs font-mono font-black text-slate-900 dark:text-white">
@@ -673,7 +632,7 @@ export default function SubscriptionTab() {
                       {selectedPlan === 'ENTERPRISE' && <CheckCircle2 size={16} className="text-purple-600" />}
                     </div>
                     <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300 leading-snug mb-3">
-                      فروع ومستخدمين غير محدودين، خادم مخصص ودعم على مدار الساعة.
+                      ${formatPlanLimit(SAAS_PLAN_CATALOG.ENTERPRISE.maxBranches)} الفروع و${formatPlanLimit(SAAS_PLAN_CATALOG.ENTERPRISE.maxUsers)} المستخدمين، خادم مخصص ودعم على مدار الساعة.
                     </p>
                   </div>
                   <div className="text-xs font-mono font-black text-slate-900 dark:text-white">
@@ -712,18 +671,10 @@ export default function SubscriptionTab() {
                 <button
                   id="btn-confirm-apply-license"
                   type="button"
-                  disabled={isProcessingUpgrade}
                   onClick={handleApplyUpgradeOrRenewal}
                   className="flex-1 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white py-3 px-6 rounded-2xl font-black text-sm transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {isProcessingUpgrade ? (
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  ) : (
-                    <>
-                      <Sparkles size={16} />
-                      <span>تأكيد تفعيل الاشتراك الآن</span>
-                    </>
-                  )}
+                  <><PhoneCall size={16} /><span>تواصل لتفعيل الاشتراك عبر الدعم</span></>
                 </button>
 
                 <a
