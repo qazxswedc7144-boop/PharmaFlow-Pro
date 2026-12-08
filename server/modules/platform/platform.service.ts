@@ -666,12 +666,6 @@ export class PlatformService {
       durationMonths,
     });
 
-    const signature = this.generateLicenseSignature(
-      params.tenantId,
-      definition.code,
-      activation.expiresAt.toISOString()
-    );
-
     await PlatformAuditService.recordEvent({
       actorId: params.actorId,
       actorUsername: params.actorUsername,
@@ -695,7 +689,6 @@ export class PlatformService {
       subscription: activation.subscription,
       license: {
         licenseKey: activation.licenseKey,
-        signature,
         expiresAt: activation.expiresAt.toISOString(),
       },
     };
