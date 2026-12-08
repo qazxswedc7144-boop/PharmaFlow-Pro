@@ -146,6 +146,8 @@ jobs:
           src/features/inventory/services/phase0a-fifo-expiry-safety.test.ts
           src/features/inventory/workflows/__tests__/InventoryAdjustmentWorkflow.failure-injection.test.ts
           server/tests/inventory-move-expiry-safety.test.ts
+          src/features/settings/navigation/settingsNavigation.test.ts
+          src/features/settings/data/settingsSectionsMetadata.test.ts
         env:
           NODE_ENV: test
 
