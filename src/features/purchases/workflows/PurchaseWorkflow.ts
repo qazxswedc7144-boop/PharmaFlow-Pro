@@ -678,7 +678,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
                 Math.abs(r.delta || 0));
           }
 
-          costResult = { totalCost, itemCosts };
+          costResult = { totalCost, itemCosts, currency: 'BASE' };
         } else {
           const mutationResults =
             await engine.executeReceivePurchase({

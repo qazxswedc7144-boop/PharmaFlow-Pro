@@ -491,7 +491,7 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
         createdAt: new Date("2026-01-01T00:00:00.000Z")
       }]);
 
-    await expect(FifoService.depleteStock(tx, PRODUCT_ID, 1, TENANT_ID))
+    await expect(FifoService.depleteStock(tx, PRODUCT_ID, 1, "return-zero-cost", "SALE", undefined, TENANT_ID))
       .rejects.toThrow("FIFO_INVALID_LAYER_COST");
 
     expect(tx.inventoryLayer.update).not.toHaveBeenCalled();

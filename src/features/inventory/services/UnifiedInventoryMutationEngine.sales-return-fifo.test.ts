@@ -108,11 +108,14 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
     const results = await engine.executeSalesReturn(makeCommand(), tx);
 
     expect(results).toHaveLength(2);
-    expect(mutationSpy.mock.calls.map(([params]) => ({
-      quantity: params.delta,
-      unitCost: params.unitCost,
-      originalLayerId: params.originalLayerId
-    }))).toEqual([
+    expect(mutationSpy.mock.calls.map((call) => {
+      const params = call[0] as any;
+      return {
+        quantity: params.delta,
+        unitCost: params.unitCost,
+        originalLayerId: params.originalLayerId
+      };
+    })).toEqual([
       { quantity: 2, unitCost: 10, originalLayerId: 'LAYER-10' },
       { quantity: 1, unitCost: 20, originalLayerId: 'LAYER-20' }
     ]);
@@ -132,7 +135,7 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
     await engine.executeSalesReturn(makeCommand({ originalSaleId: undefined, returnInvoiceId: 'RETURN-AUTO', items: [{ productId: PRODUCT_ID, quantity: 1 }] }), tx);
 
     expect(mutationSpy).toHaveBeenCalledOnce();
-    expect(mutationSpy.mock.calls[0][0]).toMatchObject({
+    expect(mutationSpy.mock.calls[0]?.[0] as any).toMatchObject({
       delta: 1,
       unitCost: 17,
       originalReferenceId: 'SALE-LATEST',
@@ -153,7 +156,7 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
     await engine.executeSalesReturn(makeCommand({ originalSaleId: undefined, customerId: undefined, returnInvoiceId: 'RETURN-NO-ORIGINAL', items: [{ productId: PRODUCT_ID, quantity: 2 }] }), tx);
 
     expect(mutationSpy).toHaveBeenCalledOnce();
-    expect(mutationSpy.mock.calls[0][0]).toMatchObject({ delta: 2, unitCost: 7.5, originalLayerId: 'LAYER-OLD' });
+    expect(mutationSpy.mock.calls[0]?.[0] as any).toMatchObject({ delta: 2, unitCost: 7.5, originalLayerId: 'LAYER-OLD' });
   });
 
   it('fails closed when no valid non-zero FIFO cost exists for a return without a source invoice', async () => {
