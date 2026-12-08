@@ -24,6 +24,9 @@ describe("subscriptionGuard HTTP mutation coverage", () => {
     });
     app.patch("/api/accounting/periods/:id/lock", subscriptionGuard, (_req, res) => res.json({ success: true }));
     app.post("/api/resource", subscriptionGuard, (_req, res) => res.json({ success: true }));
+    app.post("/api/malicious/auth/login", subscriptionGuard, (_req, res) => res.json({ success: true }));
+    app.post("/api/malicious/saas/activate-subscription", subscriptionGuard, (_req, res) => res.json({ success: true }));
+    app.post("/api/saas/activate-subscription", subscriptionGuard, (_req, res) => res.json({ success: true }));
     return app.listen(0);
   }
 
@@ -49,6 +52,27 @@ describe("subscriptionGuard HTTP mutation coverage", () => {
     expect(response.status).toBe(402);
     expect(await response.json()).toMatchObject({ error: "PAYMENT_REQUIRED", isBlocked: true });
     expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A");
+  });
+
+  it("does not exempt a deceptive path containing /auth/ in the middle", async () => {
+    const response = await fetch(`${baseUrl}/api/malicious/auth/login`, { method: "POST" });
+    expect(response.status).toBe(402);
+    expect(await response.json()).toMatchObject({ error: "PAYMENT_REQUIRED", isBlocked: true });
+    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A");
+  });
+
+  it("does not exempt a deceptive path containing /saas/activate-subscription in the middle", async () => {
+    const response = await fetch(`${baseUrl}/api/malicious/saas/activate-subscription`, { method: "POST" });
+    expect(response.status).toBe(402);
+    expect(await response.json()).toMatchObject({ error: "PAYMENT_REQUIRED", isBlocked: true });
+    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A");
+  });
+
+  it("exempts the exact subscription activation endpoint", async () => {
+    const response = await fetch(`${baseUrl}/api/saas/activate-subscription`, { method: "POST" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+    expect(mocks.checkSubscriptionLimit).not.toHaveBeenCalled();
   });
 
   it("allows PATCH only when the server confirms the subscription is valid", async () => {
