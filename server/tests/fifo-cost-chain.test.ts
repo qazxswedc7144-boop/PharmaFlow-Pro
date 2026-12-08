@@ -155,7 +155,7 @@ function createDepleteTx() {
         expiryDate: null,
         createdAt: new Date("2026-01-01T00:00:00.000Z")
       }]),
-    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-P0-01" }) },
+    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-P0-01", isActive: true }) },
     branchInventory: {
       findUnique: vi.fn().mockResolvedValue({ stockQuantity: 10 }),
       update: vi.fn()

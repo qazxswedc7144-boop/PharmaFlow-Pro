@@ -78,7 +78,7 @@ describe("POST /api/inventory/move — expired/NULL FEFO safety", () => {
     mocks.runInTransaction.mockImplementation(async (_service: string, callback: (tx: any) => Promise<any>) => {
       const tx = {
         $queryRaw: mocks.queryRaw,
-        branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-A" }) },
+        branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-A", isActive: true }) },
         branchInventory: {
           findUnique: vi.fn().mockResolvedValue({ stockQuantity: 10 }),
           update: vi.fn()
