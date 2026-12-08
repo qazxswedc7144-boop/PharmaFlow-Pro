@@ -14,6 +14,7 @@ describe('aggregateInventoryMutationCosts', () => {
       'PRODUCT-001': 80,
       'PRODUCT-002': 14
     });
+    expect(result.currency).toBe('BASE');
   });
 
   it('uses absolute quantity for returned stock mutations as well as sale issues', () => {
@@ -23,5 +24,6 @@ describe('aggregateInventoryMutationCosts', () => {
 
     expect(result.totalCost).toBe(80);
     expect(result.itemCosts['PRODUCT-RETURN-001']).toBe(80);
+    expect(result.currency).toBe('BASE');
   });
 });

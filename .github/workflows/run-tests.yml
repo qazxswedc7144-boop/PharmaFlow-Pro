@@ -73,6 +73,7 @@ jobs:
           src/features/accounting/services/AccountingEngine.sales-tax.test.ts
           src/features/accounting/services/AccountingEngine.fifo-cogs.test.ts
           src/features/sales/workflows/salesFifoCost.test.ts
+          src/features/inventory/services/UnifiedInventoryMutationEngine.sales-return-fifo.test.ts
           src/features/sales/services/localSalesPricing.service.test.ts
           src/features/sales/workflows/SalesWorkflow.local-pricing.test.ts
           src/features/purchases/utils/pendingProducts.test.ts

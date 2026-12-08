@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'src/features/accounting/services/AccountingEngine.ts'
+      - 'package-lock.json'
       - 'server/tests/purchase-lifecycle-financial-integrity.test.ts'
       - 'vitest.phase-c.config.ts'
       - 'server/tests/phase-c-setup.ts'

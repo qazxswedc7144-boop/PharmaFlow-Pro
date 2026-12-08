@@ -11,6 +11,7 @@ export interface InventoryMutationCostRow {
 export function aggregateInventoryMutationCosts(results: InventoryMutationCostRow[]): {
   totalCost: number;
   itemCosts: Record<string, number>;
+  currency: 'BASE';
 } {
   const itemCosts: Record<string, number> = {};
   let totalCost = 0;
@@ -24,5 +25,5 @@ export function aggregateInventoryMutationCosts(results: InventoryMutationCostRo
     totalCost += lineCost;
   }
 
-  return { totalCost, itemCosts };
+  return { totalCost, itemCosts, currency: 'BASE' };
 }

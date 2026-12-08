@@ -60,7 +60,7 @@ export class AccountingEngine {
     console.log('AccountingEngine.seedAccounts called - now managed via Dexie settings');
   }
 
-  static async generateSalesEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number }): Promise<AccountingEntry> {
+  static async generateSalesEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }): Promise<AccountingEntry> {
     const cashAcc = await this.getCoreAccount('CASH');
     const arAcc = await this.getCoreAccount('RECEIVABLE');
     const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
@@ -134,8 +134,10 @@ export class AccountingEngine {
     // 2. COGS Impact
     const totalCalculatedCost = costResult === undefined
       ? await this.calculateTotalCOGS(items)
-      : this.validateProvidedCOGSTotal(costResult.totalCost);
-    const { baseAmount: baseCost } = await CurrencyService.convertToBase(totalCalculatedCost, currencyCode, sale.date || new Date().toISOString());
+      : this.validateProvidedCOGSTotal(costResult.totalCost, costResult.itemCosts);
+    const baseCost = costResult?.currency === 'INVOICE'
+      ? (await CurrencyService.convertToBase(totalCalculatedCost, currencyCode, sale.date || new Date().toISOString())).baseAmount
+      : totalCalculatedCost;
     
     if (baseCost > 0) {
       lines.push(await this.createLine(entryId, cogsAcc, baseCost, 0, tenantId, branchId));
@@ -250,7 +252,7 @@ export class AccountingEngine {
     };
   }
 
-  static async generateReturnEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number }): Promise<AccountingEntry> {
+  static async generateReturnEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }): Promise<AccountingEntry> {
     const cashAcc = await this.getCoreAccount('CASH');
     const arAcc = await this.getCoreAccount('RECEIVABLE');
     const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
@@ -278,8 +280,10 @@ export class AccountingEngine {
     // Reverse COGS: Debit Inventory, Credit COGS
     const totalCalculatedCost = costResult === undefined
       ? await this.calculateTotalCOGS(items)
-      : this.validateProvidedCOGSTotal(costResult.totalCost);
-    const { baseAmount: baseCost } = await CurrencyService.convertToBase(totalCalculatedCost, currencyCode, sale.date || new Date().toISOString());
+      : this.validateProvidedCOGSTotal(costResult.totalCost, costResult.itemCosts);
+    const baseCost = costResult?.currency === 'INVOICE'
+      ? (await CurrencyService.convertToBase(totalCalculatedCost, currencyCode, sale.date || new Date().toISOString())).baseAmount
+      : totalCalculatedCost;
     
     if (baseCost > 0) {
       lines.push(await this.createLine(entryId, invAcc, baseCost, 0, tenantId, branchId));
@@ -393,8 +397,15 @@ export class AccountingEngine {
       lastModified: new Date().toISOString()
     };
       }
-  private static validateProvidedCOGSTotal(totalCost: number): number {
-    if (typeof totalCost !== 'number' || !Number.isFinite(totalCost) || totalCost < 0) {
+  private static validateProvidedCOGSTotal(totalCost: number, itemCosts?: Record<string, number>): number {
+    const lineCosts = Object.values(itemCosts || {});
+    if (
+      typeof totalCost !== 'number' ||
+      !Number.isFinite(totalCost) ||
+      totalCost < 0 ||
+      (lineCosts.length > 0 && totalCost <= 0) ||
+      lineCosts.some((value) => !Number.isFinite(value) || value <= 0)
+    ) {
       throw new AccountingError({
         message: 'Invalid FIFO cost result supplied for sales journal posting.',
         arabicMessage: 'قيمة تكلفة FIFO المقدمة لقيد المبيعات غير صالحة.',
@@ -408,37 +419,37 @@ export class AccountingEngine {
   private static async calculateTotalCOGS(items: InvoiceItem[]): Promise<number> {
     let totalCOGS = 0;
     for (const item of items) {
-      let unitCost = 0;
-      
-      // Try to get cost from batch from Dexie
+      let unitCost: number | undefined;
+      let batchFound = false;
+
       if (item.batchId) {
-        try {
-          const batch = await db.medicineBatches.get(item.batchId);
-          if (batch && batch.unitCost !== undefined) {
-            unitCost = batch.unitCost;
-          }
-        } catch (e) {
-          console.warn("Error fetching batch from Dexie:", e);
-        }
-      }
-      
-      // Fallback to product default cost price if batch cost is missing
-      if (unitCost === 0) {
-        const prodId = (item as any).productId || item.product_id;
-        if (prodId) {
-          try {
-            const product = await db.products.get(prodId);
-            if (product) {
-              unitCost = product.CostPrice || (product as any).costPrice || 0;
-            }
-          } catch (e) {
-            console.warn("Error fetching product from Dexie:", e);
+        const batch = await db.medicineBatches.get(item.batchId);
+        if (batch) {
+          batchFound = true;
+          unitCost = Number(batch.unitCost);
+          if (!Number.isFinite(unitCost) || unitCost <= 0) {
+            throw new Error(`FIFO_INVALID_BATCH_COST: Batch ${item.batchId} has invalid or zero base-currency unit cost.`);
           }
         }
       }
-      
-      const qty = item.qty || (item as any).quantity || 0;
-      totalCOGS += qty * unitCost;
+
+      if (!batchFound) {
+        const productId = (item as any).productId || item.product_id;
+        if (!productId) {
+          throw new Error('FIFO_COGS_PRODUCT_REQUIRED: A product identifier is required to resolve legacy COGS.');
+        }
+        const product = await db.products.get(productId);
+        unitCost = Number(product?.CostPrice ?? (product as any)?.costPrice);
+        if (!Number.isFinite(unitCost) || unitCost <= 0) {
+          throw new Error(`FIFO_INVALID_PRODUCT_COST: Product ${productId} has no valid non-zero base-currency unit cost.`);
+        }
+      }
+
+      const quantity = Number(item.qty ?? (item as any).quantity ?? 0);
+      if (!Number.isFinite(quantity) || quantity < 0) {
+        throw new Error('FIFO_COGS_QUANTITY_INVALID: Quantity must be finite and non-negative.');
+      }
+      totalCOGS += quantity * unitCost!;
     }
     return totalCOGS;
   }
@@ -461,7 +472,7 @@ export class AccountingEngine {
    */
   static async postInvoice(
     invoice: Sale | Purchase | UnifiedInvoice,
-    costResult?: { totalCost: number },
+    costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> },
     tx?: any
   ): Promise<void> {
     const type = ('type' in invoice && invoice.type) ? invoice.type : (('customerId' in invoice && invoice.customerId) ? 'SALE' : 'PURCHASE');

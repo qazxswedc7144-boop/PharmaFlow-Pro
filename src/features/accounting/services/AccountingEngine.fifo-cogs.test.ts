@@ -58,14 +58,15 @@ describe('AccountingEngine FIFO COGS alignment', () => {
     const entry = await AccountingEngine.generateSalesEntry(
       makeSale({ items: [{ productId: 'PRODUCT-FIFO-001', qty: 5, batchId: 'BATCH-DEFAULT-999' }] }),
       [{ productId: 'PRODUCT-FIFO-001', qty: 5, batchId: 'BATCH-DEFAULT-999' } as any],
-      { totalCost: fifoTotal }
+      { totalCost: fifoTotal, currency: 'BASE', itemCosts: { 'PRODUCT-FIFO-001': fifoTotal } }
     );
 
-    // FIFO = (2 × 10) + (3 × 20) = 80; base-currency conversion is applied once.
+    // FIFO layers are already normalized to base currency; COGS must not be converted again.
     expect(fifoTotal).toBe(80);
-    expect(convertSpy).toHaveBeenCalledWith(80, 'USD', '2026-12-07T00:00:00.000Z');
-    expect(sumSide(entry, ACCOUNTS.COGS, 'debit')).toBe(240);
-    expect(sumSide(entry, ACCOUNTS.INVENTORY, 'credit')).toBe(240);
+    expect(convertSpy).toHaveBeenCalledWith(500, 'USD', '2026-12-07T00:00:00.000Z');
+    expect(convertSpy).not.toHaveBeenCalledWith(80, 'USD', '2026-12-07T00:00:00.000Z');
+    expect(sumSide(entry, ACCOUNTS.COGS, 'debit')).toBe(80);
+    expect(sumSide(entry, ACCOUNTS.INVENTORY, 'credit')).toBe(80);
     expect(entry.lines.reduce((sum, line) => sum + line.debit, 0))
       .toBe(entry.lines.reduce((sum, line) => sum + line.credit, 0));
   });
@@ -77,12 +78,13 @@ describe('AccountingEngine FIFO COGS alignment', () => {
     const entry = await AccountingEngine.generateReturnEntry(
       makeSale({ id: 'SALE-RETURN-FIFO-001', SaleID: 'SALE-RETURN-FIFO-001' }),
       [{ productId: 'PRODUCT-FIFO-001', qty: 5 } as any],
-      { totalCost: returnedLayerCost }
+      { totalCost: returnedLayerCost, currency: 'BASE', itemCosts: { 'PRODUCT-FIFO-001': returnedLayerCost } }
     );
 
-    expect(convertSpy).toHaveBeenCalledWith(80, 'USD', '2026-12-07T00:00:00.000Z');
-    expect(sumSide(entry, ACCOUNTS.INVENTORY, 'debit')).toBe(240);
-    expect(sumSide(entry, ACCOUNTS.COGS, 'credit')).toBe(240);
+    expect(convertSpy).toHaveBeenCalledWith(500, 'USD', '2026-12-07T00:00:00.000Z');
+    expect(convertSpy).not.toHaveBeenCalledWith(80, 'USD', '2026-12-07T00:00:00.000Z');
+    expect(sumSide(entry, ACCOUNTS.INVENTORY, 'debit')).toBe(80);
+    expect(sumSide(entry, ACCOUNTS.COGS, 'credit')).toBe(80);
     expect(entry.lines.reduce((sum, line) => sum + line.debit, 0))
       .toBe(entry.lines.reduce((sum, line) => sum + line.credit, 0));
   });
@@ -94,8 +96,8 @@ describe('AccountingEngine FIFO COGS alignment', () => {
       [{ productId: 'PRODUCT-LEGACY-001', qty: 4, batchId: 'BATCH-LEGACY-001' } as any]
     );
 
-    expect(sumSide(entry, ACCOUNTS.COGS, 'debit')).toBe(84);
-    expect(sumSide(entry, ACCOUNTS.INVENTORY, 'credit')).toBe(84);
+    expect(sumSide(entry, ACCOUNTS.COGS, 'debit')).toBe(28);
+    expect(sumSide(entry, ACCOUNTS.INVENTORY, 'credit')).toBe(28);
   });
 
   it('passes the supplied FIFO result through postInvoice to the sales journal builder', async () => {
@@ -106,7 +108,7 @@ describe('AccountingEngine FIFO COGS alignment', () => {
     } as any;
     const generateSpy = vi.spyOn(AccountingEngine, 'generateSalesEntry').mockResolvedValue(generated);
     const addSpy = vi.spyOn(AccountingRepository, 'addEntry').mockResolvedValue(undefined as any);
-    const costResult = { totalCost: 80 };
+    const costResult = { totalCost: 80, currency: 'BASE' as const };
 
     await AccountingEngine.postInvoice({
       ...makeSale(),
@@ -153,4 +155,12 @@ describe('AccountingEngine FIFO COGS alignment', () => {
       { totalCost: Number.NaN }
     )).rejects.toThrow('Invalid FIFO cost result supplied for sales journal posting.');
   });
+  it('rejects a zero or invalid FIFO line cost instead of accepting it as a valid COGS result', async () => {
+    await expect(AccountingEngine.generateSalesEntry(
+      makeSale(),
+      [{ productId: 'PRODUCT-FIFO-001', qty: 1 } as any],
+      { totalCost: 0, currency: 'BASE', itemCosts: { 'PRODUCT-FIFO-001': 0 } }
+    )).rejects.toThrow('Invalid FIFO cost result supplied for sales journal posting.');
+  });
+
 });

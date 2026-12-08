@@ -542,7 +542,8 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
 
     let costResult = {
       totalCost: 0,
-      itemCosts: {} as Record<string, number>
+      itemCosts: {} as Record<string, number>,
+      currency: 'BASE' as const
     };
 
     if (isPosting) {
@@ -556,67 +557,46 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
         'WH-MAIN';
 
       // 2. Extract Inventory Items
-      const inventoryItems = (purchaseItems || [])
+      const purchaseCurrencyCode = String(
+        (input as any).currencyCode || input.currency || CurrencyService.getCurrentCurrencyCode()
+      ).toUpperCase();
+      // Purchase line unitCost is in invoice currency; normalize it once before persisting FIFO layers.
+      const inventoryItems = await Promise.all((purchaseItems || [])
         .filter(item => {
-          const productId =
-            item.productId || (item as any).product_id;
-
+          const productId = item.productId || (item as any).product_id;
           if (!productId) return false;
-
           const isService = (item as any).isService === true;
           const trackStock = (item as any).trackStock === false;
-          const isServiceType =
-            (item as any).type === 'SERVICE' ||
-            (item as any).itemType === 'SERVICE';
-
-          if (isService || trackStock || isServiceType) {
-            return false;
-          }
-
-          const qty = Number(
-            item.quantity ?? (item as any).qty ?? 0
-          );
-
-          return qty > 0;
+          const isServiceType = (item as any).type === 'SERVICE' || (item as any).itemType === 'SERVICE';
+          if (isService || trackStock || isServiceType) return false;
+          const qty = Number(item.quantity ?? (item as any).qty ?? 0);
+          return Number.isFinite(qty) && qty > 0;
         })
-        .map(item => {
-          const productId =
-            (item.productId || (item as any).product_id)!;
-
-          const quantity = Number(
-            item.quantity ?? (item as any).qty ?? 0
-          );
-
+        .map(async item => {
+          const productId = (item.productId || (item as any).product_id)!;
+          const quantity = Number(item.quantity ?? (item as any).qty ?? 0);
           const rawCost =
-            (item as any).unitCost !== undefined
-              ? (item as any).unitCost
-              : (item as any).cost !== undefined
-                ? (item as any).cost
-                : (item as any).costPrice !== undefined
-                  ? (item as any).costPrice
-                  : (item as any).unitPrice !== undefined
-                    ? (item as any).unitPrice
-                    : (item as any).price;
-
-          const unitCost =
-            rawCost !== undefined &&
-            rawCost !== null &&
-            !isNaN(Number(rawCost))
-              ? Number(rawCost)
-              : undefined;
-
-          const rawPrice =
-            (item as any).unitPrice !== undefined
-              ? (item as any).unitPrice
-              : (item as any).price;
-
-          const unitPrice =
-            rawPrice !== undefined &&
-            rawPrice !== null &&
-            !isNaN(Number(rawPrice))
-              ? Number(rawPrice)
-              : unitCost;
-
+            (item as any).unitCost !== undefined ? (item as any).unitCost :
+            (item as any).cost !== undefined ? (item as any).cost :
+            (item as any).costPrice !== undefined ? (item as any).costPrice :
+            (item as any).unitPrice !== undefined ? (item as any).unitPrice :
+            (item as any).price;
+          const invoiceCurrencyUnitCost = Number(rawCost);
+          if (!Number.isFinite(invoiceCurrencyUnitCost) || invoiceCurrencyUnitCost <= 0) {
+            throw new Error(`PURCHASE_FIFO_COST_INVALID: Product ${productId} requires a finite, non-zero purchase unit cost.`);
+          }
+          const { baseAmount: unitCost } = await CurrencyService.convertToBase(
+            invoiceCurrencyUnitCost,
+            purchaseCurrencyCode,
+            effectiveDate
+          );
+          if (!Number.isFinite(unitCost) || unitCost <= 0) {
+            throw new Error(`PURCHASE_FIFO_BASE_COST_INVALID: Product ${productId} produced an invalid base-currency FIFO cost.`);
+          }
+          const rawPrice = (item as any).unitPrice !== undefined ? (item as any).unitPrice : (item as any).price;
+          const unitPrice = rawPrice !== undefined && rawPrice !== null && Number.isFinite(Number(rawPrice))
+            ? Number(rawPrice)
+            : invoiceCurrencyUnitCost;
           return {
             productId,
             quantity,
@@ -626,7 +606,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
             batchNumber: (item as any).batchNumber,
             expiryDate: item.expiryDate
           };
-        });
+        }));
 
       // 3. Delegate Inventory Mutation
       if (inventoryItems.length > 0) {
