@@ -220,7 +220,10 @@ export class SaasService {
     const counter = await prisma.usageCounter.findUnique({ where: { tenantId } });
     const current = counter?.transactionCount || 0;
     const planDefinition = SAAS_PLAN_CATALOG[activeSub.plan.code as keyof typeof SAAS_PLAN_CATALOG];
-    const limit = planDefinition?.transactionLimit ?? activeSub.plan.transactionLimit;
+    if (!planDefinition) {
+      return { allowed: false, reason: "خطة الاشتراك غير معروفة؛ تم إيقاف العمليات احترازياً.", current, limit: 0, status: "EXPIRED" };
+    }
+    const limit = planDefinition.transactionLimit;
 
     if (activeSub.endDate && new Date(activeSub.endDate).getTime() <= Date.now()) {
       return {
