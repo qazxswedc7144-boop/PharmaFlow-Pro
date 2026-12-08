@@ -23,6 +23,7 @@ export async function subscriptionGuard(req: AuthenticatedRequest, res: Response
     path.includes("/saas/seed-plans") || 
     path.includes("/auth/") || 
     path.includes("/saas/register-tenant") ||\n    path.includes("/saas/activate-subscription") ||
+    (path.startsWith("/platform/tenants/") && path.endsWith("/plan")) ||
     path.includes("/saas/subscription-status")
   ) {
     return next();
