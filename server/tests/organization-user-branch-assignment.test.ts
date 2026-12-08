@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   assignUserRoles: vi.fn(),
   getUserRoles: vi.fn(),
+  getRoleById: vi.fn(),
   invalidateUserCache: vi.fn(),
   can: vi.fn()
 }));
@@ -44,7 +45,7 @@ vi.mock("../database/prisma.js", () => ({
   }
 }));
 vi.mock("../services/rbac/role.service.js", () => ({
-  RoleService: { assignUserRoles: mocks.assignUserRoles, getUserRoles: mocks.getUserRoles }
+  RoleService: { assignUserRoles: mocks.assignUserRoles, getUserRoles: mocks.getUserRoles, getRoleById: mocks.getRoleById }
 }));
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: { invalidateUserCache: mocks.invalidateUserCache }
@@ -81,6 +82,7 @@ describe("Organization user branch assignment", () => {
     }));
     mocks.assignUserRoles.mockResolvedValue(undefined);
     mocks.getUserRoles.mockResolvedValue([{ roleId: "cashier-role", roleName: "CASHIER" }]);
+    mocks.getRoleById.mockResolvedValue({ id: "cashier-role", name: "CASHIER", isSystemRole: true, tenantId: null, permissions: ["sales.invoice.view"] });
     mocks.userFindFirst.mockResolvedValue({ id: "db-user-uuid-1" });
     mocks.branchUserDeleteMany.mockResolvedValue({ count: 1 });
     mocks.branchUserCreate.mockResolvedValue({ id: "membership-1" });
