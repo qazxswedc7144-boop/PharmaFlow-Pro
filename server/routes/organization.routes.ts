@@ -8,6 +8,7 @@ import { prisma } from "../database/prisma.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { SaasService } from "../modules/saas/saas.service.js";
 
 const router = Router();
 
@@ -125,24 +126,36 @@ router.post("/branches", requirePermission("branches.create"), async (req, res: 
       res.status(400).json({ success: false, error: "رمز الفرع واسمه مطلوبان" });
       return;
     }
-    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).branch) {
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) {
       res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
       return;
     }
-    const created = await (prisma as any).branch.create({
-      data: {
-        tenantId,
-        code: code.trim(),
-        name: name.trim(),
-        location: typeof location === "string" ? location.trim() : null,
-        phone: typeof phone === "string" ? phone.trim() : null,
-        isActive: true
-      },
-      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
-    });
+    const created = await (prisma as any).$transaction(async (tx: any) => {
+      const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
+      if (!limits.allowed) throw new Error(`SUBSCRIPTION_LIMIT:${limits.reason || "الاشتراك غير صالح."}`);
+      const branchCount = await tx.branch.count({ where: { tenantId } });
+      if (limits.maxBranches !== -1 && branchCount >= limits.maxBranches) {
+        throw new Error(`SUBSCRIPTION_LIMIT:وصلت المؤسسة إلى الحد الأقصى للفروع في باقة ${limits.planCode} (${limits.maxBranches}). يرجى ترقية الاشتراك.`);
+      }
+      return tx.branch.create({
+        data: {
+          tenantId,
+          code: code.trim(),
+          name: name.trim(),
+          location: typeof location === "string" ? location.trim() : null,
+          phone: typeof phone === "string" ? phone.trim() : null,
+          isActive: true
+        },
+        select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+      });
+    }, { isolationLevel: "Serializable" });
     res.status(201).json({ success: true, data: created });
   } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
+    const limited = String(error?.message || "").startsWith("SUBSCRIPTION_LIMIT:");
+    res.status(limited ? 403 : 400).json({
+      success: false,
+      error: limited ? String(error.message).slice("SUBSCRIPTION_LIMIT:".length) : error.message
+    });
   }
 });
 
@@ -333,17 +346,20 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       return;
     }
 
-    const branch = await (prisma as any).branch.findFirst({
-      where: { id: branchId, tenantId, isActive: true },
-      select: { id: true }
-    });
-    if (!branch) {
-      res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
-      return;
-    }
-
     const passwordHash = await bcrypt.hash(password, 10);
     const createdUser = await (prisma as any).$transaction(async (tx: any) => {
+      const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
+      if (!limits.allowed) throw new Error(`SUBSCRIPTION_LIMIT:${limits.reason || "الاشتراك غير صالح."}`);
+      const userCount = await tx.user.count({ where: { tenantUsers: { some: { tenantId } } } });
+      if (limits.maxUsers !== -1 && userCount >= limits.maxUsers) {
+        throw new Error(`SUBSCRIPTION_LIMIT:وصلت المؤسسة إلى الحد الأقصى للمستخدمين في باقة ${limits.planCode} (${limits.maxUsers}). يرجى ترقية الاشتراك.`);
+      }
+      const branch = await tx.branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true }
+      });
+      if (!branch) throw new Error("BRANCH_NOT_FOUND");
+
       const user = await tx.user.create({
         data: { username: username.trim(), passwordHash, role: role as any, isActive: true }
       });
@@ -351,7 +367,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       await tx.branchUser.create({ data: { tenantId, branchId, userId: user.id, isDefault: true } });
       if (roleIds.length > 0) await RoleService.assignUserRoles(tenantId, user.id, roleIds, branchId, tx);
       return user;
-    });
+    }, { isolationLevel: "Serializable" });
 
     PermissionService.invalidateUserCache(tenantId, createdUser.id);
     res.status(201).json({
@@ -367,6 +383,15 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       message: "تم إنشاء المستخدم وربطه بالمؤسسة والفرع المحدد بنجاح"
     });
   } catch (error: any) {
+    const message = String(error?.message || "");
+    if (message.startsWith("SUBSCRIPTION_LIMIT:")) {
+      res.status(403).json({ success: false, error: message.slice("SUBSCRIPTION_LIMIT:".length) });
+      return;
+    }
+    if (message === "BRANCH_NOT_FOUND") {
+      res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
+      return;
+    }
     res.status(500).json({ success: false, error: error.message });
   }
 });
