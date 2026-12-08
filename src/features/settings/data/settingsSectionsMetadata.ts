@@ -168,6 +168,7 @@ const SETTINGS_SECTION_ALIASES: Record<string, string> = {
   datetime: 'regional'
 };
 
+// Canonicalize legacy deep-link identifiers before selecting or persisting a section.
 export const normalizeSettingsSectionId = (sectionId?: string | null): string => {
   const normalized = String(sectionId || '').trim().toLowerCase();
   if (!normalized) return 'general';
