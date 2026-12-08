@@ -1,35 +1,47 @@
 // server/modules/saas/saas.router.ts
 import { Router, Request, Response } from "express";
+import bcrypt from "bcryptjs";
 import { SaasService } from "./saas.service.js";
 import { authenticateToken, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
-import bcrypt from "bcryptjs";
 
 export const saasRouter = Router();
 
+async function requireVerifiedPlatformOwner(req: Request, res: Response): Promise<boolean> {
+  const user = (req as AuthenticatedRequest).user;
+  if (!user || user.role !== "PLATFORM_OWNER" || !(await SaasService.isPlatformOwner(user.userId))) {
+    res.status(403).json({
+      success: false,
+      message: "هذا الإجراء مخصص لمالك المنصة السحابية الموثّق فقط.",
+    });
+    return false;
+  }
+  return true;
+}
+
 /**
- * POST /api/saas/register-tenant
- * Public endpoint to register a new tenant, create owner user and main branch
+ * Public onboarding can only create a TRIAL tenant. A client-supplied paid
+ * plan code is intentionally ignored; paid activation is a platform operation.
  */
 saasRouter.post("/register-tenant", async (req: Request, res: Response) => {
   try {
-    const { username, password, tenantName, branchName, planCode } = req.body;
-
+    const { username, password, tenantName, branchName } = req.body || {};
     if (!username || !password || !tenantName) {
       return res.status(400).json({
         success: false,
         message: "يرجى توفير اسم المستخدم وكلمة المرور واسم المؤسسة.",
       });
     }
+    if (typeof username !== "string" || typeof password !== "string" || typeof tenantName !== "string") {
+      return res.status(400).json({ success: false, message: "بيانات التسجيل غير صالحة." });
+    }
 
-    const saltRounds = 10;
-    const passwordHash = await bcrypt.hash(password, saltRounds);
-
+    const passwordHash = await bcrypt.hash(password, 10);
     const result = await SaasService.registerTenantWorkflow({
       username,
       passwordHash,
       tenantName,
-      branchName: branchName || "الفرع الرئيسي",
-      planCode: planCode || "TRIAL",
+      branchName: typeof branchName === "string" && branchName.trim() ? branchName.trim() : "الفرع الرئيسي",
+      planCode: "TRIAL",
     });
 
     return res.status(201).json({
@@ -40,11 +52,7 @@ saasRouter.post("/register-tenant", async (req: Request, res: Response) => {
         tenantName: result.tenant.name,
         branchId: result.branch.id,
         branchCode: result.branch.code,
-        user: {
-          id: result.user.id,
-          username: result.user.username,
-          role: result.user.role,
-        },
+        user: { id: result.user.id, username: result.user.username, role: result.user.role },
         licenseKey: result.licenseKey,
         plan: result.plan.name,
       },
@@ -58,70 +66,86 @@ saasRouter.post("/register-tenant", async (req: Request, res: Response) => {
   }
 });
 
-/**
- * GET /api/saas/metrics
- * Returns Platform Owner Dashboard statistics. Scoped to PLATFORM_OWNER.
- * But we also allow a fallback so standard admins can inspect during Phase 5 validation.
- */
-saasRouter.get("/metrics", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+saasRouter.get("/metrics", authenticateToken, async (req: Request, res: Response) => {
   try {
-    // Check if the user is authorized as Platform Owner
-    const isPlatformOwner = req.user?.role === "PLATFORM_OWNER" || req.user?.role === "ADMIN";
-    if (!isPlatformOwner) {
-      return res.status(403).json({
-        success: false,
-        message: "هذا الإجراء مخصص لمالك المنصة السحابية الرئيسي فقط.",
-      });
-    }
-
+    if (!(await requireVerifiedPlatformOwner(req, res))) return;
     const metrics = await SaasService.getPlatformOwnerMetrics();
-    return res.json({
-      success: true,
-      metrics,
-    });
+    return res.json({ success: true, metrics });
   } catch (err: any) {
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-    });
+    return res.status(500).json({ success: false, message: err.message });
   }
 });
 
-/**
- * GET /api/saas/subscription-status/:tenantId
- * Checks trial limits or subscription health of a tenant
- */
+async function sendSubscriptionStatus(req: Request, res: Response, requestedTenantId?: string) {
+  const authReq = req as AuthenticatedRequest;
+  const ownTenantId = authReq.user?.tenantId;
+  if (!ownTenantId) {
+    return res.status(403).json({ success: false, message: "سياق المؤسسة غير متوفر." });
+  }
+
+  const targetTenantId = requestedTenantId || ownTenantId;
+  if (targetTenantId !== ownTenantId && !(await requireVerifiedPlatformOwner(req, res))) {
+    return;
+  }
+
+  try {
+    const data = await SaasService.getSubscriptionStatus(targetTenantId);
+    return res.json({ success: true, data });
+  } catch (err: any) {
+    const status = err.message === "TENANT_NOT_FOUND" ? 404 : 503;
+    return res.status(status).json({
+      success: false,
+      message: status === 404 ? "المؤسسة المطلوبة غير موجودة." : "تعذر التحقق من الاشتراك من الخادم.",
+    });
+  }
+}
+
+saasRouter.get("/subscription-status", authenticateToken, async (req: Request, res: Response) => {
+  return sendSubscriptionStatus(req, res);
+});
+
 saasRouter.get("/subscription-status/:tenantId", authenticateToken, async (req: Request, res: Response) => {
-  try {
-    const { tenantId } = req.params;
-    const limitCheck = await SaasService.checkSubscriptionLimit(tenantId || "");
-    return res.json({
-      success: true,
-      ...limitCheck,
-    });
-  } catch (err: any) {
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
+  return sendSubscriptionStatus(req, res, req.params.tenantId);
 });
 
-/**
- * POST /api/saas/seed-plans
- * Admin utility to trigger plan synchronization
- */
-saasRouter.post("/seed-plans", async (_req: Request, res: Response) => {
+saasRouter.post("/seed-plans", authenticateToken, async (req: Request, res: Response) => {
   try {
+    if (!(await requireVerifiedPlatformOwner(req, res))) return;
     await SaasService.seedSubscriptionPlans();
     return res.json({
       success: true,
-      message: "تم تحديث خطط الاشتراكات السحابية الأربعة بنجاح.",
+      message: "تمت مراجعة خطط الاشتراك وإضافة الخطط المفقودة دون استبدال إعدادات الخطط الموجودة.",
     });
   } catch (err: any) {
-    return res.status(500).json({
-      success: false,
-      message: err.message,
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+saasRouter.post("/activate-subscription", authenticateToken, async (req: Request, res: Response) => {
+  try {
+    if (!(await requireVerifiedPlatformOwner(req, res))) return;
+    const { tenantId, planCode, durationMonths } = req.body || {};
+    if (
+      typeof tenantId !== "string" || !tenantId.trim() ||
+      typeof planCode !== "string" ||
+      !Number.isInteger(durationMonths)
+    ) {
+      return res.status(400).json({ success: false, message: "بيانات تفعيل الاشتراك غير صالحة." });
+    }
+    const activation = await SaasService.activateSubscription({
+      tenantId: tenantId.trim(),
+      planCode,
+      durationMonths,
     });
+    return res.json({
+      success: true,
+      message: "تم تفعيل الاشتراك وتحديث الترخيص السحابي بنجاح.",
+      data: activation,
+    });
+  } catch (err: any) {
+    const status = err.message === "TENANT_NOT_FOUND" ? 404
+      : err.message === "INVALID_SUBSCRIPTION_DURATION" || err.message.startsWith("UNKNOWN_SUBSCRIPTION_PLAN:") ? 400
+      : 503;
+    return res.status(status).json({ success: false, message: err.message });
   }
 });
