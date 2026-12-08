@@ -288,7 +288,7 @@ export class PostingEngine {
     if (partnerBalance?.type === 'customer') transactionTables.push('customers');
     if (partnerBalance?.type === 'supplier') transactionTables.push('suppliers');
 
-    await db.runTransaction(async (tx) => {
+    await db.safeTransaction('rw', transactionTables, async (tx) => {
       if (entry) {
         await db.saveAccountingEntry(entry);
         for (const line of entry.lines || []) {
@@ -307,7 +307,7 @@ export class PostingEngine {
           await db.updateSupplierBalance(partnerBalance.id, partnerBalance.delta, tx);
         }
       }
-    }, transactionTables);
+    });
   }
 
   private static async validateTrialBalance(): Promise<void> {
