@@ -15,6 +15,7 @@ import { ReviewerSaaSTester } from '@features/saas/components/SubscriptionWidget
 import { NotificationService } from '@/context/NotificationContext';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { observabilityService } from '@/core/observability/observabilityService';
+import { SAAS_PLAN_CATALOG, formatPlanLimit, type SubscriptionPlanCode } from '@/shared/saas/planCatalog';
 
 interface SaaSModuleProps {
   onNavigate?: (view: string) => void;
@@ -56,6 +57,10 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const [platformMetrics, setPlatformMetrics] = useState<any>(null);
   const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
   const [metricsError, setMetricsError] = useState<string>('');
+  const [activationTenantId, setActivationTenantId] = useState('');
+  const [activationPlanCode, setActivationPlanCode] = useState<SubscriptionPlanCode>('BASIC');
+  const [activationDurationMonths, setActivationDurationMonths] = useState(1);
+  const [isActivatingSubscription, setIsActivatingSubscription] = useState(false);
 
   // TENANT REGISTRATION STATE (ONBOARDING)
   const [regUsername, setRegUsername] = useState('');
@@ -166,16 +171,31 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     }
   };
 
-  /**
-   * Triggers seeding of premium plans
-   */
-  const handleSeedPlans = async () => {
+  const handleActivateSubscription = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activationTenantId) {
+      NotificationService.warning('اختر المؤسسة المطلوب تفعيل اشتراكها.');
+      return;
+    }
+    if (!Number.isInteger(activationDurationMonths) || activationDurationMonths < 1 || activationDurationMonths > 60) {
+      NotificationService.warning('مدة الاشتراك يجب أن تكون عدداً صحيحاً بين 1 و60 شهراً.');
+      return;
+    }
+    setIsActivatingSubscription(true);
     try {
-      const data: any = await unifiedTransport.post('/api/saas/seed-plans');
-      NotificationService.success(data?.message || "تم دفق الخطط الأربعة بنجاح!");
-      fetchPlatformMetrics();
-    } catch (err: any) {
-      NotificationService.error("فشل تحديث خطط الاشتراك بالخادم: " + err.message);
+      const response: any = await unifiedTransport.post('/api/saas/activate-subscription', {
+        tenantId: activationTenantId,
+        planCode: activationPlanCode,
+        durationMonths: activationDurationMonths,
+      });
+      if (response?.success === false) throw new Error(response.message || 'تعذر تفعيل الاشتراك.');
+      NotificationService.success(response?.message || 'تم تفعيل الاشتراك وتحديث الترخيص السحابي.');
+      await fetchPlatformMetrics();
+    } catch (error: any) {
+      const message = error?.response?.data?.message || error?.data?.message || error?.message || 'فشل تفعيل الاشتراك من الخادم.';
+      NotificationService.error(message);
+    } finally {
+      setIsActivatingSubscription(false);
     }
   };
 
@@ -488,27 +508,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
               <div className="shrink-0 flex flex-col items-center justify-center p-3 bg-white dark:bg-gray-800 rounded-xl border border-slate-100 dark:border-gray-700 text-center shadow-xs">
                 <span className="text-[10px] text-slate-400 font-bold">رخصة الخيار</span>
                 <span className="text-sm font-black text-slate-700 dark:text-white mt-1">{subLimitData.plan} / {subLimitData.status}</span>
-                {platformMetrics && (
-                  <button
-                    onClick={async () => {
-                      try {
-                        if (!tenantId) throw new Error("TENANT_CONTEXT_REQUIRED");
-                        await unifiedTransport.post('/api/saas/activate-subscription', {
-                          tenantId,
-                          planCode: 'BASIC',
-                          durationMonths: 1
-                        });
-                        await fetchSubscriptionLimitStatus();
-                        NotificationService.success("تم تفعيل الاشتراك من الخادم وتحديث الترخيص.");
-                      } catch (error: any) {
-                        NotificationService.error(error?.message || "تعذر التفعيل؛ يلزم صلاحية مالك المنصة الموثّق.");
-                      }
-                    }}
-                    className="mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[10px] px-3 py-1 rounded-lg transition"
-                  >
-                    تفعيل BASIC عبر مالك المنصة
-                  </button>
-                )}
+
               </div>
             </div>
 
@@ -819,6 +819,48 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
               )}
             </div>
 
+            {/* Verified PLATFORM_OWNER-only subscription activation; /metrics is server-authorized. */}
+            {platformMetrics && Array.isArray(platformMetrics.tenants) && (
+              <section className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm dark:border-indigo-900/60 dark:bg-gray-800">
+                <div className="mb-4">
+                  <h3 className="flex items-center gap-2 text-base font-black text-indigo-700 dark:text-indigo-300">
+                    <Award size={18} /> تفعيل وتجديد اشتراك المؤسسات
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">إجراء خادمي لمالك المنصة الموثّق فقط؛ يعيد الخادم التحقق من الصلاحية عند الإرسال.</p>
+                </div>
+                {platformMetrics.tenants.length === 0 ? (
+                  <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-500 dark:bg-slate-900">لا توجد مؤسسات مسجلة حالياً.</p>
+                ) : (
+                  <form onSubmit={handleActivateSubscription} className="grid grid-cols-1 gap-3 md:grid-cols-4">
+                    <label className="space-y-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+                      <span className="block">المؤسسة</span>
+                      <select required value={activationTenantId} onChange={(event) => setActivationTenantId(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-900">
+                        <option value="">اختر المؤسسة</option>
+                        {platformMetrics.tenants.map((item: { id: string; name: string }) => <option key={item.id} value={item.id}>{item.name} — {item.id}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+                      <span className="block">الباقة</span>
+                      <select value={activationPlanCode} onChange={(event) => setActivationPlanCode(event.target.value as SubscriptionPlanCode)} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-900">
+                        {(['TRIAL', 'BASIC', 'BUSINESS', 'ENTERPRISE'] as SubscriptionPlanCode[]).map((code) => <option key={code} value={code}>{SAAS_PLAN_CATALOG[code].name} ({code})</option>)}
+                      </select>
+                      <span className="block text-[10px] font-medium text-slate-400">{formatPlanLimit(SAAS_PLAN_CATALOG[activationPlanCode].maxBranches)} فروع · {formatPlanLimit(SAAS_PLAN_CATALOG[activationPlanCode].maxUsers)} مستخدمين</span>
+                    </label>
+                    <label className="space-y-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+                      <span className="block">المدة (1–60 شهراً)</span>
+                      <input type="number" min={1} max={60} step={1} required value={activationDurationMonths} onChange={(event) => setActivationDurationMonths(Number(event.target.value))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-mono dark:border-slate-700 dark:bg-slate-900" />
+                    </label>
+                    <div className="flex items-end">
+                      <button type="submit" disabled={isActivatingSubscription || !activationTenantId || !Number.isInteger(activationDurationMonths) || activationDurationMonths < 1 || activationDurationMonths > 60} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-xs font-black text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+                        <RefreshCw size={15} className={isActivatingSubscription ? 'animate-spin' : ''} />
+                        {isActivatingSubscription ? 'جارٍ التفعيل...' : 'تفعيل / تجديد الاشتراك'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
+            )}
+
             {/* TWO COLUMN GRID : REGISTRATION WORKFLOW & LIVE TENANTS STATISTICS */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-7">
               {/* Tenant Onboarding Registration Wizard Formulation */}
@@ -969,12 +1011,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
 
                 <div className="pt-3 border-t border-slate-100 dark:border-gray-700/60 flex justify-between items-center text-[10px] text-slate-400 font-bold">
                   <div>معيار العزل: <span className="text-indigo-600">PostgreSQL Tenant Isolation</span></div>
-                  <button 
-                    onClick={handleSeedPlans}
-                    className="text-indigo-600 hover:underline font-black cursor-pointer"
-                  >
-                    [إشارة تحديث عروض وتراخيص الاشتراكات السحابية الأربعة]
-                  </button>
+<span>إدارة التراخيص عبر إجراء التفعيل الموثّق أعلاه</span>
                 </div>
               </div>
             </div>

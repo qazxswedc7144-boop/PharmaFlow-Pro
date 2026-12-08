@@ -89,7 +89,10 @@ async function sendSubscriptionStatus(req: Request, res: Response, requestedTena
   }
 
   try {
-    const data = await SaasService.getSubscriptionStatus(targetTenantId);
+    const currentBranchId = targetTenantId === ownTenantId ? authReq.user?.branchId || undefined : undefined;
+    const data = currentBranchId
+      ? await SaasService.getSubscriptionStatus(targetTenantId, currentBranchId)
+      : await SaasService.getSubscriptionStatus(targetTenantId);
     return res.json({ success: true, data });
   } catch (err: any) {
     const status = err.message === "TENANT_NOT_FOUND" ? 404 : 503;
