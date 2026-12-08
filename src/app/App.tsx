@@ -145,7 +145,7 @@ const FifoAuditTempPage = lazyWithRetry(() => import('@features/inventory/pages/
 
 import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
-import { completeLoginNavigation, shouldDeferAuthenticatedNavigation } from '@features/auth/utils/loginNavigation';
+import { completeLoginNavigation, hasAuthenticatedSessionChangedSinceBoot, shouldDeferAuthenticatedNavigation } from '@features/auth/utils/loginNavigation';
 import { useAuthStore } from '@/store/authStore';
 import { attemptNavigation, resolveNavigationTarget } from '@/utils/navigationPermissions';
 import { MODULES } from '@/constants/navigation';
@@ -266,6 +266,31 @@ function MainLayout() {
   useEffect(() => {
     const startBootTime = performance.now();
     let isComponentMounted = true;
+    const initialBootSession = TokenProvider.getCurrentSession();
+    const initialBootSessionSnapshot = {
+      token: initialBootSession.token,
+      refreshToken: initialBootSession.refreshToken,
+      userId: initialBootSession.user?.id || (initialBootSession.user as any)?.user_id || null,
+    };
+    const preserveNewAuthenticatedSession = () => {
+      const currentSession = TokenProvider.getCurrentSession();
+      const hasNewSession = hasAuthenticatedSessionChangedSinceBoot(
+        initialBootSessionSnapshot,
+        {
+          token: currentSession.token,
+          refreshToken: currentSession.refreshToken,
+          userId: currentSession.user?.id || (currentSession.user as any)?.user_id || null,
+          isAuthenticated: currentSession.isAuthenticated,
+        }
+      );
+      if (!hasNewSession) return false;
+
+      const currentHash = window.location.hash;
+      if (currentHash === '#/login' || !currentHash) {
+        window.location.hash = '#/dashboard';
+      }
+      return true;
+    };
 
     // Safety Gate: Ensure ready state becomes true after 1200ms max under all network/storage conditions
     const safetyTimer = setTimeout(() => {
@@ -300,6 +325,9 @@ function MainLayout() {
           authEnabled = true;
         }
         configurationService.set('pharmaflow_auth_enabled', authEnabled ? 'true' : 'false').catch(() => {});
+
+        // Do not let delayed startup validation overwrite a login completed while boot was awaiting storage/configuration.
+        if (preserveNewAuthenticatedSession()) return;
         
         if (!authEnabled) {
           // 2. IF FALSE: Bypass all network checks, initialize local administrator mocks, and resolve <MainApplication />
@@ -361,13 +389,17 @@ function MainLayout() {
                 window.location.hash = '#/dashboard';
               }
             } catch {
+              if (!preserveNewAuthenticatedSession()) {
+                TokenProvider.clearSession();
+                window.location.hash = '#/login';
+              }
+            }
+          } else {
+            // Invalid or expired: push to LoginScreen unless a newer login replaced the boot snapshot.
+            if (!preserveNewAuthenticatedSession()) {
               TokenProvider.clearSession();
               window.location.hash = '#/login';
             }
-          } else {
-            // Invalid or expired: push to LoginScreen
-            TokenProvider.clearSession();
-            window.location.hash = '#/login';
           }
         }
       } catch (err) {
