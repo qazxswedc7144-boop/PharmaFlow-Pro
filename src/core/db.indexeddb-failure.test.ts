@@ -33,6 +33,13 @@ describe('IndexedDB unavailable behavior', () => {
     expect(db.isOpen()).toBe(false);
   });
 
+  it('rejects ensureOpen after IndexedDB has been marked unavailable', async () => {
+    await db.emergencyReset();
+
+    await expect(db.ensureOpen())
+      .rejects.toMatchObject({ code: 'LOCAL_STORAGE_UNAVAILABLE' });
+  });
+
   it('rejects transaction callbacks instead of passing an empty transaction object', async () => {
     await db.emergencyReset();
     const operation = vi.fn(async () => 'pretend-commit');

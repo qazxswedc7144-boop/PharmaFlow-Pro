@@ -2957,6 +2957,7 @@ export const dbProxy = new Proxy({} as any, {
           if (!dbInstance.isOpen()) await dbInstance.open();
         } catch {
           isDbBlocked = true;
+          assertPersistentStorageAvailable('Opening the database');
         }
       };
     }
