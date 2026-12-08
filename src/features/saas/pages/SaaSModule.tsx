@@ -129,28 +129,12 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
         setPlatformMetrics(data.metrics);
       } else {
         setMetricsError(data?.message || 'فشل تحميل بيانات دور مالك المنصة.');
-        // Fallback for demo when JWT role is not PLATFORM_OWNER yet
-        setPlatformMetrics({
-          totalTenants: 12,
-          activeTenants: 10,
-          totalBranches: 18,
-          activeSubscriptions: 10,
-          revenue: 14500,
-          globalStats: {
-            totalProducts: stats.products || 1500,
-            totalInvoices: stats.sales || 420
-          },
-          usageStats: [
-            { tenantName: "مجموعة دلة الطبية", transactions: 140 },
-            { tenantName: "صيدليات النخبة المتكاملة", transactions: 95 },
-            { tenantName: "مستشفى المواساة لخدمات الصحة", transactions: 12 },
-            { tenantName: "صيدلية الأمل النموذجية", transactions: 3 },
-          ]
-        });
+        setPlatformMetrics(null);
       }
     } catch (err: any) {
       console.error(err);
-      setMetricsError('حدث خطأ في الاتصال بالملقم السحابي.');
+      setPlatformMetrics(null);
+      setMetricsError('تعذر تحميل مؤشرات المنصة؛ يلزم التحقق من صلاحية PLATFORM_OWNER والاتصال بالخادم.');
     } finally {
       setIsLoadingMetrics(false);
     }
@@ -472,30 +456,32 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
             <div className={`p-5 rounded-2xl border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
               subLimitData.isBlocked
                 ? 'bg-red-50 dark:bg-red-950/20 border-red-200 text-red-800 dark:text-red-200'
-                : 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 text-amber-800 dark:text-amber-200'
+                : subLimitData.isWarning
+                  ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 text-amber-800 dark:text-amber-200'
+                  : 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 text-emerald-800 dark:text-emerald-200'
             }`}>
               <div className="space-y-2 flex-grow">
                 <div className="flex items-center gap-2.5">
-                  {subLimitData.current >= subLimitData.limit ? (
+                  {subLimitData.isBlocked ? (
                     <AlertCircle size={22} className="text-red-600" />
                   ) : (
                     <Activity size={22} className="text-amber-600" />
                   )}
-                  <h4 className="font-extrabold text-sm md:text-base">حدود الخطة التجريبية وحالة الاستخدام للمستأجر الحالي (TRIAL Limit Enforcer)</h4>
+                  <h4 className="font-extrabold text-sm md:text-base">حدود الباقة وحالة الاستخدام للمؤسسة الحالية</h4>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-gray-300">
-                  تحتوي الخطة التجريبية (TRIAL) على حد أقصى وقدره <strong>200 حركة مالية (مبيعات، مشتريات، تحويلات فروع، مرتجعات)</strong>. عند تخطي هذا الحد سيتم قفل عمليات الكتابة وحظر الحركات الجديدة وتوجيه المستخدم للترقية السريعة.
+                  {subLimitData.plan === 'TRIAL' ? <>الخطة التجريبية تسمح بـ <strong>200 عملية</strong>، وتبدأ رسالة التحذير عند <strong>180 عملية</strong>.</> : <>حد العمليات في هذه الباقة: <strong>{subLimitData.limit === -1 ? 'غير محدود' : subLimitData.limit}</strong>.</>} حالة الحظر والتجديد يحددها الخادم.
                 </p>
                 <div className="w-full bg-slate-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden mt-3 max-w-xl">
                   <div 
                     className={`h-full transition-all duration-500 ${
                       subLimitData.current >= subLimitData.limit ? 'bg-red-600' : 'bg-amber-500'
                     }`} 
-                    style={{ width: `${Math.min(100, (subLimitData.current / Math.max(1, subLimitData.limit)) * 100)}%` }}
+                    style={{ width: `${subLimitData.limit === -1 ? 100 : Math.min(100, (subLimitData.current / Math.max(1, subLimitData.limit)) * 100)}%` }}
                   />
                 </div>
                 <span className="text-[11px] font-mono block mt-1 font-bold">
-                  الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.current}</span> / {subLimitData.{subLimitData.limit === -1 ? 'عمليات غير محدودة' : `${subLimitData.limit} حركة حاسمة`}.
+                  الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.current}</span>{subLimitData.limit === -1 ? ' عملية (غير محدود)' : ` / ${subLimitData.limit} حركة`}.
                 </span>
               </div>
               
