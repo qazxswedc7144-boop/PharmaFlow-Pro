@@ -17,16 +17,22 @@ export async function subscriptionGuard(req: AuthenticatedRequest, res: Response
     return next();
   }
 
-  // Exempt billing, payment, plans, and oauth/auth paths so we can upgrade or login
-  const path = req.path || "";
-  if (
-    path.includes("/saas/seed-plans") || 
-    path.includes("/auth/") || 
-    path.includes("/saas/register-tenant") ||
-    path.includes("/saas/activate-subscription") ||
-    (path.startsWith("/platform/tenants/") && path.endsWith("/plan")) ||
-    path.includes("/saas/subscription-status")
-  ) {
+  // Exempt only the exact public/authentication and subscription-management endpoints.
+  // Decode once and match the complete pathname; query strings are not part of req.path.
+  let normalizedPath = "";
+  try {
+    normalizedPath = decodeURIComponent(req.path || "/");
+  } catch {
+    normalizedPath = "";
+  }
+  normalizedPath = normalizedPath.replace(/\/+$/, "") || "/";
+  const exemptPathPatterns = [
+    /^\/(?:api\/)?auth\/(?:login|refresh|logout)$/,
+    /^\/(?:api\/)?v1\/auth\/(?:login|refresh|logout)$/,
+    /^\/(?:api\/)?saas\/(?:register-tenant|seed-plans|activate-subscription|subscription-status(?:\/[^/]+)?)$/,
+    /^\/(?:api\/)?platform\/tenants\/[^/]+\/plan$/,
+  ];
+  if (exemptPathPatterns.some((pattern) => pattern.test(normalizedPath))) {
     return next();
   }
 
