@@ -108,12 +108,16 @@ async function initialize(
   await prisma.$connect();
   await prisma.$queryRaw`SELECT 1`;
 
-  const plan = await prisma.subscriptionPlan.create({
-    data: {
-      code: `CI_${ctx.suffix}`,
-      name: "CI Integration Unlimited",
+  // Integration tenants use a canonical unlimited plan code so the
+  // production subscription guard evaluates the same catalog as live tenants.
+  const plan = await prisma.subscriptionPlan.upsert({
+    where: { code: "ENTERPRISE" },
+    update: { transactionLimit: -1 },
+    create: {
+      code: "ENTERPRISE",
+      name: "خطة المؤسسات",
       price: 0,
-      durationDays: 30,
+      durationDays: 365,
       transactionLimit: -1,
     },
   });
