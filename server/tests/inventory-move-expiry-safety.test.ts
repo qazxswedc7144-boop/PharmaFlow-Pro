@@ -18,7 +18,7 @@ vi.mock("../database/tenantPrisma.js", () => ({
   tenantPrisma: {
     inventoryBatch: { findMany: vi.fn() },
     product: { findMany: vi.fn() },
-    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-A" }) },
+    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-A", isActive: true }) },
     branchUser: { findFirst: vi.fn().mockResolvedValue({ id: "branch-user-a" }) }
   }
 }));

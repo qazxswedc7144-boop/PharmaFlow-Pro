@@ -49,7 +49,7 @@ const PRODUCT_ID = "8c0fce38-5f6e-4c76-9a2f-71e6cb87bfa1";
 function createAddStockTx() {
   return {
     $queryRaw: vi.fn().mockResolvedValue([{ id: PRODUCT_ID, tenantId: TENANT_ID }]),
-    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-P0-01" }) },
+    branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-P0-01", isActive: true }) },
     branchInventory: {
       findUnique: vi.fn().mockResolvedValue(null),
       upsert: vi.fn().mockResolvedValue({ stockQuantity: 10 })

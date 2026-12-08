@@ -247,6 +247,7 @@ async function initialize(
       invoiceNumber: `TENANT-B-${ctx.suffix}`,
       type: "SALE",
       totalAmount: 7,
+      branchId: ctx.branchBId,
       status: "DRAFT",
       paymentStatus: "UNPAID",
       documentStatus: "ACTIVE",
