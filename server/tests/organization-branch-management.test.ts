@@ -6,7 +6,14 @@ const mocks = vi.hoisted(() => ({
   branchFindMany: vi.fn(),
   branchFindFirst: vi.fn(),
   branchCreate: vi.fn(),
-  branchUpdateMany: vi.fn()
+  branchUpdateMany: vi.fn(),
+  branchCount: vi.fn(),
+  userCount: vi.fn(),
+  userCreate: vi.fn(),
+  tenantUserCreate: vi.fn(),
+  branchUserCreate: vi.fn(),
+  transaction: vi.fn(),
+  getTenantPlanLimits: vi.fn()
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -27,16 +34,26 @@ vi.mock("../middleware/permission.middleware.js", () => ({
 vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: mocks.isConnected,
+    $transaction: mocks.transaction,
     branch: {
       findMany: mocks.branchFindMany,
       findFirst: mocks.branchFindFirst,
       create: mocks.branchCreate,
-      updateMany: mocks.branchUpdateMany
-    }
+      updateMany: mocks.branchUpdateMany,
+      count: mocks.branchCount
+    },
+    user: { count: mocks.userCount, create: mocks.userCreate },
+    tenantUser: { create: mocks.tenantUserCreate },
+    branchUser: { create: mocks.branchUserCreate }
   }
 }));
+vi.mock("../modules/saas/saas.service.js", () => ({
+  SaasService: { getTenantPlanLimits: mocks.getTenantPlanLimits }
+}));
+vi.mock("bcryptjs", () => ({ default: { hash: vi.fn().mockResolvedValue("hashed-password") } }));
 vi.mock("../services/rbac/role.service.js", () => ({ RoleService: {} }));
-vi.mock("../services/rbac/permission.service.js", () => ({ PermissionService: {} }));
+vi.mock("../services/rbac/permission.service.js", () => ({ PermissionService: { invalidateUserCache: vi.fn() } }));
+
 
 import organizationRouter from "../routes/organization.routes.js";
 
@@ -54,6 +71,18 @@ describe("Tenant branch management API", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.isConnected.mockReturnValue(true);
+    mocks.getTenantPlanLimits.mockResolvedValue({ allowed: true, planCode: "BUSINESS", maxBranches: 5, maxUsers: 15 });
+    mocks.branchCount.mockResolvedValue(1);
+    mocks.userCount.mockResolvedValue(1);
+    mocks.userCreate.mockResolvedValue({ id: "user-created", username: "staff", role: "CASHIER", createdAt: new Date() });
+    mocks.tenantUserCreate.mockResolvedValue({});
+    mocks.branchUserCreate.mockResolvedValue({});
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback({
+      branch: { count: mocks.branchCount, create: mocks.branchCreate, findFirst: mocks.branchFindFirst },
+      user: { count: mocks.userCount, create: mocks.userCreate },
+      tenantUser: { create: mocks.tenantUserCreate },
+      branchUser: { create: mocks.branchUserCreate }
+    }));
     mocks.branchFindMany.mockResolvedValue([
       { id: "branch-a", code: "A-01", name: "فرع أ", location: null, phone: null, isActive: true }
     ]);
@@ -99,6 +128,34 @@ describe("Tenant branch management API", () => {
       data: expect.objectContaining({ tenantId: "TENANT-A", code: "B-01", name: "فرع ب" })
     }));
     expect(body.data.id).toBe("branch-created");
+  });
+
+  it("rejects branch creation when the tenant has reached the canonical plan limit", async () => {
+    mocks.getTenantPlanLimits.mockResolvedValueOnce({ allowed: true, planCode: "BASIC", maxBranches: 1, maxUsers: 3 });
+    mocks.branchCount.mockResolvedValueOnce(1);
+    const response = await fetch(`${baseUrl}/api/organization/branches`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: "B-02", name: "فرع إضافي" })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(403);
+    expect(body.error).toContain("الحد الأقصى للفروع");
+    expect(mocks.branchCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects user creation when the tenant has reached the canonical plan limit", async () => {
+    mocks.getTenantPlanLimits.mockResolvedValueOnce({ allowed: true, planCode: "TRIAL", maxBranches: 1, maxUsers: 1 });
+    mocks.userCount.mockResolvedValueOnce(1);
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "second-user", password: "valid-password", branchId: "branch-a" })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(403);
+    expect(body.error).toContain("الحد الأقصى للمستخدمين");
+    expect(mocks.userCreate).not.toHaveBeenCalled();
   });
 
   it("rejects invalid branch create payloads", async () => {
