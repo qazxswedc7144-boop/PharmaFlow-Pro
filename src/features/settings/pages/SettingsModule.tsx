@@ -25,6 +25,7 @@ interface SettingsModuleProps {
 export default function SettingsModule({ onNavigate, initialTab }: SettingsModuleProps) {
   const { success, error } = useToast();
 
+  // Normalize legacy deep links before syncing component state and browser history.
   const [activeTab, setActiveTab] = useState<string>(() => normalizeSettingsSectionId(initialTab));
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(initialTab ? 'detail' : 'list');
   const [searchQuery, setSearchQuery] = useState('');
