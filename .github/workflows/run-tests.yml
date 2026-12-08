@@ -61,6 +61,7 @@ jobs:
           server/tests/password-hash-compatibility.test.ts
           server/tests/sync-security-hardening.test.ts
           server/tests/sync-branch-security-hardening.test.ts
+          server/tests/sync-processor-atomic-rollback.test.ts
           server/tests/legacy-local-sync-cleanup.test.ts
           server/tests/sync-engine-phase6-e2e.test.ts
           server/tests/sync-queue-outbox-atomicity.phase1-1.test.ts
