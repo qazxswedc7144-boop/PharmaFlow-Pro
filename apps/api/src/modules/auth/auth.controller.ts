@@ -21,6 +21,7 @@ export class AuthController {
         where: { username },
         include: {
           tenantUsers: {
+            where: { isActive: true },
             include: { tenant: true }
           }
         }
@@ -180,7 +181,7 @@ export class AuthController {
       // جلب المستخدم مع مؤسساته
       const user = await prisma.user.findUnique({
         where: { id: decoded.userId },
-        include: { tenantUsers: { include: { tenant: true } } }
+        include: { tenantUsers: { where: { isActive: true }, include: { tenant: true } } }
       });
 
       if (!user || !user.isActive) {

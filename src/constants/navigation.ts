@@ -12,9 +12,9 @@ export const NAVIGATION_ITEMS = [
 ];
 
 export const MODULES = [
-  { id: 'sales', label: 'المبيعات', permission: 'POS_ACCESS', group: 'operational', icon: 'CreditCard' },
-  { id: 'purchases', label: 'المشتريات', permission: 'PURCHASE_ACCESS', group: 'operational', icon: 'ShoppingBag' },
-  { id: 'inventory', label: 'المخزون', permission: 'INVENTORY_VIEW', group: 'operational', icon: 'Package' },
-  { id: 'accounting', label: 'المحاسبة', permission: 'FINANCIAL_ACCESS', group: 'operational', icon: 'FileText' },
-  { id: 'reports', label: 'التقارير', permission: 'VIEW_REPORTS', group: 'operational', icon: 'BarChart' },
+  { id: 'sales', label: 'المبيعات', permission: 'sales.pos.access', group: 'operational', icon: 'CreditCard' },
+  { id: 'purchases', label: 'المشتريات', permission: 'purchases.invoice.view', group: 'operational', icon: 'ShoppingBag' },
+  { id: 'inventory', label: 'المخزون', permission: 'inventory.product.view', group: 'operational', icon: 'Package' },
+  { id: 'accounting', label: 'المحاسبة', permission: 'accounting.journal.view', group: 'operational', icon: 'FileText' },
+  { id: 'reports', label: 'التقارير', permission: 'reports.view', group: 'operational', icon: 'BarChart' },
 ];

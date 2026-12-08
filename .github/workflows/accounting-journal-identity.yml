@@ -2,13 +2,14 @@ name: Accounting Journal Identity Regression
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, review/iam-001-clean-main-20261205]
     paths:
       - 'src/features/accounting/services/AccountingEngine.ts'
       - 'server/tests/purchase-lifecycle-financial-integrity.test.ts'
       - 'vitest.phase-c.config.ts'
       - 'server/tests/phase-c-setup.ts'
       - '.github/workflows/accounting-journal-identity.yml'
+      - '.github/workflows/run-tests.yml'
       - 'server/middleware/permission.middleware.ts'
       - 'server/modules/sync/sync-processor.service.ts'
       - 'server/tests/permission-middleware-deny.test.ts'

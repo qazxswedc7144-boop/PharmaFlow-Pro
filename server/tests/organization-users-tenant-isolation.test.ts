@@ -5,6 +5,7 @@ interface MockUserRecord {
   id: string;
   username: string;
   role: string;
+  tenantRole: string;
   isActive: boolean;
   lastLoginAt: Date;
   createdAt: Date;
@@ -15,7 +16,9 @@ const mocks = vi.hoisted(() => ({
   activeTenantId: "TENANT-A" as string | undefined,
   isConnected: vi.fn(),
   userFindMany: vi.fn(),
+  userFindFirst: vi.fn(),
   userUpdateMany: vi.fn(),
+  tenantUserUpdateMany: vi.fn(),
   userUpdate: vi.fn(),
   getUserRoles: vi.fn(),
   getUserPermissionOverrides: vi.fn(),
@@ -50,9 +53,11 @@ vi.mock("../database/prisma.js", () => ({
     isConnected: mocks.isConnected,
     user: {
       findMany: mocks.userFindMany,
+      findFirst: mocks.userFindFirst,
       updateMany: mocks.userUpdateMany,
       update: mocks.userUpdate
-    }
+    },
+    tenantUser: { updateMany: mocks.tenantUserUpdateMany }
   }
 }));
 
@@ -110,6 +115,7 @@ describe("Organization user routes tenant isolation", () => {
         id: "user-a-1",
         username: "admin_a",
         role: "TENANT_ADMIN",
+        tenantRole: "TENANT_ADMIN",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -119,6 +125,7 @@ describe("Organization user routes tenant isolation", () => {
         id: "user-a-2",
         username: "cashier_a",
         role: "CASHIER",
+        tenantRole: "CASHIER",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -128,6 +135,7 @@ describe("Organization user routes tenant isolation", () => {
         id: "user-b-1",
         username: "admin_b",
         role: "TENANT_ADMIN",
+        tenantRole: "TENANT_ADMIN",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -136,7 +144,8 @@ describe("Organization user routes tenant isolation", () => {
       {
         id: "user-shared-ab",
         username: "shared_consultant",
-        role: "AUDITOR",
+        role: "GLOBAL_STAFF",
+        tenantRole: "AUDITOR",
         isActive: true,
         lastLoginAt: now,
         createdAt: now,
@@ -147,22 +156,29 @@ describe("Organization user routes tenant isolation", () => {
     mocks.userFindMany.mockImplementation(async (args?: any) => {
       return usersStore
         .filter((u) => matchesTenantUsersFilter(u, args?.where))
-        .map(({ tenantIds: _tenantIds, ...publicFields }) => ({ ...publicFields }));
+        .map((u) => {
+          const { tenantIds: _tenantIds, tenantRole: _tenantRole, ...publicFields } = u;
+          return { ...publicFields, tenantUsers: [{ isActive: true, role: u.tenantRole }] };
+        });
     });
 
+    mocks.userFindFirst.mockImplementation(async ({ where }: any) => {
+      const user = usersStore.find((candidate) => candidate.id === where.id && candidate.tenantIds.includes(where.tenantUsers.some.tenantId));
+      return user ? { id: user.id, username: user.username, _count: { tenantUsers: user.tenantIds.length } } : null;
+    });
     mocks.userUpdateMany.mockImplementation(async (args?: any) => {
       let count = 0;
       for (const user of usersStore) {
         if (matchesTenantUsersFilter(user, args?.where)) {
-          if (typeof args?.data?.isActive === "boolean") {
-            user.isActive = args.data.isActive;
-          }
+          if (typeof args?.data?.username === "string") user.username = args.data.username;
+          if (typeof args?.data?.isActive === "boolean") user.isActive = args.data.isActive;
           count += 1;
         }
       }
       return { count };
     });
 
+    mocks.tenantUserUpdateMany.mockImplementation(async ({ where }: any) => ({ count: usersStore.some((u) => u.id === where.userId && u.tenantIds.includes(where.tenantId)) ? 1 : 0 }));
     mocks.getUserRoles.mockResolvedValue([{ roleId: "role-1", roleName: "CASHIER" }]);
     mocks.getUserPermissionOverrides.mockResolvedValue([]);
 
@@ -184,6 +200,37 @@ describe("Organization user routes tenant isolation", () => {
     }
   });
 
+  describe("tenant-safe profile and deactivation", () => {
+    it("updates a single-tenant username through the active tenant scope", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/profile`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "cashier-renamed" })
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).data.username).toBe("cashier-renamed");
+      expect(mocks.userUpdateMany).toHaveBeenCalledWith({
+        where: { id: "user-a-2", tenantUsers: { some: { tenantId: "TENANT-A" } } },
+        data: { username: "cashier-renamed" }
+      });
+    });
+
+    it("refuses to rename a global account shared with another tenant", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-shared-ab/profile`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: "shared-renamed" })
+      });
+      expect(response.status).toBe(409);
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("deactivates only the membership in the current tenant", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/deactivate`, { method: "POST" });
+      expect(response.status).toBe(200);
+      expect(mocks.tenantUserUpdateMany).toHaveBeenCalledWith({
+        where: { userId: "user-a-2", tenantId: "TENANT-A" }, data: { isActive: false }
+      });
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe("GET /api/organization/users", () => {
     it("returns only users belonging to the authenticated tenant", async () => {
       const response = await fetch(`${baseUrl}/api/organization/users`);
@@ -198,12 +245,21 @@ describe("Organization user routes tenant isolation", () => {
           }
         },
         select: {
+          tenantUsers: { where: { tenantId: "TENANT-A" }, select: { isActive: true, role: true } },
           id: true,
           username: true,
           role: true,
           isActive: true,
           lastLoginAt: true,
-          createdAt: true
+          createdAt: true,
+          branchUsers: {
+            where: { tenantId: "TENANT-A" },
+            select: {
+              branchId: true,
+              isDefault: true,
+              branch: { select: { name: true } }
+            }
+          }
         }
       });
 
@@ -213,6 +269,8 @@ describe("Organization user routes tenant isolation", () => {
       expect(returnedIds).not.toContain("user-b-1");
       expect(body.data[0].assignedRoles).toEqual(["CASHIER"]);
       expect(body.data[0].overridesCount).toBe(0);
+      expect(body.data.find((user: any) => user.id === "user-shared-ab").role).toBe("AUDITOR");
+      expect(body.data.find((user: any) => user.id === "user-shared-ab").accountIsActive).toBe(true);
     });
 
     it("returns an empty array when the tenant has no users instead of mock users", async () => {
@@ -230,12 +288,21 @@ describe("Organization user routes tenant isolation", () => {
           }
         },
         select: {
+          tenantUsers: { where: { tenantId: "TENANT-EMPTY" }, select: { isActive: true, role: true } },
           id: true,
           username: true,
           role: true,
           isActive: true,
           lastLoginAt: true,
-          createdAt: true
+          createdAt: true,
+          branchUsers: {
+            where: { tenantId: "TENANT-EMPTY" },
+            select: {
+              branchId: true,
+              isDefault: true,
+              branch: { select: { name: true } }
+            }
+          }
         }
       });
       expect(mocks.getUserRoles).not.toHaveBeenCalled();
@@ -291,21 +358,13 @@ describe("Organization user routes tenant isolation", () => {
       expect(response.status).toBe(200);
       expect(body).toEqual({
         success: true,
-        message: "تم تعطيل حساب المستخدم وإلغاء جلساته الفعالة",
+        message: "تم تعطيل عضوية المستخدم في المؤسسة",
         data: { id: "user-a-2", isActive: false }
       });
       expect(mocks.userUpdate).not.toHaveBeenCalled();
-      expect(mocks.userUpdateMany).toHaveBeenCalledWith({
-        where: {
-          id: "user-a-2",
-          tenantUsers: {
-            some: { tenantId: "TENANT-A" },
-            every: { tenantId: "TENANT-A" }
-          }
-        },
-        data: { isActive: false }
-      });
-      expect(usersStore.find((u) => u.id === "user-a-2")?.isActive).toBe(false);
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.tenantUserUpdateMany).toHaveBeenCalledWith({ where: { userId: "user-a-2", tenantId: "TENANT-A" }, data: { isActive: false } });
+      expect(usersStore.find((u) => u.id === "user-a-2")?.isActive).toBe(true);
       expect(mocks.invalidateUserCache).toHaveBeenCalledWith("TENANT-A", "user-a-2");
     });
 
@@ -331,18 +390,13 @@ describe("Organization user routes tenant isolation", () => {
       expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
     });
 
-    it("rejects updating a multi-tenant user shared with another tenant", async () => {
+    it("updates a multi-tenant user's selected membership without changing the global account", async () => {
       const response = await fetch(`${baseUrl}/api/organization/users/user-shared-ab/status`, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ isActive: false })
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ isActive: false })
       });
-      const body = await response.json();
-
-      expect(response.status).toBe(404);
-      expect(body.success).toBe(false);
+      expect(response.status).toBe(200);
       expect(usersStore.find((u) => u.id === "user-shared-ab")?.isActive).toBe(true);
-      expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+      expect(mocks.tenantUserUpdateMany).toHaveBeenCalledWith({ where: { userId: "user-shared-ab", tenantId: "TENANT-A" }, data: { isActive: false } });
     });
 
     it("fails closed with 503 when database is disconnected", async () => {

@@ -31,6 +31,13 @@ export interface PermissionDefinition {
   description: string;
 }
 
+export interface PermissionBreakdownItem extends PermissionDefinition {
+  grantedByRoles: string[];
+  override: 'ALLOW' | 'DENY' | null;
+  effective: boolean;
+  source: 'ROLE' | 'ALLOW' | 'DENY' | 'NONE';
+}
+
 export interface OrganizationStats {
   totalUsers: number;
   totalBranches: number;

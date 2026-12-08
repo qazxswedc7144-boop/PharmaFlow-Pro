@@ -5,13 +5,50 @@ import {
   CheckCircle2, XCircle, Sliders, 
   X, Check, AlertCircle, RefreshCw
 } from 'lucide-react';
-import { TenantUserItem, RoleItem, PermissionDefinition } from '../types';
+import { TenantUserItem, RoleItem, PermissionBreakdownItem } from '../types';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
+
+const PERMISSION_ACTION_LABELS: Record<string, string> = {
+  view: 'قراءة', create: 'إضافة', edit: 'تعديل', update: 'تعديل',
+  delete: 'حذف', approve: 'اعتماد', export: 'تصدير', manage: 'إدارة',
+  adjust: 'تسوية', reconcile: 'مطابقة'
+};
+const PERMISSION_RESOURCE_LABELS: Record<string, string> = {
+  invoice: 'الفواتير', refund: 'المرتجعات', pos: 'نقطة البيع', price: 'الأسعار',
+  product: 'الأصناف والأدوية', batch: 'التشغيلات والصلاحية', audit: 'الجرد والتدقيق',
+  transfer: 'التحويلات', journal: 'قيود اليومية', account: 'دليل الحسابات',
+  periods: 'الفترات المحاسبية', voucher: 'سندات القبض والصرف', reconcile: 'التسويات البنكية',
+  financial: 'القوائم المالية', balance_sheet: 'الميزانية العمومية', profit_loss: 'الأرباح والخسائر',
+  trial_balance: 'ميزان المراجعة', general_ledger: 'دفتر الأستاذ', inventory: 'تقارير المخزون',
+  customer: 'العملاء', supplier: 'الموردون', tax: 'الضرائب', cash_flow: 'التدفقات النقدية',
+  branch: 'الفروع', aging: 'أعمار الديون', backup: 'النسخ الاحتياطي', security: 'أمن النظام',
+  directory: 'الدليل المشترك', partner: 'الشركاء', pdf: 'PDF', excel: 'Excel',
+  access: 'استخدام التكاملات', assign: 'إسناد الفروع', trigger: 'تشغيل المزامنة',
+  keys: 'مفاتيح الربط البرمجي', roles: 'الأدوار', override: 'استثناءات الصلاحيات',
+  system: 'وظائف النظام الحساسة'
+};
+
+function getPermissionOperationLabel(permission: PermissionBreakdownItem, sectionPermissions: PermissionBreakdownItem[]): string {
+  const actionLabel = PERMISSION_ACTION_LABELS[permission.action] || 'صلاحية';
+  const sameAction = sectionPermissions.filter(item => item.action === permission.action);
+  if (sameAction.length <= 1) return actionLabel;
+  const parts = permission.key.split('.');
+  const actionSuffixes = new Set(['view', 'create', 'update', 'edit', 'delete', 'approve', 'export', 'manage', 'post', 'adjust', 'reconcile']);
+  const resourceParts = actionSuffixes.has(parts[parts.length - 1] || '') ? parts.slice(1, -1) : parts.slice(1);
+  const specialResourceKeys: Record<string, string> = {
+    'sales.pos.access': 'pos', 'sales.price.override': 'price',
+    'users.branch.assign': 'assign', 'sync.trigger': 'trigger', 'api.access': 'access'
+  };
+  const resourceKey = specialResourceKeys[permission.key] || resourceParts[resourceParts.length - 1] || '';
+  const descriptionLabel = String(permission.description || '').replace(/^(عرض|استعراض|مراقبة|متابعة|تصدير|إنشاء|إضافة|تعديل|حذف|إدارة|إصدار|إجراء)\s*/, '');
+  const resource = PERMISSION_RESOURCE_LABELS[resourceKey] || resourceKey.replace(/[_-]/g, ' ') || descriptionLabel;
+  return resource ? `${actionLabel} · ${resource}` : actionLabel;
+}
 
 export const UserManagement: React.FC = () => {
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
-  const [permissions, setPermissions] = useState<PermissionDefinition[]>([]);
+  const [branches, setBranches] = useState<Array<{ id: string; name: string; code: string; isActive: boolean }>>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -19,27 +56,33 @@ export const UserManagement: React.FC = () => {
   // Modal states
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newUsername, setNewUsername] = useState('');
-  const [newRole, setNewRole] = useState('NO_ACCESS');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState('sys-role-cashier');
   const [newBranchId, setNewBranchId] = useState('');
 
   // Edit / Override drawer state
   const [selectedUser, setSelectedUser] = useState<TenantUserItem | null>(null);
   const [userOverrides, setUserOverrides] = useState<Record<string, 'ALLOW' | 'DENY'>>({});
+  const [permissionBreakdown, setPermissionBreakdown] = useState<PermissionBreakdownItem[]>([]);
+  const [permissionBreakdownLoaded, setPermissionBreakdownLoaded] = useState(false);
+  const [selectedUsername, setSelectedUsername] = useState('');
+  const [selectedUserActive, setSelectedUserActive] = useState(true);
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState('');
   const [isSavingUser, setIsSavingUser] = useState(false);
 
   const fetchUsersAndRoles = async () => {
     setIsLoading(true);
     try {
-      const [uData, rData, pData] = await Promise.all([
+      const [uData, rData, bData] = await Promise.all([
         unifiedTransport.get<any>('/api/organization/users'),
         unifiedTransport.get<any>('/api/rbac/roles'),
-        unifiedTransport.get<any>('/api/rbac/permissions')
+        unifiedTransport.get<any>('/api/organization/branches')
       ]);
 
       if (uData && uData.data) setUsers(uData.data);
       if (rData && rData.data) setRoles(rData.data);
-      if (pData && pData.data?.permissions) setPermissions(pData.data.permissions);
+      if (bData && bData.data) setBranches(bData.data.filter((item: any) => item.isActive));
     } catch (err) {
       console.warn('[UserMgmt] Fetch error, using memory fallback:', err);
     } finally {
@@ -53,18 +96,26 @@ export const UserManagement: React.FC = () => {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUsername.trim()) return;
+    if (!newUsername.trim() || newPassword.length < 6 || !newBranchId) {
+      setFeedback({ type: 'error', message: 'أدخل اسم المستخدم وكلمة مرور من 6 أحرف على الأقل وحدد فرعاً واحداً.' });
+      return;
+    }
 
     try {
+      const selectedRole = roles.find(role => role.id === newRole);
+      if (!selectedRole) throw new Error('تعذر العثور على الدور المحدد من الخادم.');
       await unifiedTransport.post('/api/organization/users', {
         username: newUsername.trim(),
-        role: newRole,
-        branchId: newBranchId || null
+        password: newPassword,
+        role: selectedRole.name,
+        branchId: newBranchId,
+        roleIds: [selectedRole.id]
       });
 
       setFeedback({ type: 'success', message: 'تم إنشاء المستخدم بنجاح وتعيين الصلاحيات الأولية.' });
       setIsCreateModalOpen(false);
       setNewUsername('');
+      setNewPassword('');
       fetchUsersAndRoles();
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'فشل إنشاء المستخدم' });
@@ -73,26 +124,55 @@ export const UserManagement: React.FC = () => {
 
   const handleToggleActive = async (user: TenantUserItem) => {
     try {
-      await unifiedTransport.put(`/api/organization/users/${user.id}/status`, { isActive: !user.isActive });
+      if (user.isActive && !window.confirm(`هل تريد تعطيل عضوية ${user.username} في هذه المؤسسة؟ لن يتم حذف الحساب العام.`)) return;
+      if (user.isActive) await unifiedTransport.post(`/api/organization/users/${user.id}/deactivate`, {});
+      else await unifiedTransport.put(`/api/organization/users/${user.id}/status`, { isActive: true });
       setUsers(users.map(u => u.id === user.id ? { ...u, isActive: !u.isActive } : u));
-      setFeedback({ 
-        type: 'success', 
-        message: !user.isActive ? `تم تفعيل حساب ${user.username}` : `تم تعطيل حساب ${user.username} وإلغاء جلساته النشطة`
-      });
-    } catch {
-      setFeedback({ type: 'error', message: 'فشل تغيير حالة تفعيل المستخدم' });
+      setFeedback({ type: 'success', message: user.isActive ? `تم تعطيل عضوية ${user.username} في المؤسسة` : `تم تفعيل عضوية ${user.username} في المؤسسة` });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'فشل تغيير حالة عضوية المستخدم' });
     }
   };
 
   const openUserDrawer = async (user: TenantUserItem) => {
     setSelectedUser(user);
-    setSelectedUserRoles(user.assignedRoles || [user.role]);
+    setSelectedUsername(user.username);
+    setSelectedUserActive(user.isActive);
+    const assignedNames = user.assignedRoles || [user.role];
+    const assignedRoleIds = roles.filter(role => assignedNames.includes(role.name) || assignedNames.includes(role.id)).map(role => role.id);
+    setSelectedUserRoles(assignedRoleIds);
+    setSelectedBranchId(user.branchId || '');
     setUserOverrides({});
-
+    setPermissionBreakdown([]);
+    setPermissionBreakdownLoaded(false);
     try {
-      await unifiedTransport.get(`/api/rbac/users/${user.id}/effective-permissions`);
+      const branchQuery = user.branchId ? `?branchId=${encodeURIComponent(user.branchId)}` : '';
+      const response = await unifiedTransport.get<any>(`/api/rbac/users/${user.id}/permission-breakdown${branchQuery}`);
+      const rows: PermissionBreakdownItem[] = response?.data?.permissionBreakdown || [];
+      const safeRows = rows.filter(item => !item.key.startsWith('platform.') && item.key !== 'system.admin_reset');
+      const existing = Object.fromEntries(safeRows.filter(item => item.override).map(item => [item.key, item.override as 'ALLOW' | 'DENY']));
+      setPermissionBreakdown(safeRows);
+      setPermissionBreakdownLoaded(true);
+      setUserOverrides(existing);
     } catch (e) {
-      console.warn('Could not load effective perms:', e);
+      console.warn('Could not load permission breakdown:', e);
+      setFeedback({ type: 'error', message: 'تعذر تحميل مصادر الصلاحيات الفعلية لهذا الموظف' });
+    }
+  };
+
+  const handleDeactivateSelectedUser = async () => {
+    if (!selectedUser || !selectedUser.isActive) return;
+    if (!window.confirm(`تأكيد تعطيل عضوية ${selectedUser.username} في هذه المؤسسة فقط؟ لن يُحذف الحساب العام أو عضوياته في المؤسسات الأخرى.`)) return;
+    setIsSavingUser(true);
+    try {
+      await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/deactivate`, {});
+      setFeedback({ type: 'success', message: `تم تعطيل عضوية ${selectedUser.username} بأمان في المؤسسة الحالية فقط.` });
+      setSelectedUser(null);
+      await fetchUsersAndRoles();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'تعذر تعطيل عضوية الموظف. تحقق من صلاحية users.delete.' });
+    } finally {
+      setIsSavingUser(false);
     }
   };
 
@@ -100,29 +180,62 @@ export const UserManagement: React.FC = () => {
     if (!selectedUser) return;
     setIsSavingUser(true);
     try {
-      // Update roles
-      await unifiedTransport.post(`/api/organization/users/${selectedUser.id}/roles`, { roleIds: selectedUserRoles });
-
-      // Save each override
-      for (const [permKey, effect] of Object.entries(userOverrides)) {
-        await unifiedTransport.post(`/api/rbac/users/${selectedUser.id}/overrides`, { permissionKey: permKey, effect });
+      if (!selectedUsername.trim()) throw new Error('اسم المستخدم مطلوب.');
+      if (!selectedBranchId) throw new Error('يجب تعيين الموظف إلى فرع واحد.');
+      if (!selectedUserActive && selectedUser.isActive &&
+        !window.confirm(`تأكيد تعطيل عضوية ${selectedUser.username} في هذه المؤسسة فقط؟`)) {
+        setIsSavingUser(false);
+        return;
       }
-
-      setFeedback({ type: 'success', message: 'تم حفظ استثناءات وأدوار المستخدم بنجاح.' });
+      const allowedKeys = new Set(permissionBreakdown.map(permission => permission.key));
+      const safeOverrides = Object.fromEntries(
+        Object.entries(userOverrides).filter(([key, effect]) =>
+          allowedKeys.has(key) && !key.startsWith('platform.') && key !== 'system.admin_reset' &&
+          (effect === 'ALLOW' || effect === 'DENY')
+        )
+      );
+      const managePayload: Record<string, unknown> = {
+        username: selectedUsername.trim(),
+        isActive: selectedUserActive,
+        roleIds: selectedUserRoles,
+        branchId: selectedBranchId
+      };
+      // If the breakdown failed to load, omit overrides so the server preserves existing exceptions.
+      if (permissionBreakdownLoaded) managePayload.overrides = safeOverrides;
+      await unifiedTransport.put(`/api/organization/users/${selectedUser.id}/manage`, managePayload);
+      setFeedback({ type: 'success', message: 'تم حفظ بيانات الموظف وحالته وفرعه وأدواره واستثناءاته بنجاح.' });
       setSelectedUser(null);
       fetchUsersAndRoles();
-    } catch {
-      setFeedback({ type: 'error', message: 'فشل حفظ التعديلات على المستخدم' });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'فشل حفظ التعديلات على المستخدم' });
     } finally {
       setIsSavingUser(false);
     }
   };
 
-  const filteredUsers = users.filter(u => 
+  const filteredUsers = users.filter(u =>
     u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
     u.role.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (u.branchName && u.branchName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
+  const permissionSections = permissionBreakdown.reduce((groups, permission) => {
+    const moduleLabels: Record<string, string> = {
+      sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'الحسابات',
+      reports: 'التقارير', archive: 'أرشيف المستندات', settings: 'الإعدادات', users: 'إدارة المستخدمين',
+      organization: 'المؤسسة', branches: 'الفروع', partners: 'العملاء والموردون والشركاء',
+      sync: 'المزامنة', api: 'التكاملات البرمجية'
+    };
+    const section = permission.key.startsWith('accounting.voucher.') ? 'قبض/صرف' : (moduleLabels[permission.module] || permission.module);
+    (groups[section] ||= []).push(permission);
+    return groups;
+  }, {} as Record<string, PermissionBreakdownItem[]>);
+  const permissionRows = Object.entries(permissionSections).map(([sectionName, sectionPermissions]) => ({
+    sectionName,
+    sectionPermissions,
+    rows: Array.from({ length: Math.ceil(sectionPermissions.length / 4) }, (_, index) =>
+      sectionPermissions.slice(index * 4, index * 4 + 4)
+    )
+  }));
 
   return (
     <div className="space-y-4">
@@ -276,20 +389,28 @@ export const UserManagement: React.FC = () => {
               </div>
 
               <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور الأولية (6 أحرف على الأقل)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                />
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">الدور الوظيفي الأساسي</label>
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value)}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
-                  <option value="NO_ACCESS">بدون صلاحيات (NO_ACCESS)</option>
-                  <option value="CASHIER">كاشير ونقطة بيع (CASHIER)</option>
-                  <option value="PHARMACIST">صيدلي مسؤول (PHARMACIST)</option>
-                  <option value="INVENTORY_MANAGER">أمين مستودع (INVENTORY_MANAGER)</option>
-                  <option value="ACCOUNTANT">محاسب مالي (ACCOUNTANT)</option>
-                  <option value="ADMIN">مدير فرع (ADMIN)</option>
-                  <option value="TENANT_ADMIN">مدير النظام والمؤسسة (TENANT_ADMIN)</option>
-                  <option value="AUDITOR">مدقق حسابات ومراجع (AUDITOR)</option>
+                  {roles.filter(role => role.isSystemRole).map(role => (
+                    <option key={role.id} value={role.id}>{role.name}</option>
+                  ))}
                 </select>
               </div>
 
@@ -300,9 +421,10 @@ export const UserManagement: React.FC = () => {
                   onChange={(e) => setNewBranchId(e.target.value)}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                 >
-                  <option value="">جميع الفروع (أو إدارة مركزية)</option>
-                  <option value="branch-01">الفرع الرئيسي (فرع الأمل)</option>
-                  <option value="branch-02">فرع النور</option>
+                  <option value="">اختر فرعاً واحداً</option>
+                  {branches.map(branch => (
+                    <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
+                  ))}
                 </select>
               </div>
 
@@ -346,21 +468,51 @@ export const UserManagement: React.FC = () => {
 
             {/* Content Scrollable */}
             <div className="flex-1 overflow-y-auto py-4 space-y-4 custom-scrollbar">
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60 space-y-3">
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-2">اسم المستخدم</label>
+                  <input value={selectedUsername} onChange={(e) => setSelectedUsername(e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800" />
+                  <p className="text-[10px] text-slate-400 mt-1">لا يسمح الخادم بتغيير اسم الحساب إذا كان مشتركاً بين مؤسسات متعددة.</p>
+                </div>
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-2">حالة عضوية الموظف</label>
+                  <select value={selectedUserActive ? 'active' : 'inactive'} onChange={(e) => setSelectedUserActive(e.target.value === 'active')} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800">
+                    <option value="active">نشط</option>
+                    <option value="inactive">معطل في هذه المؤسسة</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Single branch assignment */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
+                <label className="block text-xs font-black text-slate-700 mb-2">الفرع الوحيد المخصص للموظف</label>
+                <select
+                  value={selectedBranchId}
+                  onChange={(e) => setSelectedBranchId(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                >
+                  <option value="">اختر فرعاً واحداً</option>
+                  {branches.map(branch => (
+                    <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
+                  ))}
+                </select>
+              </div>
+
               {/* Role multi-selector */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
                 <h4 className="text-xs font-black text-slate-700 mb-2">الأدوار الممنوحة (Roles)</h4>
                 <div className="flex flex-wrap gap-2">
                   {roles.map(r => {
-                    const isChecked = selectedUserRoles.includes(r.name) || selectedUserRoles.includes(r.id);
+                    const isChecked = selectedUserRoles.includes(r.id);
                     return (
                       <button
                         key={r.id}
                         type="button"
                         onClick={() => {
                           if (isChecked) {
-                            setSelectedUserRoles(selectedUserRoles.filter(x => x !== r.name && x !== r.id));
+                            setSelectedUserRoles(selectedUserRoles.filter(x => x !== r.id));
                           } else {
-                            setSelectedUserRoles([...selectedUserRoles, r.name]);
+                            setSelectedUserRoles([...selectedUserRoles, r.id]);
                           }
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
@@ -377,72 +529,89 @@ export const UserManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Permission overrides list */}
               <div>
-                <h4 className="text-xs font-black text-slate-700 mb-2">
-                  استثناءات الصلاحيات الفردية (Granular Overrides)
-                </h4>
-                <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
-                  {permissions.slice(0, 20).map((perm) => {
-                    const currentOverride = userOverrides[perm.key];
-                    return (
-                      <div 
-                        key={perm.key}
-                        className="flex items-center justify-between p-2.5 bg-white hover:bg-slate-50 rounded-xl border border-slate-100 text-xs"
-                      >
-                        <div>
-                          <span className="font-bold text-slate-700 block">{perm.description}</span>
-                          <span className="font-mono text-[10px] text-slate-400">{perm.key}</span>
+                <h4 className="text-xs font-black text-slate-700 mb-1">مصفوفة صلاحيات الموظف ومصدر كل صلاحية</h4>
+                <p className="text-[10px] text-slate-500 mb-2">يوضح المصدر الدور المانح أو استثناء ALLOW/DENY، والنتيجة الفعلية بعد تطبيق قاعدة DENY.</p>
+                <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+                  {permissionRows.map(({ sectionName, sectionPermissions, rows }) => (
+                    <section key={sectionName} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-2">
+                      <h5 className="sticky top-0 z-10 bg-slate-100 text-center text-xs font-black text-[#1E4D4D] px-2 py-2 rounded-xl">{sectionName}</h5>
+                      {rows.map((row, rowIndex) => (
+                        <div key={`${sectionName}-row-${rowIndex}`} className="rounded-xl border border-slate-100 bg-white p-2 space-y-2">
+                          <div className="grid grid-cols-4 gap-1">
+                            {row.map(perm => (
+                              <div key={perm.key} title={`${perm.description} · ${perm.key}`} className="min-w-0 text-center text-[10px] leading-tight font-black text-slate-700 break-words">
+                                {getPermissionOperationLabel(perm, sectionPermissions)}
+                              </div>
+                            ))}
+                            {Array.from({ length: 4 - row.length }, (_, index) => <div key={`empty-label-${index}`} />)}
+                          </div>
+                          <div className="grid grid-cols-4 gap-1 border-b border-slate-100 pb-2">
+                            {row.map(perm => {
+                              const currentOverride = userOverrides[perm.key];
+                              const effectiveNow = currentOverride === 'DENY' ? false : currentOverride === 'ALLOW' ? true : perm.effective;
+                              return (
+                                <div key={perm.key} className="flex items-center justify-center min-h-8">
+                                  <input
+                                    type="checkbox"
+                                    checked={effectiveNow}
+                                    aria-label={`${perm.description}: ${effectiveNow ? 'مسموح' : 'محجوب'}`}
+                                    title={perm.description}
+                                    onChange={(event) => setUserOverrides(prev => ({ ...prev, [perm.key]: event.target.checked ? 'ALLOW' : 'DENY' }))}
+                                    className="h-5 w-5 cursor-pointer accent-emerald-600"
+                                  />
+                                </div>
+                              );
+                            })}
+                            {Array.from({ length: 4 - row.length }, (_, index) => <div key={`empty-check-${index}`} />)}
+                          </div>
+                          <div className="grid grid-cols-4 gap-1">
+                            {row.map(perm => {
+                              const currentOverride = userOverrides[perm.key];
+                              const sourceText = currentOverride === 'DENY' ? 'استثناء DENY'
+                                : currentOverride === 'ALLOW' ? 'استثناء ALLOW'
+                                : perm.grantedByRoles.length ? `الدور: ${perm.grantedByRoles.join('، ')}` : 'لا يوجد منح من الدور';
+                              const effectiveNow = currentOverride === 'DENY' ? false : currentOverride === 'ALLOW' ? true : perm.effective;
+                              return (
+                                <div key={perm.key} className="min-w-0 text-center space-y-1">
+                                  <span className="block truncate text-[9px] text-slate-500" title={sourceText}>{sourceText}</span>
+                                  <span className={`block text-[9px] font-black ${effectiveNow ? 'text-emerald-700' : 'text-slate-500'}`}>
+                                    {effectiveNow ? 'مسموح' : 'محجوب'}
+                                  </span>
+                                  {currentOverride && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setUserOverrides(prev => { const next = { ...prev }; delete next[perm.key]; return next; })}
+                                      className="text-[9px] font-bold text-amber-700 underline"
+                                    >إلغاء الاستثناء</button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {Array.from({ length: 4 - row.length }, (_, index) => <div key={`empty-source-${index}`} />)}
+                          </div>
                         </div>
-
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUserOverrides(prev => {
-                                const next = { ...prev };
-                                if (next[perm.key] === 'ALLOW') delete next[perm.key];
-                                else next[perm.key] = 'ALLOW';
-                                return next;
-                              });
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
-                              currentOverride === 'ALLOW' 
-                                ? 'bg-emerald-600 text-white' 
-                                : 'bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700'
-                            }`}
-                          >
-                            سماح (ALLOW)
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUserOverrides(prev => {
-                                const next = { ...prev };
-                                if (next[perm.key] === 'DENY') delete next[perm.key];
-                                else next[perm.key] = 'DENY';
-                                return next;
-                              });
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all ${
-                              currentOverride === 'DENY' 
-                                ? 'bg-red-600 text-white' 
-                                : 'bg-slate-100 hover:bg-red-50 text-slate-600 hover:text-red-700'
-                            }`}
-                          >
-                            حجب (DENY)
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      ))}
+                    </section>
+                  ))}
                 </div>
               </div>
             </div>
 
             {/* Drawer footer */}
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
+            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              {selectedUser.isActive && (
+                <button
+                  type="button"
+                  disabled={isSavingUser}
+                  onClick={handleDeactivateSelectedUser}
+                  className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <XCircle size={14} />
+                  تعطيل العضوية
+                </button>
+              )}
+              <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedUser(null)}
@@ -459,6 +628,7 @@ export const UserManagement: React.FC = () => {
                 {isSavingUser ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
                 <span>حفظ التغييرات الفورية</span>
               </button>
+              </div>
             </div>
           </div>
         </div>

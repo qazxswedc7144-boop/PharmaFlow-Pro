@@ -1,0 +1,310 @@
+import express from "express";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => {
+  const tx = {
+    user: { updateMany: vi.fn() },
+    tenantUser: { updateMany: vi.fn() },
+    branchUser: { deleteMany: vi.fn(), create: vi.fn() },
+    permission: { upsert: vi.fn() },
+    userPermissionOverride: { deleteMany: vi.fn(), create: vi.fn() }
+  };
+  return {
+    tx,
+    transaction: vi.fn(),
+    userFindFirst: vi.fn(),
+    branchFindFirst: vi.fn(),
+    getUserRoles: vi.fn(),
+    getUserPermissionOverrides: vi.fn(),
+    getRoleById: vi.fn(),
+    assignUserRoles: vi.fn(),
+    invalidateUserCache: vi.fn(),
+    getTenantPermissions: vi.fn(),
+    can: vi.fn()
+  };
+});
+
+vi.mock("../middleware/auth.middleware.js", () => ({
+  authenticateToken: (req: any, _res: any, next: () => void) => {
+    req.user = {
+      userId: "admin-a",
+      username: "admin_a",
+      role: "TENANT_ADMIN",
+      tenantId: "TENANT-A",
+      branchId: "branch-admin"
+    };
+    next();
+  }
+}));
+vi.mock("../middleware/tenant.middleware.js", () => ({
+  tenantContextMiddleware: (req: any, _res: any, next: () => void) => {
+    req.tenantId = "TENANT-A";
+    next();
+  }
+}));
+vi.mock("../middleware/permission.middleware.js", () => ({
+  requirePermission: (permission: string) => async (req: any, res: any, next: () => void) => {
+    const allowed = await mocks.can(req.user, permission, {
+      tenantId: req.user?.tenantId,
+      branchId: req.user?.branchId || null
+    });
+    if (!allowed) {
+      res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+      return;
+    }
+    next();
+  }
+}));
+vi.mock("../database/prisma.js", () => ({
+  prisma: {
+    isConnected: () => true,
+    $transaction: (callback: (tx: any) => Promise<any>) => mocks.transaction(callback),
+    user: { findFirst: mocks.userFindFirst },
+    branch: { findFirst: mocks.branchFindFirst },
+    tenantUser: {},
+    branchUser: {},
+    userPermissionOverride: {}
+  }
+}));
+vi.mock("../services/rbac/role.service.js", () => ({
+  RoleService: {
+    getUserRoles: mocks.getUserRoles,
+    getUserPermissionOverrides: mocks.getUserPermissionOverrides,
+    getRoleById: mocks.getRoleById,
+    assignUserRoles: mocks.assignUserRoles
+  }
+}));
+vi.mock("../services/rbac/permission.service.js", () => ({
+  PermissionService: {
+    getTenantPermissions: mocks.getTenantPermissions,
+    invalidateUserCache: mocks.invalidateUserCache
+  }
+}));
+vi.mock("../services/rbac/authorization.service.js", () => ({
+  AuthorizationService: { can: mocks.can }
+}));
+
+import organizationRouter from "../routes/organization.routes.js";
+
+describe("PUT /api/organization/users/:id/manage", () => {
+  let server: ReturnType<typeof appListen> | undefined;
+  let baseUrl = "";
+
+  function appListen() {
+    const app = express();
+    app.use(express.json());
+    app.use("/api/organization", organizationRouter);
+    return app.listen(0);
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
+    mocks.tx.user.updateMany.mockResolvedValue({ count: 1 });
+    mocks.tx.tenantUser.updateMany.mockResolvedValue({ count: 1 });
+    mocks.userFindFirst.mockResolvedValue({
+      id: "employee-1",
+      username: "employee",
+      _count: { tenantUsers: 1 },
+      tenantUsers: [{ isActive: true }],
+      branchUsers: [{ branchId: "branch-old", isDefault: true }]
+    });
+    mocks.branchFindFirst.mockResolvedValue({ id: "branch-new" });
+    mocks.getUserRoles.mockResolvedValue([{ roleId: "role-old", roleName: "CASHIER", branchId: "branch-old" }]);
+    mocks.getUserPermissionOverrides.mockResolvedValue([]);
+    mocks.getRoleById.mockImplementation(async (id: string) => id === "role-platform"
+      ? { id, name: "PLATFORM_OWNER", isSystemRole: true, tenantId: null, permissions: ["platform.users.manage"] }
+      : id === "role-emergency"
+        ? { id, name: "CUSTOM_ROLE", isSystemRole: false, tenantId: "TENANT-A", permissions: ["system.admin_reset"] }
+        : { id, name: "CASHIER", isSystemRole: true, tenantId: null, permissions: ["sales.invoice.view"] });
+    mocks.getTenantPermissions.mockReturnValue([
+      { key: "sales.invoice.view", module: "sales", action: "view", description: "عرض فواتير المبيعات" }
+    ]);
+    mocks.can.mockResolvedValue(true);
+    mocks.tx.permission.upsert.mockResolvedValue({ id: "permission-sales-view" });
+    server = appListen();
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    const address = server!.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
+      server = undefined;
+    }
+  });
+
+  it("saves profile, membership status, one branch, role and safe overrides in one authorized transaction", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee-renamed",
+        isActive: false,
+        roleIds: ["role-new"],
+        branchId: "branch-new",
+        overrides: { "sales.invoice.view": "ALLOW" }
+      })
+    });
+    const body = await response.json();
+
+    expect(response.status, JSON.stringify(body)).toBe(200);
+    expect(mocks.can.mock.calls.map(call => call[1])).toEqual([
+      "users.update", "users.delete", "users.branch.assign", "users.roles.manage", "users.permissions.override"
+    ]);
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.tx.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "employee-1", tenantUsers: { some: { tenantId: "TENANT-A" } } },
+      data: { username: "employee-renamed" }
+    });
+    expect(mocks.tx.tenantUser.updateMany).toHaveBeenCalledWith({
+      where: { userId: "employee-1", tenantId: "TENANT-A" }, data: { isActive: false }
+    });
+    expect(mocks.tx.branchUser.deleteMany).toHaveBeenCalledWith({ where: { tenantId: "TENANT-A", userId: "employee-1" } });
+    expect(mocks.tx.branchUser.create).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", branchId: "branch-new", userId: "employee-1", isDefault: true }
+    });
+    expect(mocks.assignUserRoles).toHaveBeenCalledWith("TENANT-A", "employee-1", ["role-new"], "branch-new", mocks.tx);
+    expect(mocks.tx.userPermissionOverride.create).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", userId: "employee-1", permissionId: "permission-sales-view", effect: "ALLOW" }
+    });
+    expect(mocks.invalidateUserCache).toHaveBeenCalledWith("TENANT-A", "employee-1");
+  });
+
+  it("requires users.delete before deactivating a tenant membership", async () => {
+    mocks.can.mockImplementation(async (_user: any, permission: string) => permission !== "users.delete");
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: false,
+        roleIds: ["role-old"],
+        branchId: "branch-old",
+        overrides: {}
+      })
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.can).toHaveBeenCalledWith(expect.any(Object), "users.delete", expect.any(Object));
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("preserves existing overrides when the client cannot provide a permission breakdown", async () => {
+    mocks.getUserPermissionOverrides.mockResolvedValue([
+      { permissionKey: "sales.invoice.view", effect: "DENY" }
+    ]);
+    const response = await fetch(baseUrl + "/api/organization/users/employee-1/manage", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-old"
+      })
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.can).not.toHaveBeenCalled();
+    expect(mocks.tx.userPermissionOverride.deleteMany).not.toHaveBeenCalled();
+    expect(mocks.tx.userPermissionOverride.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects platform roles before any write", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-platform"],
+        branchId: "branch-old",
+        overrides: {}
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects custom roles containing system emergency permissions", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old", "role-emergency"],
+        branchId: "branch-old",
+        overrides: {}
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects TENANT_ADMIN and ADMIN creation when the actor has users.create but not users.roles.manage", async () => {
+    mocks.can.mockImplementation(async (_user: any, permission: string) => permission === "users.create");
+    for (const role of ["TENANT_ADMIN", "ADMIN"]) {
+      const response = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          username: `elevated-${role.toLowerCase()}`,
+          password: "valid-password",
+          role,
+          branchId: "branch-new"
+        })
+      });
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(403);
+    }
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.any(Object),
+      "users.create",
+      { tenantId: "TENANT-A", branchId: "branch-admin" }
+    );
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.any(Object),
+      "users.roles.manage",
+      { tenantId: "TENANT-A", branchId: "branch-admin" }
+    );
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.branchFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("never permits PLATFORM_OWNER or unknown OWNER roles through tenant user creation", async () => {
+    mocks.can.mockResolvedValue(true);
+    for (const role of ["PLATFORM_OWNER", "OWNER"]) {
+      const response = await fetch(`${baseUrl}/api/organization/users`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          username: `blocked-${role.toLowerCase()}`,
+          password: "valid-password",
+          role,
+          branchId: "branch-new"
+        })
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects platform and emergency permissions before any write", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-old",
+        overrides: { "platform.users.manage": "ALLOW", "system.admin_reset": "ALLOW" }
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.can).not.toHaveBeenCalled();
+  });
+});

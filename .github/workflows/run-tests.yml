@@ -2,9 +2,9 @@ name: Run Tests
 
 on:
   push:
-    branches: [ main, review/iam-001-clean-main-20261205, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
+    branches: [ main, review/iam-001-clean-main-20261205, feat/iam-unified-permissions-20261206, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
   pull_request:
-    branches: [ main, fix/sync-outbox-ownership-phase3 ]
+    branches: [ main, review/iam-001-clean-main-20261205, fix/sync-outbox-ownership-phase3 ]
   workflow_dispatch:
 
 jobs:
@@ -56,6 +56,11 @@ jobs:
           server/tests/projection-event-bus-transaction-context.test.ts
           server/tests/tenant-isolation-hardening.test.ts
           server/tests/organization-users-tenant-isolation.test.ts
+          server/tests/organization-user-manage.test.ts
+          server/tests/organization-branch-management.test.ts
+          server/tests/organization-user-branch-assignment.test.ts
+          server/tests/rbac-matrix-tenant-scope.test.ts
+          server/tests/rbac-permission-catalog-contract.test.ts
           server/tests/password-hash-compatibility.test.ts
           server/tests/sync-security-hardening.test.ts
           server/tests/sync-branch-security-hardening.test.ts
@@ -74,6 +79,8 @@ jobs:
           server/middleware/permission.middleware.test.ts
           server/tests/route-permission-policy.test.ts
           server/tests/authorization-policy.test.ts
+          server/tests/rbac-user-permission-breakdown.test.ts
+          server/tests/role-service-tenant-role-isolation.test.ts
           src/utils/permissions.test.ts
           src/utils/navigationPermissions.test.ts
           src/shared/network/transport/errorMessage.test.ts

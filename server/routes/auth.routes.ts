@@ -505,7 +505,7 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
       return res.status(403).json({ error: "ACCOUNT_DISABLED", message: "Account is disabled." });
     }
     const activeTenantMemberships = await prisma.tenantUser.findMany({
-      where: { userId: user.id, tenant: { isActive: true } },
+      where: { userId: user.id, isActive: true, tenant: { isActive: true } },
       select: { tenantId: true, role: true }
     });
     if (activeTenantMemberships.length === 0) {
@@ -685,6 +685,7 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
     const activeTenantMemberships = await prisma.tenantUser.findMany({
       where: {
         userId: user.id,
+        isActive: true,
         tenant: { isActive: true }
       },
       select: {

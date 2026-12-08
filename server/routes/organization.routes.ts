@@ -1,14 +1,26 @@
 // server/routes/organization.routes.ts
 import { Router, Response } from "express";
+import bcrypt from "bcryptjs";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
 import { prisma } from "../database/prisma.js";
-import { Role } from "@prisma/client";
 import { RoleService } from "../services/rbac/role.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
 
 const router = Router();
+
+const ASSIGNABLE_TENANT_ROLES = new Set([
+  "TENANT_ADMIN",
+  "ADMIN",
+  "ACCOUNTANT",
+  "PHARMACIST",
+  "CASHIER",
+  "AUDITOR",
+  "INVENTORY_MANAGER"
+]);
+const ELEVATED_TENANT_ROLES = new Set(["TENANT_ADMIN", "ADMIN"]);
 
 // Middleware chain
 router.use(authenticateToken);
@@ -21,59 +33,161 @@ router.use(tenantContextMiddleware);
 router.get("/dashboard", requirePermission("organization.view"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).user || !(prisma as any).branch || !(prisma as any).tenant) {
+      res.status(503).json({ success: false, error: "بيانات لوحة المؤسسة غير متاحة من الخادم" });
+      return;
+    }
 
-    const roles = await RoleService.getRoles(tenantId);
-    
-    // In-memory or database metrics
-    let userCount = 4;
-    let branchCount = 2;
-    let tenantName = "مجموعة صيدليات فارمافلو الدولية";
-    let plan = "ENTERPRISE";
-
-    if (prisma.isConnected && prisma.isConnected()) {
-      try {
-        if ((prisma as any).user) {
-          userCount = await (prisma as any).user.count();
-        }
-        if ((prisma as any).branch) {
-          branchCount = await (prisma as any).branch.count({ where: { tenantId } });
-        }
-        if ((prisma as any).tenant) {
-          const t = await (prisma as any).tenant.findUnique({ where: { id: tenantId } });
-          if (t) {
-            tenantName = t.name;
-          }
-        }
-      } catch (err) {
-        console.warn('[OrgRoutes] DB count error:', (err as Error).message);
-      }
+    const [roles, userCount, branchCount, tenant] = await Promise.all([
+      RoleService.getRoles(tenantId),
+      (prisma as any).user.count({ where: { tenantUsers: { some: { tenantId } } } }),
+      (prisma as any).branch.count({ where: { tenantId } }),
+      (prisma as any).tenant.findUnique({ where: { id: tenantId }, select: { name: true } })
+    ]);
+    if (!tenant) {
+      res.status(404).json({ success: false, error: "المؤسسة غير موجودة" });
+      return;
     }
 
     res.json({
       success: true,
       data: {
         tenantId,
-        tenantName,
-        plan,
+        tenantName: tenant.name,
+        plan: "UNKNOWN",
         stats: {
           totalUsers: userCount,
           totalBranches: branchCount,
           totalRoles: roles.length,
-          activePolicies: 48,
-          complianceScore: 98.5
+          activePolicies: 0,
+          complianceScore: 0
         },
         subscription: {
-          status: "ACTIVE",
-          maxBranches: 10,
-          maxUsers: 50,
-          offlineSync: true,
-          auditRetentionDays: 365
+          status: "UNKNOWN",
+          maxBranches: 0,
+          maxUsers: 0,
+          offlineSync: false,
+          auditRetentionDays: 0
         }
       }
     });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * GET /api/organization/branches
+ * Return authoritative branches belonging to the active tenant.
+ */
+router.get("/branches", requirePermission("branches.view"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "بيانات الفروع غير متاحة من الخادم" });
+      return;
+    }
+    const branches = await (prisma as any).branch.findMany({
+      where: { tenantId },
+      orderBy: { name: "asc" },
+      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+    });
+    res.json({ success: true, data: branches });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/organization/branches
+ * Create a tenant-owned branch.
+ */
+router.post("/branches", requirePermission("branches.create"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { code, name, location, phone } = req.body;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (typeof code !== "string" || !code.trim() || typeof name !== "string" || !name.trim()) {
+      res.status(400).json({ success: false, error: "رمز الفرع واسمه مطلوبان" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
+    }
+    const created = await (prisma as any).branch.create({
+      data: {
+        tenantId,
+        code: code.trim(),
+        name: name.trim(),
+        location: typeof location === "string" ? location.trim() : null,
+        phone: typeof phone === "string" ? phone.trim() : null,
+        isActive: true
+      },
+      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+    });
+    res.status(201).json({ success: true, data: created });
+  } catch (error: any) {
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * PUT /api/organization/branches/:id
+ * Update only a branch owned by the active tenant.
+ */
+router.put("/branches/:id", requirePermission("branches.update"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const { code, name, location, phone, isActive } = req.body;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!id || (code !== undefined && (typeof code !== "string" || !code.trim())) ||
+      (name !== undefined && (typeof name !== "string" || !name.trim())) ||
+      (isActive !== undefined && typeof isActive !== "boolean")) {
+      res.status(400).json({ success: false, error: "بيانات الفرع غير صالحة" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
+    }
+    const data: Record<string, unknown> = {};
+    if (code !== undefined) data.code = code.trim();
+    if (name !== undefined) data.name = name.trim();
+    if (location !== undefined) data.location = typeof location === "string" ? location.trim() : null;
+    if (phone !== undefined) data.phone = typeof phone === "string" ? phone.trim() : null;
+    if (isActive !== undefined) data.isActive = isActive;
+    const updated = await (prisma as any).branch.updateMany({ where: { id, tenantId }, data });
+    if (!updated || updated.count === 0) {
+      res.status(404).json({ success: false, error: "الفرع غير موجود" });
+      return;
+    }
+    const branch = await (prisma as any).branch.findFirst({
+      where: { id, tenantId },
+      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+    });
+    res.json({ success: true, data: branch });
+  } catch (error: any) {
+    res.status(400).json({ success: false, error: error.message });
   }
 });
 
@@ -105,12 +219,21 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           }
         },
         select: {
+          tenantUsers: { where: { tenantId }, select: { isActive: true, role: true } },
           id: true,
           username: true,
           role: true,
           isActive: true,
           lastLoginAt: true,
-          createdAt: true
+          createdAt: true,
+          branchUsers: {
+            where: { tenantId },
+            select: {
+              branchId: true,
+              isDefault: true,
+              branch: { select: { name: true } }
+            }
+          }
         }
       });
     } catch (err) {
@@ -124,8 +247,17 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
       usersList.map(async (u) => {
         const roles = await RoleService.getUserRoles(tenantId, u.id);
         const overrides = await RoleService.getUserPermissionOverrides(tenantId, u.id);
+        const branchMembership = Array.isArray(u.branchUsers)
+          ? (u.branchUsers.find((membership: any) => membership.isDefault) || u.branchUsers[0])
+          : null;
         return {
           ...u,
+          role: u.tenantUsers?.[0]?.role || u.role,
+          isActive: u.tenantUsers?.[0]?.isActive === true,
+          accountIsActive: u.isActive,
+          tenantUsers: undefined,
+          branchId: branchMembership?.branchId || null,
+          branchName: branchMembership?.branch?.name || null,
           assignedRoles: roles.map(r => r.roleName || r.roleId),
           overridesCount: overrides.length
         };
@@ -145,54 +277,385 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
 router.post("/users", requirePermission("users.create"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
-    const { username, role = "NO_ACCESS", branchId, isActive = true } = req.body;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { username, password, role = "CASHIER", branchId, isActive = true } = req.body;
+    const roleIds = req.body?.roleIds === undefined ? [] : req.body.roleIds;
 
-    if (!username || !username.trim()) {
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (typeof role !== "string" || !ASSIGNABLE_TENANT_ROLES.has(role)) {
+      res.status(400).json({ success: false, error: "INVALID_TENANT_ROLE" });
+      return;
+    }
+    if (!Array.isArray(roleIds) || roleIds.some((roleId: unknown) => typeof roleId !== "string" || !roleId.trim())) {
+      res.status(400).json({ success: false, error: "INVALID_ROLE_ASSIGNMENTS" });
+      return;
+    }
+    for (const roleId of roleIds as string[]) {
+      const assignedRole = await RoleService.getRoleById(roleId, tenantId);
+      if (!assignedRole || assignedRole.name.toUpperCase() === "PLATFORM_OWNER" ||
+        assignedRole.permissions.some((key: string) => key === "*" || key.startsWith("platform.") || key === "system.admin_reset")) {
+        res.status(400).json({ success: false, error: "FORBIDDEN_ROLE_ASSIGNMENT" });
+        return;
+      }
+    }
+    if (ELEVATED_TENANT_ROLES.has(role) || roleIds.length > 0) {
+      const canManageRoles = await AuthorizationService.can(
+        authReq.user,
+        "users.roles.manage",
+        { tenantId, branchId: authReq.user?.branchId || null }
+      );
+      if (!canManageRoles) {
+        res.status(403).json({ success: false, error: "PERMISSION_DENIED:users.roles.manage" });
+        return;
+      }
+    }
+    if (!username || typeof username !== "string" || !username.trim()) {
       res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
       return;
     }
+    if (typeof password !== "string" || password.length < 6) {
+      res.status(400).json({ success: false, error: "كلمة المرور مطلوبة ويجب ألا تقل عن 6 أحرف" });
+      return;
+    }
+    if (!branchId || typeof branchId !== "string") {
+      res.status(400).json({ success: false, error: "يجب تعيين الموظف إلى فرع واحد" });
+      return;
+    }
+    if (typeof isActive !== "boolean") {
+      res.status(400).json({ success: false, error: "حالة التفعيل غير صالحة" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
+    }
 
-    const assignedRole = role === "NO_ACCESS" ? null : String(role);
-    if (assignedRole && !Object.values(Role).includes(assignedRole as Role)) {
-      res.status(400).json({ success: false, error: "INVALID_ROLE" });
+    const branch = await (prisma as any).branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true }
+    });
+    if (!branch) {
+      res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
       return;
     }
-    if (!prisma.isConnected || !prisma.isConnected() || !prisma.user) {
-      res.status(503).json({ success: false, error: "DATABASE_UNAVAILABLE" });
-      return;
-    }
-    const branch = branchId
-      ? await prisma.branch.findFirst({ where: { id: branchId, tenantId }, select: { id: true } })
-      : null;
-    if (branchId && !branch) {
-      res.status(400).json({ success: false, error: "BRANCH_NOT_FOUND" });
-      return;
-    }
-    const createdUser = await prisma.$transaction(async (tx) => {
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const createdUser = await (prisma as any).$transaction(async (tx: any) => {
       const user = await tx.user.create({
-        data: {
-          username: username.trim(),
-          passwordHash: "secure_placeholder_hash",
-          ...(assignedRole ? { role: assignedRole as Role } : {}),
-          isActive
-        },
-        select: { id: true, username: true, role: true, isActive: true, createdAt: true }
+        data: { username: username.trim(), passwordHash, role: role as any, isActive: true }
       });
-      await tx.tenantUser.create({
-        data: { tenantId, userId: user.id, role: assignedRole ? "STAFF" : "NO_ACCESS" }
-      });
-      if (branch) await tx.branchUser.create({
-        data: { tenantId, branchId: branch.id, userId: user.id, isDefault: true }
-      });
+      await tx.tenantUser.create({ data: { tenantId, userId: user.id, role, isActive } });
+      await tx.branchUser.create({ data: { tenantId, branchId, userId: user.id, isDefault: true } });
+      if (roleIds.length > 0) await RoleService.assignUserRoles(tenantId, user.id, roleIds, branchId, tx);
       return user;
     });
-    const newUser = {
-      ...createdUser,
-      role: assignedRole ? createdUser.role : "NO_ACCESS",
-      branchId: branch?.id || null
-    };
-    res.status(201).json({ success: true, data: newUser, message: "تم إنشاء المستخدم بنجاح" });
+
+    PermissionService.invalidateUserCache(tenantId, createdUser.id);
+    res.status(201).json({
+      success: true,
+      data: {
+        id: createdUser.id,
+        username: createdUser.username,
+        role: createdUser.role,
+        branchId,
+        isActive,
+        createdAt: createdUser.createdAt
+      },
+      message: "تم إنشاء المستخدم وربطه بالمؤسسة والفرع المحدد بنجاح"
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * PUT /api/organization/users/:id/profile
+ * Update tenant-visible account identity fields without changing shared accounts.
+ */
+router.put("/users/:id/profile", requirePermission("users.update"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id || !username) return res.status(400).json({ success: false, error: "اسم المستخدم مطلوب" });
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).user) {
+      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+    }
+    const target = await (prisma as any).user.findFirst({
+      where: { id, tenantUsers: { some: { tenantId } } },
+      select: { id: true, username: true, _count: { select: { tenantUsers: true } } }
+    });
+    if (!target) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
+    if (target.username !== username && target._count?.tenantUsers > 1) {
+      return res.status(409).json({ success: false, error: "لا يمكن تغيير اسم حساب مشترك بين مؤسسات متعددة من داخل مؤسسة واحدة" });
+    }
+    if (target.username !== username) {
+      await (prisma as any).user.updateMany({
+        where: { id, tenantUsers: { some: { tenantId } } },
+        data: { username }
+      });
+    }
+    PermissionService.invalidateUserCache(tenantId, id);
+    return res.json({ success: true, data: { id, username }, message: "تم تحديث بيانات الموظف" });
+  } catch (error: any) {
+    const status = error?.code === "P2002" ? 409 : 500;
+    return res.status(status).json({ success: false, error: status === 409 ? "اسم المستخدم مستخدم بالفعل" : error.message });
+  }
+});
+
+
+/**
+ * PUT /api/organization/users/:id/manage
+ * Unified tenant-scoped employee update. Each changed field is independently authorized.
+ * All writes are committed together; legacy endpoints remain available for compatibility.
+ */
+router.put("/users/:id/manage", async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+    const { isActive, roleIds, branchId } = req.body || {};
+    const overridesProvided = Object.prototype.hasOwnProperty.call(req.body || {}, "overrides");
+    const overrides = req.body?.overrides;
+
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id || !username || typeof isActive !== "boolean" || !Array.isArray(roleIds) ||
+      roleIds.some((value: unknown) => typeof value !== "string") || !branchId || typeof branchId !== "string" ||
+      (overridesProvided && (!overrides || typeof overrides !== "object" || Array.isArray(overrides)))) {
+      return res.status(400).json({ success: false, error: "بيانات تعديل الموظف غير مكتملة أو غير صالحة" });
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction ||
+      !(prisma as any).tenantUser || !(prisma as any).branchUser || !(prisma as any).userPermissionOverride) {
+      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+    }
+
+    const tenantPermissions = PermissionService.getTenantPermissions();
+    const tenantPermissionKeys = new Set(tenantPermissions.map(({ key }) => key));
+    const desiredOverrides = new Map<string, "ALLOW" | "DENY">();
+    for (const [key, effect] of Object.entries(overridesProvided ? overrides : {})) {
+      if (!tenantPermissionKeys.has(key) || (effect !== "ALLOW" && effect !== "DENY")) {
+        return res.status(400).json({ success: false, error: "تتضمن الاستثناءات صلاحية غير معتمدة أو خاصة بالمنصة" });
+      }
+      desiredOverrides.set(key, effect);
+    }
+
+    const target = await (prisma as any).user.findFirst({
+      where: { id, tenantUsers: { some: { tenantId } } },
+      select: {
+        id: true,
+        username: true,
+        _count: { select: { tenantUsers: true } },
+        tenantUsers: { where: { tenantId }, select: { isActive: true, role: true } },
+        branchUsers: { where: { tenantId }, select: { branchId: true, isDefault: true } }
+      }
+    });
+    if (!target) return res.status(404).json({ success: false, error: "الموظف غير موجود ضمن المؤسسة" });
+    if (target.username !== username && target._count?.tenantUsers > 1) {
+      return res.status(409).json({ success: false, error: "لا يمكن تغيير اسم حساب مشترك بين مؤسسات متعددة من داخل مؤسسة واحدة" });
+    }
+    const activeBranch = (target.branchUsers || []).find((item: any) => item.isDefault) || target.branchUsers?.[0];
+    const currentBranchId = activeBranch?.branchId || null;
+    const currentActive = target.tenantUsers?.[0]?.isActive === true;
+    const currentRoles = await RoleService.getUserRoles(tenantId, id);
+    const currentRoleIds = currentRoles.map((binding) => binding.roleId).sort();
+    const desiredRoleIds = [...new Set(roleIds as string[])].sort();
+    const roleChanged = currentRoleIds.length !== desiredRoleIds.length ||
+      currentRoleIds.some((roleId, index) => roleId !== desiredRoleIds[index]);
+    const currentOverrides = await RoleService.getUserPermissionOverrides(tenantId, id);
+    const currentOverrideMap = new Map(
+      currentOverrides.filter((item) => tenantPermissionKeys.has(item.permissionKey) &&
+        (item.effect === "ALLOW" || item.effect === "DENY"))
+        .map((item) => [item.permissionKey, item.effect as "ALLOW" | "DENY"])
+    );
+    const overrideChanged = overridesProvided && (currentOverrideMap.size !== desiredOverrides.size ||
+      [...currentOverrideMap].some(([key, effect]) => desiredOverrides.get(key) !== effect));
+    const profileChanged = target.username !== username;
+    const statusChanged = currentActive !== isActive;
+    const branchChanged = currentBranchId !== branchId;
+
+    const permissionChecks: string[] = [];
+    if (profileChanged) permissionChecks.push("users.update");
+    if (statusChanged) permissionChecks.push(isActive ? "users.update" : "users.delete");
+    if (branchChanged) permissionChecks.push("users.branch.assign");
+    if (roleChanged) permissionChecks.push("users.roles.manage");
+    if (overrideChanged) permissionChecks.push("users.permissions.override");
+
+    const userContext = authReq.user as any;
+    for (const permission of permissionChecks) {
+      const allowed = await AuthorizationService.can(userContext, permission, {
+        tenantId,
+        branchId: userContext?.branchId || null
+      });
+      if (!allowed) {
+        return res.status(403).json({
+          success: false,
+          error: "PERMISSION_DENIED",
+          requiredPermission: permission,
+          message: "لا تملك الصلاحية اللازمة لتعديل أحد حقول الموظف."
+        });
+      }
+    }
+
+    const branch = await (prisma as any).branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true }
+    });
+    if (!branch) return res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
+
+    if (roleChanged) {
+      const selectedRoles = await Promise.all(desiredRoleIds.map((roleId) => RoleService.getRoleById(roleId, tenantId)));
+      const unsafeRole = selectedRoles.some((role) => !role ||
+        String(role.name || "").toUpperCase() === "PLATFORM_OWNER" ||
+        (role.permissions || []).some((key: string) => key === "*" || key.startsWith("platform.") || key === "system.admin_reset"));
+      if (unsafeRole) {
+        return res.status(400).json({ success: false, error: "لا يمكن إسناد دور يحتوي على صلاحيات المنصة أو صلاحيات الطوارئ إلى موظف مؤسسة" });
+      }
+      if (selectedRoles.filter((role) => role?.isSystemRole).length !== 1) {
+        return res.status(400).json({ success: false, error: "يجب اختيار دور نظامي أساسي واحد فقط مع أي أدوار إضافية" });
+      }
+    }
+
+    await (prisma as any).$transaction(async (tx: any) => {
+      if (profileChanged) {
+        const updated = await tx.user.updateMany({
+          where: { id, tenantUsers: { some: { tenantId } } },
+          data: { username }
+        });
+        if (!updated?.count) throw new Error("EMPLOYEE_NOT_FOUND");
+      }
+      if (statusChanged) {
+        const updated = await tx.tenantUser.updateMany({
+          where: { userId: id, tenantId },
+          data: { isActive }
+        });
+        if (!updated?.count) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
+      }
+      if (branchChanged) {
+        await tx.branchUser.deleteMany({ where: { tenantId, userId: id } });
+        await tx.branchUser.create({ data: { tenantId, branchId, userId: id, isDefault: true } });
+      }
+      if (roleChanged || branchChanged) {
+        await RoleService.assignUserRoles(tenantId, id, desiredRoleIds, branchId, tx);
+      }
+      if (overrideChanged) {
+        const validKeys = [...tenantPermissionKeys];
+        if (validKeys.length) {
+          await tx.userPermissionOverride.deleteMany({
+            where: { tenantId, userId: id, permission: { key: { in: validKeys } } }
+          });
+        }
+        for (const [permissionKey, effect] of desiredOverrides) {
+          const permission = await tx.permission.upsert({
+            where: { key: permissionKey },
+            create: {
+              key: permissionKey,
+              module: permissionKey.split(".")[0] || "general",
+              action: permissionKey.split(".")[2] || "custom"
+            },
+            update: {}
+          });
+          await tx.userPermissionOverride.create({
+            data: { tenantId, userId: id, permissionId: permission.id, effect }
+          });
+        }
+      }
+    });
+
+    PermissionService.invalidateUserCache(tenantId, id);
+    return res.json({
+      success: true,
+      message: "تم حفظ بيانات الموظف وحالته ودوره وفرعه واستثناءاته في عملية واحدة.",
+      data: { id, username, isActive, branchId, roleIds: desiredRoleIds, overrides: Object.fromEntries(desiredOverrides) }
+    });
+  } catch (error: any) {
+    const status = error?.message === "EMPLOYEE_NOT_FOUND" || error?.message === "EMPLOYEE_MEMBERSHIP_NOT_FOUND" ? 404 : 500;
+    return res.status(status).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/organization/users/:id/deactivate
+ * Safely deactivate only this tenant membership; never delete the global account.
+ */
+router.post("/users/:id/deactivate", requirePermission("users.delete"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id) return res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).tenantUser) {
+      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+    }
+    const result = await (prisma as any).tenantUser.updateMany({
+      where: { userId: id, tenantId },
+      data: { isActive: false }
+    });
+    if (!result?.count) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
+    PermissionService.invalidateUserCache(tenantId, id);
+    return res.json({ success: true, data: { id, isActive: false }, message: "تم تعطيل عضوية الموظف في هذه المؤسسة فقط" });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * PUT /api/organization/users/:id/branch
+ * Change the single branch assigned to a tenant user.
+ */
+router.put("/users/:id/branch", requirePermission("users.branch.assign"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const { branchId } = req.body;
+
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!id || !branchId || typeof branchId !== "string") {
+      res.status(400).json({ success: false, error: "معرف المستخدم والفرع مطلوبان" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+      return;
+    }
+
+    const [user, branch] = await Promise.all([
+      (prisma as any).user.findFirst({
+        where: { id, tenantUsers: { some: { tenantId } } },
+        select: { id: true }
+      }),
+      (prisma as any).branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true }
+      })
+    ]);
+    if (!user) {
+      res.status(404).json({ success: false, error: "المستخدم غير موجود" });
+      return;
+    }
+    if (!branch) {
+      res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
+      return;
+    }
+
+    const currentRoles = await RoleService.getUserRoles(tenantId, id);
+    await (prisma as any).$transaction(async (tx: any) => {
+      await tx.branchUser.deleteMany({ where: { tenantId, userId: id } });
+      await tx.branchUser.create({ data: { tenantId, branchId, userId: id, isDefault: true } });
+      if (currentRoles.length > 0) await RoleService.assignUserRoles(tenantId, id, currentRoles.map((binding) => binding.roleId), branchId, tx);
+    });
+    PermissionService.invalidateUserCache(tenantId, id);
+    res.json({ success: true, data: { userId: id, branchId }, message: "تم تحديث فرع الموظف بنجاح" });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -224,20 +687,12 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
       return;
     }
 
-    if (!prisma.isConnected || !prisma.isConnected() || !prisma.user) {
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).tenantUser) {
       res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
       return;
     }
-
-    const updateResult = await prisma.user.updateMany({
-      where: {
-        id,
-        tenantUsers: {
-          some: { tenantId },
-          every: { tenantId }
-        }
-      },
-      data: { isActive }
+    const updateResult = await (prisma as any).tenantUser.updateMany({
+      where: { userId: id, tenantId }, data: { isActive }
     });
 
     if (!updateResult || updateResult.count === 0) {
@@ -250,7 +705,7 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
 
     res.json({
       success: true,
-      message: isActive ? "تم تفعيل حساب المستخدم بنجاح" : "تم تعطيل حساب المستخدم وإلغاء جلساته الفعالة",
+      message: isActive ? "تم تفعيل عضوية المستخدم في المؤسسة بنجاح" : "تم تعطيل عضوية المستخدم في المؤسسة",
       data: { id, isActive }
     });
   } catch (error: any) {
@@ -265,27 +720,46 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
 router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId || 'default-tenant') as string;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     const { roleIds, branchId } = req.body;
 
-    if (!id) {
-      res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    if (!id || !Array.isArray(roleIds) || roleIds.some((roleId: unknown) => typeof roleId !== "string")) {
+      res.status(400).json({ success: false, error: "قائمة الأدوار غير صالحة" });
+      return;
+    }
+    if (!branchId || typeof branchId !== "string") {
+      res.status(400).json({ success: false, error: "يجب ربط أدوار الموظف بفرع واحد" });
+      return;
+    }
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).user || !(prisma as any).branch) {
+      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
       return;
     }
 
-    if (!Array.isArray(roleIds)) {
-      res.status(400).json({ success: false, error: "قائمة الأدوار غير صالحة" });
+    const [user, branch] = await Promise.all([
+      (prisma as any).user.findFirst({
+        where: { id, tenantUsers: { some: { tenantId } } },
+        select: { id: true }
+      }),
+      (prisma as any).branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true }
+      })
+    ]);
+    if (!user || !branch) {
+      res.status(404).json({ success: false, error: "المستخدم أو الفرع غير موجود ضمن المؤسسة" });
       return;
     }
 
     await RoleService.assignUserRoles(tenantId, id, roleIds, branchId);
     PermissionService.invalidateUserCache(tenantId, id);
 
-    res.json({
-      success: true,
-      message: "تم تحديث أدوار المستخدم بنجاح"
-    });
+    res.json({ success: true, message: "تم تحديث أدوار المستخدم ضمن الفرع المحدد بنجاح" });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }

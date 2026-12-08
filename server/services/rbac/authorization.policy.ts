@@ -1,3 +1,7 @@
+export function isTenantPermissionKey(permissionKey: string): boolean {
+  return typeof permissionKey === 'string' && permissionKey.trim().length > 0 && permissionKey !== '*' && !permissionKey.startsWith('platform.') && permissionKey !== 'system.admin_reset';
+}
+
 export interface PermissionOverride {
   permissionKey: string;
   effect: 'ALLOW' | 'DENY';
@@ -15,7 +19,7 @@ export function applyPermissionOverrides(
   const result = new Set<string>();
 
   for (const permission of basePermissions) {
-    if (typeof permission === 'string' && permission.trim() && permission !== '*') {
+    if (isTenantPermissionKey(permission)) {
       result.add(permission);
     }
   }
@@ -27,8 +31,7 @@ export function applyPermissionOverrides(
     if (
       !override ||
       typeof override.permissionKey !== 'string' ||
-      !override.permissionKey.trim() ||
-      override.permissionKey === '*'
+      !isTenantPermissionKey(override.permissionKey)
     ) continue;
 
     if (override.effect === 'DENY') {
@@ -56,5 +59,5 @@ export function hasEffectivePermission(
   permissions: ReadonlySet<string>,
   permissionKey: string
 ): boolean {
-  return permissionKey !== '*' && permissions.has(permissionKey);
+  return isTenantPermissionKey(permissionKey) && permissions.has(permissionKey);
 }

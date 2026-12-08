@@ -7,6 +7,7 @@ import {
 import { UnifiedBusinessWorkflowOrchestrator } from "@/services/orchestration/UnifiedBusinessWorkflowOrchestrator";
 import { AuditService } from "@/services/system/AuditService";
 import { ProjectionEventBus } from "@/services/system/ProjectionEventBus";
+import { unifiedTransport } from "@/shared/network/transport/unifiedTransport";
 
 export class BranchService {
   private static replicationListeners = new Set<(type: string, payload: any) => void>();
@@ -168,7 +169,35 @@ export class BranchService {
    * Retrieves all branches
    */
   static async getBranches(): Promise<Branch[]> {
-    await this.seedDefaultBranches();
+    const isOnline = typeof navigator !== "undefined" && navigator.onLine;
+    if (isOnline) {
+      const response = await unifiedTransport.get<any>("/api/organization/branches");
+      if (!response?.success || !Array.isArray(response.data)) {
+        throw new Error("تعذر تحميل الفروع المعتمدة من الخادم");
+      }
+
+      const cached = await db.branches.toArray();
+      const branches = response.data.map((remote: any) => {
+        const local = cached.find(item => item.id === remote.id);
+        return {
+          ...local,
+          ...remote,
+          address: remote.location || local?.address || "",
+          managerName: local?.managerName || "",
+          workingHours: local?.workingHours || "08:00 ص - 12:00 م",
+          allowedDiscount: local?.allowedDiscount ?? 5,
+          isMain: local?.isMain ?? false,
+          status: local?.status || "ONLINE",
+          createdAt: local?.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        } as Branch;
+      });
+      if (branches.length > 0) await db.branches.bulkPut(branches);
+      return branches;
+    }
+
+    // Offline reads use only the last server-synchronized Dexie cache.
+    // Never seed demo branches into a real tenant's branch list.
     return db.branches.toArray();
   }
 
@@ -247,7 +276,7 @@ export class BranchService {
   static async saveBranch(branch: Partial<Branch>): Promise<string> {
     const isNew = !branch.id;
     const now = new Date().toISOString();
-    const id = branch.id || `BRH-${Date.now()}`;
+    let id = branch.id || `BRH-${Date.now()}`;
 
     // Validate uniqueness of code on creation
     if (isNew && branch.code) {
@@ -273,6 +302,32 @@ export class BranchService {
       createdAt: branch.createdAt || now,
       updatedAt: now,
     };
+
+    // Branch administration is server-owned. Dexie remains a synchronized offline cache.
+    if (typeof navigator === "undefined" || !navigator.onLine) {
+      throw new Error("إدارة الفروع تتطلب الاتصال بالخادم؛ يمكن عرض الفروع المخزنة مؤقتاً دون اتصال.");
+    }
+    const serverResponse = isNew
+      ? await unifiedTransport.post<any>("/api/organization/branches", {
+          code: payload.code,
+          name: payload.name,
+          location: payload.location,
+          phone: payload.phone
+        })
+      : await unifiedTransport.put<any>(`/api/organization/branches/${id}`, {
+          code: payload.code,
+          name: payload.name,
+          location: payload.location,
+          phone: payload.phone,
+          isActive: payload.isActive
+        });
+    if (!serverResponse?.success || (isNew && !serverResponse.data?.id)) {
+      throw new Error(serverResponse?.error || "فشل حفظ بيانات الفرع على الخادم");
+    }
+    if (isNew) {
+      payload.id = serverResponse.data.id;
+      id = serverResponse.data.id;
+    }
 
     // If marked as isMain, clear isMain on other branches
     if (payload.isMain) {

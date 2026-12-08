@@ -10,20 +10,18 @@ export const PermissionMatrix: React.FC = () => {
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [activeModuleFilter, setActiveModuleFilter] = useState<string>('ALL');
   const [isLoading, setIsLoading] = useState(false);
+  const [matrix, setMatrix] = useState<Record<string, Record<string, boolean>>>({});
+  const [isSavingRoleId, setIsSavingRoleId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   const fetchMatrixData = async () => {
     setIsLoading(true);
     try {
-      const [pJson, rJson] = await Promise.all([
-        unifiedTransport.get<any>('/api/rbac/permissions'),
-        unifiedTransport.get<any>('/api/rbac/roles')
-      ]);
-
-      if (pJson && pJson.data?.permissions) {
-        setPermissions(pJson.data.permissions);
-      }
-      if (rJson && rJson.data) {
-        setRoles(rJson.data);
+      const response = await unifiedTransport.get<any>('/api/rbac/matrix');
+      if (response?.success && response.data) {
+        setPermissions(response.data.permissions || []);
+        setRoles(response.data.roles || []);
+        setMatrix(response.data.matrix || {});
       }
     } catch (e) {
       console.warn('[Matrix] error fetching data:', e);
@@ -44,12 +42,40 @@ export const PermissionMatrix: React.FC = () => {
 
   const hasPermission = (role: RoleItem, permKey: string): boolean => {
     const canonical = resolveCanonicalPermission(permKey);
-    if (!canonical || canonical === '*') return false;
-    return role.permissions.some(
-      permission =>
-        permission !== '*' &&
-        resolveCanonicalPermission(permission) === canonical
-    );
+    if (!canonical || canonical === '*' || canonical.startsWith('platform.') || canonical === 'system.admin_reset') return false;
+    return matrix[role.name]?.[canonical] === true;
+  };
+
+  const handleTogglePermission = async (role: RoleItem, permissionKey: string) => {
+    if (role.isSystemRole || isSavingRoleId) return;
+    const current = Object.entries(matrix[role.name] || {})
+      .filter(([, granted]) => granted)
+      .map(([key]) => key);
+    const next = current.includes(permissionKey)
+      ? current.filter(key => key !== permissionKey)
+      : [...current, permissionKey];
+
+    setIsSavingRoleId(role.id);
+    setFeedback(null);
+    try {
+      const response = await unifiedTransport.put<any>(`/api/rbac/matrix/${role.id}`, { permissions: next });
+      if (!response?.success) throw new Error(response?.error || 'تعذر حفظ المصفوفة');
+      setMatrix(previous => ({
+        ...previous,
+        [role.name]: Object.fromEntries(
+          permissions.map(permission => [permission.key, next.includes(permission.key)])
+        )
+      }));
+      setRoles(previous => previous.map(item =>
+        item.id === role.id ? { ...item, permissions: next } : item
+      ));
+      setFeedback('تم حفظ صلاحيات الدور بنجاح.');
+    } catch (error: any) {
+      setFeedback(error?.message || 'فشل حفظ الصلاحيات؛ لم يتم اعتماد التغيير.');
+      await fetchMatrixData();
+    } finally {
+      setIsSavingRoleId(null);
+    }
   };
 
   return (
@@ -70,6 +96,12 @@ export const PermissionMatrix: React.FC = () => {
           <RefreshCw size={16} className={isLoading ? 'animate-spin' : ''} />
         </button>
       </div>
+
+      {feedback && (
+        <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700">
+          {feedback}
+        </div>
+      )}
 
       {/* Module filter tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
@@ -140,15 +172,16 @@ export const PermissionMatrix: React.FC = () => {
                     return (
                       <td key={role.id} className="p-3 text-center">
                         <div className="flex items-center justify-center">
-                          {allowed ? (
-                            <div className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-200" title="ممنوح">
-                              <Check size={13} strokeWidth={3} />
-                            </div>
-                          ) : (
-                            <div className="w-6 h-6 rounded-lg bg-slate-50 text-slate-300 flex items-center justify-center" title="محجوب">
-                              <X size={13} />
-                            </div>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePermission(role, perm.key)}
+                            disabled={role.isSystemRole || isSavingRoleId !== null}
+                            aria-label={`${allowed ? 'إلغاء' : 'منح'} ${perm.key} للدور ${role.name}`}
+                            title={role.isSystemRole ? 'أدوار النظام للعرض فقط' : 'اضغط لتغيير الصلاحية وحفظها'}
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center border transition-colors disabled:cursor-not-allowed ${allowed ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-slate-50 text-slate-300 border-transparent'} ${role.isSystemRole ? 'opacity-70' : 'hover:border-emerald-300'}`}
+                          >
+                            {allowed ? <Check size={13} strokeWidth={3} /> : <X size={13} />}
+                          </button>
                         </div>
                       </td>
                     );
@@ -179,7 +212,7 @@ export const PermissionMatrix: React.FC = () => {
         </div>
 
         <div className="text-slate-400 font-medium">
-          يتم تطبيق الصلاحيات بشكل فوري على مستوى الواجهة والـ API.
+          أدوار النظام للعرض فقط؛ تغييرات الأدوار المخصصة تُحفظ على الخادم وتُبطل ذاكرة الصلاحيات.
         </div>
       </div>
     </div>

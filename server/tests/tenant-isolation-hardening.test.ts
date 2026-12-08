@@ -5,30 +5,87 @@ import { getTenantScopedPrisma, isTenantOwnedModel } from '../database/tenantPri
 
 // Mock prisma database client
 vi.mock('../database/prisma.js', () => {
+  const customRoles = new Map<string, any>();
+  const userRoleRows: any[] = [];
+  const overrideRows: any[] = [];
+  const permissions = new Map<string, any>();
   const mockPrisma: any = {
     isConnected: vi.fn(() => true),
+    $transaction: vi.fn(async (callback: (tx: any) => Promise<any>) => callback(mockPrisma)),
     userPermissionOverride: {
-      upsert: vi.fn(),
-      deleteMany: vi.fn(),
-      findMany: vi.fn(),
+      upsert: vi.fn(async ({ where, create, update }: any) => {
+        const existing = overrideRows.find(row =>
+          row.userId === where.userId_permissionId_tenantId.userId &&
+          row.permissionId === where.userId_permissionId_tenantId.permissionId &&
+          row.tenantId === where.userId_permissionId_tenantId.tenantId
+        );
+        if (existing) existing.effect = update.effect;
+        else {
+          const permissionId = where.userId_permissionId_tenantId.permissionId;
+          const permission = Array.from(permissions.values()).find((p: any) => p.id === permissionId) ||
+            await mockPrisma.permission.findUnique({ where: { id: permissionId } });
+          overrideRows.push({ ...create, permissionId, permission });
+        }
+        return existing || overrideRows[overrideRows.length - 1];
+      }),
+      deleteMany: vi.fn(async ({ where }: any) => {
+        for (let i = overrideRows.length - 1; i >= 0; i--) {
+          if (overrideRows[i].userId === where.userId &&
+              overrideRows[i].permissionId === where.permissionId &&
+              overrideRows[i].tenantId === where.tenantId) overrideRows.splice(i, 1);
+        }
+        return { count: overrideRows.length };
+      }),
+      findMany: vi.fn(async ({ where }: any) => overrideRows.filter(row =>
+        row.userId === where.userId && row.tenantId === where.tenantId
+      )),
       create: vi.fn(),
     },
     permission: {
-      findUnique: vi.fn(),
-      create: vi.fn(),
+      findUnique: vi.fn(async ({ where }: any) => permissions.get(where.key) || null),
+      create: vi.fn(async ({ data }: any) => {
+        const permission = { id: `perm-${data.key}`, ...data };
+        permissions.set(data.key, permission);
+        return permission;
+      }),
+      upsert: vi.fn(async ({ where, create }: any) => {
+        const existing = permissions.get(where.key);
+        if (existing) return existing;
+        const permission = { id: `perm-${where.key}`, ...create };
+        permissions.set(where.key, permission);
+        return permission;
+      }),
     },
     customRole: {
-      findUnique: vi.fn(),
-      create: vi.fn(),
+      findUnique: vi.fn(async ({ where }: any) => customRoles.get(where.id) || null),
+      create: vi.fn(async ({ data }: any) => {
+        const role = { id: `role-${data.tenantId}-${data.name}`, ...data, permissions: [] };
+        customRoles.set(role.id, role);
+        return role;
+      }),
       update: vi.fn(),
       delete: vi.fn(),
-      findMany: vi.fn(),
+      findMany: vi.fn(async () => Array.from(customRoles.values())),
     },
-    userRole: {
+    rolePermission: {
       create: vi.fn(),
       deleteMany: vi.fn(),
-      findMany: vi.fn(),
     },
+    userRole: {
+      create: vi.fn(async ({ data }: any) => {
+        const record = { id: `binding-${userRoleRows.length + 1}`, ...data, role: customRoles.get(data.roleId) };
+        userRoleRows.push(record);
+        return record;
+      }),
+      deleteMany: vi.fn(async ({ where }: any) => {
+        for (let i = userRoleRows.length - 1; i >= 0; i--) {
+          if (userRoleRows[i].userId === where.userId && userRoleRows[i].tenantId === where.tenantId) userRoleRows.splice(i, 1);
+        }
+        return { count: userRoleRows.length };
+      }),
+      findMany: vi.fn(async ({ where }: any) => userRoleRows.filter(row => row.userId === where.userId && row.tenantId === where.tenantId)),
+    },
+    user: { update: vi.fn() },
     deviceRegistration: {
       upsert: vi.fn(),
       create: vi.fn(),
@@ -56,12 +113,13 @@ vi.mock('../database/prisma.js', () => {
     },
     branchUser: {
       create: vi.fn(),
-      findFirst: vi.fn(),
+      findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn(),
     },
     tenantUser: {
-      findUnique: vi.fn(),
+      findUnique: vi.fn().mockResolvedValue({ role: "CASHIER" }),
       findFirst: vi.fn(),
+      update: vi.fn(),
     },
   };
   return { prisma: mockPrisma };
@@ -112,6 +170,28 @@ describe('Hardening: Tenant Isolation & Integrity Tests', () => {
       );
     });
 
+    it('persists a primary system role through TenantUser and does not create a global UserRole binding', async () => {
+      await RoleService.assignUserRoles('tenant-A', 'user-system-1', ['sys-role-cashier']);
+
+      expect((prisma as any).tenantUser.update).toHaveBeenCalledWith({
+        where: { tenantId_userId: { tenantId: 'tenant-A', userId: 'user-system-1' } },
+        data: { role: 'CASHIER' }
+      });
+      expect((prisma as any).tenantUser.update).toHaveBeenCalledWith({
+        where: { tenantId_userId: { tenantId: 'tenant-A', userId: 'user-system-1' } },
+        data: { role: 'CASHIER' }
+      });
+      expect((prisma as any).user.update).not.toHaveBeenCalled();
+      expect((prisma as any).userRole.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects platform owner assignment to a tenant user', async () => {
+      await expect(
+        RoleService.assignUserRoles('tenant-A', 'user-system-2', ['sys-role-platform-owner'])
+      ).rejects.toThrow(/PLATFORM_ROLE_ASSIGNMENT_FORBIDDEN/);
+      expect((prisma as any).userRole.create).not.toHaveBeenCalled();
+    });
+
     it('NEGATIVE: assignUserRoles and getUserRoles fail without tenantId', async () => {
       await expect(
         RoleService.assignUserRoles('', 'user-1', ['some-role'])
@@ -127,6 +207,7 @@ describe('Hardening: Tenant Isolation & Integrity Tests', () => {
     it('NEGATIVE: Tenant A cannot read/write/delete Tenant B override', async () => {
       const permKey = 'sales.discount.apply';
       (prisma as any).permission.findUnique.mockResolvedValue({ id: 'perm-1', key: permKey });
+      (prisma as any).permission.upsert.mockResolvedValue({ id: 'perm-1', key: permKey });
 
       // Tenant A creates an ALLOW override
       await RoleService.setUserPermissionOverride('tenant-A', 'user-common-id', permKey, 'ALLOW');
