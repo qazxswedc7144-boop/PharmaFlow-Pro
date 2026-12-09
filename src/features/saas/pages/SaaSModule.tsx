@@ -72,16 +72,9 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const [registrationError, setRegistrationError] = useState('');
 
   // ACTIVE TENANT SUBSCRIPTION STATUS (FOR PHASE 5.1 TRIAL MONITOR)
-  const [subLimitData, setSubLimitData] = useState<any>({
-    allowed: false,
-    current: 0,
-    limit: 200,
-    status: "UNKNOWN",
-    plan: "TRIAL",
-    isBlocked: true,
-    isWarning: false,
-    reason: "لم يتم التحقق من الاشتراك بعد."
-  });
+  const [subLimitData, setSubLimitData] = useState<any>(null);
+  const [isLoadingSubscription, setIsLoadingSubscription] = useState(true);
+  const [subscriptionError, setSubscriptionError] = useState<string>('');
 
   const availableScopes = [
     { code: 'fhir.read', label: 'قراءة السجلات الطبية (FHIR R4)' },
@@ -149,25 +142,34 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
    * Read the authenticated tenant's subscription from the server source of truth.
    */
   const fetchSubscriptionLimitStatus = async () => {
-    if (!tenantId) return;
+    setIsLoadingSubscription(true);
+    setSubscriptionError('');
+    setSubLimitData(null);
+    if (!tenantId) {
+      setSubscriptionError('تعذر تحديد المؤسسة من جلسة المستخدم؛ حالة الاشتراك غير متحقق منها.');
+      setIsLoadingSubscription(false);
+      return;
+    }
     try {
       const response: any = await unifiedTransport.get('/api/saas/subscription-status');
       const data = response?.data;
-      if (response?.success && data) {
-        setSubLimitData({
-          allowed: data.allowed,
-          current: data.currentUsage,
-          limit: data.transactionLimit,
-          status: data.subscriptionStatus,
-          plan: data.plan,
-          isBlocked: data.isBlocked,
-          isWarning: data.isWarning,
-          reason: data.reason || ""
-        });
+      const hasVerifiedPayload = response?.success === true &&
+        data && typeof data.subscriptionStatus === 'string' &&
+        typeof data.plan === 'string' &&
+        typeof data.currentUsage === 'number' &&
+        typeof data.transactionLimit === 'number' &&
+        typeof data.allowed === 'boolean' &&
+        typeof data.isBlocked === 'boolean';
+      if (!hasVerifiedPayload) {
+        setSubscriptionError(response?.message || 'لم يقدم الخادم بيانات اشتراك مكتملة يمكن التحقق منها.');
+        return;
       }
+      setSubLimitData(data);
     } catch (err) {
-      console.warn("تعذر التحقق من الاشتراك من الخادم؛ لن يتم استخدام بيانات ترخيص محلية.", err);
-      setSubLimitData((current: any) => ({ ...current, allowed: false, isBlocked: true, status: "UNVERIFIED" }));
+      console.warn("تعذر التحقق من الاشتراك من الخادم.", err);
+      setSubscriptionError('تعذر التحقق من الاشتراك من الخادم؛ لا يمكن تأكيد حالة الباقة أو حدودها.');
+    } finally {
+      setIsLoadingSubscription(false);
     }
   };
 
@@ -428,7 +430,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
         </div>
         <div className="flex gap-2">
           <span className="text-xs bg-indigo-500/15 text-indigo-300 font-bold px-3 py-1.5 rounded-xl border border-indigo-500/30">
-            DALLAH_HOSPITAL_GROUP • فعال
+            بيانات المؤسسة المرتبطة بالجلسة
           </span>
           <span className="text-xs bg-emerald-500/15 text-emerald-300 font-bold px-3 py-1.5 rounded-xl border border-emerald-500/30">
             Tenant: {tenantId}
@@ -472,45 +474,62 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
             exit={{ opacity: 0, y: -10 }}
             className="space-y-8"
           >
-            {/* Subscription Limit Enforcer Visual Monitor (Trial Limit Enforcer Phase 5.1 Preview) */}
-            <div className={`p-5 rounded-2xl border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
-              subLimitData.isBlocked
-                ? 'bg-red-50 dark:bg-red-950/20 border-red-200 text-red-800 dark:text-red-200'
-                : subLimitData.isWarning
-                  ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 text-amber-800 dark:text-amber-200'
-                  : 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 text-emerald-800 dark:text-emerald-200'
-            }`}>
-              <div className="space-y-2 flex-grow">
-                <div className="flex items-center gap-2.5">
-                  {subLimitData.isBlocked ? (
-                    <AlertCircle size={22} className="text-red-600" />
-                  ) : (
-                    <Activity size={22} className="text-amber-600" />
-                  )}
-                  <h4 className="font-extrabold text-sm md:text-base">حدود الباقة وحالة الاستخدام للمؤسسة الحالية</h4>
-                </div>
-                <p className="text-xs text-slate-500 dark:text-gray-300">
-                  {subLimitData.plan === 'TRIAL' ? <>الخطة التجريبية تسمح بـ <strong>200 عملية</strong>، وتبدأ رسالة التحذير عند <strong>180 عملية</strong>.</> : <>حد العمليات في هذه الباقة: <strong>{subLimitData.limit === -1 ? 'غير محدود' : subLimitData.limit}</strong>.</>} حالة الحظر والتجديد يحددها الخادم.
-                </p>
-                <div className="w-full bg-slate-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden mt-3 max-w-xl">
-                  <div 
-                    className={`h-full transition-all duration-500 ${
-                      subLimitData.isBlocked ? 'bg-red-600' : subLimitData.isWarning ? 'bg-amber-500' : 'bg-emerald-500'
-                    }`} 
-                    style={{ width: `${subLimitData.limit === -1 ? 100 : Math.min(100, (subLimitData.current / Math.max(1, subLimitData.limit)) * 100)}%` }}
-                  />
-                </div>
-                <span className="text-[11px] font-mono block mt-1 font-bold">
-                  الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.current}</span>{subLimitData.limit === -1 ? ' عملية (غير محدود)' : ` / ${subLimitData.limit} حركة`}.
-                </span>
+            {/* Subscription data is displayed only after a verified server response. */}
+            {isLoadingSubscription ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
+                جارٍ التحقق من اشتراك المؤسسة من الخادم...
               </div>
-              
-              <div className="shrink-0 flex flex-col items-center justify-center p-3 bg-white dark:bg-gray-800 rounded-xl border border-slate-100 dark:border-gray-700 text-center shadow-xs">
-                <span className="text-[10px] text-slate-400 font-bold">رخصة الخيار</span>
-                <span className="text-sm font-black text-slate-700 dark:text-white mt-1">{subLimitData.plan} / {subLimitData.status}</span>
-
+            ) : subscriptionError || !subLimitData ? (
+              <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                {subscriptionError || 'حالة الاشتراك غير متحقق منها. لا تتوفر بيانات موثوقة للعرض.'}
               </div>
-            </div>
+            ) : (
+              <>
+                <div className={`p-5 rounded-2xl border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
+                  subLimitData.isBlocked ? 'bg-red-50 dark:bg-red-950/20 border-red-200 text-red-800 dark:text-red-200'
+                    : subLimitData.isWarning ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 text-amber-800 dark:text-amber-200'
+                    : 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 text-emerald-800 dark:text-emerald-200'
+                }`}>
+                  <div className="space-y-2 flex-grow">
+                    <div className="flex items-center gap-2.5">
+                      {subLimitData.isBlocked ? <AlertCircle size={22} className="text-red-600" /> : <Activity size={22} className="text-emerald-600" />}
+                      <h4 className="font-extrabold text-sm md:text-base">حدود الباقة وحالة الاستخدام للمؤسسة الحالية</h4>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-gray-300">
+                      حد العمليات المعتمد من الخادم: <strong>{subLimitData.transactionLimit === -1 ? 'غير محدود' : subLimitData.transactionLimit}</strong>
+                      {typeof subLimitData.warningThreshold === 'number' && subLimitData.warningThreshold > 0 ? <> · حد التحذير: <strong>{subLimitData.warningThreshold}</strong></> : null}
+                    </p>
+                    <div className="w-full bg-slate-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden mt-3 max-w-xl">
+                      <div className={`h-full transition-all duration-500 ${subLimitData.isBlocked ? 'bg-red-600' : subLimitData.isWarning ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                        style={{ width: `${subLimitData.transactionLimit === -1 ? 100 : Math.min(100, (subLimitData.currentUsage / Math.max(1, subLimitData.transactionLimit)) * 100)}%` }} />
+                    </div>
+                    <span className="text-[11px] font-mono block mt-1 font-bold">
+                      الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.currentUsage}</span>{subLimitData.transactionLimit === -1 ? ' عملية (غير محدود)' : ` / ${subLimitData.transactionLimit} حركة`}.
+                    </span>
+                  </div>
+                  <div className="shrink-0 flex flex-col items-center justify-center p-3 bg-white dark:bg-gray-800 rounded-xl border border-slate-100 dark:border-gray-700 text-center shadow-xs">
+                    <span className="text-[10px] text-slate-400 font-bold">حالة الاشتراك</span>
+                    <span className="text-sm font-black text-slate-700 dark:text-white mt-1">{subLimitData.planName || subLimitData.plan} / {subLimitData.subscriptionStatus}</span>
+                  </div>
+                </div>
+                <section id="enterprise-plan-panel" className="rounded-3xl border border-slate-100 bg-white p-6 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
+                  <div className="mb-4 flex items-center gap-2.5 text-indigo-600 dark:text-indigo-400">
+                    <Award size={22} />
+                    <h3 className="text-base font-black">تفاصيل اشتراك المؤسسة والترخيص</h3>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">اسم المؤسسة</span><strong>{subLimitData.tenantName || 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">الباقة</span><strong>{subLimitData.planName || subLimitData.plan || 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حالة الاشتراك</span><strong>{subLimitData.subscriptionStatus || 'غير متحقق منها'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ البداية</span><strong>{subLimitData.startsAt ? new Date(subLimitData.startsAt).toLocaleDateString('ar') : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ الانتهاء</span><strong>{subLimitData.expiresAt ? new Date(subLimitData.expiresAt).toLocaleDateString('ar') : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد الفروع</span><strong>{typeof subLimitData.maxBranches === 'number' ? (subLimitData.maxBranches === -1 ? 'غير محدود' : subLimitData.maxBranches) : 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد المستخدمين</span><strong>{typeof subLimitData.maxUsers === 'number' ? (subLimitData.maxUsers === -1 ? 'غير محدود' : subLimitData.maxUsers) : 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد العمليات</span><strong>{subLimitData.transactionLimit === -1 ? 'غير محدود' : subLimitData.transactionLimit}</strong></div>
+                  </div>
+                </section>
+              </>
+            )}
 
             {/* START OF PRE-LAUNCH ENTERPRISE CORE ADDITIONS (PHASE 5.2) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 mt-3">
@@ -736,7 +755,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                 </div>
               </div>
             </div>
-            {/* END OF PRE-LAUNCH ENTERPRISE CORE ADDITIONS (PHASE 5.2) */}
+
 
             {/* Platform Metrics Dashboard */}
             <div className="space-y-4">
@@ -792,16 +811,6 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                       <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">{platformMetrics.activeSubscriptions}</span>
                       <span className="p-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-500 rounded-lg">
                         <Award size={16} />
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-slate-100 dark:border-gray-700/60 shadow-xs flex flex-col justify-between">
-                    <span className="text-[11px] text-slate-400 font-bold block">إيرادات المنصة الكلية</span>
-                    <div className="flex justify-between items-end mt-2">
-                      <span className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono">${platformMetrics.revenue}</span>
-                      <span className="p-1.5 bg-pink-50 dark:bg-pink-950/40 text-pink-500 rounded-lg">
-                        <DollarSign size={16} />
                       </span>
                     </div>
                   </div>
