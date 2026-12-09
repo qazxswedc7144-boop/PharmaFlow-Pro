@@ -244,6 +244,17 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("continues to block an ordinary active tenant user without a subscription", async () => {
+    mocks.userFindUnique.mockResolvedValue({ role: "TENANT_ADMIN", isActive: true });
+    mocks.subscriptionFindFirst.mockResolvedValue(null);
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test", "tenant-admin")).resolves.toMatchObject({
+      allowed: false, current: 0, limit: 0, status: "EXPIRED", blockReason: "NO_ACTIVE_SUBSCRIPTION",
+    });
+    expect(mocks.userFindUnique).toHaveBeenCalledWith({
+      where: { id: "tenant-admin" }, select: { role: true, isActive: true },
+    });
+  });
+
   it("fails closed when a tenant has no active subscription", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue(null);
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
