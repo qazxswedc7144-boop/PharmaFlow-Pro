@@ -27,6 +27,21 @@ export function isVerifiedSubscriptionPayload(response: any): boolean {
     typeof data.isBlocked === 'boolean';
 }
 
+export type SubscriptionDisplayState = 'loading' | 'error' | 'empty' | 'unverified' | 'success';
+
+export function getSubscriptionDisplayState(input: {
+  loading: boolean;
+  error: string;
+  empty: boolean;
+  data: unknown;
+}): SubscriptionDisplayState {
+  if (input.loading) return 'loading';
+  if (input.error) return 'error';
+  if (input.empty) return 'empty';
+  if (!input.data) return 'unverified';
+  return 'success';
+}
+
 interface SaaSModuleProps {
   onNavigate?: (view: string) => void;
 }
@@ -420,6 +435,12 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   };
 
   const delay = (ms: number) => new Promise(res => setTimeout(res, ms));
+  const subscriptionDisplayState = getSubscriptionDisplayState({
+    loading: isLoadingSubscription,
+    error: subscriptionError,
+    empty: subscriptionEmpty,
+    data: subLimitData,
+  });
 
   return (
     <div className="space-y-7 text-right" dir="rtl">
@@ -483,19 +504,19 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
             className="space-y-8"
           >
             {/* Subscription data is displayed only after a verified server response. */}
-            {isLoadingSubscription ? (
+            {subscriptionDisplayState === 'loading' ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
                 جارٍ التحقق من اشتراك المؤسسة من الخادم...
               </div>
-            ) : subscriptionError ? (
+            ) : subscriptionDisplayState === 'error' ? (
               <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
                 {subscriptionError}
               </div>
-            ) : subscriptionEmpty ? (
+            ) : subscriptionDisplayState === 'empty' ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
                 لا يوجد سجل اشتراك للمؤسسة في استجابة الخادم.
               </div>
-            ) : !subLimitData ? (
+            ) : subscriptionDisplayState === 'unverified' ? (
               <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
                 حالة الاشتراك غير متحقق منها؛ لا يمكن عرض حالة نشطة أو حدود افتراضية.
               </div>
