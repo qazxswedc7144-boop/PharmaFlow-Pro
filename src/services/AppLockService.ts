@@ -1,5 +1,22 @@
 export class AppLockService {
   private isLocked = false;
+  private passwordCredential: { salt: Uint8Array; hash: Uint8Array } | null = null;
+
+  private async derivePasswordHash(password: string, salt: Uint8Array): Promise<Uint8Array> {
+    const key = await globalThis.crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(password),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    );
+    const bits = await globalThis.crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt, iterations: 310_000, hash: "SHA-256" },
+      key,
+      256
+    );
+    return new Uint8Array(bits);
+  }
   private lastActivityTime = Date.now();
   private settings = {
     is_enabled: false,
@@ -50,7 +67,43 @@ export class AppLockService {
 
   isSimpleLockEnabled() { return this.settings.isSimpleLockEnabled; }
   verifySimplePin(pin: string) { return pin === this.settings.simplePin; }
-  verifyPassword(_pass: string) { return true; }
+  async setPasswordCredential(password: string): Promise<boolean> {
+    if (typeof password !== "string" || password.length === 0 || !globalThis.crypto?.subtle) {
+      this.passwordCredential = null;
+      return false;
+    }
+    try {
+      const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+      const hash = await this.derivePasswordHash(password, salt);
+      this.passwordCredential = { salt, hash };
+      return true;
+    } catch {
+      this.passwordCredential = null;
+      return false;
+    }
+  }
+
+  clearPasswordCredential() {
+    this.passwordCredential = null;
+  }
+
+  async verifyPassword(password: string): Promise<boolean> {
+    const credential = this.passwordCredential;
+    if (!credential || typeof password !== "string" || password.length === 0 || !globalThis.crypto?.subtle) {
+      return false;
+    }
+    try {
+      const candidate = await this.derivePasswordHash(password, credential.salt);
+      if (candidate.length !== credential.hash.length) return false;
+      let difference = 0;
+      for (let index = 0; index < candidate.length; index += 1) {
+        difference |= candidate[index] ^ credential.hash[index];
+      }
+      return difference === 0;
+    } catch {
+      return false;
+    }
+  }
   setSimpleLockEnabled(val: boolean) { this.settings.isSimpleLockEnabled = val; }
   setSimplePin(pin: string) { this.settings.simplePin = pin; }
   enableSecurity(username?: string, _password?: string, mode?: string) { 
