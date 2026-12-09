@@ -107,8 +107,10 @@ describe("P2 authentication hardening", () => {
   it("locks and verifies only an active non-empty simple PIN", () => {
     const lock = new AppLockService();
     lock.getSettings().is_enabled = true;
-    lock.setSimplePin("4826");
+    lock.setSimplePin("  ");
     lock.setSimpleLockEnabled(true);
+    expect(lock.hasUnlockCredential()).toBe(false);
+    lock.setSimplePin("4826");
     (lock as any).lastActivityTime = Date.now() - 10 * 60 * 1000;
 
     expect(lock.hasUnlockCredential()).toBe(true);
@@ -141,6 +143,19 @@ describe("P2 authentication hardening", () => {
     await signOutFromLockScreen(signOut, onUnlock, navigateToLogin);
 
     expect(signOut).toHaveBeenCalledOnce();
+    expect(onUnlock).toHaveBeenCalledOnce();
+    expect(navigateToLogin).toHaveBeenCalledOnce();
+  });
+
+  it("still exits LockScreen when sign-out rejects after local session cleanup", async () => {
+    const signOut = vi.fn().mockRejectedValue(new Error("remote revoke unavailable"));
+    const onUnlock = vi.fn();
+    const navigateToLogin = vi.fn();
+    const { signOutFromLockScreen } = await import("../../src/layouts/LockScreen.js");
+
+    await expect(signOutFromLockScreen(signOut, onUnlock, navigateToLogin)).rejects.toThrow(
+      "remote revoke unavailable"
+    );
     expect(onUnlock).toHaveBeenCalledOnce();
     expect(navigateToLogin).toHaveBeenCalledOnce();
   });
