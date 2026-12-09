@@ -96,6 +96,22 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
   }
 }
 
+/**
+ * Resolve the startup authentication setting without allowing persisted
+ * configuration to disable authentication in production.
+ */
+export function resolveBootAuthenticationEnabled(item: unknown): boolean {
+  const requested = item === false ||
+    (typeof item === 'object' && item !== null && (item as any)?.value === false)
+    ? false
+    : true;
+  return TokenProvider.resolveAuthenticationEnabled(requested);
+}
+
+export function shouldUseLocalAuthenticationBypass(authEnabled: boolean): boolean {
+  return !import.meta.env.PROD && !authEnabled;
+}
+
 // Lazy loading views
 const PurchasesView = lazyWithRetry(() => import('@features/purchases/pages/PurchasesInvoice'));
 const SalesModule = lazyWithRetry(() => import('@features/sales/pages/SalesModule'));
@@ -334,20 +350,21 @@ function MainLayout() {
             configurationService.get<boolean>('authenticationEnabled').catch(() => null),
             new Promise<null>((res) => setTimeout(() => res(null), 1500))
           ]);
-          if (item === false) {
-            authEnabled = false;
-          } else if (typeof item === 'object' && item !== null && (item as any)?.value === false) {
-            authEnabled = false;
-          }
+          authEnabled = resolveBootAuthenticationEnabled(item);
         } catch {
-          authEnabled = true;
+          authEnabled = TokenProvider.resolveAuthenticationEnabled(true);
+        }
+
+        if (import.meta.env.PROD) {
+          // Production always follows the JWT path and removes any legacy local-admin artifacts.
+          TokenProvider.clearLocalBypassArtifacts();
         }
         configurationService.set('pharmaflow_auth_enabled', authEnabled ? 'true' : 'false').catch(() => {});
 
         // Do not let delayed startup validation overwrite a login completed while boot was awaiting storage/configuration.
         if (preserveNewAuthenticatedSession()) return;
-        
-        if (!authEnabled) {
+
+        if (shouldUseLocalAuthenticationBypass(authEnabled)) {
           // 2. IF FALSE: Bypass all network checks, initialize local administrator mocks, and resolve <MainApplication />
           const BYPASS_USER: User = {
             id: "local-admin",
