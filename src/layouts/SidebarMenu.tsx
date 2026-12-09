@@ -14,6 +14,10 @@ import { useUI } from '@/contexts/AppContext';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { can, isPlatformOwnerUser } from '@/utils/permissions';
 
+export function shouldShowSaaSPortalLink(profile: unknown): boolean {
+  return isPlatformOwnerUser(profile);
+}
+
 interface SidebarMenuProps {
   isOpen: boolean;
   onClose: () => void;
@@ -250,7 +254,7 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
                       <Settings size={16} className="text-emerald-600 dark:text-emerald-400" />
                       <span>الإعدادات</span>
                     </button>
-                    {isPlatformOwnerUser(profile) && (
+                    {shouldShowSaaSPortalLink(profile) && (
                       <button
                         onClick={() => handleNavClick('saas-portal')}
                         className="w-full text-right text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-white dark:bg-gray-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 p-2.5 rounded-lg border border-indigo-100 dark:border-indigo-700/60 transition-colors flex items-center gap-2.5 cursor-pointer"
