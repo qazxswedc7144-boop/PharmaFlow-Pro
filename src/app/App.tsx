@@ -147,7 +147,7 @@ import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { completeLoginNavigation, hasAuthenticatedSessionChangedSinceBoot, shouldDeferAuthenticatedNavigation } from '@features/auth/utils/loginNavigation';
 import { useAuthStore } from '@/store/authStore';
-import { attemptNavigation, isSubscriptionRecoveryRoute, resolveNavigationTarget } from '@/utils/navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, isSubscriptionRecoveryRoute, resolveNavigationTarget } from '@/utils/navigationPermissions';
 import { isPlatformOwnerUser } from '@/utils/permissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
@@ -809,8 +809,7 @@ function MainLayout() {
   }, [bgSyncInterval]);
 
   const handleNav = useCallback((view: string, params: any = null, options?: { replace?: boolean; allowSubscriptionRecovery?: boolean }) => {
-    const isRecoveryNavigation = options?.allowSubscriptionRecovery === true && isSubscriptionRecoveryRoute(view, params) &&
-      (view !== 'saas-portal' || isPlatformOwner);
+    const isRecoveryNavigation = canNavigateToSubscriptionRecovery(view, params, options?.allowSubscriptionRecovery === true, isPlatformOwner);
     if (!permissionsLoaded && !['login', 'privacy', 'terms', '403'].includes(view) && !isRecoveryNavigation) return;
     if (!isRecoveryNavigation && !attemptNavigation(view, hasPermission, hasAnyPermission, () => addToast('لا توجد صلاحية', 'error'))) {
       return;
