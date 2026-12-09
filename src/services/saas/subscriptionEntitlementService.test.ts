@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 
 vi.mock('./usageMeterService', () => ({
   UsageMeterService: { getAuthoritativeUsageCount: vi.fn().mockResolvedValue(0) },
@@ -19,6 +20,9 @@ import {
   isSubscriptionUiVisible,
   SubscriptionEntitlementService,
   shouldShowSubscriptionOnboarding,
+  classifySubscriptionStatusFailure,
+  shouldRenderSubscriptionBlockade,
+  SubscriptionBlockadeError,
   type SubscriptionEntitlement,
 } from './subscriptionEntitlementService';
 
@@ -100,5 +104,34 @@ describe('SaaS entitlement exemption and customer blockade messages', () => {
   it('distinguishes an institution with no active subscription', () => {
     const absent = entitlement({ blockReason: 'NO_ACTIVE_SUBSCRIPTION' });
     expect(getSubscriptionBlockMessage(absent)).toContain('لا يوجد اشتراك نشط لهذه المؤسسة');
+  });
+});
+
+
+describe('subscription status failure diagnostics and fail-closed enforcement', () => {
+  it.each([
+    [Object.assign(new Error('unauthorized'), { status: 401 }), 'UNAUTHORIZED'],
+    [Object.assign(new Error('forbidden'), { status: 403 }), 'FORBIDDEN'],
+    [Object.assign(new Error('timeout'), { code: 'NETWORK_TIMEOUT' }), 'NETWORK_TIMEOUT'],
+    [Object.assign(new TypeError('Failed to fetch'), { code: 'UNKNOWN_NETWORK_ERROR' }), 'CORS_OR_NETWORK_ERROR'],
+    [Object.assign(new Error('service unavailable'), { status: 503 }), 'SERVER_UNAVAILABLE'],
+    [Object.assign(new Error('missing tenant'), { code: 'TENANT_CONTEXT_MISSING' }), 'TENANT_CONTEXT_MISSING'],
+  ])('classifies %s as %s', (error, expected) => {
+    expect(classifySubscriptionStatusFailure(error)).toBe(expected);
+  });
+
+  it('does not render the blockade over the subscription recovery route', () => {
+    const blocked = entitlement({ isBlocked: true });
+    expect(shouldRenderSubscriptionBlockade(blocked, false)).toBe(true);
+    expect(shouldRenderSubscriptionBlockade(blocked, true)).toBe(false);
+    expect(shouldRenderSubscriptionBlockade(null, false)).toBe(false);
+  });
+
+  it('keeps operations blocked when subscription status returns 401', async () => {
+    vi.mocked(unifiedTransport.get).mockRejectedValueOnce(
+      Object.assign(new Error('unauthorized'), { status: 401, code: 'UNAUTHORIZED' })
+    );
+    await expect(SubscriptionEntitlementService.assertOperationAllowed('invoice.create'))
+      .rejects.toBeInstanceOf(SubscriptionBlockadeError);
   });
 });
