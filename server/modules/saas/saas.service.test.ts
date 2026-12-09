@@ -58,7 +58,6 @@ vi.mock("../../database/prisma.js", () => ({
       update: mocks.tenantSubscriptionUpdate,
       updateMany: mocks.tenantSubscriptionUpdateMany,
       findFirst: mocks.subscriptionFindFirst,
-      findMany: mocks.tenantSubscriptionFindMany,
       count: vi.fn(),
       findMany: mocks.tenantSubscriptionFindMany,
     },
