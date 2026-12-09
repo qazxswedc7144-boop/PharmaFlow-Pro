@@ -13,6 +13,7 @@ import {
   buildWhatsAppUpgradeRequest,
   calculateSubscriptionDaysRemaining,
   formatSubscriptionEndDate,
+  shouldShowSubscriptionExpiryWarning,
   type PaidSubscriptionPlanCode,
 } from './subscriptionUpgrade';
 
@@ -157,6 +158,44 @@ export default function SubscriptionTab() {
             <ArrowUpRight size={14} />
           </button>
         </header>
+
+        {shouldShowSubscriptionExpiryWarning(expiresAt) && daysRemaining !== null && (
+          <section
+            role="alert"
+            aria-live="polite"
+            className="mx-4 mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-right dark:border-amber-800 dark:bg-amber-950/30 sm:mx-5"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <strong className="block text-sm font-black text-amber-900 dark:text-amber-200">
+                  {daysRemaining === 1 ? 'ينتهي اشتراك مؤسستك خلال يوم واحد' : `ينتهي اشتراك مؤسستك خلال ${daysRemaining} يوماً`}
+                </strong>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                  تاريخ الانتهاء المعتمد من الخادم: {formatSubscriptionEndDate(expiresAt)}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsUpgradeModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-black text-white hover:bg-amber-700"
+                >
+                  <RefreshCw size={14} /> تجديد الاشتراك
+                </button>
+                {upgradeRequest && (
+                  <a
+                    href={upgradeRequest.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-400 px-3 py-2 text-xs font-black text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200 dark:hover:bg-amber-900/40"
+                  >
+                    <ArrowUpRight size={14} /> التواصل للتجديد
+                  </a>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
 
         <div className="space-y-4 p-4 sm:p-5">
           {isTrial ? (
