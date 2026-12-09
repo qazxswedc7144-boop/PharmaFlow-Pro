@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attemptNavigation, hasNavigationPermission, resolveNavigationTarget } from './navigationPermissions';
+import { attemptNavigation, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveNavigationTarget } from './navigationPermissions';
 
 describe('navigation authorization', () => {
   const deny = () => false;
@@ -61,4 +61,19 @@ describe('direct URL authorization', () => {
       expect(toast).toHaveBeenCalledWith('لا توجد صلاحية');
     }
   );
+});
+
+
+describe('subscription recovery navigation', () => {
+  it('recognizes only the subscription tab and SaaS portal as recovery routes', () => {
+    expect(isSubscriptionRecoveryRoute('settings', { tab: 'subscription' })).toBe(true);
+    expect(isSubscriptionRecoveryRoute('saas-portal')).toBe(true);
+    expect(isSubscriptionRecoveryRoute('settings', { tab: 'users' })).toBe(false);
+    expect(isSubscriptionRecoveryRoute('settings', { tab: 'security' })).toBe(false);
+  });
+
+  it('does not weaken ordinary settings navigation requirements', () => {
+    expect(hasNavigationPermission('settings', () => false, () => false)).toBe(false);
+    expect(hasNavigationPermission('settings', (permission) => permission === 'settings.view', () => false)).toBe(true);
+  });
 });
