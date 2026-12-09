@@ -64,6 +64,13 @@ export function normalizeRole(role: string | null | undefined): string {
   }
 }
 
+/** Resolve platform identity consistently across supported legacy user field names. */
+export function isPlatformOwnerUser(user: unknown): boolean {
+  if (!user || typeof user !== 'object') return false;
+  const candidate = user as { role?: string; Role?: string; Role_Type?: string };
+  return normalizeRole(candidate.role || candidate.Role || candidate.Role_Type) === 'platform_owner';
+}
+
 /**
  * Legacy Permission Alias Mapping
  * Translates legacy uppercase & legacy package permissions into canonical domain.resource.action keys.
