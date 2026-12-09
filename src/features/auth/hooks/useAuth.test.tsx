@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe('AuthProvider production configuration policy', () => {
   it('forces a false persisted authentication setting to true in production', () => {
