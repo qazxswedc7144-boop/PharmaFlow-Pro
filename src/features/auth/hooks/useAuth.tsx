@@ -253,6 +253,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authenticationEnabled,
   ]);
   const logout = useCallback(async () => {
+    appLockService.clearPasswordCredential();
     setLoading(true);
     try {
       await TokenProvider.logout({ revokeOnServer: TokenProvider.isAuthEnabled() });
@@ -281,6 +282,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(async (username: string, password: string) => {
     const previousTenantId = TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
     TokenProvider.clearSession();
+    appLockService.clearPasswordCredential();
     setUser(null);
     setAccessToken(null);
     setRefreshTokenState(null);
@@ -412,6 +414,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (!enabled) {
+      appLockService.clearPasswordCredential();
       setUser(BYPASS_USER);
       setAccessToken('local-admin-token');
       setRefreshTokenState('local-admin-refresh-token');
