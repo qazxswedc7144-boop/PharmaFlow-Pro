@@ -46,7 +46,7 @@ const BYPASS_USER: User = {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authenticationEnabled, setAuthenticationEnabledState] = useState<boolean>(() => {
-    return TokenProvider.isAuthEnabled();
+    return TokenProvider.resolveAuthenticationEnabled(TokenProvider.isAuthEnabled());
   });
 
   const [user, setUser] = useState<User | null>(() => {
@@ -93,7 +93,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const isEnabled = await configurationService.get<boolean>('system.authenticationEnabled');
         if (import.meta.env.PROD) {
           // Never allow persisted tenant/device settings to disable production authentication.
-          setAuthenticationEnabledState(true);
+          setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
           configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
           if (isEnabled !== true) {
             configurationService.set('system.authenticationEnabled', true).catch(() => {});
@@ -414,8 +414,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshProfile = useCallback(async () => {}, []);
 
   const setAuthenticationEnabled = useCallback(async (enabled: boolean) => {
-    if (import.meta.env.PROD && !enabled) {
-      setAuthenticationEnabledState(true);
+    if (import.meta.env.PROD && !TokenProvider.resolveAuthenticationEnabled(enabled)) {
+      setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
       configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
       try {
         await configurationService.set('system.authenticationEnabled', true);
