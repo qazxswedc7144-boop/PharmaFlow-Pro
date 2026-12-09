@@ -97,7 +97,7 @@ export class AppLockService {
       if (candidate.length !== credential.hash.length) return false;
       let difference = 0;
       for (let index = 0; index < candidate.length; index += 1) {
-        difference |= candidate[index] ^ credential.hash[index];
+        difference |= candidate[index]! ^ credential.hash[index]!;
       }
       return difference === 0;
     } catch {
