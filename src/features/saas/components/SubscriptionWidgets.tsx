@@ -226,7 +226,7 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade, isSubscriptionRoute = 
     };
   }, [refresh]);
 
-  if (!shouldRenderSubscriptionBlockade(entitlement, isSubscriptionRoute)) return null;
+  if (!entitlement || !shouldRenderSubscriptionBlockade(entitlement, isSubscriptionRoute)) return null;
 
   return (
     <div 
