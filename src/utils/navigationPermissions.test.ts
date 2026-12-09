@@ -67,6 +67,7 @@ describe('direct URL authorization', () => {
 describe('subscription recovery navigation', () => {
   it('keeps subscription settings available to tenant users but reserves SaaS portal recovery for platform owners', () => {
     expect(isSubscriptionRecoveryRoute('settings', { tab: 'subscription' }, false)).toBe(true);
+    expect(hasNavigationPermission('saas-portal', (permission) => permission === 'organization.view', () => false)).toBe(true);
     expect(isSubscriptionRecoveryRoute('saas-portal', null, false)).toBe(false);
     expect(isSubscriptionRecoveryRoute('saas-portal', null, true)).toBe(true);
     expect(isSubscriptionRecoveryRoute('settings', { tab: 'users' }, false)).toBe(false);
