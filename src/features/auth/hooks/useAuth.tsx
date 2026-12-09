@@ -34,6 +34,10 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+export function shouldRejectAuthenticationDisable(requestedEnabled: boolean): boolean {
+  return import.meta.env.PROD && !requestedEnabled;
+}
+
 const BYPASS_USER: User = {
   id: "local-admin",
   user_id: "local-admin",
@@ -420,7 +424,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshProfile = useCallback(async () => {}, []);
 
   const setAuthenticationEnabled = useCallback(async (enabled: boolean) => {
-    if (import.meta.env.PROD && !enabled) {
+    if (shouldRejectAuthenticationDisable(enabled)) {
       setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
       configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
       try {
