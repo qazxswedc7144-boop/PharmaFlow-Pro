@@ -37,12 +37,17 @@ export class TokenProvider {
     return null;
   }
 
+  /** Production builds must never honor a request to disable authentication. */
+  public static resolveAuthenticationEnabled(requested: boolean): boolean {
+    return import.meta.env.PROD ? true : requested;
+  }
+
   /**
    * Checks whether auth is explicitly enabled or in local bypass mode
    */
   public static isAuthEnabled(): boolean {
     // Production authentication is mandatory and cannot be disabled by browser storage.
-    if (import.meta.env.PROD) return true;
+    if (import.meta.env.PROD) return this.resolveAuthenticationEnabled(false);
     if (typeof localStorage === 'undefined') return true;
     const stored = localStorage.getItem('pharmaflow_auth_enabled');
     if (stored === null) return true;
