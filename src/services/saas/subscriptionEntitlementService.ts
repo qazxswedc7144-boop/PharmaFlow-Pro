@@ -141,7 +141,10 @@ export class SubscriptionEntitlementService {
     } catch (error: any) {
       const networkOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const networkFailure = !error?.status && ['NETWORK_OFFLINE', 'NETWORK_TIMEOUT', 'UNKNOWN_NETWORK_ERROR'].includes(error?.code);
-      if (!networkOffline && !networkFailure) throw error;
+      const serviceUnavailable = error?.status === 503 ||
+        ['SUBSCRIPTION_UNAVAILABLE', 'SUBSCRIPTION_STATUS_UNAVAILABLE'].includes(error?.code) ||
+        error?.message === 'SUBSCRIPTION_STATUS_UNAVAILABLE';
+      if (!networkOffline && !networkFailure && !serviceUnavailable) throw error;
 
       // Offline mode is display-only: never read a local paid license or grant
       // a paid entitlement. The server remains mandatory for every mutation.
