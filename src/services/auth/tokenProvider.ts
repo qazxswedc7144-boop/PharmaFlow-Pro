@@ -10,9 +10,13 @@ export class TokenProvider {
    */
   public static getAccessToken(): string | null {
     const storeToken = useAuthStore.getState().token;
-    if (storeToken) return storeToken;
+    if (storeToken) {
+      if (import.meta.env.PROD && storeToken.startsWith('local-')) return null;
+      return storeToken;
+    }
     if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem('pharmaflow_token');
+      const stored = localStorage.getItem('pharmaflow_token');
+      return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
     }
     return null;
   }
@@ -22,9 +26,13 @@ export class TokenProvider {
    */
   public static getRefreshToken(): string | null {
     const storeRefresh = useAuthStore.getState().refreshToken;
-    if (storeRefresh) return storeRefresh;
+    if (storeRefresh) {
+      if (import.meta.env.PROD && storeRefresh.startsWith('local-')) return null;
+      return storeRefresh;
+    }
     if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem('pharmaflow_refresh_token');
+      const stored = localStorage.getItem('pharmaflow_refresh_token');
+      return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
     }
     return null;
   }
@@ -33,6 +41,8 @@ export class TokenProvider {
    * Checks whether auth is explicitly enabled or in local bypass mode
    */
   public static isAuthEnabled(): boolean {
+    // Production authentication is mandatory and cannot be disabled by browser storage.
+    if (import.meta.env.PROD) return true;
     if (typeof localStorage === 'undefined') return true;
     const stored = localStorage.getItem('pharmaflow_auth_enabled');
     if (stored === null) return true;
@@ -40,20 +50,84 @@ export class TokenProvider {
   }
 
   /**
+   * Remove only legacy local-bypass artifacts in production. Valid JWT sessions
+   * are preserved unless the canonical auth store itself contains a bypass user/token.
+   */
+  public static clearLocalBypassArtifacts(): void {
+    if (!import.meta.env.PROD || typeof localStorage === 'undefined') return;
+
+    const state = useAuthStore.getState();
+    const stateUserId = (state.user as any)?.id || (state.user as any)?.user_id;
+    const stateHasBypass = stateUserId === 'local-admin' ||
+      state.token === 'local-admin-token' || Boolean(state.token?.startsWith('local-')) ||
+      state.refreshToken === 'local-admin-refresh-token' || Boolean(state.refreshToken?.startsWith('local-'));
+
+    if (stateHasBypass) {
+      this.clearSession();
+      return;
+    }
+
+    try {
+      const access = localStorage.getItem('pharmaflow_token');
+      const refresh = localStorage.getItem('pharmaflow_refresh_token');
+      if (access?.startsWith('local-')) localStorage.removeItem('pharmaflow_token');
+      if (refresh?.startsWith('local-')) localStorage.removeItem('pharmaflow_refresh_token');
+
+      const storedUser = localStorage.getItem('pharmaflow_user');
+      let hasBypassUser = false;
+      if (storedUser) {
+        try {
+          const parsed = JSON.parse(storedUser);
+          hasBypassUser = parsed?.id === 'local-admin' || parsed?.user_id === 'local-admin';
+        } catch {
+          // Do not delete an unparseable user record solely because it is unparseable.
+        }
+      }
+      if (hasBypassUser) localStorage.removeItem('pharmaflow_user');
+
+      const legacyAuth = localStorage.getItem('pf_enterprise_auth');
+      if (legacyAuth) {
+        try {
+          const parsed = JSON.parse(legacyAuth);
+          const legacyUserId = parsed?.user?.id || parsed?.user?.user_id;
+          const hasLegacyBypass = parsed?.accessToken === 'local-admin-token' ||
+            parsed?.refreshToken === 'local-admin-refresh-token' ||
+            legacyUserId === 'local-admin';
+          if (hasLegacyBypass) localStorage.removeItem('pf_enterprise_auth');
+        } catch {
+          // Preserve unrelated legacy data when its format cannot be verified.
+        }
+      }
+
+      localStorage.setItem('pharmaflow_auth_enabled', 'true');
+    } catch (error) {
+      console.warn('[TokenProvider] Failed to clean legacy local bypass artifacts:', error);
+    }
+  }
+
+  /**
    * Returns current consolidated authentication session
    */
   public static getCurrentSession(): AuthSession {
     const state = useAuthStore.getState();
+    const rawToken = state.token || this.getAccessToken();
+    const rawRefreshToken = state.refreshToken || this.getRefreshToken();
+    const rawUserId = (state.user as any)?.id || (state.user as any)?.user_id;
+    const hasProductionBypass = import.meta.env.PROD && (
+      rawUserId === 'local-admin' ||
+      Boolean(rawToken?.startsWith('local-')) ||
+      Boolean(rawRefreshToken?.startsWith('local-'))
+    );
     return {
-      user: state.user,
-      token: state.token || this.getAccessToken(),
-      refreshToken: state.refreshToken || this.getRefreshToken(),
+      user: hasProductionBypass ? null : state.user,
+      token: hasProductionBypass ? null : rawToken,
+      refreshToken: hasProductionBypass ? null : rawRefreshToken,
       tenantId: state.tenantId,
       branchId: state.branchId,
       roles: state.roles,
       permissions: state.permissions,
       subscriptionPlan: state.subscriptionPlan,
-      isAuthenticated: state.isAuthenticated,
+      isAuthenticated: hasProductionBypass ? false : state.isAuthenticated,
       isOfflineSession: (typeof navigator !== 'undefined' ? !navigator.onLine : false) || !!(state.user as any)?.offlineOnly
     };
   }
@@ -143,6 +217,15 @@ export class TokenProvider {
       refreshToken = refreshTokenOrContext;
     } else if (refreshTokenOrContext && typeof refreshTokenOrContext === 'object') {
       tenantContext = refreshTokenOrContext;
+    }
+
+    if (import.meta.env.PROD && user && (
+      ((user as any).id || (user as any).user_id) === 'local-admin' ||
+      accessToken?.startsWith('local-') ||
+      refreshToken?.startsWith('local-')
+    )) {
+      this.clearLocalBypassArtifacts();
+      return;
     }
 
     if (user && accessToken) {
