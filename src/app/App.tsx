@@ -112,6 +112,54 @@ export function shouldUseLocalAuthenticationBypass(authEnabled: boolean): boolea
   return !import.meta.env.PROD && !authEnabled;
 }
 
+
+export async function runBootAuthenticationFlow(
+  preserveNewAuthenticatedSession: () => boolean
+): Promise<{
+  authEnabled: boolean;
+  sessionPreserved: boolean;
+  localBypassActivated: boolean;
+}> {
+  let authEnabled = true; // SAFE DEFAULT
+  try {
+    const item = await Promise.race([
+      configurationService.get<boolean>('authenticationEnabled').catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500))
+    ]);
+    authEnabled = resolveBootAuthenticationEnabled(item);
+  } catch {
+    authEnabled = TokenProvider.resolveAuthenticationEnabled(true);
+  }
+
+  if (import.meta.env.PROD) {
+    // Production always follows the JWT path and removes any legacy local-admin artifacts.
+    TokenProvider.clearLocalBypassArtifacts();
+  }
+  configurationService.set('pharmaflow_auth_enabled', authEnabled ? 'true' : 'false').catch(() => {});
+
+  if (preserveNewAuthenticatedSession()) {
+    return { authEnabled, sessionPreserved: true, localBypassActivated: false };
+  }
+
+  if (shouldUseLocalAuthenticationBypass(authEnabled)) {
+    const BYPASS_USER: User = {
+      id: "local-admin",
+      user_id: "local-admin",
+      Role: "Admin" as UserRole,
+      User_Name: "Administrator",
+      User_Email: "admin@admin.com",
+      tenant_id: "local-tenant-01",
+      Is_Active: true
+    };
+    TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
+    const currentHash = window.location.hash;
+    if (currentHash === '#/login' || !currentHash) window.location.hash = '#/dashboard';
+    return { authEnabled, sessionPreserved: false, localBypassActivated: true };
+  }
+
+  return { authEnabled, sessionPreserved: false, localBypassActivated: false };
+}
+
 // Lazy loading views
 const PurchasesView = lazyWithRetry(() => import('@features/purchases/pages/PurchasesInvoice'));
 const SalesModule = lazyWithRetry(() => import('@features/sales/pages/SalesModule'));
@@ -344,44 +392,12 @@ function MainLayout() {
           ]);
         }
         
-        let authEnabled = true; // SAFE DEFAULT
-        try {
-          const item = await Promise.race([
-            configurationService.get<boolean>('authenticationEnabled').catch(() => null),
-            new Promise<null>((res) => setTimeout(() => res(null), 1500))
-          ]);
-          authEnabled = resolveBootAuthenticationEnabled(item);
-        } catch {
-          authEnabled = TokenProvider.resolveAuthenticationEnabled(true);
-        }
+        const bootAuth = await runBootAuthenticationFlow(preserveNewAuthenticatedSession);
+        if (bootAuth.sessionPreserved) return;
+        const authEnabled = bootAuth.authEnabled;
 
-        if (import.meta.env.PROD) {
-          // Production always follows the JWT path and removes any legacy local-admin artifacts.
-          TokenProvider.clearLocalBypassArtifacts();
-        }
-        configurationService.set('pharmaflow_auth_enabled', authEnabled ? 'true' : 'false').catch(() => {});
-
-        // Do not let delayed startup validation overwrite a login completed while boot was awaiting storage/configuration.
-        if (preserveNewAuthenticatedSession()) return;
-
-        if (shouldUseLocalAuthenticationBypass(authEnabled)) {
-          // 2. IF FALSE: Bypass all network checks, initialize local administrator mocks, and resolve <MainApplication />
-          const BYPASS_USER: User = {
-            id: "local-admin",
-            user_id: "local-admin",
-            Role: "Admin" as UserRole,
-            User_Name: "Administrator",
-            User_Email: "admin@admin.com",
-            tenant_id: "local-tenant-01",
-            Is_Active: true
-          };
-          
-          TokenProvider.setSession(BYPASS_USER, 'local-admin-token', 'local-admin-refresh-token');
-          
-          const currentHash = window.location.hash;
-          if (currentHash === '#/login' || !currentHash) {
-            window.location.hash = '#/dashboard';
-          }
+        if (bootAuth.localBypassActivated) {
+          // Local development bypass was initialized by the shared boot authentication flow.
         } else {
           // 3. IF TRUE: Evaluate the validity of the current JWT session storage / TokenProvider state
           const token = TokenProvider.getAccessToken();
