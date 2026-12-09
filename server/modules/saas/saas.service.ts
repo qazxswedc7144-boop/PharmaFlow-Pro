@@ -184,6 +184,102 @@ export class SaasService {
     }, { isolationLevel: "Serializable" });
   }
 
+  /**
+   * Suspend or reactivate the latest tenant subscription and its license atomically.
+   * Reactivation is allowed only while the latest subscription is still within its paid period.
+   */
+  static async setTenantSubscriptionActive(input: { tenantId: string; isActive: boolean }) {
+    return prisma.$transaction(async (tx: PrismaLike) => {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: input.tenantId },
+        select: { id: true },
+      });
+      if (!tenant) throw new Error("TENANT_NOT_FOUND");
+
+      const latestSubscription = await tx.tenantSubscription.findFirst({
+        where: { tenantId: input.tenantId },
+        orderBy: { createdAt: "desc" },
+      });
+      if (!latestSubscription) throw new Error("SUBSCRIPTION_NOT_FOUND");
+
+      if (input.isActive) {
+        if (!latestSubscription.endDate || new Date(latestSubscription.endDate).getTime() <= Date.now()) {
+          throw new Error("SUBSCRIPTION_EXPIRED");
+        }
+        await tx.tenantSubscription.updateMany({
+          where: { tenantId: input.tenantId, isActive: true },
+          data: { isActive: false },
+        });
+        const subscription = await tx.tenantSubscription.update({
+          where: { id: latestSubscription.id },
+          data: { isActive: true },
+        });
+        await tx.license.updateMany({
+          where: { tenantId: input.tenantId, isActive: true },
+          data: { isActive: false },
+        });
+        const existingLicense = await tx.license.findFirst({
+          where: { tenantId: input.tenantId },
+          orderBy: { createdAt: "desc" },
+        });
+        const license = existingLicense
+          ? await tx.license.update({
+              where: { id: existingLicense.id },
+              data: { isActive: true, expiresAt: latestSubscription.endDate },
+            })
+          : await tx.license.create({
+              data: {
+                tenantId: input.tenantId,
+                licenseKey: `LIC-${input.tenantId.slice(0, 4).toUpperCase()}-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`,
+                expiresAt: latestSubscription.endDate,
+                isActive: true,
+              },
+            });
+        return { tenantId: input.tenantId, isActive: true, subscription, license };
+      }
+
+      await tx.tenantSubscription.updateMany({
+        where: { tenantId: input.tenantId, isActive: true },
+        data: { isActive: false },
+      });
+      await tx.license.updateMany({
+        where: { tenantId: input.tenantId, isActive: true },
+        data: { isActive: false },
+      });
+      return { tenantId: input.tenantId, isActive: false };
+    }, { isolationLevel: "Serializable" });
+  }
+
+  static async getTenantSubscriptionHistory(tenantId: string) {
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true },
+    });
+    if (!tenant) throw new Error("TENANT_NOT_FOUND");
+
+    const history = await prisma.tenantSubscription.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        startDate: true,
+        endDate: true,
+        isActive: true,
+        createdAt: true,
+        plan: { select: { name: true, price: true } },
+      },
+    });
+    return history.map((item: any) => ({
+      id: item.id,
+      planName: item.plan.name,
+      price: Number(item.plan.price),
+      startDate: item.startDate,
+      endDate: item.endDate,
+      isActive: item.isActive,
+      createdAt: item.createdAt,
+    }));
+  }
+
   static async incrementUsage(tenantId: string): Promise<boolean> {
     try {
       const counter = await prisma.usageCounter.findUnique({ where: { tenantId } });
@@ -364,7 +460,20 @@ export class SaasService {
     const [tenantUsageCounters, tenants] = await Promise.all([
       prisma.usageCounter.findMany({ include: { tenant: true } }),
       prisma.tenant.findMany({
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          isActive: true,
+          subscriptions: {
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            select: {
+              isActive: true,
+              endDate: true,
+              plan: { select: { name: true, price: true } },
+            },
+          },
+        },
         orderBy: { createdAt: "asc" },
       }),
     ]);
@@ -375,7 +484,18 @@ export class SaasService {
     }));
     return {
       totalTenants,
-      tenants,
+      tenants: tenants.map((tenant: any) => {
+        const latestSubscription = tenant.subscriptions?.[0] || null;
+        return {
+          id: tenant.id,
+          name: tenant.name,
+          tenantIsActive: tenant.isActive,
+          isActive: latestSubscription?.isActive === true,
+          endDate: latestSubscription?.endDate?.toISOString?.() || null,
+          planName: latestSubscription?.plan?.name || null,
+          price: latestSubscription?.plan?.price == null ? null : Number(latestSubscription.plan.price),
+        };
+      }),
       activeTenants: activeSubAndTenants,
       totalBranches,
       activeSubscriptions,
