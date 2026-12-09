@@ -91,10 +91,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const syncConfig = async () => {
       try {
         const isEnabled = await configurationService.get<boolean>('system.authenticationEnabled');
+        if (import.meta.env.PROD) {
+          // Never allow persisted tenant/device settings to disable production authentication.
+          setAuthenticationEnabledState(true);
+          configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
+          if (isEnabled !== true) {
+            configurationService.set('system.authenticationEnabled', true).catch(() => {});
+          }
+          TokenProvider.clearLocalBypassArtifacts();
+          return;
+        }
+
         if (isEnabled !== undefined && isEnabled !== null) {
           setAuthenticationEnabledState(isEnabled);
           configurationService.set('pharmaflow_auth_enabled', isEnabled ? 'true' : 'false').catch(() => {});
-          
           if (!isEnabled) {
             setUser(BYPASS_USER);
             setAccessToken('local-admin-token');
@@ -404,9 +414,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshProfile = useCallback(async () => {}, []);
 
   const setAuthenticationEnabled = useCallback(async (enabled: boolean) => {
+    if (import.meta.env.PROD && !enabled) {
+      setAuthenticationEnabledState(true);
+      configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
+      try {
+        await configurationService.set('system.authenticationEnabled', true);
+      } catch (e) {
+        console.error("Failed to enforce production authentication setting:", e);
+      }
+      TokenProvider.clearLocalBypassArtifacts();
+      return;
+    }
+
     configurationService.set('pharmaflow_auth_enabled', enabled ? 'true' : 'false').catch(() => {});
     setAuthenticationEnabledState(enabled);
-    
+
     try {
       await configurationService.set('system.authenticationEnabled', enabled);
     } catch (e) {
