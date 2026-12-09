@@ -123,10 +123,18 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     setMetricsError('');
     try {
       const data: any = await unifiedTransport.get('/api/saas/metrics');
-      if (data && data.success) {
+      if (
+        data?.success === true &&
+        data.metrics &&
+        typeof data.metrics.totalTenants === 'number' &&
+        typeof data.metrics.totalBranches === 'number' &&
+        typeof data.metrics.activeSubscriptions === 'number' &&
+        data.metrics.globalStats &&
+        typeof data.metrics.globalStats.totalInvoices === 'number'
+      ) {
         setPlatformMetrics(data.metrics);
       } else {
-        setMetricsError(data?.message || 'فشل تحميل بيانات دور مالك المنصة.');
+        setMetricsError(data?.message || 'بيانات مؤشرات المنصة غير مكتملة أو غير قابلة للتحقق.');
         setPlatformMetrics(null);
       }
     } catch (err: any) {
@@ -777,9 +785,19 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                 </button>
               </div>
 
+              {isLoadingMetrics && (
+                <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
+                  جارٍ تحميل مؤشرات المنصة من الخادم...
+                </div>
+              )}
               {metricsError && (
-                <div className="p-3 bg-red-100/80 text-red-700 rounded-xl text-xs font-bold border border-red-200">
+                <div role="alert" className="p-3 bg-red-100/80 text-red-700 rounded-xl text-xs font-bold border border-red-200">
                   {metricsError}
+                </div>
+              )}
+              {!isLoadingMetrics && !metricsError && !platformMetrics && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                  لا توجد بيانات مؤشرات موثوقة متاحة حالياً.
                 </div>
               )}
 
