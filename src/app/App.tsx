@@ -394,7 +394,6 @@ function MainLayout() {
         
         const bootAuth = await runBootAuthenticationFlow(preserveNewAuthenticatedSession);
         if (bootAuth.sessionPreserved) return;
-        const authEnabled = bootAuth.authEnabled;
 
         if (bootAuth.localBypassActivated) {
           // Local development bypass was initialized by the shared boot authentication flow.
