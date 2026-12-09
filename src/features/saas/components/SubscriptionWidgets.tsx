@@ -8,7 +8,8 @@ import {
 import { 
   SubscriptionEntitlementService,
   SubscriptionEntitlement,
-  getSubscriptionBlockMessage
+  getSubscriptionBlockMessage,
+  isSubscriptionUiVisible
 } from '@/services/saas/subscriptionEntitlementService';
 import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from './SubscriptionContactFooter';
@@ -48,7 +49,7 @@ export function SubscriptionGlobalUsageRibbon({ onUpgrade }: { onUpgrade: () => 
     };
   }, [refresh]);
 
-  if (!entitlement || entitlement.isPlatformOwnerExempt || !entitlement.isTrial) return null;
+  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isTrial) return null;
 
   // Compute color states matching thresholds specified
   let ribbonColors = "text-emerald-600 bg-emerald-500/10 border-emerald-500/20";
@@ -131,7 +132,7 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
     };
   }, [refresh]);
 
-  if (!entitlement || entitlement.isPlatformOwnerExempt || !entitlement.isWarning || hasDismissed) return null;
+  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isWarning || hasDismissed) return null;
 
   return (
     <AnimatePresence>
@@ -223,7 +224,7 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade }: { onUpgrade: () => v
     };
   }, [refresh]);
 
-  if (!entitlement || entitlement.isPlatformOwnerExempt || !entitlement.isBlocked) return null;
+  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isBlocked) return null;
 
   return (
     <div 
@@ -451,7 +452,7 @@ export function TrialBlockedModal({ onClose, onUpgrade }: { onClose: () => void;
     return () => { active = false; };
   }, []);
 
-  if (entitlement?.isPlatformOwnerExempt) return null;
+  if (entitlement && !isSubscriptionUiVisible(entitlement)) return null;
   const blockReason = entitlement?.blockReason ?? 'SUBSCRIPTION_UNAVAILABLE';
   const title = blockReason === 'TRIAL_LIMIT_REACHED' ? 'تم بلوغ الحد المسموح للعمليات'
     : blockReason === 'SUBSCRIPTION_EXPIRED' ? 'انتهت مدة الاشتراك'
