@@ -69,6 +69,11 @@ export class TokenProvider {
 
     if (stateHasBypass) {
       this.clearSession();
+      try {
+        localStorage.setItem('pharmaflow_auth_enabled', 'true');
+      } catch {
+        // Authentication remains enforced by the production runtime regardless of storage availability.
+      }
       return;
     }
 
