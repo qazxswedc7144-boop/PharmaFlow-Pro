@@ -541,7 +541,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                     <Sliders size={20} className="text-indigo-600" />
                     لوحة مؤشرات مالك المنصة السحابية الموحدة (Platform Owner Metrics)
                   </h3>
-                  <p className="text-xs text-slate-400 dark:text-gray-400">ملخص ومجاهير إحصائيات السحابة، تتبع حركة التفعيل الكلية، وحجم العوائد الكلية للاشتراكات.</p>
+                  <p className="text-xs text-slate-400 dark:text-gray-400">ملخص مؤشرات المؤسسات والفروع والاشتراكات المسجلة في الخادم.</p>
                 </div>
                 <button 
                   onClick={fetchPlatformMetrics}
@@ -1064,14 +1064,14 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                     <Network size={18} className="text-indigo-600" />
                     مزامنة الدفاتر الموحدة بالتوقيع المشفر (Cloud Ledger Sync)
                   </h3>
-                  <p className="text-xs text-slate-400 dark:text-gray-400 mt-1">تداول البيانات بين الخادم السحابي وصيدليات السلسلة بسجل تشفير ذي اتجاهين.</p>
+                  <p className="text-xs text-slate-400 dark:text-gray-400 mt-1">تجربة توضيحية محلية فقط؛ لا تتصل بالخادم ولا ترفع بيانات أو ترحّل قيوداً.</p>
                 </div>
 
                 <div className="bg-slate-50 dark:bg-gray-950 p-4 rounded-2xl border border-slate-150 dark:border-gray-800 space-y-3">
                   <div className="flex justify-between text-xs text-slate-500 font-bold">
                     <span>حالة المزامنة بالشبكة</span>
                     <span className={isSyncing ? "text-indigo-600 animate-pulse" : "text-emerald-500"}>
-                      {isSyncing ? "يجري المزامنة المشفرة..." : "جاهز وجذر الاتصال سليم"}
+                      {isSyncing ? "تجري المحاكاة المحلية..." : "المحاكاة غير منفذة"}
                     </span>
                   </div>
 
@@ -1094,7 +1094,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
 
                 {/* Logs terminal */}
                 <div className="space-y-2">
-                  <span className="text-xs font-bold text-slate-500 block">سجل حركات البوابة الأمنية:</span>
+                  <span className="text-xs font-bold text-slate-500 block">سجل المحاكاة المحلية:</span>
                   <div className="bg-slate-900 border text-slate-300 p-4 rounded-xl min-h-48 text-left text-xs font-mono space-y-2 overflow-y-auto max-h-56 select-text" dir="ltr">
                     {syncLogs.length === 0 ? (
                       <div className="text-center text-slate-500 py-10">Waiting for Ledger Handshake...</div>
