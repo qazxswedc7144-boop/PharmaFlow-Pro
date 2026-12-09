@@ -565,7 +565,7 @@ function MainLayout() {
           console.error("[InitialLockCheck] Failed:", e);
         }
       };
-
+      initialCheck().catch(e => console.error("[InitialLockCheck] Uncaught:", e));
   }, [loading, user, accessToken, signOut]);
 
   useEffect(() => {
