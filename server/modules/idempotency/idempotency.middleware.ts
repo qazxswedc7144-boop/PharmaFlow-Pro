@@ -66,7 +66,7 @@ export async function idempotencyMiddleware(req: Request, res: Response, next: N
       const authHeader = req.headers["authorization"];
       const token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.split(" ")[1] : null;
       if (token) {
-        const decoded = jwt.verify(token, getJwtSecret()) as any;
+        const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
         if (!userId) userId = decoded?.userId || null;
         if (!tenantId) tenantId = decoded?.tenantId || null;
       }
