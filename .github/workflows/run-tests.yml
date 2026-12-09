@@ -88,6 +88,7 @@ jobs:
           server/tests/rbac-user-permission-breakdown.test.ts
           server/tests/role-service-tenant-role-isolation.test.ts
           src/utils/permissions.test.ts
+          src/app/App.test.tsx
           src/utils/navigationPermissions.test.ts
           src/features/auth/utils/loginNavigation.test.ts
           src/shared/network/transport/errorMessage.test.ts

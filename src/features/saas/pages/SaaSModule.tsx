@@ -3,8 +3,7 @@ import {
   Key, RefreshCw, Download, Copy, 
   Check, CheckCircle2, AlertCircle, 
   FileJson, Building, Activity, Network, Plus, Trash2, Sliders,
-  Users, DollarSign, ListOrdered, Globe, Server, Award,
-  Calendar, AlertTriangle, ShieldAlert, Database, Clock
+  Users, ListOrdered, Globe, Server, Award
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { db, getCurrentUserSession } from '@/core/db';
@@ -14,8 +13,34 @@ import { ApiGatewayService, ApiKeyConfig } from '../api/apiGateway';
 import { ReviewerSaaSTester } from '@features/saas/components/SubscriptionWidgets';
 import { NotificationService } from '@/context/NotificationContext';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
-import { observabilityService } from '@/core/observability/observabilityService';
 import { SAAS_PLAN_CATALOG, formatPlanLimit, type SubscriptionPlanCode } from '@/shared/saas/planCatalog';
+
+export function isVerifiedSubscriptionPayload(response: any): boolean {
+  const data = response?.data;
+  return response?.success === true &&
+    Boolean(data) &&
+    typeof data.subscriptionStatus === 'string' &&
+    typeof data.plan === 'string' &&
+    typeof data.currentUsage === 'number' &&
+    typeof data.transactionLimit === 'number' &&
+    typeof data.allowed === 'boolean' &&
+    typeof data.isBlocked === 'boolean';
+}
+
+export type SubscriptionDisplayState = 'loading' | 'error' | 'empty' | 'unverified' | 'success';
+
+export function getSubscriptionDisplayState(input: {
+  loading: boolean;
+  error: string;
+  empty: boolean;
+  data: unknown;
+}): SubscriptionDisplayState {
+  if (input.loading) return 'loading';
+  if (input.error) return 'error';
+  if (input.empty) return 'empty';
+  if (!input.data) return 'unverified';
+  return 'success';
+}
 
 interface SaaSModuleProps {
   onNavigate?: (view: string) => void;
@@ -55,7 +80,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
 
   // PLATFORM OWNER STATS
   const [platformMetrics, setPlatformMetrics] = useState<any>(null);
-  const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
+  const [isLoadingMetrics, setIsLoadingMetrics] = useState(true);
   const [metricsError, setMetricsError] = useState<string>('');
   const [activationTenantId, setActivationTenantId] = useState('');
   const [activationPlanCode, setActivationPlanCode] = useState<SubscriptionPlanCode>('BASIC');
@@ -72,16 +97,10 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const [registrationError, setRegistrationError] = useState('');
 
   // ACTIVE TENANT SUBSCRIPTION STATUS (FOR PHASE 5.1 TRIAL MONITOR)
-  const [subLimitData, setSubLimitData] = useState<any>({
-    allowed: false,
-    current: 0,
-    limit: 200,
-    status: "UNKNOWN",
-    plan: "TRIAL",
-    isBlocked: true,
-    isWarning: false,
-    reason: "لم يتم التحقق من الاشتراك بعد."
-  });
+  const [subLimitData, setSubLimitData] = useState<any>(null);
+  const [isLoadingSubscription, setIsLoadingSubscription] = useState(true);
+  const [subscriptionError, setSubscriptionError] = useState<string>('');
+  const [subscriptionEmpty, setSubscriptionEmpty] = useState(false);
 
   const availableScopes = [
     { code: 'fhir.read', label: 'قراءة السجلات الطبية (FHIR R4)' },
@@ -130,10 +149,18 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     setMetricsError('');
     try {
       const data: any = await unifiedTransport.get('/api/saas/metrics');
-      if (data && data.success) {
+      if (
+        data?.success === true &&
+        data.metrics &&
+        typeof data.metrics.totalTenants === 'number' &&
+        typeof data.metrics.totalBranches === 'number' &&
+        typeof data.metrics.activeSubscriptions === 'number' &&
+        data.metrics.globalStats &&
+        typeof data.metrics.globalStats.totalInvoices === 'number'
+      ) {
         setPlatformMetrics(data.metrics);
       } else {
-        setMetricsError(data?.message || 'فشل تحميل بيانات دور مالك المنصة.');
+        setMetricsError(data?.message || 'بيانات مؤشرات المنصة غير مكتملة أو غير قابلة للتحقق.');
         setPlatformMetrics(null);
       }
     } catch (err: any) {
@@ -149,25 +176,32 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
    * Read the authenticated tenant's subscription from the server source of truth.
    */
   const fetchSubscriptionLimitStatus = async () => {
-    if (!tenantId) return;
+    setIsLoadingSubscription(true);
+    setSubscriptionError('');
+    setSubscriptionEmpty(false);
+    setSubLimitData(null);
+    if (!tenantId) {
+      setSubscriptionError('تعذر تحديد المؤسسة من جلسة المستخدم؛ حالة الاشتراك غير متحقق منها.');
+      setIsLoadingSubscription(false);
+      return;
+    }
     try {
       const response: any = await unifiedTransport.get('/api/saas/subscription-status');
       const data = response?.data;
-      if (response?.success && data) {
-        setSubLimitData({
-          allowed: data.allowed,
-          current: data.currentUsage,
-          limit: data.transactionLimit,
-          status: data.subscriptionStatus,
-          plan: data.plan,
-          isBlocked: data.isBlocked,
-          isWarning: data.isWarning,
-          reason: data.reason || ""
-        });
+      if (response?.success === true && !data) {
+        setSubscriptionEmpty(true);
+        return;
       }
+      if (!isVerifiedSubscriptionPayload(response)) {
+        setSubscriptionError(response?.message || 'لم يقدم الخادم بيانات اشتراك مكتملة؛ الحالة غير متحقق منها.');
+        return;
+      }
+      setSubLimitData(data);
     } catch (err) {
-      console.warn("تعذر التحقق من الاشتراك من الخادم؛ لن يتم استخدام بيانات ترخيص محلية.", err);
-      setSubLimitData((current: any) => ({ ...current, allowed: false, isBlocked: true, status: "UNVERIFIED" }));
+      console.warn("تعذر التحقق من الاشتراك من الخادم.", err);
+      setSubscriptionError('تعذر التحقق من الاشتراك من الخادم؛ لا يمكن تأكيد حالة الباقة أو حدودها.');
+    } finally {
+      setIsLoadingSubscription(false);
     }
   };
 
@@ -290,26 +324,26 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     ]);
   };
 
-  // Safe Cloud Sync Simulator with real cryptographic checks
+  // Explicitly local-only demo: this flow does not send data to the cloud or post business records.
   const runEncryptedCloudSync = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
     setSyncPercentage(0);
     setSyncLogs([]);
 
-    addSyncLog("بدء اتصال السلسلة السحابية للمؤسسات...", "info");
+    addSyncLog("بدء محاكاة محلية للمزامنة؛ لن يتم إرسال بيانات إلى الخادم.", "info");
     
-    // Step 1: Handshake with tenant validation
+    // Step 1: Local-only tenant context demonstration
     await delay(800);
     setSyncPercentage(15);
-    addSyncLog(`تم مصافحة الخادم السحابي بهوية tenantId: [${tenantId}] بنجاح.`, "success");
+    addSyncLog(`محاكاة التحقق المحلي من سياق المؤسسة: [${tenantId}].`, "info");
 
-    // Step 2: Fetching local records to sync
+    // Step 2: Display local record counts without uploading them
     await delay(800);
     setSyncPercentage(35);
-    addSyncLog(`تجميع البيانات المحلية - تم رصد: ${stats.products} دواء، و ${stats.sales} فاتورة مبيعات غير مؤرشفة سحابياً.`, "info");
+    addSyncLog(`بيانات محلية للعرض التجريبي: ${stats.products} صنفاً و${stats.sales} فاتورة؛ لم يتم رفعها.`, "info");
 
-    // Step 3: Local Database Encryption using AES-256
+    // Step 3: Local-only sample payload encryption
     await delay(1000);
     setSyncPercentage(55);
     
@@ -319,38 +353,29 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
       integrityHash: "sha256-f51bced"
     };
     const encryptedData = TenantSecurityService.encryptPayload(samplePayload, tenantKey);
-    addSyncLog(`تم تشفير حمولة البيانات محلياً بنجاح باستخدام AES-256. المفتاح DERIVED المخصص وافر التشفير.`, "success");
+    addSyncLog("تم تنفيذ خطوة تشفير تجريبية محلياً فقط؛ لا توجد عملية رفع أو ترحيل.", "info");
     addSyncLog(`Ciphertext: ${encryptedData.substring(0, 48)}...`, "info");
 
-    // Step 4: Transmission & Gateway Scopes Verification
+    // Step 4: Local API-key verification simulation; no network transmission
     await delay(1200);
     setSyncPercentage(80);
-    addSyncLog("توصيل البيانات المشفرة للخادم ومعاينة حزمة التواقيع عبر API Gateway...", "info");
+    addSyncLog("محاكاة فحص إعدادات API Gateway محلياً؛ لا يتم الاتصال بخدمة خارجية.", "info");
     
     const verification = await ApiGatewayService.verifyRequest("pf_live_cloud_sync_ledger_secret_token", "inventory.write", tenantId);
     if (verification.allowed) {
-      addSyncLog(`بوابة المطورين وافقت على تدفق Sync للموقع: "${verification.apiKeyName}"`, "success");
+      addSyncLog(`نتيجة فحص محلي تجريبي للمفتاح: "${verification.apiKeyName}".`, "info");
     } else {
-      addSyncLog("فشل المصادقة عبر الموثق السحابي.", "error");
+      addSyncLog("فشل الفحص المحلي التجريبي لمفتاح API.", "error");
       setIsSyncing(false);
       return;
     }
 
-    // Step 5: Completed with ledger integrity signature
+    // Step 5: Finish the local simulation without posting ledger entries
     await delay(1000);
     setSyncPercentage(100);
-    addSyncLog("اكتمل التحديث المشفر والمتبادل. تم ترحيل الكتل ومطابقة الأرصدة بالخادم في السحابة الآمنة.", "success");
+    addSyncLog("اكتملت المحاكاة المحلية فقط؛ لم تُرسل بيانات ولم تُرحّل قيود أو أرصدة.", "info");
     setIsSyncing(false);
 
-    // Save success audit log
-    try {
-      await observabilityService.record({
-        type: 'HEALTH',
-        subsystem: 'sync',
-        status: 'HEALTHY',
-        details: { message: `مزامنة سحابية تامة مشفرة من أطراف ثنائية بالتوقيع المشفر. حجم السجلات: ${stats.products + stats.sales}`, feature: 'CLOUD_SYNC', tenantId }
-      });
-    } catch(err) {}
   };
 
   // Process FHIR parse testing
@@ -410,6 +435,12 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   };
 
   const delay = (ms: number) => new Promise(res => setTimeout(res, ms));
+  const subscriptionDisplayState = getSubscriptionDisplayState({
+    loading: isLoadingSubscription,
+    error: subscriptionError,
+    empty: subscriptionEmpty,
+    data: subLimitData,
+  });
 
   return (
     <div className="space-y-7 text-right" dir="rtl">
@@ -428,7 +459,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
         </div>
         <div className="flex gap-2">
           <span className="text-xs bg-indigo-500/15 text-indigo-300 font-bold px-3 py-1.5 rounded-xl border border-indigo-500/30">
-            DALLAH_HOSPITAL_GROUP • فعال
+            بيانات المؤسسة المرتبطة بالجلسة
           </span>
           <span className="text-xs bg-emerald-500/15 text-emerald-300 font-bold px-3 py-1.5 rounded-xl border border-emerald-500/30">
             Tenant: {tenantId}
@@ -472,271 +503,70 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
             exit={{ opacity: 0, y: -10 }}
             className="space-y-8"
           >
-            {/* Subscription Limit Enforcer Visual Monitor (Trial Limit Enforcer Phase 5.1 Preview) */}
-            <div className={`p-5 rounded-2xl border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
-              subLimitData.isBlocked
-                ? 'bg-red-50 dark:bg-red-950/20 border-red-200 text-red-800 dark:text-red-200'
-                : subLimitData.isWarning
-                  ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 text-amber-800 dark:text-amber-200'
-                  : 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 text-emerald-800 dark:text-emerald-200'
-            }`}>
-              <div className="space-y-2 flex-grow">
-                <div className="flex items-center gap-2.5">
-                  {subLimitData.isBlocked ? (
-                    <AlertCircle size={22} className="text-red-600" />
-                  ) : (
-                    <Activity size={22} className="text-amber-600" />
-                  )}
-                  <h4 className="font-extrabold text-sm md:text-base">حدود الباقة وحالة الاستخدام للمؤسسة الحالية</h4>
-                </div>
-                <p className="text-xs text-slate-500 dark:text-gray-300">
-                  {subLimitData.plan === 'TRIAL' ? <>الخطة التجريبية تسمح بـ <strong>200 عملية</strong>، وتبدأ رسالة التحذير عند <strong>180 عملية</strong>.</> : <>حد العمليات في هذه الباقة: <strong>{subLimitData.limit === -1 ? 'غير محدود' : subLimitData.limit}</strong>.</>} حالة الحظر والتجديد يحددها الخادم.
-                </p>
-                <div className="w-full bg-slate-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden mt-3 max-w-xl">
-                  <div 
-                    className={`h-full transition-all duration-500 ${
-                      subLimitData.isBlocked ? 'bg-red-600' : subLimitData.isWarning ? 'bg-amber-500' : 'bg-emerald-500'
-                    }`} 
-                    style={{ width: `${subLimitData.limit === -1 ? 100 : Math.min(100, (subLimitData.current / Math.max(1, subLimitData.limit)) * 100)}%` }}
-                  />
-                </div>
-                <span className="text-[11px] font-mono block mt-1 font-bold">
-                  الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.current}</span>{subLimitData.limit === -1 ? ' عملية (غير محدود)' : ` / ${subLimitData.limit} حركة`}.
-                </span>
+            {/* Subscription data is displayed only after a verified server response. */}
+            {subscriptionDisplayState === 'loading' ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
+                جارٍ التحقق من اشتراك المؤسسة من الخادم...
               </div>
-              
-              <div className="shrink-0 flex flex-col items-center justify-center p-3 bg-white dark:bg-gray-800 rounded-xl border border-slate-100 dark:border-gray-700 text-center shadow-xs">
-                <span className="text-[10px] text-slate-400 font-bold">رخصة الخيار</span>
-                <span className="text-sm font-black text-slate-700 dark:text-white mt-1">{subLimitData.plan} / {subLimitData.status}</span>
-
+            ) : subscriptionDisplayState === 'error' ? (
+              <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                {subscriptionError}
               </div>
-            </div>
-
-            {/* START OF PRE-LAUNCH ENTERPRISE CORE ADDITIONS (PHASE 5.2) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 mt-3">
-              {/* Subscription Status details Panel */}
-              <div id="enterprise-plan-panel" className="lg:col-span-4 bg-white dark:bg-gray-800 p-6 rounded-3xl border border-slate-100 dark:border-gray-700/60 shadow-sm space-y-4">
-                <div className="flex items-center gap-2.5 text-indigo-600 dark:text-indigo-400">
-                  <Award size={22} className="animate-pulse" />
-                  <h3 className="text-base font-black">حالة الاشتراك ومصفوفة الترخيص الهجين</h3>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed font-semibold">
-                  مؤشرات الحوكمة الفعالة لمؤسسة دلة الطبية عبر لوحة الترخيص السحابي الموحد.
-                </p>
-
-                <div className="space-y-3.5 pt-2">
-                  <div id="metric-plan" className="flex justify-between items-center p-3 bg-slate-50 dark:bg-gray-850 rounded-2xl border border-slate-100/50 dark:border-gray-800">
-                    <span className="text-xs font-bold text-slate-500">اسم خطة الاشتراك المعتمدة</span>
-                    <span className="text-xs px-3 py-1 font-black rounded-xl bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">BUSINESS (أعمال)</span>
-                  </div>
-                  
-                  <div id="metric-branches" className="flex justify-between items-center p-3 bg-slate-50 dark:bg-gray-850 rounded-2xl border border-slate-100/50 dark:border-gray-800">
-                    <span className="text-xs font-bold text-slate-500">الفروع والمواقع المخصصة</span>
-                    <span className="text-sm font-black text-slate-800 dark:text-white flex items-center gap-1 font-mono">
-                      <Building size={14} className="text-indigo-500" />
-                      <span>4 / 4 فروع معزولة</span>
+            ) : subscriptionDisplayState === 'empty' ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
+                لا يوجد سجل اشتراك للمؤسسة في استجابة الخادم.
+              </div>
+            ) : subscriptionDisplayState === 'unverified' ? (
+              <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                حالة الاشتراك غير متحقق منها؛ لا يمكن عرض حالة نشطة أو حدود افتراضية.
+              </div>
+            ) : (
+              <>
+                <div className={`p-5 rounded-2xl border flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
+                  subLimitData.isBlocked ? 'bg-red-50 dark:bg-red-950/20 border-red-200 text-red-800 dark:text-red-200'
+                    : subLimitData.isWarning ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200 text-amber-800 dark:text-amber-200'
+                    : 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 text-emerald-800 dark:text-emerald-200'
+                }`}>
+                  <div className="space-y-2 flex-grow">
+                    <div className="flex items-center gap-2.5">
+                      {subLimitData.isBlocked ? <AlertCircle size={22} className="text-red-600" /> : <Activity size={22} className="text-emerald-600" />}
+                      <h4 className="font-extrabold text-sm md:text-base">حدود الباقة وحالة الاستخدام للمؤسسة الحالية</h4>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-gray-300">
+                      حد العمليات المعتمد من الخادم: <strong>{subLimitData.transactionLimit === -1 ? 'غير محدود' : subLimitData.transactionLimit}</strong>
+                      {typeof subLimitData.warningThreshold === 'number' && subLimitData.warningThreshold > 0 ? <> · حد التحذير: <strong>{subLimitData.warningThreshold}</strong></> : null}
+                    </p>
+                    <div className="w-full bg-slate-200 dark:bg-gray-700 h-2 rounded-full overflow-hidden mt-3 max-w-xl">
+                      <div className={`h-full transition-all duration-500 ${subLimitData.isBlocked ? 'bg-red-600' : subLimitData.isWarning ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                        style={{ width: `${subLimitData.transactionLimit === -1 ? 100 : Math.min(100, (subLimitData.currentUsage / Math.max(1, subLimitData.transactionLimit)) * 100)}%` }} />
+                    </div>
+                    <span className="text-[11px] font-mono block mt-1 font-bold">
+                      الاستخدام الفعلي: <span className="text-indigo-600 dark:text-indigo-400">{subLimitData.currentUsage}</span>{subLimitData.transactionLimit === -1 ? ' عملية (غير محدود)' : ` / ${subLimitData.transactionLimit} حركة`}.
                     </span>
                   </div>
-
-                  <div id="metric-seats" className="flex justify-between items-center p-3 bg-slate-50 dark:bg-gray-850 rounded-2xl border border-slate-100/50 dark:border-gray-800">
-                    <span className="text-xs font-bold text-slate-500">مجموع المقاعد وحسابات الصيادلة</span>
-                    <span className="text-sm font-black text-slate-800 dark:text-white flex items-center gap-1 font-mono">
-                      <Users size={14} className="text-indigo-500" />
-                      <span>12 / 12 حساباً نشطاً</span>
-                    </span>
-                  </div>
-
-                  <div id="metric-expiration" className="flex justify-between items-center p-3 bg-slate-50 dark:bg-gray-850 rounded-2xl border border-slate-100/50 dark:border-gray-800">
-                    <span className="text-xs font-bold text-slate-500">تاريخ انتهاء صلاحية الترخيص الرسمية</span>
-                    <span className="text-xs font-black text-[#1E4D4D] dark:text-emerald-400 flex items-center gap-1 font-mono">
-                      <Calendar size={14} />
-                      <span>2027-01-01</span>
-                    </span>
-                  </div>
-
-                  <div id="metric-renew" className="flex justify-between items-center p-3 bg-slate-50 dark:bg-gray-850 rounded-2xl border border-slate-100/50 dark:border-gray-800">
-                    <span className="text-xs font-bold text-slate-500">حالة التجديد التلقائي (Auto-Renew)</span>
-                    <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-xl">
-                      مفعّل وقيد الحظر المتبادل
-                    </span>
+                  <div className="shrink-0 flex flex-col items-center justify-center p-3 bg-white dark:bg-gray-800 rounded-xl border border-slate-100 dark:border-gray-700 text-center shadow-xs">
+                    <span className="text-[10px] text-slate-400 font-bold">حالة الاشتراك</span>
+                    <span className="text-sm font-black text-slate-700 dark:text-white mt-1">{subLimitData.planName || subLimitData.plan} / {subLimitData.subscriptionStatus}</span>
                   </div>
                 </div>
-              </div>
-
-              {/* Unified Notifications & Ready Indicators alert matrices */}
-              <div id="ready-status-panel" className="lg:col-span-4 bg-white dark:bg-gray-800 p-6 rounded-3xl border border-slate-100 dark:border-gray-700/60 shadow-sm space-y-4">
-                <div className="flex items-center gap-2.5 text-indigo-600 dark:text-indigo-400">
-                  <ShieldAlert size={22} />
-                  <h3 className="text-base font-black">مصفوفة التنبيهات الموحدة وجاهزية التشغيل</h3>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed font-semibold">
-                  تحقق مستمر وتلقائي من مستويات الجرد، عزل الأرصدة، جودة المزامنة السحابية وتراخيص السيرفر.
-                </p>
-
-                <div className="space-y-2.5 pt-1">
-                  {/* Alert 1 */}
-                  <div className="p-3 bg-amber-50 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/40 rounded-2xl flex items-start gap-2.5">
-                    <AlertTriangle size={16} className="text-amber-500 shrink-0 mt-0.5" />
-                    <div className="text-right">
-                      <p className="text-xs font-black text-amber-800 dark:text-amber-300">انخفاض المخزون (Low Inventory)</p>
-                      <p className="text-[10px] text-amber-600/90 dark:text-amber-400 font-bold mt-0.5">تنبيه: عدد 12 منتجاً تجاوز الحد الآمن الأدنى في فرع العليا.</p>
-                    </div>
+                <section id="enterprise-plan-panel" className="rounded-3xl border border-slate-100 bg-white p-6 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
+                  <div className="mb-4 flex items-center gap-2.5 text-indigo-600 dark:text-indigo-400">
+                    <Award size={22} />
+                    <h3 className="text-base font-black">تفاصيل اشتراك المؤسسة والترخيص</h3>
                   </div>
-
-                  {/* Alert 2 */}
-                  <div className="p-3 bg-rose-50 dark:bg-rose-950/20 border border-rose-100 dark:border-rose-900/40 rounded-2xl flex items-start gap-2.5">
-                    <Clock size={16} className="text-rose-500 shrink-0 mt-0.5" />
-                    <div className="text-right">
-                      <p className="text-xs font-black text-rose-800 dark:text-rose-300">صلاحية الأصناف الدوائية (Expiry Warnings)</p>
-                      <p className="text-[10px] text-rose-600/90 dark:text-rose-400 font-bold mt-0.5">حرج: 3 أدوية تقترب من انتهاء الصلاحية المعتمدة (أقل من 60 يوماً).</p>
-                    </div>
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">اسم المؤسسة</span><strong>{subLimitData.tenantName || 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">الباقة</span><strong>{subLimitData.planName || subLimitData.plan || 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حالة الاشتراك</span><strong>{subLimitData.subscriptionStatus || 'غير متحقق منها'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ البداية</span><strong>{subLimitData.startsAt ? new Date(subLimitData.startsAt).toLocaleDateString('ar') : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ الانتهاء</span><strong>{subLimitData.expiresAt ? new Date(subLimitData.expiresAt).toLocaleDateString('ar') : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد الفروع</span><strong>{typeof subLimitData.maxBranches === 'number' ? (subLimitData.maxBranches === -1 ? 'غير محدود' : subLimitData.maxBranches) : 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد المستخدمين</span><strong>{typeof subLimitData.maxUsers === 'number' ? (subLimitData.maxUsers === -1 ? 'غير محدود' : subLimitData.maxUsers) : 'غير متوفر'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد العمليات</span><strong>{subLimitData.transactionLimit === -1 ? 'غير محدود' : subLimitData.transactionLimit}</strong></div>
                   </div>
-
-                  {/* Alert 3 */}
-                  <div className="p-3 bg-emerald-50 dark:bg-emerald-950/10 border border-emerald-100 dark:border-emerald-900/20 rounded-2xl flex items-start gap-2.5">
-                    <CheckCircle2 size={16} className="text-emerald-500 shrink-0 mt-0.5" />
-                    <div className="text-right">
-                      <p className="text-xs font-black text-emerald-800 dark:text-emerald-400 font-sans">انتهاء الاشتراك المالي (SaaS Expiry)</p>
-                      <p className="text-[10px] text-emerald-600/90 dark:text-emerald-450 font-bold mt-0.5">آمن: ترقية الأعمال (Business Platform) صالحة ومؤمنة لـ 212 يوماً إضافياً.</p>
-                    </div>
-                  </div>
-
-                  {/* Alert 4 */}
-                  <div className="p-3 bg-indigo-50 dark:bg-indigo-950/10 border border-indigo-100 dark:border-indigo-900/20 rounded-2xl flex items-start gap-2.5">
-                    <RefreshCw size={16} className="text-indigo-500 shrink-0 mt-0.5" />
-                    <div className="text-right">
-                      <p className="text-xs font-black text-indigo-800 dark:text-indigo-400 font-sans">فشل الاتصال بالمزامنة (Sync Status)</p>
-                      <p className="text-[10px] text-indigo-650/90 dark:text-indigo-300 font-bold mt-0.5">مستقر: شبكة المزامنة Dexie Sync تعمل بنجاح (آخر اتصال: منذ دقيقتين).</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Automated Backups & Tech SLA support center combined */}
-              <div id="backup-support-panel" className="lg:col-span-4 bg-white dark:bg-gray-800 p-6 rounded-3xl border border-slate-100 dark:border-gray-700/60 shadow-sm space-y-4">
-                <div className="flex items-center gap-2.5 text-indigo-600 dark:text-indigo-400">
-                  <Database size={22} />
-                  <h3 className="text-base font-black">بوابات النسخ والإنقاذ المحاسبي ودعم SLA</h3>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed font-semibold">
-                  تصميم متين للحفظ والإنقاذ السريع مع نافذة تواصل فوري بخبراء إدارة الأنظمة للرعاية الصحية.
-                </p>
-
-                {/* Sub: Backups matrix */}
-                <div className="space-y-2">
-                  <span className="text-[10px] font-black uppercase text-slate-400 block">إطلاق النسخ الاحتياطي التلقائي (Backup Engine)</span>
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      id="btn-daily-backup"
-                      type="button"
-                      onClick={() => NotificationService.success("✓ جاري معالجة وتحزيم الدفاتر المحاسبية لجميع الفروع... تم تحميل النسخة اليومية بنجاح.")}
-                      className="py-2.5 bg-slate-50 dark:bg-gray-750 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-slate-100 dark:border-gray-700 text-slate-700 dark:text-gray-200 hover:text-indigo-600 hover:border-indigo-500/30 rounded-xl text-[10px] font-black transition cursor-pointer"
-                    >
-                      نسخة يومية
-                    </button>
-                    <button
-                      id="btn-weekly-backup"
-                      type="button"
-                      onClick={() => NotificationService.success("✓ جاري إرسال كتل البيانات المشفرة إلى مستودعات AWS Cloud الاحترازية... تم تأكيد النسخة الأسبوعية.")}
-                      className="py-2.5 bg-slate-50 dark:bg-gray-750 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-slate-100 dark:border-gray-700 text-slate-700 dark:text-gray-200 hover:text-indigo-600 hover:border-indigo-500/30 rounded-xl text-[10px] font-black transition cursor-pointer"
-                    >
-                      نسخة أسبوعية
-                    </button>
-                    <button
-                      id="btn-restore-backup"
-                      type="button"
-                      onClick={() => NotificationService.success("✓ جاري الاستعلام الفاحص لسلامة البيانات... تم التحقق من سلامة البنيات والمزامنة بنسبة 100%.")}
-                      className="py-2.5 bg-slate-50 dark:bg-gray-750 hover:bg-rose-50 dark:hover:bg-rose-950/20 border border-slate-100 dark:border-gray-700 text-slate-700 dark:text-gray-200 hover:text-rose-600 hover:border-rose-500/30 rounded-xl text-[10px] font-black transition cursor-pointer"
-                    >
-                      استعادة نسخة
-                    </button>
-                  </div>
-                </div>
-
-                {/* Sub: Support SLA Matrix */}
-                <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-gray-700/60">
-                  <span className="text-[10px] font-black uppercase text-slate-400 block">مركز المساعدة والمساندة الفنية (Clinical SLA Portal)</span>
-                  <div className="space-y-1.5">
-                    <a
-                      id="btn-whatsapp-support"
-                      href="https://wa.me/967772093714"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between p-2.5 bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 rounded-xl text-xs font-black transition"
-                    >
-                      <span>💬 تواصل واتساب فني فوري (SLA)</span>
-                      <span className="font-mono text-[10px]" dir="ltr">772093714 (967+)</span>
-                    </a>
-                    
-                    <a
-                      id="btn-email-support"
-                      href="mailto:support@pharmaflow.pro"
-                      className="flex items-center justify-between p-2.5 bg-indigo-500/10 hover:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 rounded-xl text-xs font-black transition"
-                    >
-                      <span>✉ المراسلة والإيميل الرسمي للشركة</span>
-                      <span className="font-mono text-[10px]">support@pharmaflow.pro</span>
-                    </a>
-
-                    <button
-                      id="btn-create-ticket"
-                      type="button"
-                      onClick={() => NotificationService.success("✓ تم إرسال طلب تذكرة صيانة برقم #TKT-2026-9041 إلى فريق إدارة الأنظمة. سنتواصل معك بالهاتف قريباً.")}
-                      className="w-full text-center py-2.5 bg-slate-50 dark:bg-gray-700 hover:bg-slate-100 text-slate-700 dark:text-gray-200 rounded-xl text-xs font-extrabold border dark:border-gray-600 transition cursor-pointer"
-                    >
-                      🛠 فتح تذكرة صيانة ذكية لربط المستشفيات
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Extended Activity System Logging Panel (Audit logs) */}
-              <div id="enterprise-audit-logs" className="lg:col-span-12 bg-white dark:bg-gray-800 p-6 rounded-3xl border border-slate-100 dark:border-gray-700/60 shadow-sm space-y-4 font-sans text-right">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5 text-indigo-600 dark:text-indigo-400">
-                    <Activity size={22} />
-                    <h3 className="text-base font-black font-sans">سجل الرقابة والأرصاد المحاسبية والميدانية (Audit Trail Log)</h3>
-                  </div>
-                  <span className="text-[10px] px-2.5 py-1 bg-indigo-500/10 text-indigo-500 font-bold rounded-xl border border-indigo-500/20">نشط بالكامل (إثبات بصمة المستخدم)</span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed font-semibold font-sans">
-                  سجل غير قابل للتعديل يتتبع حركات الصيادلة والعمليات المالية بدقة متناهية وإثبات المسؤولية الفردية والمحاسبة المزدوجة.
-                </p>
-
-                <div className="bg-slate-900 border dark:border-gray-800 text-slate-300 p-4 rounded-2xl min-h-36 text-right text-xs font-mono space-y-2 select-text" dir="rtl">
-                  <div className="flex gap-2.5 text-emerald-400 font-bold border-b border-gray-800 pb-1.5 text-[10px]">
-                    <span className="w-16 shrink-0">[التوقيت]</span>
-                    <span className="w-24 shrink-0">[المستخدم]</span>
-                    <span className="w-24 shrink-0">[العملية]</span>
-                    <span>[تفاصيل وبصمة التدقيق الرقمي والفرعي]</span>
-                  </div>
-                  <div className="flex gap-2.5 font-bold">
-                    <span className="w-16 shrink-0 text-slate-500">09:12:45</span>
-                    <span className="w-24 shrink-0 text-slate-300">أحمد الشريف (صيدلي)</span>
-                    <span className="w-24 shrink-0 text-amber-400">مبيعات سريعة</span>
-                    <span>تم بيع الوصفة الطبية رقم <strong className="text-indigo-400">INV-982110</strong> (Lipitor 20mg • 2 علب) في فرع العليا. تم الدفع بالبطاقة الائتمانية.</span>
-                  </div>
-                  <div className="flex gap-2.5">
-                    <span className="w-16 shrink-0 text-slate-500">10:33:12</span>
-                    <span className="w-24 shrink-0 text-slate-300">رائد حمود (مشرف المبيعات)</span>
-                    <span className="w-24 shrink-0 text-rose-400">تعديل فاتورة</span>
-                    <span>قام بتعديل فاتورة المدفوعات <strong className="text-indigo-400">INV-41220</strong> بقيمة حسم 5% بناء على رغبة العميل لمطابقة العرض الترويجي.</span>
-                  </div>
-                  <div className="flex gap-2.5">
-                    <span className="w-16 shrink-0 text-slate-500">11:05:00</span>
-                    <span className="w-24 shrink-0 text-slate-300">الإدارة (المالك الرئيسي)</span>
-                    <span className="w-24 shrink-0 text-red-500 font-bold">حذف صنف دواء</span>
-                    <span>تم إلغاء وحذف الصنف الدوائي <strong className="text-slate-200">Atorvastatin Calcium 40mg</strong> (كود: LIP-40) لانتهاء الترخيص وتعديل كود الاستبدال المعتمد.</span>
-                  </div>
-                  <div className="flex gap-2.5 text-slate-400">
-                    <span className="w-16 shrink-0 text-slate-500">12:15:30</span>
-                    <span className="w-24 shrink-0 text-slate-300">مستودع الملز</span>
-                    <span className="w-24 shrink-0 text-indigo-400">نقل مخزوني</span>
-                    <span>تم ترحيل وتحويل كمية (50 علبة) من مخزون البنادول من مستودع التخزين الرئيسي بالملز إلى مستودع فرع حي الملقا (المسؤول الفرعي: أ. خالد).</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            {/* END OF PRE-LAUNCH ENTERPRISE CORE ADDITIONS (PHASE 5.2) */}
+                </section>
+              </>
+            )}
 
             {/* Platform Metrics Dashboard */}
             <div className="space-y-4">
@@ -746,7 +576,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                     <Sliders size={20} className="text-indigo-600" />
                     لوحة مؤشرات مالك المنصة السحابية الموحدة (Platform Owner Metrics)
                   </h3>
-                  <p className="text-xs text-slate-400 dark:text-gray-400">ملخص ومجاهير إحصائيات السحابة، تتبع حركة التفعيل الكلية، وحجم العوائد الكلية للاشتراكات.</p>
+                  <p className="text-xs text-slate-400 dark:text-gray-400">ملخص مؤشرات المؤسسات والفروع والاشتراكات المسجلة في الخادم.</p>
                 </div>
                 <button 
                   onClick={fetchPlatformMetrics}
@@ -758,9 +588,19 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                 </button>
               </div>
 
+              {isLoadingMetrics && (
+                <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
+                  جارٍ تحميل مؤشرات المنصة من الخادم...
+                </div>
+              )}
               {metricsError && (
-                <div className="p-3 bg-red-100/80 text-red-700 rounded-xl text-xs font-bold border border-red-200">
+                <div role="alert" className="p-3 bg-red-100/80 text-red-700 rounded-xl text-xs font-bold border border-red-200">
                   {metricsError}
+                </div>
+              )}
+              {!isLoadingMetrics && !metricsError && !platformMetrics && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                  لا توجد بيانات مؤشرات موثوقة متاحة حالياً.
                 </div>
               )}
 
@@ -792,16 +632,6 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                       <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">{platformMetrics.activeSubscriptions}</span>
                       <span className="p-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-500 rounded-lg">
                         <Award size={16} />
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-slate-100 dark:border-gray-700/60 shadow-xs flex flex-col justify-between">
-                    <span className="text-[11px] text-slate-400 font-bold block">إيرادات المنصة الكلية</span>
-                    <div className="flex justify-between items-end mt-2">
-                      <span className="text-2xl font-black text-indigo-600 dark:text-indigo-400 font-mono">${platformMetrics.revenue}</span>
-                      <span className="p-1.5 bg-pink-50 dark:bg-pink-950/40 text-pink-500 rounded-lg">
-                        <DollarSign size={16} />
                       </span>
                     </div>
                   </div>
@@ -1267,16 +1097,16 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                 <div>
                   <h3 className="text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
                     <Network size={18} className="text-indigo-600" />
-                    مزامنة الدفاتر الموحدة بالتوقيع المشفر (Cloud Ledger Sync)
+                    محاكاة محلية لتدفق المزامنة (Local Sync Demo)
                   </h3>
-                  <p className="text-xs text-slate-400 dark:text-gray-400 mt-1">تداول البيانات بين الخادم السحابي وصيدليات السلسلة بسجل تشفير ذي اتجاهين.</p>
+                  <p className="text-xs text-slate-400 dark:text-gray-400 mt-1">تجربة توضيحية محلية فقط؛ لا تتصل بالخادم ولا ترفع بيانات أو ترحّل قيوداً.</p>
                 </div>
 
                 <div className="bg-slate-50 dark:bg-gray-950 p-4 rounded-2xl border border-slate-150 dark:border-gray-800 space-y-3">
                   <div className="flex justify-between text-xs text-slate-500 font-bold">
                     <span>حالة المزامنة بالشبكة</span>
                     <span className={isSyncing ? "text-indigo-600 animate-pulse" : "text-emerald-500"}>
-                      {isSyncing ? "يجري المزامنة المشفرة..." : "جاهز وجذر الاتصال سليم"}
+                      {isSyncing ? "تجري المحاكاة المحلية..." : "المحاكاة غير منفذة"}
                     </span>
                   </div>
 
@@ -1293,16 +1123,16 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                     className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black py-3 rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />
-                    <span>مزامنة ترحيل القيود المشفرة</span>
+                    <span>تشغيل محاكاة محلية (لا ترحيل للقيود)</span>
                   </button>
                 </div>
 
                 {/* Logs terminal */}
                 <div className="space-y-2">
-                  <span className="text-xs font-bold text-slate-500 block">سجل حركات البوابة الأمنية:</span>
+                  <span className="text-xs font-bold text-slate-500 block">سجل المحاكاة المحلية:</span>
                   <div className="bg-slate-900 border text-slate-300 p-4 rounded-xl min-h-48 text-left text-xs font-mono space-y-2 overflow-y-auto max-h-56 select-text" dir="ltr">
                     {syncLogs.length === 0 ? (
-                      <div className="text-center text-slate-500 py-10">Waiting for Ledger Handshake...</div>
+                      <div className="text-center text-slate-500 py-10">لا توجد محاكاة منفذة بعد.</div>
                     ) : (
                       syncLogs.map(log => (
                         <div key={log.id} className="flex gap-2">

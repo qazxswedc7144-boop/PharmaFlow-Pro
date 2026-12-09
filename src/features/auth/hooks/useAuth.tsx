@@ -34,6 +34,12 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+export const AUTHENTICATION_CONFIG_KEY = 'system.auth_enabled';
+
+export function shouldRejectAuthenticationDisable(requestedEnabled: boolean): boolean {
+  return import.meta.env.PROD && !requestedEnabled;
+}
+
 const BYPASS_USER: User = {
   id: "local-admin",
   user_id: "local-admin",
@@ -46,14 +52,14 @@ const BYPASS_USER: User = {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authenticationEnabled, setAuthenticationEnabledState] = useState<boolean>(() => {
-    return TokenProvider.isAuthEnabled();
+    return TokenProvider.resolveAuthenticationEnabled(TokenProvider.isAuthEnabled());
   });
 
   const [user, setUser] = useState<User | null>(() => {
     if (!TokenProvider.isAuthEnabled()) {
       return BYPASS_USER;
     }
-    return useAuthStore.getState().user || TokenProvider.getCurrentSession().user;
+    return TokenProvider.getCurrentSession().user;
   });
 
   const [accessToken, setAccessToken] = useState<string | null>(() => {
@@ -76,25 +82,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Sync state when authStore changes
   useEffect(() => {
-    const unsubscribe = useAuthStore.subscribe((state) => {
+    const unsubscribe = useAuthStore.subscribe(() => {
       if (TokenProvider.isAuthEnabled()) {
-        setUser(state.user);
-        setAccessToken(state.token);
-        setRefreshTokenState(state.refreshToken);
+        const session = TokenProvider.getCurrentSession();
+        setUser(session.user);
+        setAccessToken(session.token);
+        setRefreshTokenState(session.refreshToken);
       }
     });
     return () => unsubscribe();
+  }, []);
+
+  // Remove stale local bypass artifacts before synchronizing persisted configuration.
+  useEffect(() => {
+    TokenProvider.clearLocalBypassArtifacts();
   }, []);
 
   // Load and sync authenticationEnabled status from configurationService on mount
   useEffect(() => {
     const syncConfig = async () => {
       try {
-        const isEnabled = await configurationService.get<boolean>('system.authenticationEnabled');
+        const isEnabled = await configurationService.get<boolean>(AUTHENTICATION_CONFIG_KEY);
+        if (import.meta.env.PROD) {
+          // Never allow persisted tenant/device settings to disable production authentication.
+          setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
+          configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
+          if (isEnabled !== true) {
+            configurationService.set(AUTHENTICATION_CONFIG_KEY, true).catch(() => {});
+          }
+          TokenProvider.clearLocalBypassArtifacts();
+          return;
+        }
+
         if (isEnabled !== undefined && isEnabled !== null) {
           setAuthenticationEnabledState(isEnabled);
           configurationService.set('pharmaflow_auth_enabled', isEnabled ? 'true' : 'false').catch(() => {});
-          
           if (!isEnabled) {
             setUser(BYPASS_USER);
             setAccessToken('local-admin-token');
@@ -302,6 +324,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isActive: activeStatus,
       };
 
+      if (TokenProvider.isProductionLocalBypass(authenticatedUser, access, refresh)) {
+        throw new Error('INVALID_AUTH_RESPONSE');
+      }
       TokenProvider.setSession(authenticatedUser, access, refresh);
       await appLockService.setPasswordCredential(password);
       cleanupLegacyLocalSyncRecords().catch(error => console.warn('[SYNC CLEANUP] Legacy local cleanup skipped:', error));
@@ -404,11 +429,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshProfile = useCallback(async () => {}, []);
 
   const setAuthenticationEnabled = useCallback(async (enabled: boolean) => {
+    if (shouldRejectAuthenticationDisable(enabled)) {
+      setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
+      configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
+      try {
+        await configurationService.set(AUTHENTICATION_CONFIG_KEY, true);
+      } catch (e) {
+        console.error("Failed to enforce production authentication setting:", e);
+      }
+      TokenProvider.clearLocalBypassArtifacts();
+      return;
+    }
+
     configurationService.set('pharmaflow_auth_enabled', enabled ? 'true' : 'false').catch(() => {});
     setAuthenticationEnabledState(enabled);
-    
+
     try {
-      await configurationService.set('system.authenticationEnabled', enabled);
+      await configurationService.set(AUTHENTICATION_CONFIG_KEY, enabled);
     } catch (e) {
       console.error("Failed to persist authenticationEnabled in configurationService:", e);
     }

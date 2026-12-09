@@ -25,6 +25,7 @@ vi.mock("../modules/idempotency/idempotency.service.js", () => ({
 
 import { subscriptionGuard } from "../middleware/subscription.middleware.js";
 import { idempotencyMiddleware } from "../modules/idempotency/idempotency.middleware.js";
+import { authenticateToken } from "../middleware/auth.middleware.js";
 
 function makeResponse() {
   const response: any = { statusCode: 200, headers: {} };
@@ -178,6 +179,24 @@ describe("P2 authentication hardening", () => {
     expect(onUnlock).toHaveBeenCalledOnce();
     expect(navigateToLogin).toHaveBeenCalledOnce();
   });
+
+  it.each(["local-admin-token", "local-anything-token"])(
+    "rejects local bypass bearer tokens in production (%s)",
+    (token) => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("VERCEL_ENV", "production");
+      const req: any = {
+        headers: { authorization: `Bearer ${token}` }
+      };
+      const res = makeResponse();
+      const next = vi.fn();
+
+      authenticateToken(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    }
+  );
 
   it("rejects HS384 bearer tokens in the subscription middleware", async () => {
     const token = jwt.sign(

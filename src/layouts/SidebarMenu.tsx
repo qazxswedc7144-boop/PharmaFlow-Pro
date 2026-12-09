@@ -12,7 +12,11 @@ import {
 import { useTheme } from '@/contexts/ThemeContext';
 import { useUI } from '@/contexts/AppContext';
 import { useAuth } from '@/features/auth/hooks/useAuth';
-import { can } from '@/utils/permissions';
+import { can, isPlatformOwnerUser } from '@/utils/permissions';
+
+export function shouldShowSaaSPortalLink(profile: unknown): boolean {
+  return isPlatformOwnerUser(profile);
+}
 
 interface SidebarMenuProps {
   isOpen: boolean;
@@ -240,16 +244,27 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
               </AccordionSection>
 
               {/* 7️⃣ Settings */}
-              {(!profile?.role || can(profile?.role, 'MANAGE_SYSTEM')) && (
+              {(isPlatformOwnerUser(profile) || !profile?.role || can(profile?.role, 'MANAGE_SYSTEM')) && (
                 <AccordionSection title="إعدادات المنظومة" icon={Settings}>
                   <div className="space-y-1">
-                    <button 
-                      onClick={() => handleNavClick('settings')}
-                      className="w-full text-right text-xs font-bold text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 p-2.5 rounded-lg border border-gray-100 dark:border-gray-700/60 transition-colors flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Settings size={16} className="text-emerald-600 dark:text-emerald-400" />
-                      <span>الإعدادات</span>
-                    </button>
+                    {(!profile?.role || can(profile?.role, 'MANAGE_SYSTEM')) && (
+                      <button 
+                        onClick={() => handleNavClick('settings')}
+                        className="w-full text-right text-xs font-bold text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 p-2.5 rounded-lg border border-gray-100 dark:border-gray-700/60 transition-colors flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Settings size={16} className="text-emerald-600 dark:text-emerald-400" />
+                        <span>الإعدادات</span>
+                      </button>
+                    )}
+                    {shouldShowSaaSPortalLink(profile) && (
+                      <button
+                        onClick={() => handleNavClick('saas-portal')}
+                        className="w-full text-right text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-white dark:bg-gray-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 p-2.5 rounded-lg border border-indigo-100 dark:border-indigo-700/60 transition-colors flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <CreditCard size={16} className="text-indigo-600 dark:text-indigo-400" />
+                        <span>بوابة إدارة المنصة (SaaS)</span>
+                      </button>
+                    )}
                   </div>
                 </AccordionSection>
               )}
