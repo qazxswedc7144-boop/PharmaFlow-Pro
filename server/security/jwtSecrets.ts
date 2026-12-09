@@ -6,8 +6,8 @@ const DEVELOPMENT_REFRESH_SECRET = randomBytes(32).toString("base64url");
 const LEGACY_ACCESS_SECRET_HASH = "e68ffb9e56ff36097dfacd0c88f218c91750d39708995868f28c09a04c77470c";
 const LEGACY_REFRESH_SECRET_HASH = "a1e7b26aa051938728900f28c82c5e25019b1568bbc903a140aa1b655cc89247";
 
-export function isProductionRuntime(): boolean {
-  return process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+export function isProductionRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV === "production" || env.VERCEL_ENV === "production";
 }
 
 function validateProductionSecrets(): { access: string; refresh: string } {
