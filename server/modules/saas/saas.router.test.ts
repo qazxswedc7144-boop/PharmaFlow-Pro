@@ -206,6 +206,17 @@ describe("SaaS subscription security routes", () => {
     expect(body.data).toEqual([{ id: "history-1", planName: "Business", price: 100 }]);
   });
 
+  it("returns 404 when a verified owner attempts to change a missing tenant subscription", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = true;
+    mocks.setTenantSubscriptionActive.mockRejectedValueOnce(new Error("TENANT_NOT_FOUND"));
+    const response = await fetch(`${baseUrl}/api/saas/subscription-status/toggle`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: "MISSING", isActive: false }),
+    });
+    expect(response.status).toBe(404);
+  });
+
   it("returns 404 for subscription history of a missing tenant", async () => {
     mocks.role = "PLATFORM_OWNER";
     mocks.platformOwnerVerified = true;
