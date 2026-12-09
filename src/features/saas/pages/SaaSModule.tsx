@@ -318,17 +318,17 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
 
     addSyncLog("بدء محاكاة محلية للمزامنة؛ لن يتم إرسال بيانات إلى الخادم.", "info");
     
-    // Step 1: Handshake with tenant validation
+    // Step 1: Local-only tenant context demonstration
     await delay(800);
     setSyncPercentage(15);
     addSyncLog(`محاكاة التحقق المحلي من سياق المؤسسة: [${tenantId}].`, "info");
 
-    // Step 2: Fetching local records to sync
+    // Step 2: Display local record counts without uploading them
     await delay(800);
     setSyncPercentage(35);
     addSyncLog(`بيانات محلية للعرض التجريبي: ${stats.products} صنفاً و${stats.sales} فاتورة؛ لم يتم رفعها.`, "info");
 
-    // Step 3: Local Database Encryption using AES-256
+    // Step 3: Local-only sample payload encryption
     await delay(1000);
     setSyncPercentage(55);
     
@@ -341,7 +341,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     addSyncLog("تم تنفيذ خطوة تشفير تجريبية محلياً فقط؛ لا توجد عملية رفع أو ترحيل.", "info");
     addSyncLog(`Ciphertext: ${encryptedData.substring(0, 48)}...`, "info");
 
-    // Step 4: Transmission & Gateway Scopes Verification
+    // Step 4: Local API-key verification simulation; no network transmission
     await delay(1200);
     setSyncPercentage(80);
     addSyncLog("محاكاة فحص إعدادات API Gateway محلياً؛ لا يتم الاتصال بخدمة خارجية.", "info");
@@ -350,12 +350,12 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     if (verification.allowed) {
       addSyncLog(`نتيجة فحص محلي تجريبي للمفتاح: "${verification.apiKeyName}".`, "info");
     } else {
-      addSyncLog("فشل المصادقة عبر الموثق السحابي.", "error");
+      addSyncLog("فشل الفحص المحلي التجريبي لمفتاح API.", "error");
       setIsSyncing(false);
       return;
     }
 
-    // Step 5: Completed with ledger integrity signature
+    // Step 5: Finish the local simulation without posting ledger entries
     await delay(1000);
     setSyncPercentage(100);
     addSyncLog("اكتملت المحاكاة المحلية فقط؛ لم تُرسل بيانات ولم تُرحّل قيود أو أرصدة.", "info");
@@ -1076,7 +1076,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                 <div>
                   <h3 className="text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
                     <Network size={18} className="text-indigo-600" />
-                    مزامنة الدفاتر الموحدة بالتوقيع المشفر (Cloud Ledger Sync)
+                    محاكاة محلية لتدفق المزامنة (Local Sync Demo)
                   </h3>
                   <p className="text-xs text-slate-400 dark:text-gray-400 mt-1">تجربة توضيحية محلية فقط؛ لا تتصل بالخادم ولا ترفع بيانات أو ترحّل قيوداً.</p>
                 </div>
@@ -1111,7 +1111,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                   <span className="text-xs font-bold text-slate-500 block">سجل المحاكاة المحلية:</span>
                   <div className="bg-slate-900 border text-slate-300 p-4 rounded-xl min-h-48 text-left text-xs font-mono space-y-2 overflow-y-auto max-h-56 select-text" dir="ltr">
                     {syncLogs.length === 0 ? (
-                      <div className="text-center text-slate-500 py-10">Waiting for Ledger Handshake...</div>
+                      <div className="text-center text-slate-500 py-10">لا توجد محاكاة منفذة بعد.</div>
                     ) : (
                       syncLogs.map(log => (
                         <div key={log.id} className="flex gap-2">
