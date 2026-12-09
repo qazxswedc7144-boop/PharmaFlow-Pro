@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attemptNavigation, hasNavigationPermission, resolveNavigationTarget } from './navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveNavigationTarget } from './navigationPermissions';
 
 describe('navigation authorization', () => {
   const deny = () => false;
@@ -61,4 +61,57 @@ describe('direct URL authorization', () => {
       expect(toast).toHaveBeenCalledWith('لا توجد صلاحية');
     }
   );
+});
+
+
+describe('subscription recovery navigation', () => {
+  it('keeps subscription settings available to tenant users but reserves SaaS portal recovery for platform owners', () => {
+    expect(isSubscriptionRecoveryRoute('settings', { tab: 'subscription' }, false)).toBe(true);
+    expect(hasNavigationPermission('saas-portal', (permission) => permission === 'organization.view', () => false)).toBe(true);
+    expect(isSubscriptionRecoveryRoute('saas-portal', null, false)).toBe(false);
+    expect(isSubscriptionRecoveryRoute('saas-portal', null, true)).toBe(true);
+    expect(isSubscriptionRecoveryRoute('settings', { tab: 'users' }, false)).toBe(false);
+    expect(isSubscriptionRecoveryRoute('settings', { tab: 'security' }, false)).toBe(false);
+  });
+
+  it('does not weaken ordinary settings navigation requirements', () => {
+    expect(hasNavigationPermission('settings', () => false, () => false)).toBe(false);
+    expect(hasNavigationPermission('settings', (permission) => permission === 'settings.view', () => false)).toBe(true);
+  });
+});
+
+
+describe('subscription recovery permission boundary', () => {
+  it('allows the explicitly requested recovery route without granting other settings tabs', () => {
+    expect(canNavigateToSubscriptionRecovery('settings', { tab: 'subscription' }, true, false)).toBe(true);
+    expect(canNavigateToSubscriptionRecovery('settings', { tab: 'users' }, true, false)).toBe(false);
+    expect(canNavigateToSubscriptionRecovery('settings', { tab: 'security' }, true, false)).toBe(false);
+    expect(canNavigateToSubscriptionRecovery('saas-portal', null, true, false)).toBe(false);
+    expect(canNavigateToSubscriptionRecovery('saas-portal', null, true, true)).toBe(true);
+  });
+});
+
+describe('subscription upgrade action routing', () => {
+  it.each([
+    [false, 'settings', { tab: 'subscription' }],
+    [true, 'saas-portal', null],
+  ] as const)('routes upgrade action for platformOwner=%s to the correct recovery destination', (isPlatformOwner, expectedView, expectedParams) => {
+    const toast = vi.fn();
+    const handleNav = vi.fn((view: string, params: any, options: { allowSubscriptionRecovery: boolean }) => {
+      const isRecovery = canNavigateToSubscriptionRecovery(
+        view, params, options.allowSubscriptionRecovery, isPlatformOwner
+      );
+      if (!isRecovery) {
+        attemptNavigation(view, () => false, () => false, () => toast('لا توجد صلاحية'));
+      }
+    });
+
+    const handleUpgradeTrial = createSubscriptionUpgradeHandler(handleNav, isPlatformOwner);
+    // This is the callback supplied to SubscriptionBlockadeBackdrop's "اشترك الآن" button.
+    handleUpgradeTrial();
+
+    expect(handleNav).toHaveBeenCalledOnce();
+    expect(handleNav).toHaveBeenCalledWith(expectedView, expectedParams, { allowSubscriptionRecovery: true });
+    expect(toast).not.toHaveBeenCalled();
+  });
 });

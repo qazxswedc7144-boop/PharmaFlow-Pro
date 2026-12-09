@@ -2,6 +2,41 @@ export type PermissionCheck = (permission: string) => boolean;
 export type AnyPermissionCheck = (permissions: string[]) => boolean;
 export type NavigationDenied = () => void;
 
+/** Subscription recovery routes remain reachable for blocked tenants without granting settings access. */
+export function isSubscriptionRecoveryRoute(view: string, params?: any, isPlatformOwner = false): boolean {
+  return (view === 'saas-portal' && isPlatformOwner) ||
+    (view === 'settings' && params?.tab === 'subscription');
+}
+
+export type SubscriptionUpgradeNavigator = (
+  view: string,
+  params: any,
+  options: { allowSubscriptionRecovery: boolean }
+) => void;
+
+/** Build the same upgrade callback passed to subscription UI controls. */
+export function createSubscriptionUpgradeHandler(
+  handleNav: SubscriptionUpgradeNavigator,
+  isPlatformOwner: boolean
+): () => void {
+  return () => {
+    if (isPlatformOwner) {
+      handleNav('saas-portal', null, { allowSubscriptionRecovery: true });
+      return;
+    }
+    handleNav('settings', { tab: 'subscription' }, { allowSubscriptionRecovery: true });
+  };
+}
+
+export function canNavigateToSubscriptionRecovery(
+  view: string,
+  params: any,
+  explicitlyAllowed: boolean,
+  isPlatformOwner: boolean
+): boolean {
+  return explicitlyAllowed && isSubscriptionRecoveryRoute(view, params, isPlatformOwner);
+}
+
 export const VIEW_PERMISSION_REQUIREMENTS: Record<string, string[]> = {
   sales: ['sales.invoice.view'],
   purchases: ['purchases.invoice.view'],

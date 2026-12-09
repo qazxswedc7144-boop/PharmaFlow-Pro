@@ -55,6 +55,39 @@ export interface SubscriptionEntitlement {
   branchName?: string | null;
 }
 
+export type SubscriptionStatusFailureReason =
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'NETWORK_TIMEOUT'
+  | 'CORS_OR_NETWORK_ERROR'
+  | 'TENANT_CONTEXT_MISSING'
+  | 'SERVER_UNAVAILABLE';
+
+/** Classifies subscription-status failures for actionable diagnostics without granting access. */
+export function classifySubscriptionStatusFailure(error: any): SubscriptionStatusFailureReason {
+  const status = Number(error?.status || error?.response?.status || 0);
+  const code = String(error?.code || '').toUpperCase();
+  if (status === 401 || code === 'UNAUTHORIZED') return 'UNAUTHORIZED';
+  if (status === 403 || code === 'FORBIDDEN') return 'FORBIDDEN';
+  if (code === 'NETWORK_TIMEOUT' || /timeout/i.test(String(error?.message || ''))) return 'NETWORK_TIMEOUT';
+  if (code === 'TENANT_CONTEXT_REQUIRED' || code === 'TENANT_CONTEXT_MISSING') return 'TENANT_CONTEXT_MISSING';
+  if (status >= 500 || status === 503 || ['SUBSCRIPTION_UNAVAILABLE', 'SUBSCRIPTION_STATUS_UNAVAILABLE'].includes(code)) {
+    return 'SERVER_UNAVAILABLE';
+  }
+  if (!status || ['NETWORK_OFFLINE', 'UNKNOWN_NETWORK_ERROR', 'ERR_NETWORK'].includes(code) ||
+      error instanceof TypeError || /failed to fetch|networkerror|cors/i.test(String(error?.message || ''))) {
+    return 'CORS_OR_NETWORK_ERROR';
+  }
+  return 'SERVER_UNAVAILABLE';
+}
+
+export function shouldRenderSubscriptionBlockade(
+  entitlement: SubscriptionEntitlement | null,
+  isSubscriptionRoute = false
+): boolean {
+  return !isSubscriptionRoute && isSubscriptionUiVisible(entitlement) && entitlement?.isBlocked === true;
+}
+
 export class SubscriptionBlockadeError extends Error {
   public readonly code = 'PAYMENT_REQUIRED';
   public readonly status = 402;
@@ -79,7 +112,15 @@ export class SubscriptionEntitlementService {
   static async getAuthoritativeEntitlement(tenantId?: string): Promise<SubscriptionEntitlement> {
     const activeTenant = tenantId || getCurrentUserSession()?.tenantId;
     if (!activeTenant) {
-      throw new Error('TRUSTED_TENANT_CONTEXT_REQUIRED: Cannot retrieve entitlement without a valid tenant context.');
+      const missingTenantError = Object.assign(
+        new Error('TENANT_CONTEXT_MISSING: Cannot retrieve entitlement without a trusted tenant context.'),
+        { code: 'TENANT_CONTEXT_MISSING' }
+      );
+      console.error('[SaaS_ENTITLEMENT] subscription-status request blocked', {
+        reason: 'TENANT_CONTEXT_MISSING',
+        endpoint: '/api/saas/subscription-status',
+      });
+      throw missingTenantError;
     }
 
     try {
@@ -139,21 +180,31 @@ export class SubscriptionEntitlementService {
         serverVerified: true,
       };
     } catch (error: any) {
-      const networkOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      const networkFailure = !error?.status && ['NETWORK_OFFLINE', 'NETWORK_TIMEOUT', 'UNKNOWN_NETWORK_ERROR'].includes(error?.code);
-      const serviceUnavailable = error?.status === 503 ||
-        ['SUBSCRIPTION_UNAVAILABLE', 'SUBSCRIPTION_STATUS_UNAVAILABLE'].includes(error?.code) ||
-        error?.message === 'SUBSCRIPTION_STATUS_UNAVAILABLE';
-      if (!networkOffline && !networkFailure && !serviceUnavailable) throw error;
+      const reason = classifySubscriptionStatusFailure(error);
+      console.error('[SaaS_ENTITLEMENT] subscription-status request failed', {
+        reason,
+        endpoint: '/api/saas/subscription-status',
+        status: error?.status ?? error?.response?.status ?? null,
+        code: error?.code ?? null,
+        message: String(error?.message || 'Unknown subscription status failure').slice(0, 240),
+      });
 
-      // Offline mode is display-only: never read a local paid license or grant
-      // a paid entitlement. The server remains mandatory for every mutation.
-      const currentUsage = await UsageMeterService.getAuthoritativeUsageCount(activeTenant);
+      // Any inability to verify the server entitlement remains blocked. Local
+      // usage is display-only and can never grant a paid entitlement.
+      let currentUsage = 0;
+      try {
+        currentUsage = await UsageMeterService.getAuthoritativeUsageCount(activeTenant);
+      } catch (usageError: any) {
+        console.warn('[SaaS_ENTITLEMENT] local usage snapshot unavailable', {
+          reason,
+          code: usageError?.code ?? null,
+        });
+      }
       return {
         tenantId: activeTenant,
         subscriptionStatus: 'EXPIRED',
         plan: 'TRIAL',
-        planName: 'تعذر التحقق من الاشتراك دون اتصال',
+        planName: 'تعذر التحقق من الاشتراك',
         trialLimit: SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
         currentUsage,
         remaining: Math.max(0, SAAS_PLAN_CATALOG.TRIAL.transactionLimit - currentUsage),
@@ -168,10 +219,11 @@ export class SubscriptionEntitlementService {
         allowedUsers: SAAS_PLAN_CATALOG.TRIAL.maxUsers,
         warningThreshold: SAAS_WARNING_THRESHOLD,
         transactionLimit: SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
-        enforcementReason: 'تعذر التحقق من الاشتراك حالياً. تم إيقاف العمليات الجديدة احترازياً حتى استعادة الاتصال بالخادم.',
+        enforcementReason: `تعذر التحقق من الاشتراك حالياً (${reason}). تم إيقاف العمليات الجديدة احترازياً حتى استعادة الاتصال بالخادم.`,
         sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
         serverVerified: false,
       };
+
     }
   }
 

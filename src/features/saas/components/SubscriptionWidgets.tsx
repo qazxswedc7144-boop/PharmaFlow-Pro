@@ -9,7 +9,8 @@ import {
   SubscriptionEntitlementService,
   SubscriptionEntitlement,
   getSubscriptionBlockMessage,
-  isSubscriptionUiVisible
+  isSubscriptionUiVisible,
+  shouldRenderSubscriptionBlockade
 } from '@/services/saas/subscriptionEntitlementService';
 import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from './SubscriptionContactFooter';
@@ -203,7 +204,7 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
  * Strictly blocks new commercial mutations while maintaining full access to read-only views,
  * reports, export, settings, and support.
  */
-export function SubscriptionBlockadeBackdrop({ onUpgrade }: { onUpgrade: () => void }) {
+export function SubscriptionBlockadeBackdrop({ onUpgrade, isSubscriptionRoute = false }: { onUpgrade: () => void; isSubscriptionRoute?: boolean }) {
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
 
   const refresh = useCallback(async () => {
@@ -225,7 +226,7 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade }: { onUpgrade: () => v
     };
   }, [refresh]);
 
-  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isBlocked) return null;
+  if (!entitlement || !shouldRenderSubscriptionBlockade(entitlement, isSubscriptionRoute)) return null;
 
   return (
     <div 

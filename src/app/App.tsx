@@ -147,7 +147,8 @@ import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { completeLoginNavigation, hasAuthenticatedSessionChangedSinceBoot, shouldDeferAuthenticatedNavigation } from '@features/auth/utils/loginNavigation';
 import { useAuthStore } from '@/store/authStore';
-import { attemptNavigation, resolveNavigationTarget } from '@/utils/navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, isSubscriptionRecoveryRoute, resolveNavigationTarget } from '@/utils/navigationPermissions';
+import { isPlatformOwnerUser } from '@/utils/permissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
 import { useAutoBackup } from '@/hooks/useAutoBackup';
@@ -213,9 +214,13 @@ function MainLayout() {
   // SaaS Onboarding Lifecycle hooks — Evaluated strictly via authoritative subscription status
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [platformOwnerExempt, setPlatformOwnerExempt] = useState(false);
-  const isPlatformOwner = (user as any)?.role === 'PLATFORM_OWNER';
+  const isPlatformOwner = isPlatformOwnerUser(user);
+  const activeTenantId = (user as any)?.tenantId || (user as any)?.tenant_id || getCurrentUserSession()?.tenantId || null;
 
   useEffect(() => {
+    // A server-authenticated PLATFORM_OWNER identity remains exempt even if the
+    // subscription-status request temporarily fails or the network is offline.
+    setPlatformOwnerExempt(isPlatformOwner);
     if (isPlatformOwner) {
       setPlatformOwnerExempt(true);
       setOnboardingOpen(false);
@@ -244,7 +249,7 @@ function MainLayout() {
         }
       } catch (e) {
         console.warn('[App] Error evaluating onboarding status:', e);
-        setPlatformOwnerExempt(isPlatformOwner);
+        if (!isPlatformOwner) setPlatformOwnerExempt(false);
         if (!isPlatformOwner && !SubscriptionEntitlementService.hasDismissedInCurrentSession()) {
           setOnboardingOpen(true);
         } else {
@@ -267,17 +272,13 @@ function MainLayout() {
       window.removeEventListener('saas-usage-updated', handleSubscriptionUpdate);
       window.removeEventListener('storage', handleSubscriptionUpdate);
     };
-  }, [isPlatformOwner]);
+  }, [user, accessToken, activeTenantId, isPlatformOwner]);
 
   const handleCloseOnboarding = useCallback(() => {
     // Dismiss for the active in-memory session only; does NOT permanently prevent showing on next app boot
     SubscriptionEntitlementService.markDismissedForCurrentSession();
     setOnboardingOpen(false);
   }, []);
-
-  const handleUpgradeTrial = () => {
-    handleNav('settings', { tab: 'subscription' });
-  };
 
   // Task 4: Optimized and re-engineered ultra-fast main startup boot sequence
   useEffect(() => {
@@ -799,9 +800,10 @@ function MainLayout() {
     return () => clearInterval(interval);
   }, [bgSyncInterval]);
 
-  const handleNav = useCallback((view: string, params: any = null, options?: { replace?: boolean }) => {
-    if (!permissionsLoaded && !['login', 'privacy', 'terms', '403'].includes(view)) return;
-    if (!attemptNavigation(view, hasPermission, hasAnyPermission, () => addToast('لا توجد صلاحية', 'error'))) {
+  const handleNav = useCallback((view: string, params: any = null, options?: { replace?: boolean; allowSubscriptionRecovery?: boolean }) => {
+    const isRecoveryNavigation = canNavigateToSubscriptionRecovery(view, params, options?.allowSubscriptionRecovery === true, isPlatformOwner);
+    if (!permissionsLoaded && !['login', 'privacy', 'terms', '403'].includes(view) && !isRecoveryNavigation) return;
+    if (!isRecoveryNavigation && !attemptNavigation(view, hasPermission, hasAnyPermission, () => addToast('لا توجد صلاحية', 'error'))) {
       return;
     }
     if ((view === 'sales' || view === 'purchases') && !params?.id) {
@@ -823,7 +825,12 @@ function MainLayout() {
     setIsSidebarOpen(false);
     setHeaderAction(null);
     setSettingsOpen(false);
-  }, [setHeaderAction, setEditingInvoiceId, setSettingsOpen, permissionsLoaded, hasPermission, hasAnyPermission, addToast]);
+  }, [setHeaderAction, setEditingInvoiceId, setSettingsOpen, permissionsLoaded, hasPermission, hasAnyPermission, addToast, isPlatformOwner]);
+
+  const handleUpgradeTrial = useCallback(
+    createSubscriptionUpgradeHandler(handleNav, isPlatformOwner),
+    [handleNav, isPlatformOwner]
+  );
 
   const getLabel = () => {
     const m = MODULES.find(mod => mod.id === currentView);
@@ -879,9 +886,12 @@ function MainLayout() {
         <>
           <SubscriptionOnboardingModal isOpen={onboardingOpen} onClose={handleCloseOnboarding} />
           <SubscriptionWarningInterceptor />
-          <SubscriptionBlockadeBackdrop onUpgrade={handleUpgradeTrial} />
+          <SubscriptionBlockadeBackdrop
+            onUpgrade={handleUpgradeTrial}
+            isSubscriptionRoute={isSubscriptionRecoveryRoute(currentView, viewParams, isPlatformOwner)}
+          />
           {isTrialBlockedModalOpen && (
-            <TrialBlockedModal onClose={() => setTrialBlockedModalOpen(false)} />
+            <TrialBlockedModal onClose={() => setTrialBlockedModalOpen(false)} onUpgrade={handleUpgradeTrial} />
           )}
         </>
       )}
