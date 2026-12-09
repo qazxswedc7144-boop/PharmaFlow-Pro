@@ -110,7 +110,7 @@ describe("SaaS subscription security routes", () => {
       isTrial: false, isBlocked: false, allowed: true,
       isPlatformOwnerExempt: true, blockReason: null,
     });
-    expect(mocks.getSubscriptionStatus).not.toHaveBeenCalled();
+    expect(mocks.getSubscriptionStatus).toHaveBeenCalledWith("TENANT-A");
   });
 
   it("keeps the actual subscription evaluation when a verified owner queries another tenant", async () => {
