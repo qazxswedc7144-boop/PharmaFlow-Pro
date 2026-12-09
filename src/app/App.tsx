@@ -147,7 +147,7 @@ import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { completeLoginNavigation, hasAuthenticatedSessionChangedSinceBoot, shouldDeferAuthenticatedNavigation } from '@features/auth/utils/loginNavigation';
 import { useAuthStore } from '@/store/authStore';
-import { attemptNavigation, canNavigateToSubscriptionRecovery, isSubscriptionRecoveryRoute, resolveNavigationTarget } from '@/utils/navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, isSubscriptionRecoveryRoute, resolveNavigationTarget } from '@/utils/navigationPermissions';
 import { isPlatformOwnerUser } from '@/utils/permissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
@@ -279,14 +279,6 @@ function MainLayout() {
     SubscriptionEntitlementService.markDismissedForCurrentSession();
     setOnboardingOpen(false);
   }, []);
-
-  const handleUpgradeTrial = () => {
-    if (isPlatformOwner) {
-      handleNav('saas-portal', null, { allowSubscriptionRecovery: true });
-      return;
-    }
-    handleNav('settings', { tab: 'subscription' }, { allowSubscriptionRecovery: true });
-  };
 
   // Task 4: Optimized and re-engineered ultra-fast main startup boot sequence
   useEffect(() => {
@@ -835,6 +827,11 @@ function MainLayout() {
     setSettingsOpen(false);
   }, [setHeaderAction, setEditingInvoiceId, setSettingsOpen, permissionsLoaded, hasPermission, hasAnyPermission, addToast, isPlatformOwner]);
 
+  const handleUpgradeTrial = useCallback(
+    createSubscriptionUpgradeHandler(handleNav, isPlatformOwner),
+    [handleNav, isPlatformOwner]
+  );
+
   const getLabel = () => {
     const m = MODULES.find(mod => mod.id === currentView);
     if (m) return m.label;
@@ -891,7 +888,7 @@ function MainLayout() {
           <SubscriptionWarningInterceptor />
           <SubscriptionBlockadeBackdrop
             onUpgrade={handleUpgradeTrial}
-            isSubscriptionRoute={isSubscriptionRecoveryRoute(currentView, viewParams)}
+            isSubscriptionRoute={isSubscriptionRecoveryRoute(currentView, viewParams, isPlatformOwner)}
           />
           {isTrialBlockedModalOpen && (
             <TrialBlockedModal onClose={() => setTrialBlockedModalOpen(false)} onUpgrade={handleUpgradeTrial} />
