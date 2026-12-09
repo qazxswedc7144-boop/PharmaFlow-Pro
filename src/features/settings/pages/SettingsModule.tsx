@@ -17,6 +17,19 @@ import {
 
 import { useToast } from '@/hooks/useToast';
 
+export function resetSettingsScrollPositions(
+  rootElement: Pick<Element, 'closest'> | null,
+  scrollContainer: Pick<HTMLElement, 'scrollTop'> | null,
+  scrollTo: (options: ScrollToOptions) => void,
+): void {
+  if (scrollContainer) scrollContainer.scrollTop = 0;
+
+  const mainContainer = rootElement?.closest('main') as HTMLElement | null;
+  if (mainContainer) mainContainer.scrollTop = 0;
+
+  scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+}
+
 interface SettingsModuleProps {
   onNavigate?: (view: string, params?: any, options?: { replace?: boolean }) => void;
   initialTab?: string;
@@ -31,6 +44,8 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const detailHistoryInitializedRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches,
   );
@@ -59,6 +74,14 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
       replaceSettingsDetailHistory(window.history, canonicalTab, window.location.href);
     }
   }, [initialTab, isMobileViewport]);
+
+  useEffect(() => {
+    resetSettingsScrollPositions(
+      rootRef.current,
+      scrollContainerRef.current,
+      (options) => window.scrollTo(options),
+    );
+  }, [mobileView, activeTab]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -139,7 +162,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-hidden box-border font-cairo relative" dir="rtl">
+    <div ref={rootRef} className="w-full h-full flex flex-col overflow-hidden box-border font-cairo relative" dir="rtl">
       <div className="shrink-0 mb-3 sm:mb-4">
         <SettingsHeader
           searchQuery={searchQuery}
@@ -155,7 +178,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
         />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
+      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <div className="block lg:hidden w-full pb-28">
           {mobileView === 'list' ? (
             <div className="space-y-3.5">
