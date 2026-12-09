@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => {
     branch: { create: vi.fn(), findFirst: vi.fn() },
     branchSettings: { create: vi.fn() },
     branchUser: { create: vi.fn() },
-    tenantSubscription: { create: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn() },
+    tenantSubscription: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
     license: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     usageCounter: { create: vi.fn(), findUnique: vi.fn() },
     account: { create: vi.fn() },
@@ -29,6 +29,8 @@ const mocks = vi.hoisted(() => {
     branchSettingsCreate: tx.branchSettings.create,
     branchUserCreate: tx.branchUser.create,
     tenantSubscriptionCreate: tx.tenantSubscription.create,
+    tenantSubscriptionUpdate: tx.tenantSubscription.update,
+    tenantSubscriptionFindMany: tx.tenantSubscription.findMany,
     tenantSubscriptionUpdateMany: tx.tenantSubscription.updateMany,
     subscriptionFindFirst: tx.tenantSubscription.findFirst,
     licenseCreate: tx.license.create,
@@ -45,7 +47,7 @@ vi.mock("../../database/prisma.js", () => ({
   prisma: {
     $transaction: mocks.transaction,
     subscriptionPlan: { upsert: mocks.planUpsert, findUnique: mocks.planFindUnique },
-    tenant: { create: mocks.tenantCreate, findUnique: mocks.tenantFindUnique, count: vi.fn() },
+    tenant: { create: mocks.tenantCreate, findUnique: mocks.tenantFindUnique, findMany: vi.fn(), count: vi.fn() },
     user: { create: mocks.userCreate, findUnique: mocks.userFindUnique },
     tenantUser: { create: mocks.tenantUserCreate },
     branch: { create: mocks.branchCreate, findFirst: mocks.branchFindFirst, count: vi.fn() },
@@ -53,10 +55,11 @@ vi.mock("../../database/prisma.js", () => ({
     branchUser: { create: mocks.branchUserCreate },
     tenantSubscription: {
       create: mocks.tenantSubscriptionCreate,
+      update: mocks.tenantSubscriptionUpdate,
       updateMany: mocks.tenantSubscriptionUpdateMany,
       findFirst: mocks.subscriptionFindFirst,
       count: vi.fn(),
-      findMany: vi.fn(),
+      findMany: mocks.tenantSubscriptionFindMany,
     },
     license: { create: mocks.licenseCreate, findFirst: mocks.licenseFindFirst, update: mocks.licenseUpdate, updateMany: mocks.licenseUpdateMany },
     usageCounter: { create: mocks.usageCounterCreate, findUnique: mocks.usageCounterFindUnique, findMany: vi.fn() },
@@ -91,6 +94,8 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     mocks.branchSettingsCreate.mockResolvedValue({});
     mocks.branchUserCreate.mockResolvedValue({});
     mocks.tenantSubscriptionCreate.mockResolvedValue({ id: "subscription-1" });
+    mocks.tenantSubscriptionUpdate.mockResolvedValue({ id: "subscription-1", isActive: true });
+    mocks.tenantSubscriptionFindMany.mockResolvedValue([]);
     mocks.tenantSubscriptionUpdateMany.mockResolvedValue({ count: 1 });
     mocks.subscriptionFindFirst.mockResolvedValue(null);
     mocks.licenseCreate.mockResolvedValue({});
@@ -345,6 +350,64 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       where: { id: "license-1" }, data: expect.objectContaining({ isActive: true }),
     });
     expect(result.planCode).toBe("BUSINESS");
+  });
+
+  it("suspends subscription and license in one serializable transaction", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      id: "subscription-1", endDate: new Date(Date.now() + 86400000), isActive: true,
+    });
+    await expect(SaasService.setTenantSubscriptionActive({ tenantId: "tenant-preview-test", isActive: false }))
+      .resolves.toMatchObject({ tenantId: "tenant-preview-test", isActive: false });
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    expect(mocks.tenantSubscriptionUpdateMany).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-preview-test", isActive: true }, data: { isActive: false },
+    });
+    expect(mocks.licenseUpdateMany).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-preview-test", isActive: true }, data: { isActive: false },
+    });
+  });
+
+  it("reactivates the latest unexpired subscription and its license atomically", async () => {
+    const endDate = new Date(Date.now() + 86400000);
+    mocks.subscriptionFindFirst.mockResolvedValue({ id: "subscription-2", endDate, isActive: false });
+    mocks.licenseFindFirst.mockResolvedValue({ id: "license-1" });
+    await expect(SaasService.setTenantSubscriptionActive({ tenantId: "tenant-preview-test", isActive: true }))
+      .resolves.toMatchObject({ tenantId: "tenant-preview-test", isActive: true });
+    expect(mocks.tenantSubscriptionUpdate).toHaveBeenCalledWith({
+      where: { id: "subscription-2" }, data: { isActive: true },
+    });
+    expect(mocks.licenseUpdate).toHaveBeenCalledWith({
+      where: { id: "license-1" }, data: { isActive: true, expiresAt: endDate },
+    });
+  });
+
+  it("rejects missing tenants, missing subscriptions and expired reactivation", async () => {
+    mocks.tenantFindUnique.mockResolvedValueOnce(null);
+    await expect(SaasService.setTenantSubscriptionActive({ tenantId: "missing", isActive: false }))
+      .rejects.toThrow("TENANT_NOT_FOUND");
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test" });
+    mocks.subscriptionFindFirst.mockResolvedValueOnce(null);
+    await expect(SaasService.setTenantSubscriptionActive({ tenantId: "tenant-preview-test", isActive: true }))
+      .rejects.toThrow("SUBSCRIPTION_NOT_FOUND");
+    mocks.subscriptionFindFirst.mockResolvedValueOnce({ id: "expired", endDate: new Date(Date.now() - 1) });
+    await expect(SaasService.setTenantSubscriptionActive({ tenantId: "tenant-preview-test", isActive: true }))
+      .rejects.toThrow("SUBSCRIPTION_EXPIRED");
+  });
+
+  it("returns actual subscription history with plan name, price and dates", async () => {
+    const startDate = new Date("2026-01-01T00:00:00.000Z");
+    const endDate = new Date("2026-02-01T00:00:00.000Z");
+    const createdAt = new Date("2026-01-01T00:00:00.000Z");
+    mocks.tenantSubscriptionFindMany.mockResolvedValue([{
+      id: "history-1", startDate, endDate, isActive: false, createdAt,
+      plan: { name: "Business", price: "150.00" },
+    }]);
+    await expect(SaasService.getTenantSubscriptionHistory("tenant-preview-test")).resolves.toEqual([{
+      id: "history-1", planName: "Business", price: 150, startDate, endDate, isActive: false, createdAt,
+    }]);
+    expect(mocks.tenantSubscriptionFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: "tenant-preview-test" }, orderBy: { createdAt: "desc" },
+    }));
   });
 
   it("recognizes PLATFORM_OWNER only from the active database user record", async () => {

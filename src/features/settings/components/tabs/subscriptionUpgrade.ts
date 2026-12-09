@@ -37,3 +37,14 @@ export function calculateSubscriptionDaysRemaining(endDate: string | null | unde
   if (!Number.isFinite(expiry)) return null;
   return Math.max(0, Math.ceil((expiry - now) / 86400000));
 }
+
+export function shouldShowSubscriptionExpiryWarning(
+  endDate: string | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!endDate) return false;
+  const expiry = new Date(endDate).getTime();
+  if (!Number.isFinite(expiry) || expiry <= now) return false;
+  const daysRemaining = Math.ceil((expiry - now) / 86400000);
+  return daysRemaining <= 30;
+}

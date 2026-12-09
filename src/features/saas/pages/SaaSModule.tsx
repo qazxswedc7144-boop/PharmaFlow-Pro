@@ -1,4 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import {
+  calculateTenantSubscriptionDaysRemaining,
+  getTenantSubscriptionStatus,
+  matchesTenantSubscriptionFilter,
+  type TenantSubscriptionFilter,
+} from './saasLifecycle';
 import { 
   Key, RefreshCw, Download, Copy, 
   Check, CheckCircle2, AlertCircle, 
@@ -86,6 +92,12 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const [activationPlanCode, setActivationPlanCode] = useState<SubscriptionPlanCode>('BASIC');
   const [activationDurationMonths, setActivationDurationMonths] = useState(1);
   const [isActivatingSubscription, setIsActivatingSubscription] = useState(false);
+  const [subscriptionFilter, setSubscriptionFilter] = useState<TenantSubscriptionFilter>('all');
+  const [selectedHistoryTenantId, setSelectedHistoryTenantId] = useState<string | null>(null);
+  const [subscriptionHistory, setSubscriptionHistory] = useState<any[]>([]);
+  const [isLoadingSubscriptionHistory, setIsLoadingSubscriptionHistory] = useState(false);
+  const [subscriptionHistoryError, setSubscriptionHistoryError] = useState('');
+  const [updatingSubscriptionTenantId, setUpdatingSubscriptionTenantId] = useState<string | null>(null);
 
   // TENANT REGISTRATION STATE (ONBOARDING)
   const [regUsername, setRegUsername] = useState('');
@@ -155,6 +167,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
         typeof data.metrics.totalTenants === 'number' &&
         typeof data.metrics.totalBranches === 'number' &&
         typeof data.metrics.activeSubscriptions === 'number' &&
+        Array.isArray(data.metrics.tenants) &&
         data.metrics.globalStats &&
         typeof data.metrics.globalStats.totalInvoices === 'number'
       ) {
@@ -230,6 +243,56 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
       NotificationService.error(message);
     } finally {
       setIsActivatingSubscription(false);
+    }
+  };
+
+  const fetchTenantSubscriptionHistory = async (targetTenantId: string) => {
+    setSelectedHistoryTenantId(targetTenantId);
+    setIsLoadingSubscriptionHistory(true);
+    setSubscriptionHistoryError('');
+    setSubscriptionHistory([]);
+    try {
+      const response: any = await unifiedTransport.get(
+        `/api/saas/tenants/${encodeURIComponent(targetTenantId)}/subscription-history`
+      );
+      if (response?.success !== true || !Array.isArray(response.data)) {
+        throw new Error(response?.message || 'تعذر تحميل سجل الاشتراكات من الخادم.');
+      }
+      setSubscriptionHistory(response.data);
+    } catch (error: any) {
+      setSubscriptionHistoryError(error?.response?.data?.message || error?.data?.message || error?.message || 'تعذر تحميل السجل التاريخي.');
+    } finally {
+      setIsLoadingSubscriptionHistory(false);
+    }
+  };
+
+  const handleToggleTenantSubscription = async (tenant: any) => {
+    const nextIsActive = !tenant.isActive;
+    const actionLabel = nextIsActive ? 'إعادة تفعيل' : 'إيقاف';
+    const confirmation = nextIsActive
+      ? `هل تؤكد إعادة تفعيل اشتراك مؤسسة "${tenant.name}"؟ سيتم تفعيل الترخيص المرتبط أيضاً.`
+      : `هل تؤكد إيقاف اشتراك مؤسسة "${tenant.name}"؟ سيتم إيقاف الترخيص المرتبط أيضاً.`;
+    if (!window.confirm(confirmation)) return;
+
+    setUpdatingSubscriptionTenantId(tenant.id);
+    try {
+      const response: any = await unifiedTransport.post('/api/saas/subscription-status/toggle', {
+        tenantId: tenant.id,
+        isActive: nextIsActive,
+      });
+      if (response?.success !== true) {
+        throw new Error(response?.message || `تعذر ${actionLabel} الاشتراك.`);
+      }
+      NotificationService.success(response.message || `تم ${actionLabel} الاشتراك من الخادم.`);
+      await fetchPlatformMetrics();
+      if (selectedHistoryTenantId === tenant.id) {
+        await fetchTenantSubscriptionHistory(tenant.id);
+      }
+    } catch (error: any) {
+      const message = error?.response?.data?.message || error?.data?.message || error?.message || 'فشل تحديث حالة الاشتراك.';
+      NotificationService.error(message);
+    } finally {
+      setUpdatingSubscriptionTenantId(null);
     }
   };
 
@@ -441,6 +504,18 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     empty: subscriptionEmpty,
     data: subLimitData,
   });
+  const tenantRows = Array.isArray(platformMetrics?.tenants) ? platformMetrics.tenants : [];
+  const subscriptionFilterOptions: Array<{ value: TenantSubscriptionFilter; label: string }> = [
+    { value: 'all', label: 'الكل' },
+    { value: 'active', label: 'نشط' },
+    { value: 'ending30', label: 'ينتهي خلال 30 يوماً' },
+    { value: 'ending7', label: 'خلال 7 أيام' },
+    { value: 'ending3', label: 'خلال 3 أيام' },
+    { value: 'ended', label: 'منتهي أو موقوف' },
+  ];
+  const filteredTenantRows = tenantRows.filter((tenant: any) =>
+    matchesTenantSubscriptionFilter({ isActive: tenant.isActive === true, endDate: tenant.endDate }, subscriptionFilter)
+  );
 
   return (
     <div className="space-y-7 text-right" dir="rtl">
@@ -809,39 +884,142 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                 )}
               </div>
 
-              {/* Tenants list and actual dynamic usage counters */}
-              <div className="lg:col-span-6 bg-white dark:bg-gray-800 p-6 rounded-2xl border border-slate-100 dark:border-gray-700/60 shadow-sm space-y-4 flex flex-col justify-between">
+              {/* Tenant lifecycle, expiry filters and real subscription history */}
+              <div className="lg:col-span-6 bg-white dark:bg-gray-800 p-6 rounded-2xl border border-slate-100 dark:border-gray-700/60 shadow-sm space-y-4 flex flex-col">
                 <div className="space-y-1">
                   <h3 className="text-base font-black text-slate-800 dark:text-white flex items-center gap-1.5">
                     <Globe size={18} className="text-indigo-500" />
-                    المستأجرون الحاليون وإحصاء العمليات (Tenant Usage Real Monitor)
+                    المؤسسات ودورة حياة الاشتراكات
                   </h3>
-                  <p className="text-xs text-slate-400">سجل استهلاك وحركة المعاملات المكتوبة بالخادم السحابي لكل مؤسسة معزولة تم تأصيلها.</p>
+                  <p className="text-xs text-slate-400">الحالة وتاريخ الانتهاء مأخوذان من أحدث سجل اشتراك في قاعدة البيانات.</p>
                 </div>
 
-                <div className="space-y-4 flex-grow overflow-y-auto max-h-80 pr-1 mt-3">
-                  {platformMetrics?.usageStats?.length === 0 ? (
-                    <div className="text-center py-10 text-slate-400 text-xs">لا يوجد بيانات حالية لعرضها.</div>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="تصفية المؤسسات حسب حالة الاشتراك">
+                  {subscriptionFilterOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setSubscriptionFilter(option.value)}
+                      aria-pressed={subscriptionFilter === option.value}
+                      className={`rounded-lg border px-3 py-2 text-[11px] font-black transition ${subscriptionFilter === option.value
+                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'}`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-3 flex-grow overflow-y-auto max-h-[34rem] pr-1">
+                  {tenantRows.length === 0 ? (
+                    <div className="text-center py-10 text-slate-400 text-xs">لا توجد مؤسسات مسجلة في بيانات الخادم.</div>
+                  ) : filteredTenantRows.length === 0 ? (
+                    <div className="text-center py-10 text-slate-400 text-xs">لا توجد مؤسسات تطابق عامل التصفية المحدد.</div>
                   ) : (
-                    platformMetrics?.usageStats?.map((tenantItem: any, idx: number) => (
-                      <div key={idx} className="bg-slate-50 dark:bg-gray-700/50 p-3 rounded-xl border dark:border-gray-700 flex justify-between items-center text-xs">
-                        <div className="space-y-1">
-                          <span className="font-extrabold text-slate-700 dark:text-slate-200 block">{tenantItem.tenantName}</span>
-                          <span className="text-[10px] text-slate-400 font-bold block">مؤسسة نشطة بالسحابة</span>
-                        </div>
-                        <div className="text-left">
-                          <span className="text-xs font-mono font-black text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 px-2.5 py-1 rounded-lg">
-                            {tenantItem.transactions} حركة حية
-                          </span>
-                        </div>
-                      </div>
-                    ))
+                    filteredTenantRows.map((tenant: any) => {
+                      const status = getTenantSubscriptionStatus({
+                        isActive: tenant.isActive === true,
+                        endDate: tenant.endDate,
+                      });
+                      const daysRemaining = calculateTenantSubscriptionDaysRemaining(tenant.endDate);
+                      const isExpired = !tenant.endDate || new Date(tenant.endDate).getTime() <= Date.now();
+                      const usage = platformMetrics?.usageStats?.find((item: any) => item.tenantId === tenant.id)?.transactions;
+                      const cannotReactivate = tenant.isActive !== true && isExpired;
+                      return (
+                        <article key={tenant.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-gray-700/40 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <strong className="block break-words text-xs font-black text-slate-800 dark:text-slate-100">{tenant.name}</strong>
+                              <code className="block break-all text-[10px] text-slate-400">{tenant.id}</code>
+                              <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                                {tenant.planName || 'لا توجد خطة مسجلة'} · {typeof usage === 'number' ? `${usage} حركة` : 'الاستخدام غير متاح'}
+                              </span>
+                            </div>
+                            <div className="flex flex-col items-end gap-1">
+                              <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black ${status === 'active'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                : status === 'expired'
+                                  ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300'
+                                  : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                                {status === 'active' ? 'نشط' : status === 'expired' ? 'منتهي' : 'موقوف'}
+                              </span>
+                              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                {status === 'active' && daysRemaining !== null ? `متبقي ${daysRemaining} يوماً` : status === 'expired' ? 'انتهت المدة' : 'الاشتراك موقوف'}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {tenant.endDate ? new Date(tenant.endDate).toLocaleDateString('ar-YE') : 'لا يوجد تاريخ انتهاء'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-2 dark:border-slate-600">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleTenantSubscription(tenant)}
+                              disabled={updatingSubscriptionTenantId === tenant.id || cannotReactivate}
+                              className="rounded-lg bg-indigo-600 px-3 py-2 text-[10px] font-black text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {updatingSubscriptionTenantId === tenant.id
+                                ? 'جارٍ التحديث...'
+                                : tenant.isActive === true ? 'إيقاف الاشتراك' : cannotReactivate ? 'يتطلب تجديداً' : 'إعادة التفعيل'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void fetchTenantSubscriptionHistory(tenant.id)}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-black text-slate-700 hover:border-indigo-400 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                            >
+                              عرض السجل التاريخي
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })
                   )}
                 </div>
 
+                {selectedHistoryTenantId && (
+                  <section className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/20">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-black text-indigo-800 dark:text-indigo-200">السجل التاريخي للاشتراكات</h4>
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedHistoryTenantId(null); setSubscriptionHistory([]); setSubscriptionHistoryError(''); }}
+                        className="rounded-lg px-2 py-1 text-[10px] font-bold text-slate-500 hover:bg-white dark:hover:bg-slate-800"
+                      >
+                        إغلاق
+                      </button>
+                    </div>
+                    {isLoadingSubscriptionHistory ? (
+                      <p className="text-xs text-slate-500">جارٍ تحميل السجل من الخادم...</p>
+                    ) : subscriptionHistoryError ? (
+                      <p role="alert" className="text-xs font-bold text-rose-700 dark:text-rose-300">{subscriptionHistoryError}</p>
+                    ) : subscriptionHistory.length === 0 ? (
+                      <p className="text-xs text-slate-500">لا توجد سجلات اشتراك تاريخية لهذه المؤسسة.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {subscriptionHistory.map((entry: any) => (
+                          <div key={entry.id} className="rounded-lg border border-indigo-100 bg-white p-3 text-[10px] dark:border-indigo-900 dark:bg-slate-900">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <strong className="text-xs text-slate-800 dark:text-slate-100">{entry.planName}</strong>
+                              <span className={entry.isActive ? 'font-black text-emerald-700 dark:text-emerald-300' : 'font-bold text-slate-500'}>
+                                {entry.isActive ? 'نشط' : 'غير نشط'}
+                              </span>
+                            </div>
+                            <div className="mt-2 grid grid-cols-2 gap-2 text-slate-500 dark:text-slate-400">
+                              <span>السعر: {entry.price}</span>
+                              <span>البداية: {entry.startDate ? new Date(entry.startDate).toLocaleDateString('ar-YE') : '—'}</span>
+                              <span>النهاية: {entry.endDate ? new Date(entry.endDate).toLocaleDateString('ar-YE') : '—'}</span>
+                              <span>تاريخ الإنشاء: {entry.createdAt ? new Date(entry.createdAt).toLocaleDateString('ar-YE') : '—'}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 <div className="pt-3 border-t border-slate-100 dark:border-gray-700/60 flex justify-between items-center text-[10px] text-slate-400 font-bold">
-                  <div>معيار العزل: <span className="text-indigo-600">PostgreSQL Tenant Isolation</span></div>
-<span>إدارة التراخيص عبر إجراء التفعيل الموثّق أعلاه</span>
+                  <div>مصدر الحالة: <span className="text-indigo-600">TenantSubscription / License</span></div>
+                  <span>الإيقاف والتفعيل يتطلبان PLATFORM_OWNER موثقاً</span>
                 </div>
               </div>
             </div>

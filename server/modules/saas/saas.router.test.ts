@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   getSubscriptionStatus: vi.fn(),
   seedSubscriptionPlans: vi.fn(),
   activateSubscription: vi.fn(),
+  setTenantSubscriptionActive: vi.fn(),
+  getTenantSubscriptionHistory: vi.fn(),
   registerTenantWorkflow: vi.fn(),
   bcryptHash: vi.fn(),
 }));
@@ -27,6 +29,8 @@ vi.mock("./saas.service.js", () => ({
     getSubscriptionStatus: mocks.getSubscriptionStatus,
     seedSubscriptionPlans: mocks.seedSubscriptionPlans,
     activateSubscription: mocks.activateSubscription,
+    setTenantSubscriptionActive: mocks.setTenantSubscriptionActive,
+    getTenantSubscriptionHistory: mocks.getTenantSubscriptionHistory,
     registerTenantWorkflow: mocks.registerTenantWorkflow,
   },
 }));
@@ -60,6 +64,8 @@ describe("SaaS subscription security routes", () => {
     });
     mocks.seedSubscriptionPlans.mockResolvedValue(undefined);
     mocks.activateSubscription.mockResolvedValue({ planCode: "BUSINESS" });
+    mocks.setTenantSubscriptionActive.mockResolvedValue({ tenantId: "TENANT-B", isActive: true });
+    mocks.getTenantSubscriptionHistory.mockResolvedValue([{ id: "history-1", planName: "Business", price: 100 }]);
     mocks.bcryptHash.mockResolvedValue("password-hash");
     mocks.registerTenantWorkflow.mockResolvedValue({
       tenant: { id: "TENANT-NEW", name: "مؤسسة جديدة" },
@@ -159,6 +165,64 @@ describe("SaaS subscription security routes", () => {
     expect(mocks.activateSubscription).toHaveBeenCalledWith({
       tenantId: "TENANT-A", planCode: "BUSINESS", durationMonths: 12,
     });
+  });
+
+  it("denies non-PLATFORM_OWNER access to subscription status changes and history", async () => {
+    mocks.role = "TENANT_ADMIN";
+    const toggle = await fetch(`${baseUrl}/api/saas/subscription-status/toggle`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: "TENANT-B", isActive: false }),
+    });
+    const history = await fetch(`${baseUrl}/api/saas/tenants/TENANT-B/subscription-history`);
+    expect(toggle.status).toBe(403);
+    expect(history.status).toBe(403);
+    expect(mocks.setTenantSubscriptionActive).not.toHaveBeenCalled();
+    expect(mocks.getTenantSubscriptionHistory).not.toHaveBeenCalled();
+  });
+
+  it("requires a database-verified PLATFORM_OWNER before changing subscription state", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = false;
+    const response = await fetch(`${baseUrl}/api/saas/subscription-status/toggle`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: "TENANT-B", isActive: false }),
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.setTenantSubscriptionActive).not.toHaveBeenCalled();
+  });
+
+  it("allows verified PLATFORM_OWNER to toggle a subscription and read its history", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = true;
+    const toggle = await fetch(`${baseUrl}/api/saas/subscription-status/toggle`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: "TENANT-B", isActive: true }),
+    });
+    const history = await fetch(`${baseUrl}/api/saas/tenants/TENANT-B/subscription-history`);
+    const body = await history.json();
+    expect(toggle.status).toBe(200);
+    expect(mocks.setTenantSubscriptionActive).toHaveBeenCalledWith({ tenantId: "TENANT-B", isActive: true });
+    expect(history.status).toBe(200);
+    expect(body.data).toEqual([{ id: "history-1", planName: "Business", price: 100 }]);
+  });
+
+  it("returns 404 when a verified owner attempts to change a missing tenant subscription", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = true;
+    mocks.setTenantSubscriptionActive.mockRejectedValueOnce(new Error("TENANT_NOT_FOUND"));
+    const response = await fetch(`${baseUrl}/api/saas/subscription-status/toggle`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: "MISSING", isActive: false }),
+    });
+    expect(response.status).toBe(404);
+  });
+
+  it("returns 404 for subscription history of a missing tenant", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = true;
+    mocks.getTenantSubscriptionHistory.mockRejectedValueOnce(new Error("TENANT_NOT_FOUND"));
+    const response = await fetch(`${baseUrl}/api/saas/tenants/MISSING/subscription-history`);
+    expect(response.status).toBe(404);
   });
 
   it("forces public registration to TRIAL even when the client submits a paid plan", async () => {
