@@ -91,6 +91,13 @@ describe("production authentication enforcement", () => {
     expect(TokenProvider.getRefreshToken()).not.toBe("local-admin-refresh-token");
   });
 
+  it("rejects local bypass identities and tokens from production login or refresh responses", () => {
+    expect(TokenProvider.isProductionLocalBypass({ id: "local-admin" }, "ey.valid.jwt", "refresh-valid")).toBe(true);
+    expect(TokenProvider.isProductionLocalBypass({ id: "user-1" }, "local-admin-token", "refresh-valid")).toBe(true);
+    expect(TokenProvider.isProductionLocalBypass({ id: "user-1" }, "ey.valid.jwt", "local-admin-refresh-token")).toBe(true);
+    expect(TokenProvider.isProductionLocalBypass({ id: "user-1" }, "ey.valid.jwt", "refresh-valid")).toBe(false);
+  });
+
   it("cleans local bypass artifacts while preserving valid JWT session data", () => {
     localStorage.setItem("pharmaflow_auth_enabled", "false");
     localStorage.setItem("pharmaflow_token", "ey.valid.jwt");
