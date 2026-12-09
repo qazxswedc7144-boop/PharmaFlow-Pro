@@ -88,4 +88,15 @@ describe("production JWT secret configuration", () => {
     );
   });
 
+
+  it("fails startup when VERCEL_ENV is production even if NODE_ENV is test", async () => {
+    const { assertProductionJwtSecrets } = await import("../security/productionJwtStartup.js");
+    expect(() => assertProductionJwtSecrets({
+      NODE_ENV: "test",
+      VERCEL_ENV: "production",
+      JWT_SECRET: "",
+      JWT_REFRESH_SECRET: ""
+    })).toThrow(new Error("FATAL: Missing or invalid JWT secrets in production"));
+  });
+
 });

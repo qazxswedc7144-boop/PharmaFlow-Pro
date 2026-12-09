@@ -1,11 +1,13 @@
 // server/routes/auth.routes.ts
 import { Router, Request, Response } from "express";
+import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { prisma, OfflineDatabaseError } from "../database/prisma.js";
 import { Role } from "@prisma/client";
 import { LoginSchema } from "../../src/shared/validation/auth.schema.js";
+import { RefreshTokenSchema } from "../../apps/api/src/modules/auth/auth.schema.js";
 import { validateRequestBody } from "../middleware/validate.js";
 import { authenticateToken, requireRoles, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
@@ -18,6 +20,18 @@ import { getJwtSecret, getJwtRefreshSecret } from "../security/jwtSecrets.js";
 import { loginAttemptGuard, releaseLoginAttempt, recordFailedLoginAttempt, LoginAttemptAuditError, LoginAttemptStoreError } from "../security/loginAttemptGuard.js";
 
 export const authRouter = Router();
+
+const refreshTokenLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: {
+    error: "RATE_LIMIT_EXCEEDED",
+    message: "تم تقييد محاولات تحديث الجلسة. يرجى تسجيل الدخول مجدداً."
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { default: false }
+});
 
 authRouter.get("/me", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -58,8 +72,16 @@ authRouter.get("/branch-context", authenticateToken, async (req: AuthenticatedRe
       });
     }
 
-    const tenantMembership = await prisma.tenantUser.findUnique({
-      where: { tenantId_userId: { tenantId, userId: req.user!.userId } },
+    const activeUser = await prisma.user.findFirst({
+      where: { id: req.user!.userId, isActive: true },
+      select: { id: true }
+    });
+    if (!activeUser) {
+      return res.status(403).json({ success: false, error: "ACCOUNT_DISABLED" });
+    }
+
+    const tenantMembership = await prisma.tenantUser.findFirst({
+      where: { tenantId, userId: req.user!.userId, isActive: true },
       select: { id: true }
     });
     if (!tenantMembership) {
@@ -165,8 +187,16 @@ authRouter.get("/branches", authenticateToken, async (req: AuthenticatedRequest,
       return res.status(403).json({ success: false, error: "TENANT_INACTIVE_OR_UNAVAILABLE" });
     }
 
-    const tenantMembership = await prisma.tenantUser.findUnique({
-      where: { tenantId_userId: { tenantId, userId } },
+    const activeUser = await prisma.user.findFirst({
+      where: { id: userId, isActive: true },
+      select: { id: true }
+    });
+    if (!activeUser) {
+      return res.status(403).json({ success: false, error: "ACCOUNT_DISABLED" });
+    }
+
+    const tenantMembership = await prisma.tenantUser.findFirst({
+      where: { tenantId, userId, isActive: true },
       select: { id: true }
     });
     if (!tenantMembership) {
@@ -618,7 +648,7 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
   }
 });
 
-authRouter.post("/refresh", async (req: Request, res: Response) => {
+authRouter.post("/refresh", refreshTokenLimiter, validateRequestBody(RefreshTokenSchema), async (req: Request, res: Response) => {
   try {
     const { refreshToken } = req.body;
 
@@ -631,7 +661,7 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
 
     let decoded: any;
     try {
-      decoded = jwt.verify(refreshToken, getJwtRefreshSecret());
+      decoded = jwt.verify(refreshToken, getJwtRefreshSecret(), { algorithms: ["HS256"] });
     } catch {
       return res.status(401).json({
         error: "INVALID_REFRESH_TOKEN",

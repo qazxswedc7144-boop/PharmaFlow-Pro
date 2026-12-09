@@ -43,7 +43,7 @@ export async function subscriptionGuard(req: AuthenticatedRequest, res: Response
     const token = authHeader && authHeader.split(" ")[1];
     if (token) {
       try {
-        const decoded = jwt.verify(token, getJwtSecret()) as any;
+        const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
         tenantId = decoded?.tenantId || null;
       } catch (e) {
         // Safe to ignore, auth middleware will catch

@@ -71,6 +71,8 @@ jobs:
           server/tests/sync-queue-outbox-atomicity.phase1-1.test.ts
           server/tests/idempotency-lock-recovery.phase1-1.test.ts
           server/tests/jwt-secrets.test.ts
+          server/tests/auth-p2-hardening.unit.test.ts
+          src/layouts/LockScreen.test.tsx
           server/tests/auth-role-resolution.test.ts
           server/tests/tenant-session-role.test.ts
           server/services/auth/tenant-session-role.test.ts

@@ -869,4 +869,119 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     });
   });
 
+
+  it("rejects inactive users and inactive tenant memberships from both legacy branch context endpoints", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const originalUser = await prisma.user.findUniqueOrThrow({
+      where: { id: ctx.userAId }, select: { isActive: true }
+    });
+    const originalMembership = await prisma.tenantUser.findUniqueOrThrow({
+      where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+      select: { isActive: true }
+    });
+
+    try {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { isActive: false } });
+      for (const path of ["/api/auth/branch-context", "/api/auth/branches"]) {
+        const response = await request(ctx, path, { token: ctx.tokenA });
+        expect(response.status, path + ": " + JSON.stringify(response.body)).toBe(403);
+        expect(response.body.error).toBe("ACCOUNT_DISABLED");
+      }
+
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { isActive: true } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { isActive: false }
+      });
+      for (const path of ["/api/auth/branch-context", "/api/auth/branches"]) {
+        const response = await request(ctx, path, { token: ctx.tokenA });
+        expect(response.status, path + ": " + JSON.stringify(response.body)).toBe(403);
+        expect(response.body.error).toBe("TENANT_MEMBERSHIP_REQUIRED");
+      }
+    } finally {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { isActive: originalUser.isActive } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { isActive: originalMembership.isActive }
+      });
+    }
+  });
+
+  it("revalidates the live User and TenantUser state on /api/v1/auth/me", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const originalUser = await prisma.user.findUniqueOrThrow({
+      where: { id: ctx.userAId }, select: { isActive: true }
+    });
+    const originalMembership = await prisma.tenantUser.findUniqueOrThrow({
+      where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+      select: { isActive: true }
+    });
+
+    try {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { isActive: false } });
+      const disabledUser = await request(ctx, "/api/v1/auth/me", { token: ctx.tokenA });
+      expect(disabledUser.status).toBe(403);
+      expect(disabledUser.body.error).toBe("ACCOUNT_SUSPENDED");
+
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { isActive: true } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { isActive: false }
+      });
+      const disabledMembership = await request(ctx, "/api/v1/auth/me", { token: ctx.tokenA });
+      expect(disabledMembership.status).toBe(403);
+      expect(disabledMembership.body.error).toBe("TENANT_ACCESS_DENIED");
+    } finally {
+      await prisma.user.update({ where: { id: ctx.userAId }, data: { isActive: originalUser.isActive } });
+      await prisma.tenantUser.update({
+        where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+        data: { isActive: originalMembership.isActive }
+      });
+    }
+  });
+
+  it("rejects HS384 legacy refresh tokens even when their hashed token record exists", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const rawToken = jwt.sign(
+      { userId: ctx.userAId, tenantId: ctx.tenantAId, jti: randomUUID() },
+      getJwtRefreshSecret(),
+      { algorithm: "HS384", expiresIn: "5m" }
+    );
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+
+    await prisma.refreshToken.create({
+      data: { userId: ctx.userAId, token: tokenHash, expiresAt: new Date(Date.now() + 300000) }
+    });
+    try {
+      const response = await request(ctx, "/api/auth/refresh", {
+        method: "POST",
+        body: { refreshToken: rawToken }
+      });
+      expect(response.status).toBe(401);
+      expect(await prisma.refreshToken.findUnique({ where: { token: tokenHash } })).toMatchObject({
+        revoked: false
+      });
+    } finally {
+      await prisma.refreshToken.deleteMany({ where: { token: tokenHash } });
+    }
+  });
+
+  it("validates legacy refresh payloads strictly and rate-limits repeated requests", async () => {
+    const ctx = getContext();
+    const statuses: number[] = [];
+    for (let index = 0; index < 35; index += 1) {
+      const response = await request(ctx, "/api/auth/refresh", {
+        method: "POST",
+        body: { refreshToken: "invalid-token", unexpected: true }
+      });
+      statuses.push(response.status);
+    }
+    expect(statuses).toContain(400);
+    expect(statuses).toContain(429);
+    expect(statuses.every((status) => status === 400 || status === 429)).toBe(true);
+  });
+
 });

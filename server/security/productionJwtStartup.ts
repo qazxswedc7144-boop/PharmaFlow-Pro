@@ -1,3 +1,5 @@
+import { isProductionRuntime } from "./jwtSecrets.js";
+
 /**
  * Production startup guard for JWT signing secrets.
  * Deliberately does not inject or generate production secrets.
@@ -5,7 +7,7 @@
 export function assertProductionJwtSecrets(
   env: NodeJS.ProcessEnv = process.env
 ): void {
-  if (env.NODE_ENV !== "production") return;
+  if (!isProductionRuntime(env)) return;
 
   const access = env.JWT_SECRET?.trim() || "";
   const refresh = env.JWT_REFRESH_SECRET?.trim() || "";

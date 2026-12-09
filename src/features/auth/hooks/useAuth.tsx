@@ -8,6 +8,7 @@ import { User } from '@/types/auth.types';
 import { db, upgradeOwnLegacyPassword } from '@/core/db';
 import { hashLocalPassword, verifyLocalPassword } from '@features/auth/services/localPasswordService';
 import { cleanupLegacyLocalSyncRecords } from '@features/sync/legacySyncCleanup';
+import { appLockService } from '@/services/AppLockService';
 
 interface AuthContextType {
   user: User | null;
@@ -252,6 +253,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authenticationEnabled,
   ]);
   const logout = useCallback(async () => {
+    appLockService.clearPasswordCredential();
     setLoading(true);
     try {
       await TokenProvider.logout({ revokeOnServer: TokenProvider.isAuthEnabled() });
@@ -280,6 +282,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(async (username: string, password: string) => {
     const previousTenantId = TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
     TokenProvider.clearSession();
+    appLockService.clearPasswordCredential();
     setUser(null);
     setAccessToken(null);
     setRefreshTokenState(null);
@@ -300,6 +303,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       TokenProvider.setSession(authenticatedUser, access, refresh);
+      await appLockService.setPasswordCredential(password);
       cleanupLegacyLocalSyncRecords().catch(error => console.warn('[SYNC CLEANUP] Legacy local cleanup skipped:', error));
 
       configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
@@ -358,6 +362,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               } as User;
               const randomBytes = crypto.getRandomValues(new Uint8Array(18));
               const offlineToken = `offline-local-${Array.from(randomBytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+              await appLockService.setPasswordCredential(password);
               TokenProvider.setSession(offlineUser, offlineToken, null, {
                 tenantId: String(localUser.tenantId),
                 branchId: localUser.branchId || localUser.branch || null
@@ -409,6 +414,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (!enabled) {
+      appLockService.clearPasswordCredential();
       setUser(BYPASS_USER);
       setAccessToken('local-admin-token');
       setRefreshTokenState('local-admin-refresh-token');

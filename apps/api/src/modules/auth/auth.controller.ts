@@ -309,19 +309,55 @@ export class AuthController {
   /**
    * Retrieves active identity context.
    */
-  static me(req: AuthenticatedRequest, res: Response) {
+  static async me(req: AuthenticatedRequest, res: Response) {
     if (!req.user) {
       return res.status(401).json({ error: "UNAUTHORIZED", message: "جلسة العمل مفقودة." });
     }
-    return res.json({
-      success: true,
-      user: {
-        id: req.user.userId,
-        username: req.user.username,
-        role: req.user.role,
-        tenantId: req.user.tenantId,
-        branchId: req.user.branchId ?? null
+
+    const userId = req.user.userId;
+    const tenantId = typeof req.user.tenantId === "string" ? req.user.tenantId.trim() : "";
+    if (!userId || !tenantId) {
+      return res.status(403).json({ error: "TRUSTED_AUTH_CONTEXT_REQUIRED" });
+    }
+
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, username: true, isActive: true }
+      });
+      if (!user) {
+        return res.status(401).json({ error: "USER_NOT_FOUND", message: "جلسة المستخدم غير صالحة." });
       }
-    });
+      if (!user.isActive) {
+        return res.status(403).json({ error: "ACCOUNT_SUSPENDED", message: "حساب المستخدم معطل حالياً." });
+      }
+
+      const membership = await prisma.tenantUser.findFirst({
+        where: {
+          userId,
+          tenantId,
+          isActive: true,
+          tenant: { isActive: true }
+        },
+        select: { id: true }
+      });
+      if (!membership) {
+        return res.status(403).json({ error: "TENANT_ACCESS_DENIED", message: "عضوية المؤسسة غير نشطة أو غير موجودة." });
+      }
+
+      res.setHeader("Cache-Control", "private, no-store");
+      return res.json({
+        success: true,
+        user: {
+          id: user.id,
+          username: user.username,
+          role: req.user.role,
+          tenantId,
+          branchId: req.user.branchId ?? null
+        }
+      });
+    } catch {
+      return res.status(503).json({ error: "AUTHORIZATION_CONTEXT_UNAVAILABLE", message: "تعذر التحقق من حالة الحساب وعضوية المؤسسة." });
+    }
   }
 }

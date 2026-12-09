@@ -311,6 +311,22 @@ export const CONFIG_REGISTRY: Record<string, ConfigurationDefinition<any>> = {
     legacyKeys: ['pharmaflow_auth_enabled', 'authenticationEnabled'],
     description: 'حالة تفعيل المصادقة محلياً'
   },
+  'system.app_lock_enabled': {
+    key: 'system.app_lock_enabled',
+    defaultValue: false,
+    scope: 'DEVICE',
+    syncPolicy: 'LOCAL_ONLY',
+    legacyKeys: [],
+    description: 'حالة تفعيل قفل التطبيق'
+  },
+  'system.app_lock_mode': {
+    key: 'system.app_lock_mode',
+    defaultValue: '5m',
+    scope: 'DEVICE',
+    syncPolicy: 'LOCAL_ONLY',
+    legacyKeys: [],
+    description: 'مدة خمول قفل التطبيق'
+  },
   'system.auto_lock': {
     key: 'system.auto_lock',
     defaultValue: false,
