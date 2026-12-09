@@ -219,7 +219,7 @@ export class SubscriptionEntitlementService {
         allowedUsers: SAAS_PLAN_CATALOG.TRIAL.maxUsers,
         warningThreshold: SAAS_WARNING_THRESHOLD,
         transactionLimit: SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
-        enforcementReason: `تعذر التحقق من الاشتراك حالياً (\${reason}). تم إيقاف العمليات الجديدة احترازياً حتى استعادة الاتصال بالخادم.`,
+        enforcementReason: `تعذر التحقق من الاشتراك حالياً (${reason}). تم إيقاف العمليات الجديدة احترازياً حتى استعادة الاتصال بالخادم.`,
         sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
         serverVerified: false,
       };
