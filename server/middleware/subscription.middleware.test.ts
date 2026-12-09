@@ -51,7 +51,7 @@ describe("subscriptionGuard HTTP mutation coverage", () => {
     const response = await fetch(`${baseUrl}/api/accounting/periods/period-1/lock`, { method: "PATCH" });
     expect(response.status).toBe(402);
     expect(await response.json()).toMatchObject({ error: "PAYMENT_REQUIRED", isBlocked: true });
-    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A");
+    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A", "user-a");
   });
 
   it("does not exempt a deceptive path containing /auth/ in the middle", async () => {
