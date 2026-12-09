@@ -281,6 +281,10 @@ export class SubscriptionEntitlementService {
  * In all other cases (NO ACTIVE SUBSCRIPTION, TRIAL, EXPIRED, CANCELLED, BLOCKED)
  *   -> return true (SHOW ONBOARDING)
  */
+export function isSubscriptionUiVisible(entitlement: SubscriptionEntitlement | null | undefined): boolean {
+  return Boolean(entitlement && !entitlement.isPlatformOwnerExempt);
+}
+
 export function getSubscriptionBlockMessage(entitlement: SubscriptionEntitlement, operationName?: string): string {
   const expiry = entitlement.expiresAt
     ? new Date(entitlement.expiresAt).toLocaleDateString('ar')
