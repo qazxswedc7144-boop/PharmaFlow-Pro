@@ -7,6 +7,16 @@ export function isSubscriptionRecoveryRoute(view: string, params?: any): boolean
   return view === 'saas-portal' || (view === 'settings' && params?.tab === 'subscription');
 }
 
+export function canNavigateToSubscriptionRecovery(
+  view: string,
+  params: any,
+  explicitlyAllowed: boolean,
+  isPlatformOwner: boolean
+): boolean {
+  return explicitlyAllowed && isSubscriptionRecoveryRoute(view, params) &&
+    (view !== 'saas-portal' || isPlatformOwner);
+}
+
 export const VIEW_PERMISSION_REQUIREMENTS: Record<string, string[]> = {
   sales: ['sales.invoice.view'],
   purchases: ['purchases.invoice.view'],
