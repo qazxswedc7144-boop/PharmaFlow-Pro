@@ -2,6 +2,11 @@ export type PermissionCheck = (permission: string) => boolean;
 export type AnyPermissionCheck = (permissions: string[]) => boolean;
 export type NavigationDenied = () => void;
 
+/** Subscription recovery routes remain reachable for blocked tenants without granting settings access. */
+export function isSubscriptionRecoveryRoute(view: string, params?: any): boolean {
+  return view === 'saas-portal' || (view === 'settings' && params?.tab === 'subscription');
+}
+
 export const VIEW_PERMISSION_REQUIREMENTS: Record<string, string[]> = {
   sales: ['sales.invoice.view'],
   purchases: ['purchases.invoice.view'],
