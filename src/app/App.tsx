@@ -522,13 +522,14 @@ function MainLayout() {
   useEffect(() => {
       const initialCheck = async () => {
         if (loading || startupLockCheckRef.current) return;
-        startupLockCheckRef.current = true;
         if (!user || !accessToken || user.Is_Active === false) return;
+        startupLockCheckRef.current = true;
 
         try {
+          // Restore only non-secret policy settings from the authoritative local configuration store.
+          // Unlock credentials deliberately remain memory-only and are never persisted.
+          await appLockService.restoreSettings();
           const settings = await appLockService.getSettings();
-          if (!settings?.is_enabled) return;
-
           const losItem = await configurationService.get<boolean>('lockOnStartup').catch(() => null);
           const isLockOnStartupEnabled = losItem === true || (typeof losItem === 'object' && (losItem as any)?.value === true);
           const startupAction = appLockService.getStartupLockAction(isLockOnStartupEnabled);
