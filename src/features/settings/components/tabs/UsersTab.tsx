@@ -227,18 +227,32 @@ export const UsersTab: React.FC = () => {
           const createdUser = response?.data?.data || response?.data || response;
           const serverUserId = createdUser?.id;
           if (!serverUserId || typeof serverUserId !== 'string') {
-            throw new Error('لم يُرجع الخادم معرّف الحساب المنشأ؛ راجع قائمة المستخدمين قبل إعادة المحاولة.');
-          }
-          await db.transaction('rw', db.users, db.cashboxes, async () => {
-            const currentSession = getAuthorizedTenantSession();
-            if (!currentSession || currentSession.tenantId !== activeSession.tenantId) throw new Error('تغير سياق المؤسسة أثناء إنشاء المستخدم.');
-            if (requestedCashboxId) {
-              const assignedCashbox = await db.cashboxes.get(requestedCashboxId);
-              if (assignedCashbox && assignedCashbox.tenantId !== currentSession.tenantId) throw new Error('رفض الإضافة: الصندوق المحدد لا يتبع المؤسسة النشطة.');
+            window.dispatchEvent(new CustomEvent('SYNC_WAKEUP'));
+            useUIStore.getState().addToast('استجاب الخادم لطلب الإنشاء دون إرجاع معرّف الحساب؛ تحقق من قائمة المستخدمين قبل إعادة المحاولة.', 'error');
+          } else {
+            try {
+              await db.transaction('rw', db.users, db.cashboxes, async () => {
+                const currentSession = getAuthorizedTenantSession();
+                if (!currentSession || currentSession.tenantId !== activeSession.tenantId) throw new Error('تغير سياق المؤسسة أثناء إنشاء المستخدم.');
+                if (requestedCashboxId) {
+                  const assignedCashbox = await db.cashboxes.get(requestedCashboxId);
+                  if (assignedCashbox && assignedCashbox.tenantId !== currentSession.tenantId) throw new Error('رفض الإضافة: الصندوق المحدد لا يتبع المؤسسة النشطة.');
+                }
+                await db.users.put({
+                  ...profileData,
+                  tenantId: currentSession.tenantId,
+                  branchId: serverBranchId,
+                  cashboxId: requestedCashboxId,
+                  id: serverUserId,
+                  createdAt: createdUser.createdAt || new Date().toISOString()
+                });
+              });
+              useUIStore.getState().addToast('تم إنشاء حساب المستخدم على الخادم ومزامنة ملفه المحلي.', 'success');
+            } catch (localError) {
+              window.dispatchEvent(new CustomEvent('SYNC_WAKEUP'));
+              useUIStore.getState().addToast('تم إنشاء الحساب على الخادم، لكن تعذرت كتابة النسخة المحلية؛ ستُحدّث بالمزامنة.', 'success');
             }
-            await db.users.put({ ...profileData, tenantId: currentSession.tenantId, cashboxId: requestedCashboxId, id: serverUserId, createdAt: createdUser.createdAt || new Date().toISOString() });
-          });
-          useUIStore.getState().addToast('تم إنشاء حساب المستخدم على الخادم ومزامنة ملفه المحلي.', 'success');
+          }
         } else {
           await db.transaction('rw', db.users, db.cashboxes, async () => {
             const currentSession = getAuthorizedTenantSession();
