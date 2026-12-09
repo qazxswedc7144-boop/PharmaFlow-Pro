@@ -89,6 +89,34 @@ async function sendSubscriptionStatus(req: Request, res: Response, requestedTena
   }
 
   try {
+    const userId = authReq.user?.userId;
+    if (targetTenantId === ownTenantId && await SaasService.isPlatformOwner(userId)) {
+      return res.json({
+        success: true,
+        data: {
+          tenantId: ownTenantId,
+          tenantName: "منصة PharmaFlow",
+          branchName: null,
+          subscriptionStatus: "ACTIVE",
+          plan: "ENTERPRISE",
+          planName: "Enterprise",
+          currentUsage: 0,
+          transactionLimit: -1,
+          warningThreshold: 0,
+          maxBranches: -1,
+          maxUsers: -1,
+          startsAt: null,
+          expiresAt: null,
+          isTrial: false,
+          isBlocked: false,
+          isWarning: false,
+          allowed: true,
+          isPlatformOwnerExempt: true,
+          blockReason: null
+        }
+      });
+    }
+
     const currentBranchId = targetTenantId === ownTenantId ? authReq.user?.branchId || undefined : undefined;
     const data = currentBranchId
       ? await SaasService.getSubscriptionStatus(targetTenantId, currentBranchId)
