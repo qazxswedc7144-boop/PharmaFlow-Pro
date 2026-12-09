@@ -3,7 +3,7 @@ import {
   Key, RefreshCw, Download, Copy, 
   Check, CheckCircle2, AlertCircle, 
   FileJson, Building, Activity, Network, Plus, Trash2, Sliders,
-  Users, ListOrdered, Globe, Server, Award, Database
+  Users, ListOrdered, Globe, Server, Award
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { db, getCurrentUserSession } from '@/core/db';
