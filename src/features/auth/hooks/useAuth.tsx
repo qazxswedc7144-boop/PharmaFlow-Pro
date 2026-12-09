@@ -34,6 +34,8 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+export const AUTHENTICATION_CONFIG_KEY = 'system.auth_enabled';
+
 export function shouldRejectAuthenticationDisable(requestedEnabled: boolean): boolean {
   return import.meta.env.PROD && !requestedEnabled;
 }
@@ -100,13 +102,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const syncConfig = async () => {
       try {
-        const isEnabled = await configurationService.get<boolean>('system.authenticationEnabled');
+        const isEnabled = await configurationService.get<boolean>(AUTHENTICATION_CONFIG_KEY);
         if (import.meta.env.PROD) {
           // Never allow persisted tenant/device settings to disable production authentication.
           setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
           configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
           if (isEnabled !== true) {
-            configurationService.set('system.authenticationEnabled', true).catch(() => {});
+            configurationService.set(AUTHENTICATION_CONFIG_KEY, true).catch(() => {});
           }
           TokenProvider.clearLocalBypassArtifacts();
           return;
@@ -431,7 +433,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
       configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
       try {
-        await configurationService.set('system.authenticationEnabled', true);
+        await configurationService.set(AUTHENTICATION_CONFIG_KEY, true);
       } catch (e) {
         console.error("Failed to enforce production authentication setting:", e);
       }
@@ -443,7 +445,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthenticationEnabledState(enabled);
 
     try {
-      await configurationService.set('system.authenticationEnabled', enabled);
+      await configurationService.set(AUTHENTICATION_CONFIG_KEY, enabled);
     } catch (e) {
       console.error("Failed to persist authenticationEnabled in configurationService:", e);
     }
