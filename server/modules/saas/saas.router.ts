@@ -175,7 +175,11 @@ saasRouter.post("/subscription-status/toggle", authenticateToken, async (req: Re
 saasRouter.get("/tenants/:tenantId/subscription-history", authenticateToken, async (req: Request, res: Response) => {
   try {
     if (!(await requireVerifiedPlatformOwner(req, res))) return;
-    const history = await SaasService.getTenantSubscriptionHistory(req.params.tenantId);
+    const tenantId = typeof req.params.tenantId === "string" ? req.params.tenantId.trim() : "";
+    if (!tenantId) {
+      return res.status(400).json({ success: false, message: "معرّف المؤسسة مطلوب." });
+    }
+    const history = await SaasService.getTenantSubscriptionHistory(tenantId);
     return res.json({ success: true, data: history });
   } catch (err: any) {
     const status = err.message === "TENANT_NOT_FOUND" ? 404 : 503;
