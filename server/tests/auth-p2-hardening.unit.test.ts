@@ -72,6 +72,79 @@ describe("P2 authentication hardening", () => {
     expect(await lock.verifyPassword("Correct-AppLock-Password-2026!")).toBe(false);
   });
 
+
+  it("does not lock when AppLock is disabled, even after the inactivity threshold", () => {
+    const lock = new AppLockService();
+    lock.setSimpleLockEnabled(true);
+    lock.setSimplePin("1234");
+    (lock as any).lastActivityTime = Date.now() - 10 * 60 * 1000;
+    expect(lock.hasUnlockCredential()).toBe(true);
+    expect(lock.shouldLock()).toBe(false);
+  });
+
+  it("does not lock when AppLock is enabled but no in-memory unlock credential exists", () => {
+    const lock = new AppLockService();
+    lock.getSettings().is_enabled = true;
+    (lock as any).lastActivityTime = Date.now() - 10 * 60 * 1000;
+    expect(lock.hasUnlockCredential()).toBe(false);
+    expect(lock.shouldLock()).toBe(false);
+  });
+
+  it("requires re-authentication for a restored startup session without an in-memory credential", () => {
+    const lock = new AppLockService();
+    lock.getSettings().is_enabled = true;
+    expect(lock.getStartupLockAction(true)).toBe("reauthenticate");
+    expect(lock.getStartupLockAction(false)).toBe("none");
+  });
+
+  it("does not lock or sign out a first login when AppLock is not enabled", () => {
+    const lock = new AppLockService();
+    expect(lock.getStartupLockAction(true)).toBe("none");
+    expect(lock.getStartupLockAction(false)).toBe("none");
+    expect(lock.shouldLock()).toBe(false);
+  });
+
+  it("locks and verifies only an active non-empty simple PIN", () => {
+    const lock = new AppLockService();
+    lock.getSettings().is_enabled = true;
+    lock.setSimplePin("4826");
+    lock.setSimpleLockEnabled(true);
+    (lock as any).lastActivityTime = Date.now() - 10 * 60 * 1000;
+
+    expect(lock.hasUnlockCredential()).toBe(true);
+    expect(lock.shouldLock()).toBe(true);
+    expect(lock.verifySimplePin("4826")).toBe(true);
+    expect(lock.verifySimplePin("0000")).toBe(false);
+    lock.setSimpleLockEnabled(false);
+    expect(lock.hasUnlockCredential()).toBe(false);
+    expect(lock.shouldLock()).toBe(false);
+  });
+
+  it("locks with an in-memory PBKDF2 credential and rejects incorrect passwords", async () => {
+    const lock = new AppLockService();
+    lock.getSettings().is_enabled = true;
+    expect(await lock.setPasswordCredential("Correct-AppLock-Password-2026!")).toBe(true);
+    (lock as any).lastActivityTime = Date.now() - 10 * 60 * 1000;
+
+    expect(lock.hasUnlockCredential()).toBe(true);
+    expect(lock.shouldLock()).toBe(true);
+    expect(await lock.verifyPassword("incorrect")).toBe(false);
+    expect(await lock.verifyPassword("Correct-AppLock-Password-2026!")).toBe(true);
+  });
+
+  it("provides a safe LockScreen sign-out path that always exits the locked view", async () => {
+    const signOut = vi.fn().mockResolvedValue(undefined);
+    const onUnlock = vi.fn();
+    const navigateToLogin = vi.fn();
+    const { signOutFromLockScreen } = await import("../../src/layouts/LockScreen.js");
+
+    await signOutFromLockScreen(signOut, onUnlock, navigateToLogin);
+
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(onUnlock).toHaveBeenCalledOnce();
+    expect(navigateToLogin).toHaveBeenCalledOnce();
+  });
+
   it("rejects HS384 bearer tokens in the subscription middleware", async () => {
     const token = jwt.sign(
       { userId: "hs384-user", tenantId: "hs384-tenant" },
