@@ -57,7 +57,7 @@ function makeResponse() {
   };
 }
 
-async function invokeCreate(payload: Record<string, unknown>) {
+async function invokeCreate(payload: Record<string, unknown>, userOverrides: Record<string, unknown> = {}) {
   const layer = (invoiceRouter as any).stack.find(
     (entry: any) => entry.route?.path === "/create" && entry.route?.methods?.post,
   );
@@ -65,7 +65,7 @@ async function invokeCreate(payload: Record<string, unknown>) {
 
   const req: any = {
     body: payload,
-    user: { tenantId, userId: "user-sales-a", role: "ADMIN", branchId: "branch-sales-a" },
+    user: { tenantId, userId: "user-sales-a", role: "ADMIN", branchId: "branch-sales-a", ...userOverrides },
     headers: {},
     ip: "127.0.0.1",
   };
@@ -97,6 +97,21 @@ describe("Server-side sales price and discount validation", () => {
       items: data.items.create,
     }));
     mockPrisma.auditLog.create.mockResolvedValue({});
+  });
+
+  it("passes the authenticated PLATFORM_OWNER identity through the direct sales-invoice subscription gate", async () => {
+    mockSaas.checkSubscriptionLimit.mockResolvedValueOnce({ allowed: true, current: 0, limit: -1 });
+    const response = await invokeCreate({
+      invoiceNumber: "SALE-PLATFORM-OWNER",
+      type: "SALE",
+      totalAmount: 30,
+      paymentStatus: "UNPAID",
+      items: [{ productId, qty: 1, price: 30 }],
+    }, { role: "PLATFORM_OWNER" });
+
+    expect(response.statusCode).toBe(201);
+    expect(mockSaas.checkSubscriptionLimit).toHaveBeenCalledWith(tenantId, "user-sales-a");
+    expect(mockPrisma.invoice.create).toHaveBeenCalledOnce();
   });
 
   it("uses the tenant catalog price when no manual override is requested", async () => {
