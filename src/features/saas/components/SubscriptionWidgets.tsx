@@ -6,8 +6,9 @@ import {
   Settings, CreditCard, X
 } from 'lucide-react';
 import { 
-  SubscriptionEntitlementService, 
-  SubscriptionEntitlement 
+  SubscriptionEntitlementService,
+  SubscriptionEntitlement,
+  getSubscriptionBlockMessage
 } from '@/services/saas/subscriptionEntitlementService';
 import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from './SubscriptionContactFooter';
@@ -47,7 +48,7 @@ export function SubscriptionGlobalUsageRibbon({ onUpgrade }: { onUpgrade: () => 
     };
   }, [refresh]);
 
-  if (!entitlement || !entitlement.isTrial) return null;
+  if (!entitlement || entitlement.isPlatformOwnerExempt || !entitlement.isTrial) return null;
 
   // Compute color states matching thresholds specified
   let ribbonColors = "text-emerald-600 bg-emerald-500/10 border-emerald-500/20";
@@ -130,7 +131,7 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
     };
   }, [refresh]);
 
-  if (!entitlement || !entitlement.isWarning || hasDismissed) return null;
+  if (!entitlement || entitlement.isPlatformOwnerExempt || !entitlement.isWarning || hasDismissed) return null;
 
   return (
     <AnimatePresence>
@@ -222,7 +223,7 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade }: { onUpgrade: () => v
     };
   }, [refresh]);
 
-  if (!entitlement || !entitlement.isBlocked) return null;
+  if (!entitlement || entitlement.isPlatformOwnerExempt || !entitlement.isBlocked) return null;
 
   return (
     <div 
@@ -243,9 +244,16 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade }: { onUpgrade: () => v
           </div>
         </div>
 
-        <h3 className="text-xl font-black text-rose-600 text-center mb-2">انتهت النسخة التجريبية</h3>
+        <h3 className="text-xl font-black text-rose-600 text-center mb-2">
+          {entitlement.blockReason === 'TRIAL_LIMIT_REACHED' ? 'تم بلوغ الحد المسموح للعمليات'
+            : entitlement.blockReason === 'SUBSCRIPTION_EXPIRED' ? 'انتهت مدة الاشتراك'
+            : entitlement.blockReason === 'NO_ACTIVE_SUBSCRIPTION' ? 'لا يوجد اشتراك نشط'
+            : entitlement.blockReason === 'UNKNOWN_SUBSCRIPTION_PLAN' ? 'خطة الاشتراك غير معروفة'
+            : 'تعذر التحقق من الاشتراك'}
+        </h3>
         <p className="text-slate-600 dark:text-gray-400 text-xs font-bold text-center mb-6 leading-relaxed">
-          لقد استهلكت {entitlement.currentUsage} من أصل {entitlement.trialLimit} عملية مجانية متاحة. تم قفل إنشاء العمليات الجديدة للمحافظة على سلامة البيانات.
+          {getSubscriptionBlockMessage(entitlement)}
+          {' '}تم إيقاف إنشاء العمليات الجديدة احترازياً للمحافظة على سلامة البيانات.
         </p>
 
         {/* Feature Matrix lists */}
@@ -431,6 +439,29 @@ export function ReviewerSaaSTester() {
  * Centered modal shown when trial count is exceeded.
  */
 export function TrialBlockedModal({ onClose, onUpgrade }: { onClose: () => void; onUpgrade?: () => void }) {
+  const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    SubscriptionEntitlementService.getAuthoritativeEntitlement()
+      .then((value) => { if (active) setEntitlement(value); })
+      .catch(() => {
+        if (active) setEntitlement(null);
+      });
+    return () => { active = false; };
+  }, []);
+
+  if (entitlement?.isPlatformOwnerExempt) return null;
+  const blockReason = entitlement?.blockReason ?? 'SUBSCRIPTION_UNAVAILABLE';
+  const title = blockReason === 'TRIAL_LIMIT_REACHED' ? 'تم بلوغ الحد المسموح للعمليات'
+    : blockReason === 'SUBSCRIPTION_EXPIRED' ? 'انتهت مدة الاشتراك'
+    : blockReason === 'NO_ACTIVE_SUBSCRIPTION' ? 'لا يوجد اشتراك نشط'
+    : blockReason === 'UNKNOWN_SUBSCRIPTION_PLAN' ? 'خطة الاشتراك غير معروفة'
+    : 'تعذر التحقق من الاشتراك';
+  const message = entitlement
+    ? getSubscriptionBlockMessage(entitlement)
+    : 'تعذر التحقق من الاشتراك حالياً. تم إيقاف العمليات الجديدة احترازياً حتى استعادة الاتصال بالخادم.';
+
   return (
     <div id="trial-blocked-modal" className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[3000] flex items-center justify-center p-4 text-center" dir="rtl">
       <motion.div
@@ -444,9 +475,9 @@ export function TrialBlockedModal({ onClose, onUpgrade }: { onClose: () => void;
           </div>
         </div>
         
-        <h3 className="text-xl font-black text-rose-600 mb-2">انتهت النسخة التجريبية</h3>
+        <h3 className="text-xl font-black text-rose-600 mb-2">{title}</h3>
         <p className="text-slate-600 dark:text-gray-300 text-xs font-bold leading-relaxed mb-6">
-          تم الوصول للحد التجريبي 200 عملية. يرجى الاشتراك واستكمال التفعيل لمتابعة إنشاء العمليات.
+          {message}
         </p>
 
         <div className="space-y-3">
