@@ -1,3 +1,5 @@
+import { configurationService } from "@/services/config/configurationService";
+
 export class AppLockService {
   private isLocked = false;
   private passwordCredential: { salt: Uint8Array; hash: Uint8Array } | null = null;
@@ -40,6 +42,20 @@ export class AppLockService {
 
   getStatus() { return this.isLocked; }
   getSettings() { return this.settings; }
+
+  async restoreSettings(
+    readSetting: (key: string) => Promise<unknown> = (key) => configurationService.get(key)
+  ): Promise<void> {
+    const [enabled, lockMode] = await Promise.all([
+      readSetting("system.app_lock_enabled"),
+      readSetting("system.app_lock_mode")
+    ]);
+    this.settings.is_enabled = enabled === true;
+    if (typeof lockMode === "string" && ["instant", "1m", "5m", "15m", "30m", "1h"].includes(lockMode)) {
+      this.settings.lock_mode = lockMode;
+    }
+  }
+
   
   updateActivity() { 
     this.lastActivityTime = Date.now();
@@ -126,9 +142,19 @@ export class AppLockService {
   setSimpleLockEnabled(val: boolean) { this.settings.isSimpleLockEnabled = val; }
   setSimplePin(pin: string) { this.settings.simplePin = pin; }
   async enableSecurity(username?: string, password?: string, mode?: string): Promise<boolean> {
+    const selectedMode = mode || '5m';
+    try {
+      await configurationService.set("system.app_lock_enabled", true);
+      await configurationService.set("system.app_lock_mode", selectedMode);
+    } catch (error) {
+      this.settings.is_enabled = false;
+      this.clearPasswordCredential();
+      console.error("[AppLock] Failed to persist startup settings:", error);
+      return false;
+    }
     this.settings.is_enabled = true;
     this.settings.username = username || '';
-    this.settings.lock_mode = mode || '5m';
+    this.settings.lock_mode = selectedMode;
     if (typeof password === "string" && password.length > 0) {
       return this.setPasswordCredential(password);
     }
