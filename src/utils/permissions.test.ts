@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TokenProvider } from "@/services/auth/tokenProvider";
 import { shouldRejectAuthenticationDisable } from "@/features/auth/hooks/useAuth";
-import { isVerifiedSubscriptionPayload } from "@/features/saas/pages/SaaSModule";
+import { getSubscriptionDisplayState, isVerifiedSubscriptionPayload } from "@/features/saas/pages/SaaSModule";
 import { shouldShowSaaSPortalLink } from "@/layouts/SidebarMenu";
 import { canWithEffectivePermissions, isPlatformOwnerUser, normalizeRole } from "./permissions";
 describe("effective permissions — default deny", () => {
@@ -154,4 +154,17 @@ describe("SaaS subscription payload verification", () => {
     "rejects missing or incomplete subscription payloads",
     (payload) => expect(isVerifiedSubscriptionPayload(payload)).toBe(false)
   );
+});
+
+
+describe("SaaS subscription display states", () => {
+  it.each([
+    [{ loading: true, error: "", empty: false, data: null }, "loading"],
+    [{ loading: false, error: "service unavailable", empty: false, data: null }, "error"],
+    [{ loading: false, error: "", empty: true, data: null }, "empty"],
+    [{ loading: false, error: "", empty: false, data: null }, "unverified"],
+    [{ loading: false, error: "", empty: false, data: { subscriptionStatus: "ACTIVE" } }, "success"],
+  ] as const)("classifies subscription display state safely", (input, expected) => {
+    expect(getSubscriptionDisplayState(input)).toBe(expected);
+  });
 });
