@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attemptNavigation, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveNavigationTarget } from './navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveNavigationTarget } from './navigationPermissions';
 
 describe('navigation authorization', () => {
   const deny = () => false;
@@ -75,5 +75,16 @@ describe('subscription recovery navigation', () => {
   it('does not weaken ordinary settings navigation requirements', () => {
     expect(hasNavigationPermission('settings', () => false, () => false)).toBe(false);
     expect(hasNavigationPermission('settings', (permission) => permission === 'settings.view', () => false)).toBe(true);
+  });
+});
+
+
+describe('subscription recovery permission boundary', () => {
+  it('allows the explicitly requested recovery route without granting other settings tabs', () => {
+    expect(canNavigateToSubscriptionRecovery('settings', { tab: 'subscription' }, true, false)).toBe(true);
+    expect(canNavigateToSubscriptionRecovery('settings', { tab: 'users' }, true, false)).toBe(false);
+    expect(canNavigateToSubscriptionRecovery('settings', { tab: 'security' }, true, false)).toBe(false);
+    expect(canNavigateToSubscriptionRecovery('saas-portal', null, true, false)).toBe(false);
+    expect(canNavigateToSubscriptionRecovery('saas-portal', null, true, true)).toBe(true);
   });
 });
