@@ -7,6 +7,7 @@ import {
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { configurationService } from '@/services/config/configurationService';
 import { AUTHENTICATION_CONFIG_KEY } from '@/features/auth/hooks/useAuth';
+import { CONFIG_REGISTRY } from '@/core/config/configKeys';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -104,6 +105,7 @@ describe('actual boot authentication flow', () => {
 describe('canonical authentication configuration key', () => {
   it('uses the registered system.auth_enabled key', () => {
     expect(AUTHENTICATION_CONFIG_KEY).toBe('system.auth_enabled');
-    expect(AUTHENTICATION_CONFIG_KEY).not.toBe('system.authenticationEnabled');
+    expect(CONFIG_REGISTRY[AUTHENTICATION_CONFIG_KEY]?.key).toBe('system.auth_enabled');
+    expect(CONFIG_REGISTRY['system.authenticationEnabled']).toBeUndefined();
   });
 });
