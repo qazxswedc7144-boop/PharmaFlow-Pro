@@ -283,6 +283,13 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 200 });
     const exhausted = await SaasService.getSubscriptionStatus("tenant-preview-test");
     expect(exhausted).toMatchObject({ currentUsage: 200, transactionLimit: 200, isBlocked: true, blockReason: "TRIAL_LIMIT_REACHED" });
+
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true, endDate: new Date(Date.now() + 86400000),
+      plan: { code: "UNKNOWN_PLAN", transactionLimit: -1 },
+    });
+    const unknown = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(unknown).toMatchObject({ isBlocked: true, allowed: false, blockReason: "UNKNOWN_SUBSCRIPTION_PLAN" });
   });
 
   it("returns canonical branch and user limits from the server catalog", async () => {
