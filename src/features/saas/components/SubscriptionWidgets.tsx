@@ -203,7 +203,7 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
  * Strictly blocks new commercial mutations while maintaining full access to read-only views,
  * reports, export, settings, and support.
  */
-export function SubscriptionBlockadeBackdrop({ onUpgrade }: { onUpgrade: () => void }) {
+export function SubscriptionBlockadeBackdrop({ onUpgrade, isSubscriptionRoute = false }: { onUpgrade: () => void; isSubscriptionRoute?: boolean }) {
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
 
   const refresh = useCallback(async () => {
@@ -225,7 +225,7 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade }: { onUpgrade: () => v
     };
   }, [refresh]);
 
-  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isBlocked) return null;
+  if (isSubscriptionRoute || !isSubscriptionUiVisible(entitlement) || !entitlement.isBlocked) return null;
 
   return (
     <div 
