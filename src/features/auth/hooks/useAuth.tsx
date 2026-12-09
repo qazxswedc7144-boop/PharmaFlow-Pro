@@ -53,7 +53,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!TokenProvider.isAuthEnabled()) {
       return BYPASS_USER;
     }
-    return useAuthStore.getState().user || TokenProvider.getCurrentSession().user;
+    return TokenProvider.getCurrentSession().user;
   });
 
   const [accessToken, setAccessToken] = useState<string | null>(() => {
@@ -76,14 +76,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Sync state when authStore changes
   useEffect(() => {
-    const unsubscribe = useAuthStore.subscribe((state) => {
+    const unsubscribe = useAuthStore.subscribe(() => {
       if (TokenProvider.isAuthEnabled()) {
-        setUser(state.user);
-        setAccessToken(state.token);
-        setRefreshTokenState(state.refreshToken);
+        const session = TokenProvider.getCurrentSession();
+        setUser(session.user);
+        setAccessToken(session.token);
+        setRefreshTokenState(session.refreshToken);
       }
     });
     return () => unsubscribe();
+  }, []);
+
+  // Remove stale local bypass artifacts before synchronizing persisted configuration.
+  useEffect(() => {
+    TokenProvider.clearLocalBypassArtifacts();
   }, []);
 
   // Load and sync authenticationEnabled status from configurationService on mount
@@ -414,7 +420,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshProfile = useCallback(async () => {}, []);
 
   const setAuthenticationEnabled = useCallback(async (enabled: boolean) => {
-    if (import.meta.env.PROD && !TokenProvider.resolveAuthenticationEnabled(enabled)) {
+    if (import.meta.env.PROD && !enabled) {
       setAuthenticationEnabledState(TokenProvider.resolveAuthenticationEnabled(false));
       configurationService.set('pharmaflow_auth_enabled', 'true').catch(() => {});
       try {
