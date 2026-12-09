@@ -9,7 +9,8 @@ import {
   SubscriptionEntitlementService,
   SubscriptionEntitlement,
   getSubscriptionBlockMessage,
-  isSubscriptionUiVisible
+  isSubscriptionUiVisible,
+  shouldRenderSubscriptionBlockade
 } from '@/services/saas/subscriptionEntitlementService';
 import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from './SubscriptionContactFooter';
@@ -225,7 +226,7 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade, isSubscriptionRoute = 
     };
   }, [refresh]);
 
-  if (isSubscriptionRoute || !isSubscriptionUiVisible(entitlement) || !entitlement.isBlocked) return null;
+  if (!shouldRenderSubscriptionBlockade(entitlement, isSubscriptionRoute)) return null;
 
   return (
     <div 
