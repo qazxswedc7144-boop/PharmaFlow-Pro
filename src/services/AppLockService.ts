@@ -106,11 +106,15 @@ export class AppLockService {
   }
   setSimpleLockEnabled(val: boolean) { this.settings.isSimpleLockEnabled = val; }
   setSimplePin(pin: string) { this.settings.simplePin = pin; }
-  enableSecurity(username?: string, _password?: string, mode?: string) { 
+  async enableSecurity(username?: string, password?: string, mode?: string): Promise<boolean> {
     this.settings.is_enabled = true;
     this.settings.username = username || '';
     this.settings.lock_mode = mode || '5m';
-    console.log('[AppLock] Security enabled'); 
+    if (typeof password === "string" && password.length > 0) {
+      return this.setPasswordCredential(password);
+    }
+    this.clearPasswordCredential();
+    return false;
   }
 }
 
