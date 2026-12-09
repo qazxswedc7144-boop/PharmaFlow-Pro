@@ -38,18 +38,3 @@ export function handleSettingsPopState(isDrillDown: boolean, returnToList: () =>
 export function isMobileSettingsDrillDown(isMobileViewport: boolean, isDrillDown: boolean): boolean {
   return isMobileViewport && isDrillDown;
 }
-
-
-/** Reset every scroll surface shared by the settings module after a view or section change. */
-export function resetSettingsScrollPositions(
-  rootElement: Pick<Element, 'closest'> | null,
-  scrollContainer: Pick<HTMLElement, 'scrollTop'> | null,
-  scrollTo: (options: ScrollToOptions) => void,
-): void {
-  if (scrollContainer) scrollContainer.scrollTop = 0;
-
-  const mainContainer = rootElement?.closest('main') as HTMLElement | null;
-  if (mainContainer) mainContainer.scrollTop = 0;
-
-  scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-}
