@@ -37,6 +37,21 @@ export class TokenProvider {
     return null;
   }
 
+  /** Detect local bypass credentials that must never represent a production session. */
+  public static isProductionLocalBypass(
+    user: unknown,
+    accessToken?: string | null,
+    refreshToken?: string | null
+  ): boolean {
+    const candidate = user as { id?: string; user_id?: string } | null;
+    const userId = candidate?.id || candidate?.user_id;
+    return import.meta.env.PROD && (
+      userId === 'local-admin' ||
+      Boolean(accessToken?.startsWith('local-')) ||
+      Boolean(refreshToken?.startsWith('local-'))
+    );
+  }
+
   /** Production builds must never honor a request to disable authentication. */
   public static resolveAuthenticationEnabled(requested: boolean): boolean {
     return import.meta.env.PROD ? true : requested;
@@ -229,11 +244,7 @@ export class TokenProvider {
       tenantContext = refreshTokenOrContext;
     }
 
-    if (import.meta.env.PROD && user && (
-      ((user as any).id || (user as any).user_id) === 'local-admin' ||
-      accessToken?.startsWith('local-') ||
-      refreshToken?.startsWith('local-')
-    )) {
+    if (this.isProductionLocalBypass(user, accessToken, refreshToken)) {
       this.clearLocalBypassArtifacts();
       return;
     }
@@ -287,7 +298,7 @@ export class TokenProvider {
         const newRefresh = data.refreshToken || currentRefresh;
         const newUser = data.user || useAuthStore.getState().user;
 
-        if (!response.ok || !newAccess) {
+        if (!response.ok || !newAccess || this.isProductionLocalBypass(newUser, newAccess, newRefresh)) {
           throw new Error('INVALID_REFRESH_PAYLOAD');
         }
 
