@@ -17,6 +17,18 @@ import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { observabilityService } from '@/core/observability/observabilityService';
 import { SAAS_PLAN_CATALOG, formatPlanLimit, type SubscriptionPlanCode } from '@/shared/saas/planCatalog';
 
+export function isVerifiedSubscriptionPayload(response: any): boolean {
+  const data = response?.data;
+  return response?.success === true &&
+    Boolean(data) &&
+    typeof data.subscriptionStatus === 'string' &&
+    typeof data.plan === 'string' &&
+    typeof data.currentUsage === 'number' &&
+    typeof data.transactionLimit === 'number' &&
+    typeof data.allowed === 'boolean' &&
+    typeof data.isBlocked === 'boolean';
+}
+
 interface SaaSModuleProps {
   onNavigate?: (view: string) => void;
 }
@@ -161,14 +173,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     try {
       const response: any = await unifiedTransport.get('/api/saas/subscription-status');
       const data = response?.data;
-      const hasVerifiedPayload = response?.success === true &&
-        data && typeof data.subscriptionStatus === 'string' &&
-        typeof data.plan === 'string' &&
-        typeof data.currentUsage === 'number' &&
-        typeof data.transactionLimit === 'number' &&
-        typeof data.allowed === 'boolean' &&
-        typeof data.isBlocked === 'boolean';
-      if (!hasVerifiedPayload) {
+      if (!isVerifiedSubscriptionPayload(response)) {
         setSubscriptionError(response?.message || 'لم يقدم الخادم بيانات اشتراك مكتملة يمكن التحقق منها.');
         return;
       }
