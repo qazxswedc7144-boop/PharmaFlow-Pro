@@ -322,6 +322,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isActive: activeStatus,
       };
 
+      if (TokenProvider.isProductionLocalBypass(authenticatedUser, access, refresh)) {
+        throw new Error('INVALID_AUTH_RESPONSE');
+      }
       TokenProvider.setSession(authenticatedUser, access, refresh);
       await appLockService.setPasswordCredential(password);
       cleanupLegacyLocalSyncRecords().catch(error => console.warn('[SYNC CLEANUP] Legacy local cleanup skipped:', error));
