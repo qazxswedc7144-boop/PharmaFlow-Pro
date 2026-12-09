@@ -13,7 +13,6 @@ import {
   pushSettingsDetailHistory,
   replaceSettingsDetailHistory,
   isMobileSettingsDrillDown,
-  resetSettingsScrollPositions,
 } from '../navigation/settingsNavigation';
 
 import { useToast } from '@/hooks/useToast';
