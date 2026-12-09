@@ -284,7 +284,9 @@ export class SubscriptionEntitlementService {
  * In all other cases (NO ACTIVE SUBSCRIPTION, TRIAL, EXPIRED, CANCELLED, BLOCKED)
  *   -> return true (SHOW ONBOARDING)
  */
-export function isSubscriptionUiVisible(entitlement: SubscriptionEntitlement | null | undefined): boolean {
+export function isSubscriptionUiVisible(
+  entitlement: SubscriptionEntitlement | null | undefined
+): entitlement is SubscriptionEntitlement {
   return Boolean(entitlement && !entitlement.isPlatformOwnerExempt);
 }
 
