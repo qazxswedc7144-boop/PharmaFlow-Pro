@@ -151,6 +151,38 @@ saasRouter.post("/seed-plans", authenticateToken, async (req: Request, res: Resp
   }
 });
 
+saasRouter.post("/subscription-status/toggle", authenticateToken, async (req: Request, res: Response) => {
+  try {
+    if (!(await requireVerifiedPlatformOwner(req, res))) return;
+    const { tenantId, isActive } = req.body || {};
+    if (typeof tenantId !== "string" || !tenantId.trim() || typeof isActive !== "boolean") {
+      return res.status(400).json({ success: false, message: "بيانات تغيير حالة الاشتراك غير صالحة." });
+    }
+    const data = await SaasService.setTenantSubscriptionActive({ tenantId: tenantId.trim(), isActive });
+    return res.json({
+      success: true,
+      message: isActive ? "تمت إعادة تفعيل الاشتراك والترخيص." : "تم إيقاف الاشتراك والترخيص.",
+      data,
+    });
+  } catch (err: any) {
+    const status = err.message === "TENANT_NOT_FOUND" || err.message === "SUBSCRIPTION_NOT_FOUND" ? 404
+      : err.message === "SUBSCRIPTION_EXPIRED" ? 409
+      : 503;
+    return res.status(status).json({ success: false, message: err.message });
+  }
+});
+
+saasRouter.get("/tenants/:tenantId/subscription-history", authenticateToken, async (req: Request, res: Response) => {
+  try {
+    if (!(await requireVerifiedPlatformOwner(req, res))) return;
+    const history = await SaasService.getTenantSubscriptionHistory(req.params.tenantId);
+    return res.json({ success: true, data: history });
+  } catch (err: any) {
+    const status = err.message === "TENANT_NOT_FOUND" ? 404 : 503;
+    return res.status(status).json({ success: false, message: err.message });
+  }
+});
+
 saasRouter.post("/activate-subscription", authenticateToken, async (req: Request, res: Response) => {
   try {
     if (!(await requireVerifiedPlatformOwner(req, res))) return;
