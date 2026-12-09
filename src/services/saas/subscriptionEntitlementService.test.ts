@@ -1,7 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('./usageMeterService', () => ({
+  UsageMeterService: { getAuthoritativeUsageCount: vi.fn().mockResolvedValue(0) },
+}));
+vi.mock('@/core/db', () => ({
+  getCurrentUserSession: () => ({ tenantId: 'tenant-test' }),
+}));
+vi.mock('@/shared/network/transport/unifiedTransport', () => ({
+  unifiedTransport: {
+    get: vi.fn().mockRejectedValue(Object.assign(new Error('subscription service unavailable'), { status: 503 })),
+  },
+}));
+vi.mock('@/store/useUIStore', () => ({
+  useUIStore: { getState: () => ({ setTrialBlockedModalOpen: vi.fn() }) },
+}));
 import {
   getSubscriptionBlockMessage,
   isSubscriptionUiVisible,
+  SubscriptionEntitlementService,
   shouldShowSubscriptionOnboarding,
   type SubscriptionEntitlement,
 } from './subscriptionEntitlementService';
@@ -68,6 +84,17 @@ describe('SaaS entitlement exemption and customer blockade messages', () => {
 
     expect(message).toContain('تعذر التحقق من الاشتراك حالياً');
     expect(message).not.toContain('200 عملية');
+  });
+
+  it('maps an unavailable subscription API response to a fail-closed entitlement reason', async () => {
+    const unavailable = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
+    expect(unavailable).toMatchObject({
+      isBlocked: true,
+      isPlatformOwnerExempt: false,
+      blockReason: 'SUBSCRIPTION_UNAVAILABLE',
+      serverVerified: false,
+    });
+    expect(getSubscriptionBlockMessage(unavailable)).toContain('تعذر التحقق من الاشتراك حالياً');
   });
 
   it('distinguishes an institution with no active subscription', () => {
