@@ -508,7 +508,18 @@ function MainLayout() {
           }
       });
   
-      // Initial check on mount (App Resume)
+
+  
+      return () => {
+        clearInterval(interval);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        window.removeEventListener('focus', checkLock);
+      };
+    }, []);
+
+
+
+  useEffect(() => {
       const initialCheck = async () => {
         if (loading || startupLockCheckRef.current) return;
         startupLockCheckRef.current = true;
@@ -554,14 +565,8 @@ function MainLayout() {
           console.error("[InitialLockCheck] Failed:", e);
         }
       };
-      initialCheck().catch(e => console.error("[InitialLockCheck] Uncaught:", e));
-  
-      return () => {
-        clearInterval(interval);
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
-        window.removeEventListener('focus', checkLock);
-      };
-    }, [loading, user, accessToken, signOut]);
+
+  }, [loading, user, accessToken, signOut]);
 
   useEffect(() => {
     console.log("PAGE MOUNTED")
