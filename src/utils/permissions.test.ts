@@ -30,4 +30,15 @@ describe("platform owner role normalization", () => {
     expect(isPlatformOwnerUser({ role: "PLATFORM_OWNER" })).toBe(true);
     expect(canWithEffectivePermissions("settings.view", [], true)).toBe(false);
   });
+
+  it.each([
+    { role: "TENANT_ADMIN" },
+    { role: "BRANCH_MANAGER" },
+    { role: "CASHIER" },
+    { role: undefined },
+    null,
+    {},
+  ])("does not identify non-platform or missing roles as platform owner", (user) => {
+    expect(isPlatformOwnerUser(user)).toBe(false);
+  });
 });
