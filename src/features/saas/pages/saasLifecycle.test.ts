@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import {
+  calculateTenantSubscriptionDaysRemaining,
+  getTenantSubscriptionStatus,
+  matchesTenantSubscriptionFilter,
+} from './saasLifecycle';
+
+const NOW = new Date('2026-12-10T00:00:00.000Z').getTime();
+const atDays = (days: number) => new Date(NOW + days * 24 * 60 * 60 * 1000).toISOString();
+
+describe('SaaS tenant subscription lifecycle filters', () => {
+  it.each([30, 7, 3])('classifies an active subscription ending in %i days', (days) => {
+    const subscription = { isActive: true, endDate: atDays(days) };
+    expect(calculateTenantSubscriptionDaysRemaining(subscription.endDate, NOW)).toBe(days);
+    expect(getTenantSubscriptionStatus(subscription, NOW)).toBe('active');
+    expect(matchesTenantSubscriptionFilter(subscription, 'ending30', NOW)).toBe(true);
+    expect(matchesTenantSubscriptionFilter(subscription, days === 3 ? 'ending3' : days === 7 ? 'ending7' : 'ending30', NOW)).toBe(true);
+  });
+
+  it('does not include a subscription beyond the selected expiry window', () => {
+    const subscription = { isActive: true, endDate: atDays(8) };
+    expect(matchesTenantSubscriptionFilter(subscription, 'ending7', NOW)).toBe(false);
+    expect(matchesTenantSubscriptionFilter(subscription, 'ending3', NOW)).toBe(false);
+    expect(matchesTenantSubscriptionFilter(subscription, 'ending30', NOW)).toBe(true);
+  });
+
+  it('classifies expired and suspended subscriptions in the ended filter', () => {
+    const expired = { isActive: true, endDate: atDays(-1) };
+    const suspended = { isActive: false, endDate: atDays(20) };
+    expect(calculateTenantSubscriptionDaysRemaining(expired.endDate, NOW)).toBe(0);
+    expect(getTenantSubscriptionStatus(expired, NOW)).toBe('expired');
+    expect(getTenantSubscriptionStatus(suspended, NOW)).toBe('suspended');
+    expect(matchesTenantSubscriptionFilter(expired, 'ended', NOW)).toBe(true);
+    expect(matchesTenantSubscriptionFilter(suspended, 'ended', NOW)).toBe(true);
+    expect(matchesTenantSubscriptionFilter(suspended, 'active', NOW)).toBe(false);
+  });
+
+  it('fails closed for missing or invalid end dates', () => {
+    expect(calculateTenantSubscriptionDaysRemaining(null, NOW)).toBeNull();
+    expect(getTenantSubscriptionStatus({ isActive: true, endDate: 'invalid' }, NOW)).toBe('expired');
+    expect(matchesTenantSubscriptionFilter({ isActive: true, endDate: null }, 'ended', NOW)).toBe(true);
+  });
+});
