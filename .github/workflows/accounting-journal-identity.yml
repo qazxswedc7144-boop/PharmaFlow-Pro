@@ -15,6 +15,21 @@ on:
       - 'server/modules/sync/sync-processor.service.ts'
       - 'server/tests/permission-middleware-deny.test.ts'
       - 'server/tests/sync-branch-security-hardening.test.ts'
+  push:
+    branches: [main]
+    paths:
+      - 'src/features/accounting/services/AccountingEngine.ts'
+      - 'package-lock.json'
+      - 'server/tests/purchase-lifecycle-financial-integrity.test.ts'
+      - 'vitest.phase-c.config.ts'
+      - 'server/tests/phase-c-setup.ts'
+      - '.github/workflows/accounting-journal-identity.yml'
+      - '.github/workflows/run-tests.yml'
+      - 'server/middleware/permission.middleware.ts'
+      - 'server/modules/sync/sync-processor.service.ts'
+      - 'server/tests/permission-middleware-deny.test.ts'
+      - 'server/tests/sync-branch-security-hardening.test.ts'
+  workflow_dispatch:
 
 jobs:
   purchase-journal-identity:
