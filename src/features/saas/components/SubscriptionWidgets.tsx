@@ -16,6 +16,7 @@ import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from './SubscriptionContactFooter';
 import { SubscriptionWelcomeModal, SubscriptionOnboardingModal } from './SubscriptionWelcomeModal';
 import { useAuthStore } from '@/store/authStore';
+import { getCurrentUserSession } from '@/core/db';
 import { configurationService } from '@/services/config/configurationService';
 
 export { SubscriptionContactFooter, SubscriptionWelcomeModal, SubscriptionOnboardingModal };
@@ -32,8 +33,19 @@ export function SubscriptionGlobalUsageRibbon({ onUpgrade }: { onUpgrade: () => 
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
 
   const refresh = useCallback(async () => {
+    const authState = useAuthStore.getState();
+    const tenantId =
+      authState.tenantId ||
+      (authState.user as any)?.tenantId ||
+      (authState.user as any)?.tenant_id ||
+      getCurrentUserSession()?.tenantId ||
+      null;
+    if (!tenantId || (!authState.isAuthenticated && !authState.token)) {
+      setEntitlement(null);
+      return;
+    }
     try {
-      const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
+      const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement(tenantId);
       setEntitlement(ent);
     } catch (e) {
       console.warn('[Ribbon] Failed to fetch subscription entitlement:', e);
@@ -116,8 +128,19 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
   const [hasDismissed, setHasDismissed] = useState(false);
 
   const refresh = useCallback(async () => {
+    const authState = useAuthStore.getState();
+    const tenantId =
+      authState.tenantId ||
+      (authState.user as any)?.tenantId ||
+      (authState.user as any)?.tenant_id ||
+      getCurrentUserSession()?.tenantId ||
+      null;
+    if (!tenantId || (!authState.isAuthenticated && !authState.token)) {
+      setEntitlement(null);
+      return;
+    }
     try {
-      const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
+      const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement(tenantId);
       setEntitlement(ent);
     } catch (e) {
       console.warn('[WarningInterceptor] Error fetching entitlement:', e);
@@ -208,8 +231,19 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade, isSubscriptionRoute = 
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
 
   const refresh = useCallback(async () => {
+    const authState = useAuthStore.getState();
+    const tenantId =
+      authState.tenantId ||
+      (authState.user as any)?.tenantId ||
+      (authState.user as any)?.tenant_id ||
+      getCurrentUserSession()?.tenantId ||
+      null;
+    if (!tenantId || (!authState.isAuthenticated && !authState.token)) {
+      setEntitlement(null);
+      return;
+    }
     try {
-      const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
+      const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement(tenantId);
       setEntitlement(ent);
     } catch (e) {
       console.warn('[BlockadeBackdrop] Error fetching entitlement:', e);
@@ -446,7 +480,18 @@ export function TrialBlockedModal({ onClose, onUpgrade }: { onClose: () => void;
 
   useEffect(() => {
     let active = true;
-    SubscriptionEntitlementService.getAuthoritativeEntitlement()
+    const authState = useAuthStore.getState();
+    const tenantId =
+      authState.tenantId ||
+      (authState.user as any)?.tenantId ||
+      (authState.user as any)?.tenant_id ||
+      getCurrentUserSession()?.tenantId ||
+      null;
+    if (!tenantId || (!authState.isAuthenticated && !authState.token)) {
+      setEntitlement(null);
+      return;
+    }
+    SubscriptionEntitlementService.getAuthoritativeEntitlement(tenantId)
       .then((value) => { if (active) setEntitlement(value); })
       .catch(() => {
         if (active) setEntitlement(null);

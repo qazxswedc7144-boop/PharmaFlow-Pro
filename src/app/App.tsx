@@ -290,11 +290,15 @@ function MainLayout() {
       setOnboardingOpen(false);
       return;
     }
+    if (!user || !accessToken || user.Is_Active === false || !activeTenantId) {
+      setOnboardingOpen(false);
+      return;
+    }
     let isMounted = true;
 
     const evaluateOnboardingStatus = async () => {
       try {
-        const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
+        const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement(activeTenantId);
         if (!isMounted) return;
         const isExempt = isPlatformOwner || ent.isPlatformOwnerExempt === true;
         setPlatformOwnerExempt(isExempt);
