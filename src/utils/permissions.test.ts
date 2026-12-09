@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TokenProvider } from "@/services/auth/tokenProvider";
+import { shouldRejectAuthenticationDisable } from "@/features/auth/hooks/useAuth";
 import { isVerifiedSubscriptionPayload } from "@/features/saas/pages/SaaSModule";
 import { shouldShowSaaSPortalLink } from "@/layouts/SidebarMenu";
 import { canWithEffectivePermissions, isPlatformOwnerUser, normalizeRole } from "./permissions";
@@ -76,6 +77,11 @@ describe("production authentication enforcement", () => {
 
   it("forces production authentication policy to true even for a false request", () => {
     expect(TokenProvider.resolveAuthenticationEnabled(false)).toBe(true);
+  });
+
+  it("rejects setAuthenticationEnabled(false) in production", () => {
+    expect(shouldRejectAuthenticationDisable(false)).toBe(true);
+    expect(shouldRejectAuthenticationDisable(true)).toBe(false);
   });
 
   it("does not expose local bypass access or refresh tokens in production", () => {
