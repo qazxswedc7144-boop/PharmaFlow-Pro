@@ -194,6 +194,7 @@ function MainLayout() {
   const [riskScore, setRiskScore] = useState<number>(0);
   const [isLocked, setIsLocked] = useState(false);
   const [isReady, setIsReady] = useState(false);
+  const startupLockCheckRef = useRef(false);
 
   const handleLoginSuccess = useCallback(() => {
     completeLoginNavigation((hash) => {
@@ -467,11 +468,11 @@ function MainLayout() {
           const settings = await appLockService.getSettings();
           
           if (document.visibilityState === 'hidden') {
-            if (settings?.is_enabled && settings.lock_mode === 'instant') {
+            if (settings?.is_enabled && appLockService.hasUnlockCredential() && settings.lock_mode === 'instant') {
               setIsLocked(true);
             }
           } else if (document.visibilityState === 'visible') {
-            if (settings?.is_enabled) {
+            if (settings?.is_enabled && appLockService.hasUnlockCredential()) {
               if (settings.lock_mode === 'instant') {
                 setIsLocked(true);
               } else {
@@ -499,7 +500,7 @@ function MainLayout() {
       window.addEventListener('blur', async () => {
           try {
             const settings = await appLockService.getSettings();
-            if (settings?.is_enabled && settings.lock_mode === 'instant') {
+            if (settings?.is_enabled && appLockService.hasUnlockCredential() && settings.lock_mode === 'instant') {
               setIsLocked(true);
             }
           } catch (e) {
@@ -509,32 +510,45 @@ function MainLayout() {
   
       // Initial check on mount (App Resume)
       const initialCheck = async () => {
+        if (loading || startupLockCheckRef.current) return;
+        startupLockCheckRef.current = true;
+        if (!user || !accessToken || user.Is_Active === false) return;
+
         try {
-          // Check lockOnStartup from configurationService
+          const settings = await appLockService.getSettings();
+          if (!settings?.is_enabled) return;
+
           const losItem = await configurationService.get<boolean>('lockOnStartup').catch(() => null);
           const isLockOnStartupEnabled = losItem === true || (typeof losItem === 'object' && (losItem as any)?.value === true);
+          const startupAction = appLockService.getStartupLockAction(isLockOnStartupEnabled);
 
-          if (isLockOnStartupEnabled) {
-            setIsLocked(true);
-            return;
-          }
-
-          const isLockEnabled = await appLockService.isSimpleLockEnabled();
-          
-          if (isLockEnabled) {
-            // If simple quick lock is enabled, we lock the screen initially just for security.
-            setIsLocked(true);
-            return;
-          }
-
-          const settings = await appLockService.getSettings();
-          if (settings?.is_enabled) {
-            const alItem = await configurationService.get<boolean>('autoLockEnabled').catch(() => null);
-            const isAutoLockEnabled = alItem === true || (typeof alItem === 'object' && (alItem as any)?.value === true);
-            if (isAutoLockEnabled) {
-              const shouldLock = await appLockService.shouldLock();
-              if (shouldLock) setIsLocked(true);
+          if (startupAction === 'reauthenticate') {
+            try {
+              await signOut();
+            } catch (logoutError) {
+              console.error('[AppLock] Re-authentication sign-out failed:', logoutError);
+            } finally {
+              setIsLocked(false);
+              window.location.hash = '#/login';
             }
+            return;
+          }
+
+          if (startupAction === 'lock') {
+            setIsLocked(true);
+            return;
+          }
+
+          if (appLockService.isSimpleLockEnabled() && appLockService.hasUnlockCredential()) {
+            setIsLocked(true);
+            return;
+          }
+
+          const alItem = await configurationService.get<boolean>('autoLockEnabled').catch(() => null);
+          const isAutoLockEnabled = alItem === true || (typeof alItem === 'object' && (alItem as any)?.value === true);
+          if (isAutoLockEnabled && appLockService.hasUnlockCredential()) {
+            const shouldLock = await appLockService.shouldLock();
+            if (shouldLock) setIsLocked(true);
           }
         } catch (e) {
           console.error("[InitialLockCheck] Failed:", e);
@@ -547,7 +561,7 @@ function MainLayout() {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
         window.removeEventListener('focus', checkLock);
       };
-    }, []);
+    }, [loading, user, accessToken, signOut]);
 
   useEffect(() => {
     console.log("PAGE MOUNTED")
