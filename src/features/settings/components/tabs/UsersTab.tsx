@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Users, UserPlus, Edit3, Trash2, X,
+  Users, UserPlus, Edit3, Trash2, X, Eye, EyeOff,
   ArrowRight, Shield, KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
 } from 'lucide-react';
+import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, getCurrentUserSession } from '@/core/db';
 import { authService } from '@features/auth/services/authService';
@@ -18,10 +19,16 @@ const EMPTY_PERMISSIONS = MODULES.reduce<Record<string, PermissionSet>>((all, na
   return all;
 }, {});
 
+export const shouldShowFirstUserAddButton = (userCount: number): boolean => userCount === 0;
+export const shouldShowFloatingAddButton = (userCount: number): boolean => userCount > 0;
+export const shouldShowCashboxField = (role: string): boolean => role === 'كاشير مبيعات' || role === 'صيدلي مسؤول';
+export const getPasswordInputType = (isVisible: boolean): 'text' | 'password' => isVisible ? 'text' : 'password';
+
 export const UsersTab: React.FC = () => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
 
   // Subscribe to the auth store so a tenant switch immediately re-scopes live queries.
@@ -151,6 +158,7 @@ export const UsersTab: React.FC = () => {
 
   const handleOpenAddModal = () => {
     setEditingUser(null);
+    setIsPasswordVisible(false);
     setFormData({ name: '', username: '', password: '', role: 'صيدلي مسؤول', branch: 'الفرع الرئيسي', status: 'active', cashboxId: defaultCashboxId });
     setIsModalOpen(true);
   };
@@ -158,6 +166,7 @@ export const UsersTab: React.FC = () => {
   const handleOpenEditModal = (user: any, e: React.MouseEvent) => {
     e.stopPropagation();
     setEditingUser(user);
+    setIsPasswordVisible(false);
     setFormData({ name: user.name || '', username: user.username || '', password: '', role: user.role || 'صيدلي مسؤول', branch: user.branch || 'الفرع الرئيسي', status: user.status || 'active', cashboxId: user.cashboxId || defaultCashboxId });
     setIsModalOpen(true);
   };
@@ -194,37 +203,54 @@ export const UsersTab: React.FC = () => {
         });
         useUIStore.getState().addToast('تم تحديث ملف المستخدم. لم يتم تغيير كلمة مرور الدخول.', 'success');
       } else {
-        // This screen creates a local staff profile only. The existing organization
-        // endpoint uses a placeholder password hash and is not safe for provisioning.
-        if (!formData.password) throw new Error('يجب إدخال كلمة مرور صالحة للمستخدم الجديد.');
+        if (!formData.password || formData.password.length < 6) throw new Error('يجب إدخال كلمة مرور من 6 أحرف على الأقل.');
+        const activeSession = getAuthorizedTenantSession();
+        if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
+        const authState = useAuthStore.getState();
+        const serverBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id;
+        const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+        if (hasServerAuth && (!authState.tenantId || authState.tenantId !== activeSession.tenantId || !serverBranchId)) {
+          throw new Error('جلسة الخادم غير مكتملة أو لا تحتوي على فرع موثوق؛ تعذر إنشاء الحساب بأمان.');
+        }
+        const requestedCashboxId = shouldShowCashboxField(formData.role) ? (formData.cashboxId || defaultCashboxId) : undefined;
         const passwordHash = await hashLocalPassword(formData.password);
-        const profileData = {
-          name: formData.name,
-          username: formData.username,
-          role: formData.role,
-          branch: formData.branch,
-          status: formData.status,
-          passwordHash
-        };
-        await db.transaction('rw', db.users, db.cashboxes, async () => {
-          const activeSession = getAuthorizedTenantSession();
-          if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
-          const requestedCashboxId = formData.cashboxId || defaultCashboxId;
-          const assignedCashbox = requestedCashboxId
-            ? await db.cashboxes.get(requestedCashboxId)
-            : undefined;
-          if (assignedCashbox && assignedCashbox.tenantId !== activeSession.tenantId) {
-            throw new Error('رفض الإضافة: الصندوق المحدد لا يتبع المؤسسة النشطة.');
-          }
-          await db.users.add({
-            ...profileData,
-            tenantId: activeSession.tenantId,
-            cashboxId: requestedCashboxId,
-            id: crypto.randomUUID(),
-            createdAt: new Date().toISOString()
+        const profileData = { name: formData.name, username: formData.username.trim(), role: formData.role, branch: formData.branch, status: formData.status, passwordHash };
+
+        if (hasServerAuth) {
+          const serverRoleByLocalRole: Record<string, string> = { 'صيدلي مسؤول': 'PHARMACIST', 'كاشير مبيعات': 'CASHIER', 'مدير نظام': 'ADMIN' };
+          const serverRole = serverRoleByLocalRole[formData.role];
+          if (!serverRole) throw new Error('الدور المحدد غير مدعوم لإنشاء حساب خادم.');
+          const response = await unifiedTransport.post<any>('/api/organization/users', {
+            username: formData.username.trim(), password: formData.password, role: serverRole,
+            branchId: serverBranchId, isActive: formData.status === 'active'
           });
-        });
-        useUIStore.getState().addToast('تم حفظ ملف الموظف محلياً. إنشاء حساب دخول وكلمة مروره يحتاج إلى خدمة خادم آمنة.', 'success');
+          const createdUser = response?.data?.data || response?.data || response;
+          const serverUserId = createdUser?.id;
+          if (!serverUserId || typeof serverUserId !== 'string') {
+            throw new Error('لم يُرجع الخادم معرّف الحساب المنشأ؛ راجع قائمة المستخدمين قبل إعادة المحاولة.');
+          }
+          await db.transaction('rw', db.users, db.cashboxes, async () => {
+            const currentSession = getAuthorizedTenantSession();
+            if (!currentSession || currentSession.tenantId !== activeSession.tenantId) throw new Error('تغير سياق المؤسسة أثناء إنشاء المستخدم.');
+            if (requestedCashboxId) {
+              const assignedCashbox = await db.cashboxes.get(requestedCashboxId);
+              if (assignedCashbox && assignedCashbox.tenantId !== currentSession.tenantId) throw new Error('رفض الإضافة: الصندوق المحدد لا يتبع المؤسسة النشطة.');
+            }
+            await db.users.put({ ...profileData, tenantId: currentSession.tenantId, cashboxId: requestedCashboxId, id: serverUserId, createdAt: createdUser.createdAt || new Date().toISOString() });
+          });
+          useUIStore.getState().addToast('تم إنشاء حساب المستخدم على الخادم ومزامنة ملفه المحلي.', 'success');
+        } else {
+          await db.transaction('rw', db.users, db.cashboxes, async () => {
+            const currentSession = getAuthorizedTenantSession();
+            if (!currentSession || currentSession.tenantId !== activeSession.tenantId) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
+            if (requestedCashboxId) {
+              const assignedCashbox = await db.cashboxes.get(requestedCashboxId);
+              if (assignedCashbox && assignedCashbox.tenantId !== currentSession.tenantId) throw new Error('رفض الإضافة: الصندوق المحدد لا يتبع المؤسسة النشطة.');
+            }
+            await db.users.add({ ...profileData, tenantId: currentSession.tenantId, cashboxId: requestedCashboxId, id: crypto.randomUUID(), createdAt: new Date().toISOString() });
+          });
+          useUIStore.getState().addToast('تم حفظ ملف الموظف محلياً؛ ستتم مزامنة الحساب عند توفر جلسة الخادم.', 'success');
+        }
       }
       setFormData((current) => ({ ...current, password: '' }));
       setIsModalOpen(false);
@@ -304,7 +330,7 @@ export const UsersTab: React.FC = () => {
   }
 
   return (
-    <div className="relative min-h-[420px] space-y-4 dir-rtl pb-24 text-right font-cairo">
+    <div className="relative min-h-[420px] space-y-2.5 dir-rtl pb-24 text-right font-cairo">
       {activeView === 'users' ? (
         <>
           {orphanedRecordsCount > 0 && (() => {
@@ -315,20 +341,13 @@ export const UsersTab: React.FC = () => {
               </div>
             ) : null;
           })()}
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#1E4D4D]/10 text-[#1E4D4D]">
-                <Users className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-extrabold text-slate-800">المستخدمون والصلاحيات</h3>
-                <p className="mt-1 text-xs text-slate-500">إدارة حسابات فريق العمل والتحكم في الوصول</p>
-              </div>
-            </div>
-            <span className="shrink-0 rounded-full bg-[#1E4D4D]/10 px-3 py-1 text-xs font-bold text-[#1E4D4D]">{users.length} مستخدم</span>
+          <div className="flex min-h-12 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-xs">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1E4D4D]/10 text-[#1E4D4D]"><Users className="h-4 w-4" /></div>
+            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">(النظام والأمان)</span>
+            <span className="mr-auto shrink-0 rounded-full bg-[#1E4D4D]/10 px-2.5 py-1 text-[11px] font-bold text-[#1E4D4D]">({users.length} مستخدم)</span>
           </div>
 
-          {users.length === 0 ? (
+          {shouldShowFirstUserAddButton(users.length) ? (
             <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white px-5 py-12 text-center">
               <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#1E4D4D]/10 text-[#1E4D4D]">
                 <Users className="h-9 w-9" />
@@ -379,9 +398,11 @@ export const UsersTab: React.FC = () => {
               ))}
             </div>
           )}
-          <button type="button" onClick={handleOpenAddModal} aria-label="إضافة مستخدم" title="إضافة مستخدم" className="fixed bottom-6 left-6 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[#1E4D4D] text-white shadow-xl shadow-[#1E4D4D]/30 transition hover:scale-105 hover:bg-[#163d3d] focus:outline-none focus:ring-4 focus:ring-emerald-200">
-            <Plus className="h-7 w-7" />
-          </button>
+          {shouldShowFloatingAddButton(users.length) && (
+            <button type="button" onClick={handleOpenAddModal} aria-label="إضافة مستخدم" title="إضافة مستخدم" className="fixed bottom-6 left-6 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[#1E4D4D] text-white shadow-xl shadow-[#1E4D4D]/30 transition hover:scale-105 hover:bg-[#163d3d] focus:outline-none focus:ring-4 focus:ring-emerald-200">
+              <Plus className="h-7 w-7" />
+            </button>
+          )}
         </>
       ) : (
         <section className="space-y-4">
@@ -417,20 +438,34 @@ export const UsersTab: React.FC = () => {
       )}
 
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-labelledby="user-modal-title" className="my-auto w-full max-w-lg space-y-5 rounded-3xl border border-slate-100 bg-white p-5 shadow-2xl sm:p-6">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:overflow-y-auto sm:p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="user-modal-title" className="flex h-[92dvh] max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-slate-100 bg-white shadow-2xl sm:my-auto sm:h-auto sm:max-h-[90vh] sm:rounded-3xl sm:p-6">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 pb-3 pt-4 sm:px-0 sm:pt-0 sm:pb-4">
               <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1E4D4D]/10 text-[#1E4D4D]"><UserPlus className="h-5 w-5" /></div><div><h3 id="user-modal-title" className="text-base font-extrabold text-slate-800">{editingUser ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد'}</h3><p className="mt-1 text-xs text-slate-500">أدخل بيانات الحساب الأساسية</p></div></div>
               <button type="button" onClick={() => setIsModalOpen(false)} aria-label="إغلاق" className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
             </div>
-            <form onSubmit={handleSaveUser} className="space-y-4">
-              <div><label className="mb-1.5 block text-xs font-bold text-slate-700">الاسم الثلاثي</label><input type="text" required placeholder="الاسم الكامل" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10" /></div>
-              <div><label className="mb-1.5 block text-xs font-bold text-slate-700">اسم المستخدم</label><input type="text" required disabled={!!editingUser} dir="ltr" placeholder="username" value={formData.username} onChange={(e) => setFormData({ ...formData, username: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-left text-sm outline-none transition focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10 disabled:opacity-50" /></div>
-              <div><label className="mb-1.5 block text-xs font-bold text-slate-700">كلمة المرور (لا تُحفظ محلياً)</label><input type="password" autoComplete="new-password" required={false} placeholder="تُدار عبر خدمة الحسابات الآمنة" value={formData.password} onChange={(e) => setFormData({ ...formData, password: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm outline-none transition focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10" /><p className="mt-1 text-[11px] text-amber-700">لن تُحفظ كلمة المرور في قاعدة البيانات المحلية؛ إنشاء بيانات الدخول يحتاج إلى API آمن.</p></div>
-              <div><label className="mb-1.5 block text-xs font-bold text-slate-700">الصندوق المالي</label><select value={formData.cashboxId || defaultCashboxId} onChange={(e) => setFormData({ ...formData, cashboxId: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white">{cashboxes.length === 0 ? <option value="cashbox-main">الصندوق الرئيسي</option> : cashboxes.filter((cashbox: any) => cashbox.isActive !== false).map((cashbox: any) => <option key={cashbox.id} value={cashbox.id}>{cashbox.name}</option>)}</select></div>
-              <div><label className="mb-1.5 block text-xs font-bold text-slate-700">المسمى الوظيفي</label><select value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"><option value="صيدلي مسؤول">صيدلي مسؤول</option><option value="كاشير مبيعات">كاشير مبيعات</option><option value="مدير نظام">مدير نظام</option></select></div>
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5"><span><span className="block text-sm font-bold text-slate-700">حالة الحساب</span><span className="mt-1 block text-xs text-slate-500">{formData.status === 'active' ? 'الحساب نشط ويمكنه الدخول' : 'الحساب معطل'}</span></span><input type="checkbox" checked={formData.status === 'active'} onChange={(e) => setFormData({ ...formData, status: e.target.checked ? 'active' : 'inactive' })} className="h-5 w-5 accent-emerald-600" /></label>
-              <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row"><button type="submit" className="flex-1 rounded-xl bg-[#1E4D4D] px-4 py-3 text-sm font-extrabold text-white transition hover:bg-[#163d3d]">حفظ البيانات</button><button type="button" onClick={() => setIsModalOpen(false)} className="rounded-xl bg-slate-100 px-5 py-3 text-sm font-bold text-slate-600 transition hover:bg-slate-200">إلغاء</button></div>
+            <form onSubmit={handleSaveUser} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div className="flex-1 overflow-y-auto px-4 py-2.5 sm:px-0 sm:py-0">
+                <div className="space-y-2.5">
+                  <div><label className="mb-1 block text-xs font-bold text-slate-700">الاسم الثلاثي</label><input type="text" required placeholder="الاسم الكامل" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10" /></div>
+                  <div><label className="mb-1 block text-xs font-bold text-slate-700">اسم المستخدم</label><input type="text" required disabled={!!editingUser} dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="username" value={formData.username} onChange={(e) => setFormData({ ...formData, username: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-sm outline-none transition focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10 disabled:opacity-50" /></div>
+                  {!editingUser && (
+                    <div><label className="mb-1 block text-xs font-bold text-slate-700">كلمة المرور</label><div className="relative">
+                      <input type={getPasswordInputType(isPasswordVisible)} autoComplete="new-password" minLength={6} required placeholder="أدخل كلمة المرور" value={formData.password} onChange={(e) => setFormData({ ...formData, password: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 pl-12 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white" />
+                      <button type="button" onClick={() => setIsPasswordVisible((visible) => !visible)} aria-label={isPasswordVisible ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500 hover:bg-slate-100">{isPasswordVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
+                    </div><p className="mt-1 text-[11px] text-slate-500">6 أحرف على الأقل</p></div>
+                  )}
+                  <div><label className="mb-1 block text-xs font-bold text-slate-700">المسمى الوظيفي</label><select value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value, cashboxId: shouldShowCashboxField(e.target.value) ? (formData.cashboxId || defaultCashboxId) : '' })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"><option value="صيدلي مسؤول">صيدلي مسؤول</option><option value="كاشير مبيعات">كاشير مبيعات</option><option value="مدير نظام">مدير نظام</option></select></div>
+                  {shouldShowCashboxField(formData.role) && (
+                    <div><label className="mb-1 block text-xs font-bold text-slate-700">الصندوق المالي</label><select value={formData.cashboxId || defaultCashboxId} onChange={(e) => setFormData({ ...formData, cashboxId: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white">{cashboxes.length === 0 ? <option value="cashbox-main">الصندوق الرئيسي</option> : cashboxes.filter((cashbox: any) => cashbox.isActive !== false).map((cashbox: any) => <option key={cashbox.id} value={cashbox.id}>{cashbox.name}</option>)}</select></div>
+                  )}
+                  <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-2.5"><span><span className="block text-sm font-bold text-slate-700">حالة الحساب</span><span className="mt-0.5 block text-xs text-slate-500">{formData.status === 'active' ? 'الحساب نشط ويمكنه الدخول' : 'الحساب معطل'}</span></span><input type="checkbox" checked={formData.status === 'active'} onChange={(e) => setFormData({ ...formData, status: e.target.checked ? 'active' : 'inactive' })} className="h-5 w-5 accent-emerald-600" /></label>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 px-4 py-3 sm:flex-row sm:px-0 sm:pt-4">
+                <button type="submit" className="flex-1 rounded-xl bg-[#1E4D4D] px-4 py-2.5 text-sm font-extrabold text-white transition hover:bg-[#163d3d]">حفظ البيانات</button>
+                <button type="button" onClick={() => setIsModalOpen(false)} className="rounded-xl bg-slate-100 px-5 py-2.5 text-sm font-bold text-slate-600 transition hover:bg-slate-200">إلغاء</button>
+              </div>
             </form>
           </div>
         </div>
