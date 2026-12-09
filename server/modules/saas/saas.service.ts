@@ -202,26 +202,33 @@ export class SaasService {
     }
   }
 
-  static async checkSubscriptionLimit(tenantId: string): Promise<{
+  static async checkSubscriptionLimit(tenantId: string, userId?: string): Promise<{
     allowed: boolean;
     reason?: string;
+    blockReason?: "TRIAL_LIMIT_REACHED" | "SUBSCRIPTION_EXPIRED" | "NO_ACTIVE_SUBSCRIPTION" | "UNKNOWN_SUBSCRIPTION_PLAN" | null;
     current: number;
     limit: number;
     status?: "ACTIVE" | "TRIAL" | "WARNING" | "BLOCKED" | "EXPIRED";
   }> {
+    // SaaS exemption is based only on the active database user record. This
+    // bypasses subscription billing gates, never tenant/branch authorization or RBAC.
+    if (await this.isPlatformOwner(userId)) {
+      return { allowed: true, current: 0, limit: -1, status: "ACTIVE", blockReason: null };
+    }
+
     const activeSub = await prisma.tenantSubscription.findFirst({
       where: { tenantId, isActive: true },
       include: { plan: true },
     });
     if (!activeSub) {
-      return { allowed: false, reason: "لا يوجد اشتراك نشط لهذه المؤسسة.", current: 0, limit: 0, status: "EXPIRED" };
+      return { allowed: false, reason: "لا يوجد اشتراك نشط لهذه المؤسسة.", blockReason: "NO_ACTIVE_SUBSCRIPTION", current: 0, limit: 0, status: "EXPIRED" };
     }
 
     const counter = await prisma.usageCounter.findUnique({ where: { tenantId } });
     const current = counter?.transactionCount || 0;
     const planDefinition = SAAS_PLAN_CATALOG[activeSub.plan.code as keyof typeof SAAS_PLAN_CATALOG];
     if (!planDefinition) {
-      return { allowed: false, reason: "خطة الاشتراك غير معروفة؛ تم إيقاف العمليات احترازياً.", current, limit: 0, status: "EXPIRED" };
+      return { allowed: false, reason: "خطة الاشتراك غير معروفة؛ تم إيقاف العمليات احترازياً.", blockReason: "UNKNOWN_SUBSCRIPTION_PLAN", current, limit: 0, status: "EXPIRED" };
     }
     const limit = planDefinition.transactionLimit;
 
@@ -229,18 +236,20 @@ export class SaasService {
       return {
         allowed: false,
         reason: "انتهت صلاحية الاشتراك. يرجى تجديد الخطة للمتابعة.",
+        blockReason: "SUBSCRIPTION_EXPIRED",
         current,
         limit,
         status: "EXPIRED",
       };
     }
     if (limit === -1) {
-      return { allowed: true, current, limit: -1, status: activeSub.plan.code === "TRIAL" ? "TRIAL" : "ACTIVE" };
+      return { allowed: true, current, limit: -1, status: activeSub.plan.code === "TRIAL" ? "TRIAL" : "ACTIVE", blockReason: null };
     }
     if (current >= limit) {
       return {
         allowed: false,
         reason: `لقد تم بلوغ الحد المسموح به للحركات في الخطة (${limit} عملية). يرجى ترقية الاشتراك للمتابعة.`,
+        blockReason: "TRIAL_LIMIT_REACHED",
         current,
         limit,
         status: "BLOCKED",
@@ -251,6 +260,7 @@ export class SaasService {
       current,
       limit,
       status: activeSub.plan.code === "TRIAL" && current >= SAAS_WARNING_THRESHOLD ? "WARNING" : activeSub.plan.code === "TRIAL" ? "TRIAL" : "ACTIVE",
+      blockReason: null,
     };
   }
 
@@ -300,17 +310,23 @@ export class SaasService {
     ]);
     if (!tenant) throw new Error("TENANT_NOT_FOUND");
 
-    const definition = subscription
+    const storedDefinition = subscription
       ? SAAS_PLAN_CATALOG[subscription.plan.code as keyof typeof SAAS_PLAN_CATALOG]
       : SAAS_PLAN_CATALOG.TRIAL;
-    if (!definition) throw new Error("UNKNOWN_SUBSCRIPTION_PLAN");
+    const definition = storedDefinition || SAAS_PLAN_CATALOG.TRIAL;
 
     const currentUsage = counter?.transactionCount || 0;
-    const isExpired = !subscription || !subscription.isActive ||
-      (subscription.endDate && new Date(subscription.endDate).getTime() <= Date.now());
-    const isBlocked = isExpired || (definition.transactionLimit !== -1 && currentUsage >= definition.transactionLimit);
-    const status = isExpired ? "EXPIRED"
-      : isBlocked ? "BLOCKED"
+    const isTimeExpired = Boolean(subscription?.endDate && new Date(subscription.endDate).getTime() <= Date.now());
+    const blockReason: "TRIAL_LIMIT_REACHED" | "SUBSCRIPTION_EXPIRED" | "NO_ACTIVE_SUBSCRIPTION" | "UNKNOWN_SUBSCRIPTION_PLAN" | null =
+      !subscription ? "NO_ACTIVE_SUBSCRIPTION"
+      : isTimeExpired ? "SUBSCRIPTION_EXPIRED"
+      : !subscription.isActive ? "NO_ACTIVE_SUBSCRIPTION"
+      : !storedDefinition ? "UNKNOWN_SUBSCRIPTION_PLAN"
+      : definition.transactionLimit !== -1 && currentUsage >= definition.transactionLimit ? "TRIAL_LIMIT_REACHED"
+      : null;
+    const isBlocked = blockReason !== null;
+    const status = blockReason === "SUBSCRIPTION_EXPIRED" || blockReason === "NO_ACTIVE_SUBSCRIPTION" || blockReason === "UNKNOWN_SUBSCRIPTION_PLAN" ? "EXPIRED"
+      : blockReason === "TRIAL_LIMIT_REACHED" ? "BLOCKED"
       : definition.code === "TRIAL" && currentUsage >= definition.warningThreshold ? "WARNING"
       : definition.code === "TRIAL" ? "TRIAL" : "ACTIVE";
 
@@ -319,7 +335,7 @@ export class SaasService {
       tenantName: tenant.name,
       branchName: branch?.name || null,
       plan: definition.code,
-      planName: definition.name,
+      planName: storedDefinition ? definition.name : "خطة اشتراك غير معروفة",
       subscriptionStatus: status,
       currentUsage,
       transactionLimit: definition.transactionLimit,
@@ -332,6 +348,7 @@ export class SaasService {
       isBlocked,
       isWarning: status === "WARNING",
       allowed: !isBlocked,
+      blockReason,
     };
   }
 

@@ -80,11 +80,12 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
     }
 
     if (data.type === "SALE") {
-      const checkLimit = await SaasService.checkSubscriptionLimit(tenantId);
+      const checkLimit = await SaasService.checkSubscriptionLimit(tenantId, req.user?.userId);
       if (!checkLimit.allowed) {
         return res.status(403).json({
           error: "SUBSCRIPTION_LIMIT_REACHED",
-          message: checkLimit.reason
+          message: checkLimit.reason,
+          blockReason: checkLimit.blockReason || null
         });
       }
     }

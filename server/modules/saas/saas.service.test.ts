@@ -151,6 +151,30 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("exempts an active PLATFORM_OWNER even when the tenant has no subscription", async () => {
+    mocks.userFindUnique.mockResolvedValue({ role: "PLATFORM_OWNER", isActive: true });
+    mocks.subscriptionFindFirst.mockResolvedValue(null);
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test", "platform-owner")).resolves.toMatchObject({
+      allowed: true, current: 0, limit: -1, status: "ACTIVE", blockReason: null,
+    });
+    expect(mocks.userFindUnique).toHaveBeenCalledWith({
+      where: { id: "platform-owner" }, select: { role: true, isActive: true },
+    });
+    expect(mocks.subscriptionFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("exempts an active PLATFORM_OWNER even when the tenant subscription is expired", async () => {
+    mocks.userFindUnique.mockResolvedValue({ role: "PLATFORM_OWNER", isActive: true });
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true, endDate: new Date(Date.now() - 1000),
+      plan: { code: "TRIAL", transactionLimit: 200 },
+    });
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test", "platform-owner")).resolves.toMatchObject({
+      allowed: true, limit: -1, status: "ACTIVE", blockReason: null,
+    });
+    expect(mocks.subscriptionFindFirst).not.toHaveBeenCalled();
+  });
+
   it("allows an active trial below 200 operations and reports the canonical limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
@@ -183,6 +207,7 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       maxUsers: 1,
       isWarning: true,
       isBlocked: false,
+      blockReason: null,
     });
   });
 
@@ -215,15 +240,56 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 200 });
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
-      allowed: false, current: 200, limit: 200, status: "BLOCKED",
+      allowed: false, current: 200, limit: 200, status: "BLOCKED", blockReason: "TRIAL_LIMIT_REACHED",
+    });
+  });
+
+  it("continues to block an ordinary active tenant user without a subscription", async () => {
+    mocks.userFindUnique.mockResolvedValue({ role: "TENANT_ADMIN", isActive: true });
+    mocks.subscriptionFindFirst.mockResolvedValue(null);
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test", "tenant-admin")).resolves.toMatchObject({
+      allowed: false, current: 0, limit: 0, status: "EXPIRED", blockReason: "NO_ACTIVE_SUBSCRIPTION",
+    });
+    expect(mocks.userFindUnique).toHaveBeenCalledWith({
+      where: { id: "tenant-admin" }, select: { role: true, isActive: true },
     });
   });
 
   it("fails closed when a tenant has no active subscription", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue(null);
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
-      allowed: false, current: 0, limit: 0, status: "EXPIRED",
+      allowed: false, current: 0, limit: 0, status: "EXPIRED", blockReason: "NO_ACTIVE_SUBSCRIPTION",
     });
+  });
+
+  it("distinguishes no subscription from an expired 0/200 trial and a reached 200/200 limit", async () => {
+    mocks.tenantFindUnique.mockResolvedValue({ id: "tenant-preview-test", name: "Preview Test Tenant" });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 0 });
+    mocks.subscriptionFindFirst.mockResolvedValue(null);
+    const absent = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(absent).toMatchObject({ currentUsage: 0, transactionLimit: 200, isBlocked: true, blockReason: "NO_ACTIVE_SUBSCRIPTION" });
+
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true, startDate: new Date(Date.now() - 86400000),
+      endDate: new Date(Date.now() - 1000), plan: { code: "TRIAL", transactionLimit: 200 },
+    });
+    const expired = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(expired).toMatchObject({ currentUsage: 0, transactionLimit: 200, isBlocked: true, blockReason: "SUBSCRIPTION_EXPIRED" });
+
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true, startDate: new Date(Date.now() - 86400000),
+      endDate: new Date(Date.now() + 86400000), plan: { code: "TRIAL", transactionLimit: 200 },
+    });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 200 });
+    const exhausted = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(exhausted).toMatchObject({ currentUsage: 200, transactionLimit: 200, isBlocked: true, blockReason: "TRIAL_LIMIT_REACHED" });
+
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true, endDate: new Date(Date.now() + 86400000),
+      plan: { code: "UNKNOWN_PLAN", transactionLimit: -1 },
+    });
+    const unknown = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(unknown).toMatchObject({ isBlocked: true, allowed: false, blockReason: "UNKNOWN_SUBSCRIPTION_PLAN" });
   });
 
   it("returns canonical branch and user limits from the server catalog", async () => {
@@ -244,7 +310,7 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       plan: { code: "UNKNOWN_PLAN", transactionLimit: -1 },
     });
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
-      allowed: false, limit: 0, status: "EXPIRED",
+      allowed: false, limit: 0, status: "EXPIRED", blockReason: "UNKNOWN_SUBSCRIPTION_PLAN",
     });
   });
 
@@ -256,7 +322,7 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 2 });
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
-      allowed: false, current: 2, limit: -1, status: "EXPIRED",
+      allowed: false, current: 2, limit: -1, status: "EXPIRED", blockReason: "SUBSCRIPTION_EXPIRED",
     });
   });
 

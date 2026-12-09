@@ -21,6 +21,13 @@ import { useUIStore } from '@/store/useUIStore';
 
 export type SubscriptionPlanCode = 'TRIAL' | 'BASIC' | 'BUSINESS' | 'ENTERPRISE';
 export type SubscriptionStatusCode = 'ACTIVE' | 'TRIAL' | 'WARNING' | 'BLOCKED' | 'EXPIRED' | 'CANCELLED';
+export type SubscriptionBlockReason =
+  | 'TRIAL_LIMIT_REACHED'
+  | 'SUBSCRIPTION_EXPIRED'
+  | 'NO_ACTIVE_SUBSCRIPTION'
+  | 'UNKNOWN_SUBSCRIPTION_PLAN'
+  | 'SUBSCRIPTION_UNAVAILABLE'
+  | null;
 
 export interface SubscriptionEntitlement {
   tenantId: string;
@@ -35,6 +42,8 @@ export interface SubscriptionEntitlement {
   isTrial: boolean;
   isWarning: boolean;
   isBlocked: boolean;
+  isPlatformOwnerExempt?: boolean;
+  blockReason?: SubscriptionBlockReason;
   allowedBranches: number;
   allowedUsers: number;
   enforcementReason?: string;
@@ -93,6 +102,8 @@ export class SubscriptionEntitlementService {
           isTrial: boolean;
           isBlocked: boolean;
           isWarning: boolean;
+          isPlatformOwnerExempt?: boolean;
+          blockReason?: Exclude<SubscriptionBlockReason, 'SUBSCRIPTION_UNAVAILABLE'>;
         };
       }>('/api/saas/subscription-status');
 
@@ -110,14 +121,16 @@ export class SubscriptionEntitlementService {
         subscriptionStatus: remote.subscriptionStatus,
         plan: remote.plan,
         planName: remote.planName || definition.name,
-        trialLimit: definition.transactionLimit === -1 ? 200 : definition.transactionLimit,
+        trialLimit: limit === -1 ? 0 : limit,
         currentUsage: remote.currentUsage,
         remaining: limit === -1 ? 999999 : Math.max(0, limit - remote.currentUsage),
         startsAt: remote.startsAt || '',
         expiresAt: remote.expiresAt || '',
         isTrial,
         isWarning: remote.isWarning,
-        isBlocked,
+        isBlocked: remote.isPlatformOwnerExempt ? false : isBlocked,
+        isPlatformOwnerExempt: remote.isPlatformOwnerExempt === true,
+        blockReason: remote.isPlatformOwnerExempt ? null : remote.blockReason ?? (isBlocked ? 'SUBSCRIPTION_UNAVAILABLE' : null),
         allowedBranches: remote.maxBranches,
         allowedUsers: remote.maxUsers,
         warningThreshold: remote.warningThreshold,
@@ -128,7 +141,10 @@ export class SubscriptionEntitlementService {
     } catch (error: any) {
       const networkOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const networkFailure = !error?.status && ['NETWORK_OFFLINE', 'NETWORK_TIMEOUT', 'UNKNOWN_NETWORK_ERROR'].includes(error?.code);
-      if (!networkOffline && !networkFailure) throw error;
+      const serviceUnavailable = error?.status === 503 ||
+        ['SUBSCRIPTION_UNAVAILABLE', 'SUBSCRIPTION_STATUS_UNAVAILABLE'].includes(error?.code) ||
+        error?.message === 'SUBSCRIPTION_STATUS_UNAVAILABLE';
+      if (!networkOffline && !networkFailure && !serviceUnavailable) throw error;
 
       // Offline mode is display-only: never read a local paid license or grant
       // a paid entitlement. The server remains mandatory for every mutation.
@@ -146,11 +162,13 @@ export class SubscriptionEntitlementService {
         isTrial: true,
         isWarning: currentUsage >= SAAS_WARNING_THRESHOLD && currentUsage < SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
         isBlocked: true,
+        isPlatformOwnerExempt: false,
+        blockReason: 'SUBSCRIPTION_UNAVAILABLE',
         allowedBranches: SAAS_PLAN_CATALOG.TRIAL.maxBranches,
         allowedUsers: SAAS_PLAN_CATALOG.TRIAL.maxUsers,
         warningThreshold: SAAS_WARNING_THRESHOLD,
         transactionLimit: SAAS_PLAN_CATALOG.TRIAL.transactionLimit,
-        enforcementReason: 'تعذر التحقق من الترخيص السحابي. العرض متاح، لكن لا يمكن اعتماد أو ترقية الاشتراك دون اتصال.',
+        enforcementReason: 'تعذر التحقق من الاشتراك حالياً. تم إيقاف العمليات الجديدة احترازياً حتى استعادة الاتصال بالخادم.',
         sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
         serverVerified: false,
       };
@@ -167,7 +185,7 @@ export class SubscriptionEntitlementService {
       const ent = await this.getAuthoritativeEntitlement(options?.tenantId);
       if (ent.subscriptionStatus === 'EXPIRED') {
         useUIStore.getState().setTrialBlockedModalOpen(true);
-        throw new SubscriptionBlockadeError(ent.enforcementReason || 'الاشتراك منتهي الصلاحية.', ent);
+        throw new SubscriptionBlockadeError(getSubscriptionBlockMessage(ent), ent);
       }
       return;
     }
@@ -176,7 +194,7 @@ export class SubscriptionEntitlementService {
     if (entitlement.isBlocked) {
       useUIStore.getState().setTrialBlockedModalOpen(true);
       throw new SubscriptionBlockadeError(
-        entitlement.enforcementReason || `تم حظر إنشاء عملية جديدة (${operationName}) بسبب بلوغ حد الخطة التجريبية 200 عملية.`,
+        entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),
         entitlement
       );
     }
@@ -266,12 +284,43 @@ export class SubscriptionEntitlementService {
  * In all other cases (NO ACTIVE SUBSCRIPTION, TRIAL, EXPIRED, CANCELLED, BLOCKED)
  *   -> return true (SHOW ONBOARDING)
  */
+export function isSubscriptionUiVisible(
+  entitlement: SubscriptionEntitlement | null | undefined
+): entitlement is SubscriptionEntitlement {
+  return Boolean(entitlement && !entitlement.isPlatformOwnerExempt);
+}
+
+export function getSubscriptionBlockMessage(entitlement: SubscriptionEntitlement, operationName?: string): string {
+  const expiry = entitlement.expiresAt
+    ? new Date(entitlement.expiresAt).toLocaleDateString('ar')
+    : null;
+  switch (entitlement.blockReason) {
+    case 'TRIAL_LIMIT_REACHED':
+      return `لقد استهلكت ${entitlement.currentUsage} من أصل ${entitlement.trialLimit} عملية مجانية متاحة. يرجى ترقية الاشتراك للمتابعة.`;
+    case 'SUBSCRIPTION_EXPIRED':
+      return expiry
+        ? `انتهت مدة الاشتراك بتاريخ ${expiry}. يرجى تجديد الاشتراك لاستئناف العمليات.`
+        : 'انتهت مدة الاشتراك. يرجى تجديد الاشتراك لاستئناف العمليات.';
+    case 'NO_ACTIVE_SUBSCRIPTION':
+      return 'لا يوجد اشتراك نشط لهذه المؤسسة. يرجى التواصل مع مسؤول المؤسسة أو تجديد الاشتراك.';
+    case 'UNKNOWN_SUBSCRIPTION_PLAN':
+      return 'تعذر اعتماد خطة الاشتراك المسجلة لأنها غير معروفة. تم إيقاف العمليات الجديدة احترازياً، يرجى التواصل مع الدعم.';
+    case 'SUBSCRIPTION_UNAVAILABLE':
+      return 'تعذر التحقق من الاشتراك حالياً. تم إيقاف العمليات الجديدة احترازياً حتى استعادة الاتصال بالخادم.';
+    default:
+      return operationName
+        ? `تعذر اعتماد الاشتراك للسماح بإنشاء العملية (${operationName}). يرجى إعادة المحاولة أو التواصل مع الدعم.`
+        : 'تعذر التحقق من حالة الاشتراك. تم إيقاف العمليات الجديدة احترازياً.';
+  }
+}
+
 export function shouldShowSubscriptionOnboarding(
   entitlement: SubscriptionEntitlement | null | undefined
 ): boolean {
   if (!entitlement) {
     return true; // No status -> SHOW
   }
+  if (entitlement.isPlatformOwnerExempt) return false;
 
   const isPaidPlan = entitlement.plan === 'BASIC' || entitlement.plan === 'BUSINESS' || entitlement.plan === 'ENTERPRISE';
   const isActive = entitlement.subscriptionStatus === 'ACTIVE';

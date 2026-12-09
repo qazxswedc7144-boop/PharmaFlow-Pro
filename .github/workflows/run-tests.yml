@@ -154,6 +154,7 @@ jobs:
           src/features/settings/navigation/settingsNavigation.test.ts
           src/features/settings/data/settingsSectionsMetadata.test.ts
           src/features/settings/components/tabs/SubscriptionTab.subscription.test.ts
+          src/services/saas/subscriptionEntitlementService.test.ts
         env:
           NODE_ENV: test
 

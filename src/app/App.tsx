@@ -212,14 +212,27 @@ function MainLayout() {
 
   // SaaS Onboarding Lifecycle hooks — Evaluated strictly via authoritative subscription status
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [platformOwnerExempt, setPlatformOwnerExempt] = useState(false);
+  const isPlatformOwner = (user as any)?.role === 'PLATFORM_OWNER';
 
   useEffect(() => {
+    if (isPlatformOwner) {
+      setPlatformOwnerExempt(true);
+      setOnboardingOpen(false);
+      return;
+    }
     let isMounted = true;
 
     const evaluateOnboardingStatus = async () => {
       try {
         const ent = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
         if (!isMounted) return;
+        const isExempt = isPlatformOwner || ent.isPlatformOwnerExempt === true;
+        setPlatformOwnerExempt(isExempt);
+        if (isExempt) {
+          setOnboardingOpen(false);
+          return;
+        }
 
         const shouldShow = shouldShowSubscriptionOnboarding(ent);
         const hasDismissedInSession = SubscriptionEntitlementService.hasDismissedInCurrentSession();
@@ -231,8 +244,11 @@ function MainLayout() {
         }
       } catch (e) {
         console.warn('[App] Error evaluating onboarding status:', e);
-        if (!SubscriptionEntitlementService.hasDismissedInCurrentSession()) {
+        setPlatformOwnerExempt(isPlatformOwner);
+        if (!isPlatformOwner && !SubscriptionEntitlementService.hasDismissedInCurrentSession()) {
           setOnboardingOpen(true);
+        } else {
+          setOnboardingOpen(false);
         }
       }
     };
@@ -251,7 +267,7 @@ function MainLayout() {
       window.removeEventListener('saas-usage-updated', handleSubscriptionUpdate);
       window.removeEventListener('storage', handleSubscriptionUpdate);
     };
-  }, []);
+  }, [isPlatformOwner]);
 
   const handleCloseOnboarding = useCallback(() => {
     // Dismiss for the active in-memory session only; does NOT permanently prevent showing on next app boot
@@ -859,11 +875,15 @@ function MainLayout() {
     <MotionConfig reducedMotion={animationsEnabled ? "never" : "always"}>
       <div className="flex h-dvh min-h-dvh max-h-dvh h-[100dvh] min-h-[100dvh] max-h-[100dvh] w-full mx-auto bg-[#F8FAFA] overflow-hidden font-sans relative text-slate-800 shadow-sm" dir="rtl">
       {/* SaaS Trial & Onboarding Gateways */}
-      <SubscriptionOnboardingModal isOpen={onboardingOpen} onClose={handleCloseOnboarding} />
-      <SubscriptionWarningInterceptor />
-      <SubscriptionBlockadeBackdrop onUpgrade={handleUpgradeTrial} />
-      {isTrialBlockedModalOpen && (
-        <TrialBlockedModal onClose={() => setTrialBlockedModalOpen(false)} />
+      {!isPlatformOwner && !platformOwnerExempt && (
+        <>
+          <SubscriptionOnboardingModal isOpen={onboardingOpen} onClose={handleCloseOnboarding} />
+          <SubscriptionWarningInterceptor />
+          <SubscriptionBlockadeBackdrop onUpgrade={handleUpgradeTrial} />
+          {isTrialBlockedModalOpen && (
+            <TrialBlockedModal onClose={() => setTrialBlockedModalOpen(false)} />
+          )}
+        </>
       )}
 
       <AnimatePresence>
