@@ -49,7 +49,8 @@ export function SubscriptionGlobalUsageRibbon({ onUpgrade }: { onUpgrade: () => 
     };
   }, [refresh]);
 
-  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isTrial) return null;
+  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isTrial ||
+      (entitlement.isBlocked && entitlement.blockReason !== 'TRIAL_LIMIT_REACHED')) return null;
 
   // Compute color states matching thresholds specified
   let ribbonColors = "text-emerald-600 bg-emerald-500/10 border-emerald-500/20";
@@ -132,7 +133,7 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
     };
   }, [refresh]);
 
-  if (!isSubscriptionUiVisible(entitlement) || !entitlement.isWarning || hasDismissed) return null;
+  if (!isSubscriptionUiVisible(entitlement) || entitlement.blockReason || !entitlement.isWarning || hasDismissed) return null;
 
   return (
     <AnimatePresence>
