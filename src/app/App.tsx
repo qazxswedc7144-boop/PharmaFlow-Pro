@@ -453,7 +453,7 @@ function MainLayout() {
 
           if (isAutoLockEnabled) {
             const settings = await appLockService.getSettings();
-            if (settings?.is_enabled && settings.lock_mode !== 'instant') {
+            if (settings?.is_enabled && appLockService.hasUnlockCredential() && settings.lock_mode !== 'instant') {
               const shouldLock = await appLockService.shouldLock();
               if (shouldLock) setIsLocked(true);
             }
