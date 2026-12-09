@@ -14,7 +14,6 @@ import { ApiGatewayService, ApiKeyConfig } from '../api/apiGateway';
 import { ReviewerSaaSTester } from '@features/saas/components/SubscriptionWidgets';
 import { NotificationService } from '@/context/NotificationContext';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
-import { observabilityService } from '@/core/observability/observabilityService';
 import { SAAS_PLAN_CATALOG, formatPlanLimit, type SubscriptionPlanCode } from '@/shared/saas/planCatalog';
 
 export function isVerifiedSubscriptionPayload(response: any): boolean {
@@ -305,24 +304,24 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     ]);
   };
 
-  // Safe Cloud Sync Simulator with real cryptographic checks
+  // Explicitly local-only demo: this flow does not send data to the cloud or post business records.
   const runEncryptedCloudSync = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
     setSyncPercentage(0);
     setSyncLogs([]);
 
-    addSyncLog("بدء اتصال السلسلة السحابية للمؤسسات...", "info");
+    addSyncLog("بدء محاكاة محلية للمزامنة؛ لن يتم إرسال بيانات إلى الخادم.", "info");
     
     // Step 1: Handshake with tenant validation
     await delay(800);
     setSyncPercentage(15);
-    addSyncLog(`تم مصافحة الخادم السحابي بهوية tenantId: [${tenantId}] بنجاح.`, "success");
+    addSyncLog(`محاكاة التحقق المحلي من سياق المؤسسة: [${tenantId}].`, "info");
 
     // Step 2: Fetching local records to sync
     await delay(800);
     setSyncPercentage(35);
-    addSyncLog(`تجميع البيانات المحلية - تم رصد: ${stats.products} دواء، و ${stats.sales} فاتورة مبيعات غير مؤرشفة سحابياً.`, "info");
+    addSyncLog(`بيانات محلية للعرض التجريبي: ${stats.products} صنفاً و${stats.sales} فاتورة؛ لم يتم رفعها.`, "info");
 
     // Step 3: Local Database Encryption using AES-256
     await delay(1000);
@@ -334,17 +333,17 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
       integrityHash: "sha256-f51bced"
     };
     const encryptedData = TenantSecurityService.encryptPayload(samplePayload, tenantKey);
-    addSyncLog(`تم تشفير حمولة البيانات محلياً بنجاح باستخدام AES-256. المفتاح DERIVED المخصص وافر التشفير.`, "success");
+    addSyncLog("تم تنفيذ خطوة تشفير تجريبية محلياً فقط؛ لا توجد عملية رفع أو ترحيل.", "info");
     addSyncLog(`Ciphertext: ${encryptedData.substring(0, 48)}...`, "info");
 
     // Step 4: Transmission & Gateway Scopes Verification
     await delay(1200);
     setSyncPercentage(80);
-    addSyncLog("توصيل البيانات المشفرة للخادم ومعاينة حزمة التواقيع عبر API Gateway...", "info");
+    addSyncLog("محاكاة فحص إعدادات API Gateway محلياً؛ لا يتم الاتصال بخدمة خارجية.", "info");
     
     const verification = await ApiGatewayService.verifyRequest("pf_live_cloud_sync_ledger_secret_token", "inventory.write", tenantId);
     if (verification.allowed) {
-      addSyncLog(`بوابة المطورين وافقت على تدفق Sync للموقع: "${verification.apiKeyName}"`, "success");
+      addSyncLog(`نتيجة فحص محلي تجريبي للمفتاح: "${verification.apiKeyName}".`, "info");
     } else {
       addSyncLog("فشل المصادقة عبر الموثق السحابي.", "error");
       setIsSyncing(false);
@@ -354,18 +353,9 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     // Step 5: Completed with ledger integrity signature
     await delay(1000);
     setSyncPercentage(100);
-    addSyncLog("اكتمل التحديث المشفر والمتبادل. تم ترحيل الكتل ومطابقة الأرصدة بالخادم في السحابة الآمنة.", "success");
+    addSyncLog("اكتملت المحاكاة المحلية فقط؛ لم تُرسل بيانات ولم تُرحّل قيود أو أرصدة.", "info");
     setIsSyncing(false);
 
-    // Save success audit log
-    try {
-      await observabilityService.record({
-        type: 'HEALTH',
-        subsystem: 'sync',
-        status: 'HEALTHY',
-        details: { message: `مزامنة سحابية تامة مشفرة من أطراف ثنائية بالتوقيع المشفر. حجم السجلات: ${stats.products + stats.sales}`, feature: 'CLOUD_SYNC', tenantId }
-      });
-    } catch(err) {}
   };
 
   // Process FHIR parse testing
@@ -1099,7 +1089,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
                     className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black py-3 rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />
-                    <span>مزامنة ترحيل القيود المشفرة</span>
+                    <span>تشغيل محاكاة محلية (لا ترحيل للقيود)</span>
                   </button>
                 </div>
 
