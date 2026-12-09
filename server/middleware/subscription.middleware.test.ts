@@ -58,14 +58,14 @@ describe("subscriptionGuard HTTP mutation coverage", () => {
     const response = await fetch(`${baseUrl}/api/malicious/auth/login`, { method: "POST" });
     expect(response.status).toBe(402);
     expect(await response.json()).toMatchObject({ error: "PAYMENT_REQUIRED", isBlocked: true });
-    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A");
+    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A", "user-a");
   });
 
   it("does not exempt a deceptive path containing /saas/activate-subscription in the middle", async () => {
     const response = await fetch(`${baseUrl}/api/malicious/saas/activate-subscription`, { method: "POST" });
     expect(response.status).toBe(402);
     expect(await response.json()).toMatchObject({ error: "PAYMENT_REQUIRED", isBlocked: true });
-    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A");
+    expect(mocks.checkSubscriptionLimit).toHaveBeenCalledWith("TENANT-A", "user-a");
   });
 
   it("exempts the exact subscription activation endpoint", async () => {
