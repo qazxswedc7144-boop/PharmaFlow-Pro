@@ -7,6 +7,7 @@ import {
   shouldShowSettingsLogout,
   SETTINGS_DETAIL_HISTORY_KEY,
   isMobileSettingsDrillDown,
+  resetSettingsScrollPositions,
 } from './settingsNavigation';
 
 function createHistoryMock() {
@@ -81,5 +82,42 @@ describe('Settings navigation history', () => {
     const onReturnToList = vi.fn();
     expect(handleSettingsPopState(false, onReturnToList)).toBe(false);
     expect(onReturnToList).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('Settings scroll reset', () => {
+  it.each([
+    ['mobile list to section detail', 'list', 'detail', 'general', 'users'],
+    ['switching the active settings section', 'detail', 'detail', 'users', 'security'],
+    ['returning from section detail to the list', 'detail', 'list', 'users', 'users'],
+    ['opening a section directly through initialTab', 'list', 'detail', 'general', 'subscription'],
+  ])('resets all scroll surfaces when %s changes', (_label, _previousView, _nextView, _previousTab, _nextTab) => {
+    const innerScrollContainer = { scrollTop: 684 };
+    const parentMain = { scrollTop: 412 } as HTMLElement;
+    const rootElement = { closest: vi.fn().mockReturnValue(parentMain) };
+    const windowScrollTo = vi.fn();
+
+    resetSettingsScrollPositions(rootElement, innerScrollContainer, windowScrollTo);
+
+    expect(innerScrollContainer.scrollTop).toBe(0);
+    expect(rootElement.closest).toHaveBeenCalledWith('main');
+    expect(parentMain.scrollTop).toBe(0);
+    expect(windowScrollTo).toHaveBeenCalledWith({
+      top: 0,
+      left: 0,
+      behavior: 'instant',
+    });
+  });
+
+  it('still resets the inner and window scroll when no parent main exists', () => {
+    const innerScrollContainer = { scrollTop: 684 };
+    const rootElement = { closest: vi.fn().mockReturnValue(null) };
+    const windowScrollTo = vi.fn();
+
+    resetSettingsScrollPositions(rootElement, innerScrollContainer, windowScrollTo);
+
+    expect(innerScrollContainer.scrollTop).toBe(0);
+    expect(windowScrollTo).toHaveBeenCalledOnce();
   });
 });
