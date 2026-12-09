@@ -99,6 +99,31 @@ describe("SaaS subscription security routes", () => {
     });
   });
 
+  it("returns explicit Enterprise exemption for a verified owner querying their own tenant", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = true;
+    const response = await fetch(`${baseUrl}/api/saas/subscription-status`);
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.data).toMatchObject({
+      subscriptionStatus: "ACTIVE", plan: "ENTERPRISE", transactionLimit: -1,
+      isTrial: false, isBlocked: false, allowed: true,
+      isPlatformOwnerExempt: true, blockReason: null,
+    });
+    expect(mocks.getSubscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it("keeps the actual subscription evaluation when a verified owner queries another tenant", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = true;
+    const response = await fetch(`${baseUrl}/api/saas/subscription-status/TENANT-B`);
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(mocks.getSubscriptionStatus).toHaveBeenCalledWith("TENANT-B");
+    expect(body.data).toMatchObject({ plan: "TRIAL", subscriptionStatus: "WARNING" });
+    expect(body.data.isPlatformOwnerExempt).not.toBe(true);
+  });
+
   it("denies ADMIN from metrics, plan seeding and subscription activation", async () => {
     mocks.role = "ADMIN";
     const metrics = await fetch(`${baseUrl}/api/saas/metrics`);
