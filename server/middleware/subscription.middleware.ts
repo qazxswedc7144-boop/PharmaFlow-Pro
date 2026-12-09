@@ -56,14 +56,15 @@ export async function subscriptionGuard(req: AuthenticatedRequest, res: Response
   }
 
   try {
-    const limitCheck = await SaasService.checkSubscriptionLimit(tenantId);
+    const limitCheck = await SaasService.checkSubscriptionLimit(tenantId, req.user?.userId);
     if (!limitCheck.allowed) {
       return res.status(402).json({
         error: "PAYMENT_REQUIRED",
         message: limitCheck.reason || "انتهت فترة التجربة المجانية: تم بلوغ حد 200 معاملة. يرجى ترقية الاشتراك للمتابعة.",
         current: limitCheck.current,
         limit: limitCheck.limit,
-        isBlocked: true
+        isBlocked: true,
+        blockReason: limitCheck.blockReason || null
       });
     }
   } catch (err: any) {
