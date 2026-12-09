@@ -34,8 +34,7 @@ export function canNavigateToSubscriptionRecovery(
   explicitlyAllowed: boolean,
   isPlatformOwner: boolean
 ): boolean {
-  return explicitlyAllowed && isSubscriptionRecoveryRoute(view, params) &&
-    (view !== 'saas-portal' || isPlatformOwner);
+  return explicitlyAllowed && isSubscriptionRecoveryRoute(view, params, isPlatformOwner);
 }
 
 export const VIEW_PERMISSION_REQUIREMENTS: Record<string, string[]> = {
