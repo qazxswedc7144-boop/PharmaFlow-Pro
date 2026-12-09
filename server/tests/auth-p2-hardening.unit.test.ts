@@ -182,13 +182,12 @@ describe("P2 authentication hardening", () => {
 
   it.each(["local-admin-token", "local-anything-token"])(
     "rejects local bypass bearer tokens in production (%s)",
-    () => {
+    (token) => {
       vi.stubEnv("NODE_ENV", "production");
       vi.stubEnv("VERCEL_ENV", "production");
       const req: any = {
-        headers: { authorization: "Bearer local-admin-token" }
+        headers: { authorization: `Bearer ${token}` }
       };
-      req.headers.authorization = `Bearer ${arguments[0]}`;
       const res = makeResponse();
       const next = vi.fn();
 
