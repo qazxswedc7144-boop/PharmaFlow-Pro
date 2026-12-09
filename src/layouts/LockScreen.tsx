@@ -1,14 +1,41 @@
 
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, LogOut } from 'lucide-react';
 import { Logo, BrandName } from '@/components/shared/Logo';
 import { appLockService } from '@/services/AppLockService';
+import { useAuth } from '@/features/auth/hooks/useAuth';
+
+export async function signOutFromLockScreen(
+  signOut: () => Promise<void>,
+  onUnlock: () => void,
+  navigateToLogin: () => void
+): Promise<void> {
+  try {
+    await signOut();
+  } finally {
+    onUnlock();
+    navigateToLogin();
+  }
+}
 
 export const LockScreen: React.FC<{ onUnlock: () => void }> = ({ onUnlock }) => {
+  const { signOut } = useAuth();
   const [password, setPassword] = useState('');
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSafeSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await signOutFromLockScreen(signOut, onUnlock, () => { window.location.hash = '#/login'; });
+    } catch (logoutError) {
+      console.error('[LockScreen] Sign-out failed:', logoutError);
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,6 +103,15 @@ export const LockScreen: React.FC<{ onUnlock: () => void }> = ({ onUnlock }) => 
             {loading ? 'جاري التحقق...' : <>فتح القفل <ArrowRight size={20} /></>}
           </button>
         </form>
+        <button
+          type="button"
+          onClick={() => { void handleSafeSignOut(); }}
+          disabled={signingOut}
+          className="w-full min-h-12 rounded-2xl border border-red-100 bg-red-50 text-red-700 font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-60"
+        >
+          <LogOut size={18} />
+          {signingOut ? 'جاري تسجيل الخروج...' : 'تسجيل الخروج / الدخول مجدداً'}
+        </button>
       </motion.div>
     </motion.div>
   );
