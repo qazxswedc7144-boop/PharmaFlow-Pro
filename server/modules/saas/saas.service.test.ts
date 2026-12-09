@@ -47,7 +47,7 @@ vi.mock("../../database/prisma.js", () => ({
   prisma: {
     $transaction: mocks.transaction,
     subscriptionPlan: { upsert: mocks.planUpsert, findUnique: mocks.planFindUnique },
-    tenant: { create: mocks.tenantCreate, findUnique: mocks.tenantFindUnique, count: vi.fn() },
+    tenant: { create: mocks.tenantCreate, findUnique: mocks.tenantFindUnique, findMany: vi.fn(), count: vi.fn() },
     user: { create: mocks.userCreate, findUnique: mocks.userFindUnique },
     tenantUser: { create: mocks.tenantUserCreate },
     branch: { create: mocks.branchCreate, findFirst: mocks.branchFindFirst, count: vi.fn() },
@@ -60,7 +60,7 @@ vi.mock("../../database/prisma.js", () => ({
       findFirst: mocks.subscriptionFindFirst,
       findMany: mocks.tenantSubscriptionFindMany,
       count: vi.fn(),
-      findMany: vi.fn(),
+      findMany: mocks.tenantSubscriptionFindMany,
     },
     license: { create: mocks.licenseCreate, findFirst: mocks.licenseFindFirst, update: mocks.licenseUpdate, updateMany: mocks.licenseUpdateMany },
     usageCounter: { create: mocks.usageCounterCreate, findUnique: mocks.usageCounterFindUnique, findMany: vi.fn() },
