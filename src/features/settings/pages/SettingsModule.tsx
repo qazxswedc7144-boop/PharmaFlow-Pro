@@ -13,6 +13,7 @@ import {
   pushSettingsDetailHistory,
   replaceSettingsDetailHistory,
   isMobileSettingsDrillDown,
+  resetSettingsScrollPositions,
 } from '../navigation/settingsNavigation';
 
 import { useToast } from '@/hooks/useToast';
@@ -31,6 +32,8 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const detailHistoryInitializedRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches,
   );
@@ -59,6 +62,14 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
       replaceSettingsDetailHistory(window.history, canonicalTab, window.location.href);
     }
   }, [initialTab, isMobileViewport]);
+
+  useEffect(() => {
+    resetSettingsScrollPositions(
+      rootRef.current,
+      scrollContainerRef.current,
+      (options) => window.scrollTo(options),
+    );
+  }, [mobileView, activeTab]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -139,7 +150,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   };
 
   return (
-    <div className="w-full h-full flex flex-col overflow-hidden box-border font-cairo relative" dir="rtl">
+    <div ref={rootRef} className="w-full h-full flex flex-col overflow-hidden box-border font-cairo relative" dir="rtl">
       <div className="shrink-0 mb-3 sm:mb-4">
         <SettingsHeader
           searchQuery={searchQuery}
@@ -155,7 +166,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
         />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
+      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <div className="block lg:hidden w-full pb-28">
           {mobileView === 'list' ? (
             <div className="space-y-3.5">
