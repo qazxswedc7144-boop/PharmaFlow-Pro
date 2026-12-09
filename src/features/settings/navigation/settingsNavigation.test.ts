@@ -7,8 +7,8 @@ import {
   shouldShowSettingsLogout,
   SETTINGS_DETAIL_HISTORY_KEY,
   isMobileSettingsDrillDown,
-  resetSettingsScrollPositions,
 } from './settingsNavigation';
+import { resetSettingsScrollPositions } from '../pages/SettingsModule';
 
 function createHistoryMock() {
   const entries: Array<{ state: unknown; url: string }> = [{ state: null, url: '/dashboard' }];
