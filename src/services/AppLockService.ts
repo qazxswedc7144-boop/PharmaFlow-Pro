@@ -50,7 +50,26 @@ export class AppLockService {
     return this.lastActivityTime;
   }
 
-  shouldLock() { 
+  hasUnlockCredential(): boolean {
+    const passwordReady = Boolean(
+      this.passwordCredential &&
+      this.passwordCredential.salt.length > 0 &&
+      this.passwordCredential.hash.length > 0
+    );
+    const simplePinReady =
+      this.settings.isSimpleLockEnabled &&
+      typeof this.settings.simplePin === 'string' &&
+      this.settings.simplePin.trim().length > 0;
+    return passwordReady || simplePinReady;
+  }
+
+  getStartupLockAction(lockOnStartup: boolean): 'none' | 'lock' | 'reauthenticate' {
+    if (!this.settings.is_enabled || !lockOnStartup) return 'none';
+    return this.hasUnlockCredential() ? 'lock' : 'reauthenticate';
+  }
+
+  shouldLock() {
+    if (!this.settings.is_enabled || !this.hasUnlockCredential()) return false;
     const mode = this.settings.lock_mode || '5m';
     if (mode === 'instant') return false;
     
@@ -66,7 +85,7 @@ export class AppLockService {
   }
 
   isSimpleLockEnabled() { return this.settings.isSimpleLockEnabled; }
-  verifySimplePin(pin: string) { return pin === this.settings.simplePin; }
+  verifySimplePin(pin: string) { return this.settings.isSimpleLockEnabled && Boolean(this.settings.simplePin) && pin === this.settings.simplePin; }
   async setPasswordCredential(password: string): Promise<boolean> {
     if (typeof password !== "string" || password.length === 0 || !globalThis.crypto?.subtle) {
       this.passwordCredential = null;
