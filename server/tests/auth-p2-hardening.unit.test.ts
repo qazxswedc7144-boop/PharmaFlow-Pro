@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import jwt from "jsonwebtoken";
 import { AppLockService } from "../../src/services/AppLockService.js";
+import { configurationService } from "../../src/services/config/configurationService.js";
 import { getJwtSecret } from "../security/jwtSecrets.js";
 
 const mocks = vi.hoisted(() => ({
@@ -95,6 +96,24 @@ describe("P2 authentication hardening", () => {
     lock.getSettings().is_enabled = true;
     expect(lock.getStartupLockAction(true)).toBe("reauthenticate");
     expect(lock.getStartupLockAction(false)).toBe("none");
+  });
+
+  it("restores persisted AppLock policy after reload and reauthenticates without a memory credential", async () => {
+    const persistedSettings: Record<string, unknown> = {
+      "system.app_lock_enabled": true,
+      "system.app_lock_mode": "15m"
+    };
+    const readPersistedSetting = async (key: string) => persistedSettings[key];
+
+    // Simulate a fresh page load: the service instance and all unlock credentials are new.
+    const afterReload = new AppLockService();
+    await afterReload.restoreSettings(readPersistedSetting);
+
+    expect(afterReload.getSettings().is_enabled).toBe(true);
+    expect(afterReload.getSettings().lock_mode).toBe("15m");
+    expect(afterReload.hasUnlockCredential()).toBe(false);
+    expect(afterReload.getStartupLockAction(true)).toBe("reauthenticate");
+    expect(afterReload.getStatus()).toBe(false);
   });
 
   it("does not lock or sign out a first login when AppLock is not enabled", () => {
