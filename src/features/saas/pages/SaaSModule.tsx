@@ -65,7 +65,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
 
   // PLATFORM OWNER STATS
   const [platformMetrics, setPlatformMetrics] = useState<any>(null);
-  const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
+  const [isLoadingMetrics, setIsLoadingMetrics] = useState(true);
   const [metricsError, setMetricsError] = useState<string>('');
   const [activationTenantId, setActivationTenantId] = useState('');
   const [activationPlanCode, setActivationPlanCode] = useState<SubscriptionPlanCode>('BASIC');
@@ -85,6 +85,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const [subLimitData, setSubLimitData] = useState<any>(null);
   const [isLoadingSubscription, setIsLoadingSubscription] = useState(true);
   const [subscriptionError, setSubscriptionError] = useState<string>('');
+  const [subscriptionEmpty, setSubscriptionEmpty] = useState(false);
 
   const availableScopes = [
     { code: 'fhir.read', label: 'قراءة السجلات الطبية (FHIR R4)' },
@@ -162,6 +163,7 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
   const fetchSubscriptionLimitStatus = async () => {
     setIsLoadingSubscription(true);
     setSubscriptionError('');
+    setSubscriptionEmpty(false);
     setSubLimitData(null);
     if (!tenantId) {
       setSubscriptionError('تعذر تحديد المؤسسة من جلسة المستخدم؛ حالة الاشتراك غير متحقق منها.');
@@ -171,8 +173,12 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
     try {
       const response: any = await unifiedTransport.get('/api/saas/subscription-status');
       const data = response?.data;
+      if (response?.success === true && !data) {
+        setSubscriptionEmpty(true);
+        return;
+      }
       if (!isVerifiedSubscriptionPayload(response)) {
-        setSubscriptionError(response?.message || 'لم يقدم الخادم بيانات اشتراك مكتملة يمكن التحقق منها.');
+        setSubscriptionError(response?.message || 'لم يقدم الخادم بيانات اشتراك مكتملة؛ الحالة غير متحقق منها.');
         return;
       }
       setSubLimitData(data);
@@ -481,9 +487,17 @@ export default function SaaSModule({ onNavigate: _onNavigate }: SaaSModuleProps)
               <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
                 جارٍ التحقق من اشتراك المؤسسة من الخادم...
               </div>
-            ) : subscriptionError || !subLimitData ? (
+            ) : subscriptionError ? (
               <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
-                {subscriptionError || 'حالة الاشتراك غير متحقق منها. لا تتوفر بيانات موثوقة للعرض.'}
+                {subscriptionError}
+              </div>
+            ) : subscriptionEmpty ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm font-bold text-slate-500 dark:border-gray-700 dark:bg-gray-800">
+                لا يوجد سجل اشتراك للمؤسسة في استجابة الخادم.
+              </div>
+            ) : !subLimitData ? (
+              <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm font-bold text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                حالة الاشتراك غير متحقق منها؛ لا يمكن عرض حالة نشطة أو حدود افتراضية.
               </div>
             ) : (
               <>
