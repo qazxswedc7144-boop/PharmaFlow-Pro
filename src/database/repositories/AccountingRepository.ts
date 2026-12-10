@@ -1,8 +1,7 @@
 import Decimal from 'decimal.js-light';
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 import { Account, AccountingEntry, CashFlow, Transaction } from '@/types';
 import { useAuthStore } from '@/store/authStore';
-import { getCurrentUserSession } from '@/services/auth/tokenProvider';
 import { generateTransactionUuid } from '@/utils/uuid';
 
 const MAX_ACCOUNTING_SLICE = 200;
