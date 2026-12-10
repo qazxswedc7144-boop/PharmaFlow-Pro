@@ -47,7 +47,10 @@ vi.mock("../database/prisma.js", () => ({
   }
 }));
 vi.mock("../modules/saas/saas.service.js", () => ({
-  SaasService: { getTenantPlanLimits: mocks.getTenantPlanLimits }
+  SaasService: {
+    isPlatformOwner: vi.fn().mockResolvedValue(false),
+    getTenantPlanLimits: mocks.getTenantPlanLimits
+  }
 }));
 vi.mock("../services/rbac/role.service.js", () => ({
   RoleService: { assignUserRoles: mocks.assignUserRoles, getUserRoles: mocks.getUserRoles, getRoleById: mocks.getRoleById }
