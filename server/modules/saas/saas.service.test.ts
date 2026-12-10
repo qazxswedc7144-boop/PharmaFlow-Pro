@@ -410,6 +410,12 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     }));
   });
 
+  it("does not fall back to the global Prisma user model when a transaction client is supplied", async () => {
+    mocks.userFindUnique.mockClear();
+    await expect(SaasService.isPlatformOwner("platform-user", {} as any)).resolves.toBe(false);
+    expect(mocks.userFindUnique).not.toHaveBeenCalled();
+  });
+
   it("recognizes PLATFORM_OWNER only from the active database user record", async () => {
     await expect(SaasService.isPlatformOwner("platform-user")).resolves.toBe(true);
     mocks.userFindUnique.mockResolvedValueOnce({ role: "ADMIN", isActive: true });
