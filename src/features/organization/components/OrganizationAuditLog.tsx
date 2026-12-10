@@ -13,6 +13,7 @@ export const OrganizationAuditLog: React.FC<{ tenantId: string }> = ({ tenantId 
   const [branchFilter, setBranchFilter] = useState('');
   const [userFilter, setUserFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('');
+  const [entityFilter, setEntityFilter] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -24,12 +25,13 @@ export const OrganizationAuditLog: React.FC<{ tenantId: string }> = ({ tenantId 
       if (branchFilter.trim()) query.set('branchId', branchFilter.trim());
       if (userFilter.trim()) query.set('userId', userFilter.trim());
       if (actionFilter) query.set('action', actionFilter);
+      if (entityFilter) query.set('entity', entityFilter);
       const response = await unifiedTransport.get<any>(`/api/organization/audit-logs?${query.toString()}`);
       if (!response?.success || !Array.isArray(response.data)) throw new Error(response?.error || 'تعذر تحميل سجل التدقيق.');
       setEntries(response.data);
     } catch (cause: any) { setError(cause?.message || 'تعذر تحميل سجل التدقيق.'); }
     finally { setLoading(false); }
-  }, [tenantId, branchFilter, userFilter, actionFilter]);
+  }, [tenantId, branchFilter, userFilter, actionFilter, entityFilter]);
 
   useEffect(() => { void loadEntries(); }, [loadEntries]);
   const rows = useMemo(() => entries.map(entry => ({
@@ -51,7 +53,10 @@ export const OrganizationAuditLog: React.FC<{ tenantId: string }> = ({ tenantId 
         <label className="text-xs text-slate-600">معرف الفرع<input value={branchFilter} onChange={e => setBranchFilter(e.target.value)} placeholder="كل الفروع" className="mt-1 w-full rounded-xl border border-slate-200 p-2" /></label>
         <label className="text-xs text-slate-600">معرف المستخدم<input value={userFilter} onChange={e => setUserFilter(e.target.value)} placeholder="كل المستخدمين" className="mt-1 w-full rounded-xl border border-slate-200 p-2" /></label>
         <label className="text-xs text-slate-600">العملية<select value={actionFilter} onChange={e => setActionFilter(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 p-2">
-          <option value="">كل العمليات</option><option value="CREATE">إنشاء</option><option value="UPDATE">تعديل</option><option value="DELETE">حذف</option><option value="ACCESS_DENIED">رفض وصول</option>
+          <option value="">كل العمليات</option><option value="CREATE">إنشاء</option><option value="UPDATE">تعديل</option><option value="DELETE">حذف</option><option value="LOGIN">دخول</option><option value="LOGOUT">خروج</option><option value="SYNC">مزامنة</option>
+        </select></label>
+        <label className="text-xs text-slate-600">نتيجة الوصول<select value={entityFilter} onChange={e => setEntityFilter(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 p-2">
+          <option value="">الكل</option><option value="AccessDenied">رفض وصول</option>
         </select></label>
       </div>
       {error && <p role="alert" className="rounded-xl bg-rose-50 text-rose-700 p-3 text-sm">{error}</p>}
