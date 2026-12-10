@@ -632,12 +632,12 @@ router.put("/users/:id/manage", async (req, res: Response) => {
         });
         if (!updated?.count) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
       }
+      const validBranch = await tx.branch.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true }
+      });
+      if (!validBranch) throw new Error("INVALID_BRANCH_SCOPE");
       if (branchChanged) {
-        const validBranch = await tx.branch.findFirst({
-          where: { id: branchId, tenantId, isActive: true },
-          select: { id: true }
-        });
-        if (!validBranch) throw new Error("INVALID_BRANCH_SCOPE");
         await tx.branchUser.deleteMany({ where: { tenantId, userId: id } });
         await tx.branchUser.create({ data: { tenantId, branchId, userId: id, isDefault: true } });
       }
@@ -888,12 +888,34 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
       return;
     }
 
-    await RoleService.assignUserRoles(tenantId, id, roleIds, branchId);
+    const selectedRoles = await Promise.all(roleIds.map((roleId: string) => RoleService.getRoleById(roleId, tenantId)));
+    if (selectedRoles.some((role: any) => !role)) {
+      return res.status(400).json({ success: false, error: "أحد الأدوار المحددة غير موجود ضمن المؤسسة" });
+    }
+    await (prisma as any).$transaction(async (tx: any) => {
+      if (!tx?.tenantUser || typeof tx.tenantUser.findFirst !== "function" || typeof tx.tenantUser.count !== "function") {
+        throw new Error("TENANT_USER_MODEL_UNAVAILABLE");
+      }
+      const membership = await tx.tenantUser.findFirst({
+        where: { tenantId, userId: id }, select: { role: true, isActive: true }
+      });
+      if (!membership) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
+      const wasElevated = membership.isActive === true &&
+        ELEVATED_TENANT_ROLES.has(String(membership.role || "").toUpperCase());
+      const remainsElevated = selectedRoles.some((role: any) =>
+        ELEVATED_TENANT_ROLES.has(String(role?.name || "").toUpperCase())
+      );
+      if (wasElevated && !remainsElevated && await isLastActiveTenantAdmin(tenantId, id, tx)) {
+        throw new Error("LAST_ACTIVE_ADMIN_PROTECTED");
+      }
+      await RoleService.assignUserRoles(tenantId, id, roleIds, branchId, tx);
+    }, { isolationLevel: "Serializable" });
     PermissionService.invalidateUserCache(tenantId, id);
 
     res.json({ success: true, message: "تم تحديث أدوار المستخدم ضمن الفرع المحدد بنجاح" });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error?.message === "LAST_ACTIVE_ADMIN_PROTECTED" ? 409 : 500)
+      .json({ success: false, error: error.message });
   }
 });
 
