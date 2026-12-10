@@ -7,8 +7,6 @@ export interface TenantUserItem {
   assignedRoles?: string[];
   branchId?: string | null;
   branchName?: string;
-  branchIds?: string[];
-  branchNames?: string[];
   isActive: boolean;
   lastLoginAt?: string | Date | null;
   createdAt?: string | Date;
