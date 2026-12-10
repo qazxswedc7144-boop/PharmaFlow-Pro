@@ -58,6 +58,7 @@ jobs:
           server/tests/tenant-isolation-hardening.test.ts
           server/tests/organization-users-tenant-isolation.test.ts
           server/tests/organization-user-manage.test.ts
+          server/tests/organization-platform-owner-subscription-exemption.test.ts
           server/tests/organization-branch-management.test.ts
           server/tests/organization-user-branch-assignment.test.ts
           server/tests/rbac-matrix-tenant-scope.test.ts
@@ -98,6 +99,7 @@ jobs:
           server/tests/sales-pricing.service.test.ts
           src/features/accounting/services/AccountingEngine.sales-tax.test.ts
           src/features/accounting/services/AccountingEngine.fifo-cogs.test.ts
+          src/features/accounting/services/AccountingEngine.core-accounts.test.ts
           src/features/sales/workflows/salesFifoCost.test.ts
           src/features/inventory/services/UnifiedInventoryMutationEngine.sales-return-fifo.test.ts
           src/features/sales/services/localSalesPricing.service.test.ts
