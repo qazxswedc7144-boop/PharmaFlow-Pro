@@ -407,6 +407,28 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     expect(state.transactionOptions.some((options: any) => options?.isolationLevel === "Serializable")).toBe(true);
   });
 
+  it("Scenario 9d: legacy status endpoint also protects the last active administrator atomically", async () => {
+    state.targetMembershipRole = "TENANT_ADMIN";
+    state.activeAdminsCount = 1;
+    const response = await fetch(`${baseUrl}/api/organization/users/admin-1/status`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive: false })
+    });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
+    expect(state.transactionOptions.some((options: any) => options?.isolationLevel === "Serializable")).toBe(true);
+  });
+
+  it("Scenario 9e: legacy role assignment cannot demote the last active administrator", async () => {
+    state.targetMembershipRole = "TENANT_ADMIN";
+    state.activeAdminsCount = 1;
+    const response = await fetch(`${baseUrl}/api/organization/users/admin-1/roles`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roleIds: ["sys-role-cashier"], branchId: "branch-1" })
+    });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
+  });
+
   it("Scenario 9c: serializes concurrent admin deactivations so the last administrator remains active", async () => {
     state.targetMembershipRole = "TENANT_ADMIN";
     state.activeAdminsCount = 2;
