@@ -1,12 +1,13 @@
 // server/routes/ai.routes.ts
 import { Router, Response } from "express";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { requirePermission } from "../middleware/permission.middleware.js";
+import { requireAnyPermission, requirePermission } from "../middleware/permission.middleware.js";
 import rateLimit from "express-rate-limit";
 import { prisma } from "../database/prisma.js";
 import { ServerAIPromptGuard } from "../services/ai-prompt-guard.js";
 
 export const aiRouter = Router();
+aiRouter.use(authenticateToken);
 aiRouter.use(requirePermission("api.access"));
 
 // 1. Enterprise-grade Rate Limiting specifically for AI proxy requests to prevent DDoS & billing spikes
@@ -554,7 +555,7 @@ aiRouter.post("/stream", authenticateToken, async (req: AuthenticatedRequest, re
  * POST /api/ai/test-key
  * Secure backend check for checking Gemini API keys on connection test
  */
-aiRouter.post("/test-key", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
+aiRouter.post("/test-key", authenticateToken, requireAnyPermission(["api.keys.manage", "settings.update"]), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { key } = req.body;
     

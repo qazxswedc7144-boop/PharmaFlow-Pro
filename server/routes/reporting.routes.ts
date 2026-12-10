@@ -10,14 +10,167 @@ import { authenticateToken } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { subscriptionGuard } from "../middleware/subscription.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { recordRbacAuditLog } from "../services/rbac/rbac-audit.helper.js";
 
 export const reportingRouter = Router();
+
+const CROSS_BRANCH_REPORT_PERMISSIONS = ["reports.branch.view", "branches.report"];
 
 // Apply auth, tenant context, and subscription middleware to all report endpoints
 reportingRouter.use(authenticateToken);
 reportingRouter.use(tenantContextMiddleware);
 reportingRouter.use(subscriptionGuard);
 reportingRouter.use(requirePermission("reports.view"));
+
+export interface ReportScopeResolution {
+  allowed: boolean;
+  status?: 403;
+  error?: string;
+  message?: string;
+  requiredPermissions?: string[];
+  effectiveBranchId?: string | null;
+}
+
+/**
+ * Enforces both granular per-report permissions and strict cross-branch isolation
+ * (prevents Cross-Branch IDOR via ?branchId=... or omitted branchId).
+ */
+export async function resolveAuthorizedReportScope(
+  req: Request,
+  reportType: ReportType,
+  rawRequestedBranchId: unknown
+): Promise<ReportScopeResolution> {
+  const user = (req as any).user;
+  const tenantId = ((req as any).tenantId || user?.tenantId || "").trim();
+  const userId = String(user?.userId || user?.id || "").trim();
+  const userRole = user?.role ? String(user.role) : undefined;
+  const authenticatedBranchId = typeof user?.branchId === "string" && user.branchId.trim()
+    ? user.branchId.trim()
+    : null;
+  const requestedBranchId = typeof rawRequestedBranchId === "string" && rawRequestedBranchId.trim()
+    ? rawRequestedBranchId.trim()
+    : null;
+
+  const requiredPermissions = ReportBuilderService.getRequiredPermissions(reportType);
+  const userContext = {
+    userId,
+    username: user?.username,
+    role: userRole,
+    tenantId,
+    branchId: authenticatedBranchId || undefined
+  };
+
+  const hasGranularReportPerm = userRole === "PLATFORM_OWNER"
+    ? true
+    : await AuthorizationService.canAny(userContext, requiredPermissions, {
+        tenantId,
+        branchId: authenticatedBranchId || undefined
+      });
+
+  if (!hasGranularReportPerm) {
+    void recordRbacAuditLog({
+      tenantId: tenantId || null,
+      branchId: authenticatedBranchId,
+      userId: userId || null,
+      action: "UPDATE",
+      entity: "AccessDenied",
+      entityId: requiredPermissions[0] || `reports.${reportType}`,
+      after: {
+        result: "DENIED",
+        reportType,
+        requiredPermissions,
+        method: req.method,
+        path: req.originalUrl || req.path
+      },
+      ipAddress: req.ip || null
+    });
+    return {
+      allowed: false,
+      status: 403,
+      error: "PERMISSION_DENIED",
+      message: "ليس لديك الصلاحية الكافية لعرض هذا التقرير المالي.",
+      requiredPermissions
+    };
+  }
+
+  // Case 1: Explicitly requested a specific branch
+  if (requestedBranchId) {
+    if (requestedBranchId === authenticatedBranchId || userRole === "PLATFORM_OWNER") {
+      return { allowed: true, effectiveBranchId: requestedBranchId };
+    }
+
+    const [hasCrossBranchPerm, hasDirectTargetBranchPerm] = await Promise.all([
+      AuthorizationService.canAny(userContext, CROSS_BRANCH_REPORT_PERMISSIONS, {
+        tenantId,
+        branchId: authenticatedBranchId || undefined
+      }),
+      AuthorizationService.canAny(
+        { ...userContext, branchId: requestedBranchId },
+        requiredPermissions,
+        { tenantId, branchId: requestedBranchId }
+      )
+    ]);
+
+    if (!hasCrossBranchPerm && !hasDirectTargetBranchPerm) {
+      void recordRbacAuditLog({
+        tenantId: tenantId || null,
+        branchId: authenticatedBranchId,
+        userId: userId || null,
+        action: "UPDATE",
+        entity: "AccessDenied",
+        entityId: "reports.branch.view",
+        after: {
+          result: "DENIED",
+          reason: "CROSS_BRANCH_REPORT_FORBIDDEN",
+          reportType,
+          authenticatedBranchId,
+          requestedBranchId,
+          method: req.method,
+          path: req.originalUrl || req.path
+        },
+        ipAddress: req.ip || null
+      });
+      return {
+        allowed: false,
+        status: 403,
+        error: "BRANCH_ACCESS_DENIED",
+        message: "لا تملك صلاحية عرض تقارير فرع آخر.",
+        requiredPermissions: CROSS_BRANCH_REPORT_PERMISSIONS
+      };
+    }
+
+    return { allowed: true, effectiveBranchId: requestedBranchId };
+  }
+
+  // Case 2: No branchId specified (tenant-wide request)
+  if (userRole === "PLATFORM_OWNER") {
+    return { allowed: true, effectiveBranchId: null };
+  }
+
+  const hasCrossBranchPerm = await AuthorizationService.canAny(
+    userContext,
+    CROSS_BRANCH_REPORT_PERMISSIONS,
+    { tenantId, branchId: authenticatedBranchId || undefined }
+  );
+
+  if (hasCrossBranchPerm) {
+    return { allowed: true, effectiveBranchId: null };
+  }
+
+  if (!authenticatedBranchId) {
+    return {
+      allowed: false,
+      status: 403,
+      error: "BRANCH_ACCESS_DENIED",
+      message: "يتطلب عرض التقرير تحديد فرع مصرح به في الجلسة.",
+      requiredPermissions: CROSS_BRANCH_REPORT_PERMISSIONS
+    };
+  }
+
+  // Pin single-branch users to their authenticated session branch automatically
+  return { allowed: true, effectiveBranchId: authenticatedBranchId };
+}
 
 /**
  * Generic Report Generation Handler
@@ -49,15 +202,27 @@ async function handleReportGeneration(
       search
     } = req.query;
 
+    const scope = await resolveAuthorizedReportScope(req, reportType, branchId);
+    if (!scope.allowed) {
+      return res.status(scope.status || 403).json({
+        success: false,
+        error: scope.error,
+        message: scope.message,
+        requiredPermissions: scope.requiredPermissions
+      });
+    }
+
+    const effectiveBranchId = scope.effectiveBranchId ?? null;
+
     const report = await ReportBuilderService.buildReport({
       reportType,
       tenantId,
       userId: user.id || user.userId || "system",
       userRole: user.role,
-      branchId: (branchId as string) || user.branchId || null,
+      branchId: effectiveBranchId ?? user.branchId ?? null,
       filters: {
         tenantId,
-        branchId: (branchId as string) || null,
+        branchId: effectiveBranchId,
         startDate: startDate as string,
         endDate: endDate as string,
         asOfDate: asOfDate as string,
@@ -157,6 +322,23 @@ reportingRouter.post("/export", requirePermission("reports.export"), async (req,
       return res.status(400).json({ error: "reportType and format are required" });
     }
 
+    const scope = await resolveAuthorizedReportScope(req, reportType as ReportType, filters?.branchId);
+    if (!scope.allowed) {
+      return res.status(scope.status || 403).json({
+        success: false,
+        error: scope.error,
+        message: scope.message,
+        requiredPermissions: scope.requiredPermissions
+      });
+    }
+
+    const effectiveBranchId = scope.effectiveBranchId ?? null;
+    const scopedFilters = {
+      ...(filters || {}),
+      tenantId,
+      branchId: effectiveBranchId
+    };
+
     const result = await ReportBuilderService.exportReport({
       reportType: reportType as ReportType,
       exportFormat: format as ExportFormat,
@@ -164,8 +346,8 @@ reportingRouter.post("/export", requirePermission("reports.export"), async (req,
       tenantId,
       userId: user.id || user.userId || "system",
       userRole: user.role,
-      branchId: filters?.branchId || user.branchId || null,
-      filters: filters || { tenantId },
+      branchId: effectiveBranchId ?? user.branchId ?? null,
+      filters: scopedFilters,
       ipAddress: req.ip,
       userAgent: req.headers["user-agent"]
     });

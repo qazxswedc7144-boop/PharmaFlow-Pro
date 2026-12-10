@@ -7,9 +7,14 @@ vi.mock('dexie-react-hooks', () => ({ useLiveQuery: vi.fn() }));
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ADD_NEW_BRANCH_OPTION,
+  DEFAULT_NEW_USER_ROLE,
+  filterVisibleUsers,
   generateBranchCode,
   getPasswordInputType,
+  mapLocalRoleToServerRole,
   mapModulesPermissionsToServerOverrides,
+  mapServerEffectivePermissionsToModules,
+  mapServerRoleToLocalRole,
   mergeServerUserWithLocal,
   shouldShowCashboxField,
   shouldShowFirstUserAddButton,
@@ -127,5 +132,41 @@ describe('UsersTab mobile UX', () => {
     expect(overrides['sales.invoice.delete']).toBe('DENY');
     expect(overrides['purchases.invoice.view']).toBe('ALLOW');
     expect(overrides['purchases.invoice.create']).toBe('DENY');
+  });
+
+  it('starts new user job title empty and requires explicit manager selection', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(DEFAULT_NEW_USER_ROLE).toBe('');
+    expect(componentSource).toContain('id="user-role-select"');
+    expect(componentSource).toContain('اختر المسمى الوظيفي...');
+    expect(mapServerRoleToLocalRole('ACCOUNTANT')).toBe('محاسب');
+    expect(mapLocalRoleToServerRole('محاسب')).toBe('ACCOUNTANT');
+    expect(mapServerRoleToLocalRole('INVENTORY_MANAGER')).toBe('مسؤول مخزون');
+    expect(mapServerRoleToLocalRole('AUDITOR')).toBe('مراجع');
+  });
+
+  it('deactivates server users on delete and hides inactive accounts by default', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(componentSource).toContain('/deactivate');
+    expect(componentSource).toContain('LAST_ACTIVE_ADMIN_PROTECTED');
+    const mixed = [
+      { id: '1', status: 'active' },
+      { id: '2', status: 'inactive' }
+    ];
+    expect(filterVisibleUsers(mixed, false)).toEqual([{ id: '1', status: 'active' }]);
+    expect(filterVisibleUsers(mixed, true)).toHaveLength(2);
+  });
+
+  it('hydrates module permissions directly from server effective permissions', () => {
+    const modules = mapServerEffectivePermissionsToModules([
+      'sales.invoice.view',
+      'sales.invoice.create',
+      'accounting.voucher.view',
+      'settings.backup.manage'
+    ]);
+    expect(modules['المبيعات']).toEqual({ read: true, add: true, edit: false, delete: false });
+    expect(modules['قبض/صرف']).toEqual({ read: true, add: false, edit: false, delete: false });
+    expect(modules['النسخ الاحتياطي']).toEqual({ read: true, add: true, edit: true, delete: true });
+    expect(modules['المشتريات']).toEqual({ read: false, add: false, edit: false, delete: false });
   });
 });

@@ -33,41 +33,47 @@ export class ReportBuilderService {
   /**
    * Required permission mapping per report type
    */
-  private static readonly REPORT_PERMISSIONS: Record<ReportType, string[]> = {
-    "balance-sheet": ["reports.balance_sheet.view", "reports.financial.view", "reports.view"],
-    "profit-loss": ["reports.profit_loss.view", "reports.financial.view", "reports.view"],
-    "trial-balance": ["reports.trial_balance.view", "reports.financial.view", "reports.view"],
-    "general-ledger": ["reports.general_ledger.view", "reports.financial.view", "reports.view"],
-    "inventory-valuation": ["reports.inventory.view", "reports.view"],
-    "customer-balances": ["reports.customer.view", "reports.aging.view", "reports.view"],
-    "supplier-balances": ["reports.supplier.view", "reports.aging.view", "reports.view"],
-    "tax-report": ["reports.tax.view", "reports.financial.view", "reports.view"],
-    "cash-flow": ["reports.cash_flow.view", "reports.financial.view", "reports.view"],
-    "aging-customer": ["reports.aging.view", "reports.customer.view", "reports.view"],
-    "aging-supplier": ["reports.aging.view", "reports.supplier.view", "reports.view"],
-    "branch-consolidation": ["reports.branch.view", "reports.view"],
+  public static readonly REPORT_PERMISSIONS: Record<ReportType, string[]> = {
+    "balance-sheet": ["reports.balance_sheet.view", "reports.financial.view"],
+    "profit-loss": ["reports.profit_loss.view", "reports.financial.view"],
+    "trial-balance": ["reports.trial_balance.view", "reports.financial.view"],
+    "general-ledger": ["reports.general_ledger.view", "reports.financial.view"],
+    "inventory-valuation": ["reports.inventory.view", "inventory.product.view"],
+    "customer-balances": ["reports.customer.view", "reports.aging.view", "reports.financial.view"],
+    "supplier-balances": ["reports.supplier.view", "reports.aging.view", "reports.financial.view"],
+    "tax-report": ["reports.tax.view", "reports.financial.view"],
+    "cash-flow": ["reports.cash_flow.view", "reports.financial.view"],
+    "aging-customer": ["reports.aging.view", "reports.customer.view", "reports.financial.view"],
+    "aging-supplier": ["reports.aging.view", "reports.supplier.view", "reports.financial.view"],
+    "branch-consolidation": ["reports.branch.view", "branches.report"],
     "dashboard-kpis": ["reports.view"]
   };
 
+  public static getRequiredPermissions(reportType: ReportType): string[] {
+    return this.REPORT_PERMISSIONS[reportType] || ["reports.financial.view"];
+  }
+
   /**
-   * Validates if user has permission to generate or view report
+   * Validates if user has granular permission to generate or view report.
+   * Respects explicit DENY overrides by delegating tenant roles to AuthorizationService.
    */
   public static async validatePermissions(
     tenantId: string,
     userId: string,
     userRole: string | undefined,
-    reportType: ReportType
+    reportType: ReportType,
+    branchId?: string | null
   ): Promise<boolean> {
-    if (userRole === "PLATFORM_OWNER" || userRole === "TENANT_ADMIN" || userRole === "ADMIN") {
+    if (userRole === "PLATFORM_OWNER") {
       return true;
     }
 
-    const requiredKeys = this.REPORT_PERMISSIONS[reportType] || ["reports.view"];
-    
+    const requiredKeys = this.getRequiredPermissions(reportType);
+
     return AuthorizationService.canAny(
-      { userId, tenantId, role: userRole },
+      { userId, tenantId, role: userRole, branchId: branchId || undefined },
       requiredKeys,
-      { tenantId }
+      { tenantId, branchId: branchId || undefined }
     );
   }
 
@@ -87,7 +93,8 @@ export class ReportBuilderService {
       request.tenantId,
       request.userId,
       request.userRole,
-      request.reportType
+      request.reportType,
+      request.branchId ?? request.filters?.branchId ?? null
     );
 
     if (!isAuthorized) {

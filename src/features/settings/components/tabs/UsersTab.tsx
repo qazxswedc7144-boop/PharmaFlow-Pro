@@ -22,6 +22,7 @@ export interface OrganizationBranchOption {
 
 const MODULES = ['الحسابات', 'قبض/صرف', 'المشتريات', 'المبيعات', 'النسخ الاحتياطي', 'الصرف/التوريد المخزني'];
 export const ADD_NEW_BRANCH_OPTION = '__ADD_NEW_BRANCH__';
+export const DEFAULT_NEW_USER_ROLE = '';
 export const PERMISSION_MATRIX_TITLE_CLASS = 'mb-3 border-b border-slate-100 pb-3 text-center text-sm font-extrabold text-slate-800';
 export const PERMISSION_MATRIX_GRID_CLASS = 'grid grid-cols-4 gap-1.5 sm:gap-2';
 export const PERMISSION_MATRIX_OPTION_CLASS = 'flex cursor-pointer items-center justify-center gap-1 sm:gap-2 rounded-xl border px-1.5 py-2 sm:p-3 text-[11px] sm:text-xs font-bold whitespace-nowrap transition';
@@ -37,23 +38,37 @@ export const shouldShowFloatingAddButton = (userCount: number): boolean => userC
 export const shouldShowCashboxField = (role: string): boolean => role === 'كاشير مبيعات' || role === 'صيدلي مسؤول';
 export const getPasswordInputType = (isVisible: boolean): 'text' | 'password' => isVisible ? 'text' : 'password';
 
+export function filterVisibleUsers<T extends { status?: string }>(
+  list: T[],
+  showInactive: boolean
+): T[] {
+  if (showInactive) return list;
+  return list.filter((u) => u.status !== 'inactive');
+}
+
 export function mapServerRoleToLocalRole(serverRole?: string): string {
   const normalized = String(serverRole || '').trim().toUpperCase();
   if (normalized === 'TENANT_ADMIN' || normalized === 'ADMIN' || normalized === 'OWNER' || normalized === 'SUPER_ADMIN') {
     return 'مدير نظام';
   }
   if (normalized === 'CASHIER') return 'كاشير مبيعات';
+  if (normalized === 'ACCOUNTANT') return 'محاسب';
+  if (normalized === 'INVENTORY_MANAGER') return 'مسؤول مخزون';
+  if (normalized === 'AUDITOR') return 'مراجع';
   if (normalized === 'PHARMACIST') return 'صيدلي مسؤول';
-  return 'صيدلي مسؤول';
+  return '';
 }
 
 export function mapLocalRoleToServerRole(localRole?: string): string {
   const map: Record<string, string> = {
     'صيدلي مسؤول': 'PHARMACIST',
     'كاشير مبيعات': 'CASHIER',
+    'محاسب': 'ACCOUNTANT',
+    'مسؤول مخزون': 'INVENTORY_MANAGER',
+    'مراجع': 'AUDITOR',
     'مدير نظام': 'ADMIN'
   };
-  return map[String(localRole || '')] || 'PHARMACIST';
+  return map[String(localRole || '').trim()] || 'PHARMACIST';
 }
 
 export function mapLocalRoleToSystemRoleId(localRole?: string, existingServerRole?: string): string {
@@ -64,9 +79,12 @@ export function mapLocalRoleToSystemRoleId(localRole?: string, existingServerRol
   const map: Record<string, string> = {
     'صيدلي مسؤول': 'sys-role-pharmacist',
     'كاشير مبيعات': 'sys-role-cashier',
+    'محاسب': 'sys-role-accountant',
+    'مسؤول مخزون': 'sys-role-inventory-manager',
+    'مراجع': 'sys-role-auditor',
     'مدير نظام': 'sys-role-admin'
   };
-  return map[String(localRole || '')] || 'sys-role-pharmacist';
+  return map[String(localRole || '').trim()] || 'sys-role-pharmacist';
 }
 
 export function generateBranchCode(branchName: string, existingCodes: string[] = []): string {
@@ -160,6 +178,52 @@ export function mapModulesPermissionsToServerOverrides(
   return overrides;
 }
 
+export function mapServerEffectivePermissionsToModules(
+  effectiveKeys: Iterable<string>
+): Record<string, PermissionSet> {
+  const keySet = new Set(Array.from(effectiveKeys, (k) => String(k || '').trim()));
+  const has = (...keys: string[]) => keys.some((k) => keySet.has(k));
+
+  return {
+    'الحسابات': {
+      read: has('accounting.journal.view', 'accounting.account.view'),
+      add: has('accounting.journal.create'),
+      edit: has('accounting.account.manage'),
+      delete: has('accounting.periods.manage')
+    },
+    'قبض/صرف': {
+      read: has('accounting.voucher.view'),
+      add: has('accounting.voucher.create'),
+      edit: has('accounting.voucher.update'),
+      delete: has('accounting.voucher.delete')
+    },
+    'المشتريات': {
+      read: has('purchases.invoice.view'),
+      add: has('purchases.invoice.create'),
+      edit: has('purchases.invoice.update'),
+      delete: has('purchases.invoice.delete')
+    },
+    'المبيعات': {
+      read: has('sales.invoice.view'),
+      add: has('sales.invoice.create'),
+      edit: has('sales.invoice.update'),
+      delete: has('sales.invoice.delete')
+    },
+    'النسخ الاحتياطي': {
+      read: has('settings.backup.manage'),
+      add: has('settings.backup.manage'),
+      edit: has('settings.backup.manage'),
+      delete: has('settings.backup.manage')
+    },
+    'الصرف/التوريد المخزني': {
+      read: has('inventory.product.view'),
+      add: has('inventory.product.create'),
+      edit: has('inventory.adjust'),
+      delete: has('inventory.product.delete')
+    }
+  };
+}
+
 export const UsersTab: React.FC = () => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
   const [selectedUser, setSelectedUser] = useState<any>(null);
@@ -171,6 +235,7 @@ export const UsersTab: React.FC = () => {
   const [newBranchName, setNewBranchName] = useState('');
   const [newBranchCode, setNewBranchCode] = useState('');
   const [isCreatingBranch, setIsCreatingBranch] = useState(false);
+  const [showInactiveUsers, setShowInactiveUsers] = useState(false);
 
   // Subscribe to the auth store so a tenant switch immediately re-scopes live queries.
   const activeTenantId = useAuthStore(state =>
@@ -179,11 +244,19 @@ export const UsersTab: React.FC = () => {
       : undefined
   );
 
-  const users = useLiveQuery(async () => {
+  const allUsers = useLiveQuery(async () => {
     if (!activeTenantId) return [];
     // Query the tenant index directly; never load other tenants' staff into memory.
     return db.users.where('tenantId').equals(activeTenantId).toArray();
   }, [activeTenantId]) || [];
+  const users = useMemo(
+    () => filterVisibleUsers(allUsers, showInactiveUsers),
+    [allUsers, showInactiveUsers]
+  );
+  const inactiveUsersCount = useMemo(
+    () => allUsers.filter((u: any) => u.status === 'inactive').length,
+    [allUsers]
+  );
   const [orphanedRecordsCount, setOrphanedRecordsCount] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -236,13 +309,23 @@ export const UsersTab: React.FC = () => {
                 .map((u: any) => [String(u.username).trim().toLowerCase(), u])
             );
 
+            const serverIds = new Set<string>();
             for (const serverUser of rawUsers) {
               if (!serverUser?.id) continue;
+              serverIds.add(serverUser.id);
               const existing =
                 localById.get(serverUser.id) ||
                 localByUsername.get(String(serverUser.username || '').trim().toLowerCase());
               const merged = mergeServerUserWithLocal(serverUser, existing, activeTenantId, branchNameById);
               await db.users.put(merged);
+              if (existing && existing.id !== serverUser.id) {
+                await db.users.delete(existing.id);
+              }
+            }
+            for (const localUser of localUsers) {
+              if (localUser.isServerUser && !serverIds.has(localUser.id)) {
+                await db.users.delete(localUser.id);
+              }
             }
           });
         }
@@ -319,26 +402,55 @@ export const UsersTab: React.FC = () => {
   };
 
   const [formData, setFormData] = useState({
-    name: '', username: '', password: '', role: 'صيدلي مسؤول',
+    name: '', username: '', password: '', role: DEFAULT_NEW_USER_ROLE,
     branchId: '', branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
   });
   const [modulesPermissions, setModulesPermissions] = useState<Record<string, PermissionSet>>(EMPTY_PERMISSIONS);
 
   useEffect(() => {
-    if (selectedUser) {
-      if (!activeTenantId || !selectedUser.tenantId || selectedUser.tenantId !== activeTenantId) {
-        setSelectedUser(null);
-        setActiveView('users');
-        return;
+    let cancelled = false;
+    if (!selectedUser) return () => { cancelled = true; };
+
+    if (!activeTenantId || !selectedUser.tenantId || selectedUser.tenantId !== activeTenantId) {
+      setSelectedUser(null);
+      setActiveView('users');
+      return () => { cancelled = true; };
+    }
+
+    (async () => {
+      const authState = useAuthStore.getState();
+      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || '';
+
+      if (hasServerAuth && selectedUser.id) {
+        try {
+          const query = targetBranchId ? `?branchId=${encodeURIComponent(targetBranchId)}` : '';
+          const res = await unifiedTransport.get<any>(
+            `/api/rbac/users/${encodeURIComponent(selectedUser.id)}/effective-permissions${query}`
+          );
+          const effectiveKeys: string[] = Array.isArray(res?.data)
+            ? res.data
+            : Array.isArray(res?.permissions)
+              ? res.permissions
+              : [];
+          if (!cancelled && effectiveKeys.length > 0) {
+            setModulesPermissions(mapServerEffectivePermissionsToModules(effectiveKeys));
+            return;
+          }
+        } catch (err) {
+          console.warn('[UsersTab] Failed to load server effective permissions, falling back to local cache:', err);
+        }
       }
 
-      db.userPermissions
+      const perms = await db.userPermissions
         .where('[tenantId+userId]').equals([activeTenantId, selectedUser.id])
-        .first()
-        .then((perms) => {
-          setModulesPermissions({ ...EMPTY_PERMISSIONS, ...(perms?.permissions || {}) });
-        });
-    }
+        .first();
+      if (!cancelled) {
+        setModulesPermissions({ ...EMPTY_PERMISSIONS, ...(perms?.permissions || {}) });
+      }
+    })();
+
+    return () => { cancelled = true; };
   }, [selectedUser, activeTenantId]);
 
   const toggleAction = (moduleName: string, action: keyof PermissionSet) => {
@@ -372,7 +484,7 @@ export const UsersTab: React.FC = () => {
     setNewBranchName('');
     setNewBranchCode('');
     setFormData({
-      name: '', username: '', password: '', role: 'صيدلي مسؤول',
+      name: '', username: '', password: '', role: DEFAULT_NEW_USER_ROLE,
       branchId: defBranch.branchId, branch: defBranch.branch,
       status: 'active', cashboxId: defaultCashboxId
     });
@@ -392,7 +504,7 @@ export const UsersTab: React.FC = () => {
       name: user.name || '',
       username: user.username || '',
       password: '',
-      role: user.role || 'صيدلي مسؤول',
+      role: user.role || DEFAULT_NEW_USER_ROLE,
       branchId: user.branchId || matchedBranch?.id || defBranch.branchId,
       branch: matchedBranch?.name || user.branch || defBranch.branch,
       status: user.status || 'active',
@@ -448,6 +560,9 @@ export const UsersTab: React.FC = () => {
     if (!getAuthorizedTenantSession(editingUser || undefined)) return;
 
     try {
+      if (!formData.role.trim()) {
+        throw new Error('يرجى اختيار المسمى الوظيفي للمستخدم.');
+      }
       const authState = useAuthStore.getState();
       const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
       const sessionBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id;
@@ -592,10 +707,17 @@ export const UsersTab: React.FC = () => {
 
   const handleDeleteUser = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    const targetUser = users.find((user: any) => user.id === id);
+    const targetUser = allUsers.find((user: any) => user.id === id);
     if (!targetUser || !getAuthorizedTenantSession(targetUser)) return;
-    if (window.confirm('هل أنت متأكد من حذف هذا المستخدم؟')) {
+    if (window.confirm('هل أنت متأكد من تعطيل/حذف هذا المستخدم؟')) {
       try {
+        const authState = useAuthStore.getState();
+        const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+
+        if (hasServerAuth && targetUser.isServerUser !== false) {
+          await unifiedTransport.post<any>(`/api/organization/users/${encodeURIComponent(id)}/deactivate`, {});
+        }
+
         await db.transaction('rw', db.users, async () => {
           const activeSession = getAuthorizedTenantSession();
           if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
@@ -603,11 +725,22 @@ export const UsersTab: React.FC = () => {
           if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
             throw new Error('رفض الحذف: المستخدم لا يتبع المؤسسة النشطة.');
           }
-          await db.users.delete(id);
+          if (hasServerAuth && persistedUser.isServerUser !== false) {
+            await db.users.update(id, { status: 'inactive' });
+          } else {
+            await db.users.delete(id);
+          }
         });
-        useUIStore.getState().addToast('تم حذف المستخدم', 'success');
+        useUIStore.getState().addToast(
+          hasServerAuth ? 'تم تعطيل حساب المستخدم وإزالته من القائمة النشطة بنجاح.' : 'تم حذف المستخدم',
+          'success'
+        );
       } catch (err: any) {
-        useUIStore.getState().addToast(`فشل حذف المستخدم: ${err.message}`, 'error');
+        const rawErr = String(err?.message || '');
+        const friendlyMsg = rawErr.includes('LAST_ACTIVE_ADMIN_PROTECTED')
+          ? 'لا يمكن تعطيل آخر مدير نظام نشط في المؤسسة.'
+          : rawErr || 'تعذر تنفيذ العملية على الخادم.';
+        useUIStore.getState().addToast(`فشل تعطيل/حذف المستخدم: ${friendlyMsg}`, 'error');
       }
     }
   };
@@ -617,6 +750,26 @@ export const UsersTab: React.FC = () => {
     if (!getAuthorizedTenantSession(selectedUser)) return;
 
     try {
+      const authState = useAuthStore.getState();
+      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
+
+      // Server is the authoritative RBAC source of truth when authenticated.
+      if (hasServerAuth && selectedUser.isServerUser !== false) {
+        if (!targetBranchId || !selectedUser.username) {
+          throw new Error('تعذر تحديد فرع أو اسم المستخدم لحفظ الصلاحيات على الخادم.');
+        }
+        const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
+        const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
+        await unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
+          username: selectedUser.username,
+          isActive: selectedUser.status !== 'inactive',
+          roleIds: [roleId],
+          branchId: targetBranchId,
+          overrides
+        });
+      }
+
       await db.transaction('rw', db.users, db.userPermissions, async () => {
         const activeSession = getAuthorizedTenantSession();
         if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
@@ -644,31 +797,10 @@ export const UsersTab: React.FC = () => {
         }
       });
 
-      // Also persist permission overrides on the server when authenticated and linked to a server user.
-      const authState = useAuthStore.getState();
-      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
-      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
-      if (hasServerAuth && targetBranchId && selectedUser.username) {
-        const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
-        const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
-        try {
-          await unifiedTransport.put<any>(`/api/organization/users/${selectedUser.id}/manage`, {
-            username: selectedUser.username,
-            isActive: selectedUser.status !== 'inactive',
-            roleIds: [roleId],
-            branchId: targetBranchId,
-            overrides
-          });
-          useUIStore.getState().addToast('تم حفظ الصلاحيات على الخادم ومحلياً بنجاح', 'success');
-          return;
-        } catch (serverErr: any) {
-          console.warn('[UsersTab] Server permission sync failed, kept local permissions:', serverErr);
-          useUIStore.getState().addToast('تم حفظ الصلاحيات محلياً؛ تعذر تحديثها على الخادم حالياً.', 'success');
-          return;
-        }
-      }
-
-      useUIStore.getState().addToast('تم حفظ الصلاحيات بنجاح', 'success');
+      useUIStore.getState().addToast(
+        hasServerAuth ? 'تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.' : 'تم حفظ الصلاحيات محلياً بنجاح.',
+        'success'
+      );
     } catch (err: any) {
       useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${err.message}`, 'error');
     }
@@ -700,6 +832,19 @@ export const UsersTab: React.FC = () => {
           <div className="flex min-h-12 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-xs">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1E4D4D]/10 text-[#1E4D4D]"><Users className="h-4 w-4" /></div>
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">(النظام والأمان)</span>
+            {inactiveUsersCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowInactiveUsers((prev) => !prev)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                  showInactiveUsers
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {showInactiveUsers ? 'إخفاء المعطلين' : `المعطلون (${inactiveUsersCount})`}
+              </button>
+            )}
             <span className="mr-auto shrink-0 rounded-full bg-[#1E4D4D]/10 px-2.5 py-1 text-[11px] font-bold text-[#1E4D4D]">({users.length} مستخدم)</span>
           </div>
 
@@ -896,7 +1041,7 @@ export const UsersTab: React.FC = () => {
                     )}
                   </div>
 
-                  <div><label className="mb-1 block text-xs font-bold text-slate-700">المسمى الوظيفي</label><select value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value, cashboxId: shouldShowCashboxField(e.target.value) ? (formData.cashboxId || defaultCashboxId) : '' })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"><option value="صيدلي مسؤول">صيدلي مسؤول</option><option value="كاشير مبيعات">كاشير مبيعات</option><option value="مدير نظام">مدير نظام</option></select></div>
+                  <div><label htmlFor="user-role-select" className="mb-1 block text-xs font-bold text-slate-700">المسمى الوظيفي</label><select id="user-role-select" required value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value, cashboxId: shouldShowCashboxField(e.target.value) ? (formData.cashboxId || defaultCashboxId) : '' })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"><option value="" disabled>اختر المسمى الوظيفي...</option><option value="صيدلي مسؤول">صيدلي مسؤول</option><option value="كاشير مبيعات">كاشير مبيعات</option><option value="محاسب">محاسب</option><option value="مسؤول مخزون">مسؤول مخزون</option><option value="مراجع">مراجع</option><option value="مدير نظام">مدير نظام</option></select></div>
                   {shouldShowCashboxField(formData.role) && (
                     <div><label className="mb-1 block text-xs font-bold text-slate-700">الصندوق المالي</label><select value={formData.cashboxId || defaultCashboxId} onChange={(e) => setFormData({ ...formData, cashboxId: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white">{cashboxes.length === 0 ? <option value="cashbox-main">الصندوق الرئيسي</option> : cashboxes.filter((cashbox: any) => cashbox.isActive !== false).map((cashbox: any) => <option key={cashbox.id} value={cashbox.id}>{cashbox.name}</option>)}</select></div>
                   )}
