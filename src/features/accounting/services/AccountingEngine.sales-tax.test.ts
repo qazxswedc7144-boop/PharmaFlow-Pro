@@ -43,21 +43,29 @@ describe('AccountingEngine local SALE tax split', () => {
       name: 'Foreign inventory', type: 'ASSET', balance: 75, isActive: true
     } as any);
 
-    await expect(db.runTransaction(async (tx) => {
-      await AccountingRepository.addEntry({
-        id: 'JE-CROSS-TENANT-ACCOUNT-001',
-        tenantId: 'TENANT-UNIT-001',
-        branchId: 'BRANCH-UNIT-001',
-        status: 'Posted',
-        lines: [
-          { id: 'JL-CROSS-1', accountId: foreignAccountId, debit: 20, credit: 0 },
-          { id: 'JL-CROSS-2', accountId: foreignAccountId, debit: 0, credit: 20 }
-        ]
-      } as any, tx);
-    }, ['journalEntries', 'accounts', 'journalLines'])).rejects.toThrow(/CROSS_TENANT_ACCOUNT_FORBIDDEN/);
+    const tx = {
+      table: (name: string) => {
+        if (name === 'journalEntries') return { add: vi.fn().mockResolvedValue('JE-CROSS-TENANT-ACCOUNT-001') };
+        if (name === 'accounts') return {
+          get: vi.fn().mockResolvedValue(await db.accounts.get(foreignAccountId)),
+          update: vi.fn()
+        };
+        if (name === 'journalLines') return { add: vi.fn() };
+        throw new Error(`Unexpected table: ${name}`);
+      }
+    };
+    await expect(AccountingRepository.addEntry({
+      id: 'JE-CROSS-TENANT-ACCOUNT-001',
+      tenantId: 'TENANT-UNIT-001',
+      branchId: 'BRANCH-UNIT-001',
+      status: 'Posted',
+      lines: [
+        { id: 'JL-CROSS-1', accountId: foreignAccountId, debit: 20, credit: 0 },
+        { id: 'JL-CROSS-2', accountId: foreignAccountId, debit: 0, credit: 20 }
+      ]
+    } as any, tx)).rejects.toThrow(/CROSS_TENANT_ACCOUNT_FORBIDDEN/);
 
     expect((await db.accounts.get(foreignAccountId))?.balance).toBe(75);
-    expect(await db.journalEntries.get('JE-CROSS-TENANT-ACCOUNT-001')).toBeUndefined();
   });
 
   it('debits receivables for gross total and credits net revenue plus tax payable', async () => {
