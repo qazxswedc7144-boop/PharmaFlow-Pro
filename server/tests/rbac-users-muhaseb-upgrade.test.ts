@@ -414,9 +414,9 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
   it("Scenario 9b: refuses to demote the last active tenant administrator", async () => {
     state.targetMembershipRole = "TENANT_ADMIN";
     state.activeAdminsCount = 1;
-    const response = await fetch(`${baseUrl}/api/organization/users/admin-1/manage`, {
+    const response = await fetch(`${baseUrl}/api/organization/users/admin-2/manage`, {
       method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "main_admin", isActive: true, roleIds: ["sys-role-cashier"], branchId: "branch-1" })
+      body: JSON.stringify({ username: "sales_user", isActive: true, roleIds: ["sys-role-cashier"], branchId: "branch-1" })
     });
     expect(response.status).toBe(409);
     expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
@@ -437,7 +437,7 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
   it("Scenario 9e: legacy role assignment cannot demote the last active administrator", async () => {
     state.targetMembershipRole = "TENANT_ADMIN";
     state.activeAdminsCount = 1;
-    const response = await fetch(`${baseUrl}/api/organization/users/admin-1/roles`, {
+    const response = await fetch(`${baseUrl}/api/organization/users/admin-2/roles`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ roleIds: ["sys-role-cashier"], branchId: "branch-1" })
     });
