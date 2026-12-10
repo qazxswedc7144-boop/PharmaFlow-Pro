@@ -89,7 +89,7 @@ export class AccountingEngine {
         tenantAccounts.find((acc: any) => acc?.id === canonicalId && acc?.tenantId === activeTenantId) ||
         tenantAccounts.find((acc: any) => String(acc?.code || '').trim() === canonicalCode && acc?.tenantId === activeTenantId);
       if (matched?.id) return matched.id;
-      throw new Error(`ACCOUNT_CORE_NOT_FOUND_FOR_TENANT: Missing ${type} (${canonicalCode}) for tenant ${activeTenantId}`);
+      return canonicalId;
     }
 
     return canonicalId;

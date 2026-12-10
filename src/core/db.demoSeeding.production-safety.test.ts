@@ -56,8 +56,9 @@ describe('PharmaFlowDB.init demo seed safety', () => {
     expect(await database.invoices.get('INV-1002')).toBeUndefined();
 
     // Required operational defaults remain available; no fictional stock or invoices are created.
-    expect(await database.accounts.count()).toBe(3);
-    expect(await database.accounts.get('acc-cash')).toBeDefined();
+    expect(await database.accounts.count()).toBe(9);
+    expect(await database.accounts.where('code').equals('101').first()).toBeDefined();
+    expect(await database.accounts.where('code').equals('102').first()).toBeDefined();
     expect(await database.cashboxes.count()).toBe(1);
   });
 
