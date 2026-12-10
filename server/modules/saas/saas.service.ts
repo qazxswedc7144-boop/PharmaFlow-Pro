@@ -113,9 +113,10 @@ export class SaasService {
     }
   }
 
-  static async isPlatformOwner(userId?: string, client: PrismaLike = prisma): Promise<boolean> {
+  static async isPlatformOwner(userId?: string, client?: PrismaLike): Promise<boolean> {
     if (!userId) return false;
-    const userModel = client?.user || prisma.user;
+    // A supplied transaction client is authoritative; never escape to the global Prisma client.
+    const userModel = client ? client.user : prisma.user;
     if (!userModel || typeof userModel.findUnique !== "function") return false;
     const user = await userModel.findUnique({
       where: { id: userId },
