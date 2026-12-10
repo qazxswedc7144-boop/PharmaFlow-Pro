@@ -287,9 +287,7 @@ export const UserManagement: React.FC = () => {
     const matchesStatus = statusFilter === 'ALL' ||
       (statusFilter === 'ACTIVE' && u.isActive) ||
       (statusFilter === 'INACTIVE' && !u.isActive);
-    const matchesBranch = branchFilter === 'ALL' ||
-      u.branchId === branchFilter ||
-      (Array.isArray(u.branchIds) && u.branchIds.includes(branchFilter));
+    const matchesBranch = branchFilter === 'ALL' || u.branchId === branchFilter;
     const matchesRole = roleFilter === 'ALL' ||
       u.role === roleFilter ||
       (Array.isArray(u.assignedRoles) && u.assignedRoles.includes(roleFilter));
@@ -446,12 +444,6 @@ export const UserManagement: React.FC = () => {
                       {user.overridesCount && user.overridesCount > 0 ? (
                         <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded">
                           {user.overridesCount} استثناءات خاصة
-                        </span>
-                      ) : null}
-
-                      {Array.isArray(user.branchIds) && user.branchIds.length > 1 ? (
-                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                          +{user.branchIds.length - 1} فروع إضافية
                         </span>
                       ) : null}
 
