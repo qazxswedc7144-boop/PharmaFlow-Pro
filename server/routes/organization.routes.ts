@@ -890,7 +890,8 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
 
     const selectedRoles = await Promise.all(roleIds.map((roleId: string) => RoleService.getRoleById(roleId, tenantId)));
     if (selectedRoles.some((role: any) => !role)) {
-      return res.status(400).json({ success: false, error: "أحد الأدوار المحددة غير موجود ضمن المؤسسة" });
+      res.status(400).json({ success: false, error: "أحد الأدوار المحددة غير موجود ضمن المؤسسة" });
+      return;
     }
     await (prisma as any).$transaction(async (tx: any) => {
       if (!tx?.tenantUser || typeof tx.tenantUser.findFirst !== "function" || typeof tx.tenantUser.count !== "function") {
@@ -912,9 +913,9 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
     }, { isolationLevel: "Serializable" });
     PermissionService.invalidateUserCache(tenantId, id);
 
-    res.json({ success: true, message: "تم تحديث أدوار المستخدم ضمن الفرع المحدد بنجاح" });
+    return res.json({ success: true, message: "تم تحديث أدوار المستخدم ضمن الفرع المحدد بنجاح" });
   } catch (error: any) {
-    res.status(error?.message === "LAST_ACTIVE_ADMIN_PROTECTED" ? 409 : 500)
+    return res.status(error?.message === "LAST_ACTIVE_ADMIN_PROTECTED" ? 409 : 500)
       .json({ success: false, error: error.message });
   }
 });
