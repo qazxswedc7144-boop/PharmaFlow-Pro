@@ -38,12 +38,12 @@ describe('AccountingEngine local SALE tax split', () => {
 
   it('fails closed before updating a journal line account owned by another tenant', async () => {
     const foreignAccountId = 'TENANT-FOREIGN::ACC-102';
-    await db.accounts.put({
+    // Return an explicitly foreign-owned record from the transaction-scoped table mock.
+    // Dexie's normal write guards intentionally stamp the active tenant on local inserts.
+    const foreignAccount = {
       id: foreignAccountId, tenantId: 'TENANT-FOREIGN', code: '102',
       name: 'Foreign inventory', type: 'ASSET', balance: 75, isActive: true
-    } as any);
-
-    const foreignAccount = await db.accounts.get(foreignAccountId);
+    };
     const accountUpdate = vi.fn();
     const tx = {
       table: (name: string) => {
@@ -71,7 +71,6 @@ describe('AccountingEngine local SALE tax split', () => {
     } as any, tx)).rejects.toThrow(/CROSS_TENANT_ACCOUNT_FORBIDDEN/);
 
     expect(accountUpdate).not.toHaveBeenCalled();
-    expect((await db.accounts.get(foreignAccountId))?.balance).toBe(75);
   });
 
   it('debits receivables for gross total and credits net revenue plus tax payable', async () => {
