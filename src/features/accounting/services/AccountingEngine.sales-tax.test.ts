@@ -49,7 +49,7 @@ describe('AccountingEngine local SALE tax split', () => {
       table: (name: string) => {
         if (name === 'journalEntries') return {
           get: vi.fn().mockResolvedValue(undefined),
-          add: vi.fn().mockResolvedValue('JE-CROSS-TENANT-ACCOUNT-001')
+          put: vi.fn().mockResolvedValue('JE-CROSS-TENANT-ACCOUNT-001')
         };
         if (name === 'accounts') return {
           get: vi.fn().mockResolvedValue(foreignAccount),
