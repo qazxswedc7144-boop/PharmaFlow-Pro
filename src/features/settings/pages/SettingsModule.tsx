@@ -233,7 +233,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
             >
               {(() => {
                 const parentGroup = SETTINGS_GROUPS.find((g) => g.id === activeSectionMeta.groupId);
-                return parentGroup ? (
+                return parentGroup && activeTab !== 'users' ? (
                   <div className="flex items-center justify-between px-1">
                     <span className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${parentGroup.colorClass}`}>
                       {parentGroup.title}
