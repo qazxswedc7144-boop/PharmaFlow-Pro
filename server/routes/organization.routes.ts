@@ -660,7 +660,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
     const { id } = req.params;
     const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
-    const { isActive, roleIds, branchId } = req.body || {};
+    const { isActive, roleIds, branchId, cashboxId } = req.body || {};
     if (Object.prototype.hasOwnProperty.call(req.body || {}, "branchIds")) {
       return res.status(400).json({ success: false, error: "يُسمح بإسناد فرع واحد فقط لكل موظف" });
     }
