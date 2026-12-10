@@ -58,41 +58,37 @@ export class AccountingEngine {
     };
 
     const activeTenantId = getCurrentUserSession()?.tenantId;
-    const tenantAccounts = activeTenantId && (db as any)?.accounts?.where
-      ? await (db as any).accounts.where('tenantId').equals(activeTenantId).toArray().catch(() => [])
-      : [];
-
-    try {
-      const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
-      if (setting) {
-        const configuredId = typeof setting === 'string' ? setting : setting.value || setting;
-        if (configuredId) {
-          if (tenantAccounts.length > 0) {
-            const owned = tenantAccounts.find((acc: any) => acc?.id === configuredId && acc?.tenantId === activeTenantId);
-            if (owned?.id) return owned.id;
-          } else {
-            return configuredId;
-          }
-        }
-      }
-    } catch (e) {
-      console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, e);
-    }
-
     const canonicalId = defaults[type] || '';
     const canonicalCode = codes[type] || '';
+    if (!canonicalId) throw new AccountingError({ message: 'Unknown core account type.', arabicMessage: 'نوع الحساب الأساسي غير معروف.', module: 'ACCOUNTING' });
 
-    if (tenantAccounts.length > 0 && activeTenantId) {
-      const scopedId = `${activeTenantId}::${canonicalId}`;
-      const matched =
-        tenantAccounts.find((acc: any) => acc?.id === scopedId && acc?.tenantId === activeTenantId) ||
-        tenantAccounts.find((acc: any) => acc?.id === canonicalId && acc?.tenantId === activeTenantId) ||
-        tenantAccounts.find((acc: any) => String(acc?.code || '').trim() === canonicalCode && acc?.tenantId === activeTenantId);
-      if (matched?.id) return matched.id;
-      return canonicalId;
+    // Isolated unit-test fixtures may omit tenant context and the Dexie accounts table.
+    if (!activeTenantId) return canonicalId;
+    if (!(db as any)?.accounts?.where) return `${activeTenantId}::${canonicalId}`;
+
+    // Never convert an IndexedDB query failure into an empty chart of accounts.
+    const tenantAccounts = await (db as any).accounts.where('tenantId').equals(activeTenantId).toArray();
+    try {
+      const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
+      const configuredId = typeof setting === 'string' ? setting : setting?.value;
+      if (typeof configuredId === 'string' && configuredId.trim()) {
+        const owned = tenantAccounts.find((account: any) =>
+          account?.id === configuredId && account?.tenantId === activeTenantId
+        );
+        if (owned?.id) return owned.id;
+      }
+    } catch (error) {
+      console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, error);
     }
 
-    return canonicalId;
+    const matched = tenantAccounts.find((account: any) =>
+      account?.tenantId === activeTenantId && (
+        account?.id === `${activeTenantId}::${canonicalId}` ||
+        account?.id === canonicalId ||
+        String(account?.code || '').trim() === canonicalCode
+      )
+    );
+    return matched?.id || `${activeTenantId}::${canonicalId}`;
   }
 
   static async seedAccounts() {
