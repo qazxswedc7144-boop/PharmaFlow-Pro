@@ -7,6 +7,7 @@ vi.mock('dexie-react-hooks', () => ({ useLiveQuery: vi.fn() }));
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ADD_NEW_BRANCH_OPTION,
+  ADD_NEW_CASHBOX_OPTION,
   DEFAULT_NEW_USER_ROLE,
   filterVisibleUsers,
   generateBranchCode,
@@ -72,7 +73,8 @@ describe('UsersTab mobile UX', () => {
   it('shows the cashbox selector only for cashbox-related roles', () => {
     expect(shouldShowCashboxField('كاشير مبيعات')).toBe(true);
     expect(shouldShowCashboxField('صيدلي مسؤول')).toBe(true);
-    expect(shouldShowCashboxField('مدير نظام')).toBe(false);
+    expect(shouldShowCashboxField('مدير نظام')).toBe(true);
+    expect(shouldShowCashboxField('محاسب')).toBe(true);
   });
 
   it('includes branch selector and inline quick-add branch option in modal', () => {
@@ -168,5 +170,41 @@ describe('UsersTab mobile UX', () => {
     expect(modules['قبض/صرف']).toEqual({ read: true, add: false, edit: false, delete: false });
     expect(modules['النسخ الاحتياطي']).toEqual({ read: true, add: true, edit: true, delete: true });
     expect(modules['المشتريات']).toEqual({ read: false, add: false, edit: false, delete: false });
+  });
+
+  it('supports quick-add cashbox, server cashbox sync, and 10-module permission round-trip', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(ADD_NEW_CASHBOX_OPTION).toBe('__ADD_NEW_CASHBOX__');
+    expect(componentSource).toContain('/api/organization/cashboxes');
+    expect(componentSource).toContain('++ إضافة صندوق جديد');
+    expect(componentSource).not.toContain('(عرض تجريبي)');
+
+    const merged = mergeServerUserWithLocal(
+      { id: 'u1', username: 'admin', role: 'ADMIN', branchId: 'b1', cashboxId: 'cashbox-2', isActive: true },
+      { id: 'u1', cashboxId: 'cashbox-main' },
+      'tenant-1',
+      new Map([['b1', 'الفرع الرئيسي']])
+    );
+    expect(merged.cashboxId).toBe('cashbox-2');
+
+    const overrides = mapModulesPermissionsToServerOverrides({
+      'العملاء والموردون': { read: true, add: true, edit: false, delete: false },
+      'التقارير والتحليلات': { read: true, add: true, edit: true, delete: false },
+      'الفروع والتحويلات': { read: true, add: false, edit: true, delete: false },
+      'الأسعار والمرتجعات': { read: true, add: false, edit: true, delete: true }
+    });
+    expect(overrides['partners.customer.create']).toBe('ALLOW');
+    expect(overrides['reports.financial.view']).toBe('ALLOW');
+    expect(overrides['branches.update']).toBe('ALLOW');
+    expect(overrides['sales.price.override']).toBe('ALLOW');
+    expect(overrides['sales.refund']).toBe('ALLOW');
+
+    const roundTrip = mapServerEffectivePermissionsToModules(
+      Object.entries(overrides).filter(([, v]) => v === 'ALLOW').map(([k]) => k)
+    );
+    expect(roundTrip['العملاء والموردون']).toEqual({ read: true, add: true, edit: false, delete: false });
+    expect(roundTrip['التقارير والتحليلات']).toEqual({ read: true, add: true, edit: true, delete: false });
+    expect(roundTrip['الفروع والتحويلات']).toEqual({ read: true, add: false, edit: true, delete: false });
+    expect(roundTrip['الأسعار والمرتجعات']).toEqual({ read: true, add: false, edit: true, delete: true });
   });
 });

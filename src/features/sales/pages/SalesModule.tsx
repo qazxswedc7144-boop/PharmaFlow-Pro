@@ -17,6 +17,7 @@ import { UnifiedModal } from '@/components/shared/UnifiedModal';
 import { SaveSuccessModal } from '@/components/shared/SaveSuccessModal';
 import { DraftRecoveryDialog } from '@/components/shared/DraftRecoveryDialog';
 import { useUI } from '@/contexts/AppContext';
+import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
 import { InvoiceItemEditModal } from '@/components/shared/InvoiceItemEditModal';
 import { Customer, InvoiceItem } from '@/types';
@@ -38,6 +39,7 @@ const formatDateDisplay = (dateStr: string) => {
 
 const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { refreshGlobal } = useUI();
+  const can = useUiPermissionCheck();
   const {
     items, setItems,
     manualItemName, setManualItemName,
@@ -498,6 +500,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
             </div>
             <span>سياسة التسعير</span>
           </button>
+          {(can('sales.invoice.create') || can('sales.invoice.update')) && (
           <button 
             type="button"
             onClick={() => setIsConfirmSaveOpen(true)} 
@@ -513,6 +516,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
               </>
             )}
           </button>
+          )}
         </div>
       </div>
 

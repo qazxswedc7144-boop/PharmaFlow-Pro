@@ -3,6 +3,7 @@ import { db } from '@/core/db';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
 import { voucherService } from '@features/accounting/services/voucherService';
 import { useUI } from '@/contexts/AppContext';
+import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Receipt, Payment, Supplier } from '@/types';
 import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -23,6 +24,7 @@ const formatVoucherDate = (value?: string) => {
 
 const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType = 'RECEIPT' }) => {
   const { version, refreshGlobal, addToast, currency } = useUI();
+  const can = useUiPermissionCheck();
   const [vType, setVType] = useState<'RECEIPT' | 'PAYMENT'>(initialType);
   const [searchTerm, setSearchTerm] = useState('');
   const [history, setHistory] = useState<(Receipt | Payment)[]>([]);
@@ -222,7 +224,9 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
           <div className="flex flex-row gap-3 items-stretch">
             <button type="button" disabled={loading} onClick={resetForm} className="flex-1 h-11 rounded-xl font-black text-sm text-slate-500 bg-slate-100 hover:bg-slate-200 transition-all active:scale-95 shadow-md flex items-center justify-center gap-2 disabled:opacity-50"><X size={18} />مسح</button>
+            {can('accounting.voucher.create') && (
             <button disabled={loading} onClick={handleSave} className={`flex-[2] h-11 rounded-xl font-black text-sm text-white shadow-md transition-all active:scale-95 flex items-center justify-center gap-3 ${vType === 'RECEIPT' ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-100' : 'bg-red-500 hover:bg-red-600 shadow-red-100'} ${loading ? 'opacity-50 cursor-not-allowed' : ''}`}>{loading ? 'جاري الحفظ...' : 'حفظ السند وإصدار القيد ✨'}</button>
+            )}
           </div>
         </div>
 
@@ -260,6 +264,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                   <div className="flex items-center gap-2 shrink-0">
                     <p dir="ltr" className={`text-base font-black ${isReceipt ? 'text-emerald-600' : 'text-red-500'}`}>{isReceipt ? '+' : '-'}{h.amount.toLocaleString()} <span className="text-[9px] font-bold opacity-50">{currency}</span></p>
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      {can('accounting.voucher.delete') && (
                       <button 
                         onClick={(e) => { 
                           e.stopPropagation(); 
@@ -271,6 +276,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                       >
                         <X size={16} />
                       </button>
+                      )}
                       <ChevronLeft size={18} className="text-slate-300 group-hover:text-[#1E4D4D] transition-colors" />
                     </div>
                   </div>

@@ -3,7 +3,8 @@ import { Router, Response } from "express";
 import bcrypt from "bcryptjs";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
-import { requirePermission } from "../middleware/permission.middleware.js";
+import { requireAnyPermission, requirePermission } from "../middleware/permission.middleware.js";
+import crypto from "crypto";
 import { prisma } from "../database/prisma.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
@@ -23,6 +24,81 @@ const ASSIGNABLE_TENANT_ROLES = new Set([
   "INVENTORY_MANAGER"
 ]);
 const ELEVATED_TENANT_ROLES = new Set(["TENANT_ADMIN", "ADMIN"]);
+
+const DEFAULT_MAIN_CASHBOX = {
+  id: "cashbox-main",
+  name: "الصندوق الرئيسي",
+  branchId: null as string | null,
+  isActive: true
+};
+
+async function loadTenantCashboxes(tenantId: string): Promise<Array<{ id: string; name: string; branchId: string | null; isActive: boolean }>> {
+  const result = new Map<string, { id: string; name: string; branchId: string | null; isActive: boolean }>();
+  result.set(DEFAULT_MAIN_CASHBOX.id, { ...DEFAULT_MAIN_CASHBOX });
+
+  const auditModel = (prisma as any)?.auditLog;
+  if (!auditModel || typeof auditModel.findMany !== "function") {
+    return Array.from(result.values());
+  }
+
+  try {
+    const logs = await auditModel.findMany({
+      where: { tenantId, entity: "CashboxDefinition" },
+      orderBy: { createdAt: "asc" },
+      select: { entityId: true, after: true, branchId: true }
+    });
+    for (const log of logs) {
+      if (!log?.entityId || !log?.after) continue;
+      try {
+        const parsed = JSON.parse(log.after);
+        if (parsed?.name) {
+          result.set(log.entityId, {
+            id: log.entityId,
+            name: String(parsed.name).trim(),
+            branchId: parsed.branchId || log.branchId || null,
+            isActive: parsed.isActive !== false
+          });
+        }
+      } catch {
+        // Ignore malformed legacy audit payloads
+      }
+    }
+  } catch {
+    // Gracefully fall back to default cashbox when audit table is mocked/unavailable
+  }
+  return Array.from(result.values());
+}
+
+async function loadUserCashboxAssignments(tenantId: string): Promise<Map<string, string>> {
+  const assignments = new Map<string, string>();
+  const auditModel = (prisma as any)?.auditLog;
+  if (!auditModel || typeof auditModel.findMany !== "function") {
+    return assignments;
+  }
+
+  try {
+    const logs = await auditModel.findMany({
+      where: { tenantId, entity: "UserCashboxAssignment" },
+      orderBy: { createdAt: "asc" },
+      select: { entityId: true, after: true }
+    });
+    for (const log of logs) {
+      if (!log?.entityId || !log?.after) continue;
+      try {
+        const parsed = JSON.parse(log.after);
+        if (parsed?.cashboxId) {
+          assignments.set(log.entityId, String(parsed.cashboxId));
+        }
+      } catch {
+        // Ignore malformed legacy audit payloads
+      }
+    }
+  } catch {
+    // Gracefully fall back when audit table is mocked/unavailable
+  }
+  return assignments;
+}
+
 
 async function isLastActiveTenantAdmin(tenantId: string, targetUserId: string, tx: any): Promise<boolean> {
   const tenantUserModel = tx?.tenantUser;
@@ -241,6 +317,69 @@ router.put("/branches/:id", requirePermission("branches.update"), async (req, re
   }
 });
 
+
+/**
+ * GET /api/organization/cashboxes
+ * List tenant cashboxes (default main cashbox + custom definitions)
+ */
+router.get("/cashboxes", requirePermission("users.view"), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    const cashboxes = await loadTenantCashboxes(tenantId);
+    res.json({ success: true, data: cashboxes });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * POST /api/organization/cashboxes
+ * Create a new tenant cashbox definition (persisted in PostgreSQL audit store)
+ */
+router.post("/cashboxes", requireAnyPermission(["users.create", "branches.create", "settings.update"]), async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    if (!tenantId) {
+      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+      return;
+    }
+    const cleanName = String(req.body?.name || "").trim();
+    const branchId = typeof req.body?.branchId === "string" && req.body.branchId.trim() ? req.body.branchId.trim() : null;
+    if (!cleanName) {
+      res.status(400).json({ success: false, error: "اسم الصندوق مطلوب." });
+      return;
+    }
+
+    const existing = await loadTenantCashboxes(tenantId);
+    if (existing.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+      res.status(409).json({ success: false, error: "اسم الصندوق مستخدم بالفعل، يرجى اختيار اسم آخر." });
+      return;
+    }
+
+    const id = `cashbox-${crypto.randomUUID()}`;
+    const created = { id, name: cleanName, branchId, isActive: true };
+    await recordRbacAuditLog({
+      tenantId,
+      branchId,
+      userId: authReq.user?.userId || null,
+      action: "CREATE",
+      entity: "CashboxDefinition",
+      entityId: id,
+      after: created,
+      ipAddress: req.ip || null
+    });
+    res.status(201).json({ success: true, data: created });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 /**
  * GET /api/organization/users
  * List users for tenant
@@ -292,7 +431,8 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
       return;
     }
 
-    // Attach roles and overrides
+    // Attach roles, overrides, and cashbox assignments
+    const cashboxAssignments = await loadUserCashboxAssignments(tenantId);
     const enriched = await Promise.all(
       usersList.map(async (u) => {
         const roles = await RoleService.getUserRoles(tenantId, u.id);
@@ -308,6 +448,7 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           tenantUsers: undefined,
           branchId: branchMembership?.branchId || null,
           branchName: branchMembership?.branch?.name || null,
+          cashboxId: cashboxAssignments.get(u.id) || null,
           assignedRoles: roles.map(r => r.roleName || r.roleId),
           overridesCount: overrides.length
         };
@@ -328,7 +469,8 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    const { username, password, role = "CASHIER", branchId, isActive = true } = req.body;
+    const { username, password, role = "CASHIER", branchId, isActive = true, cashboxId } = req.body;
+    const cleanCashboxId = typeof cashboxId === "string" && cashboxId.trim() ? cashboxId.trim() : null;
     const roleIds = req.body?.roleIds === undefined ? [] : req.body.roleIds;
 
     if (!tenantId) {
@@ -414,9 +556,21 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       action: "CREATE",
       entity: "User",
       entityId: createdUser.id,
-      after: { username: createdUser.username, role: createdUser.role, branchId, isActive },
+      after: { username: createdUser.username, role: createdUser.role, branchId, isActive, cashboxId: cleanCashboxId },
       ipAddress: req.ip || null
     });
+    if (cleanCashboxId) {
+      await recordRbacAuditLog({
+        tenantId,
+        branchId,
+        userId: authReq.user?.userId || null,
+        action: "CREATE",
+        entity: "UserCashboxAssignment",
+        entityId: createdUser.id,
+        after: { cashboxId: cleanCashboxId },
+        ipAddress: req.ip || null
+      });
+    }
     res.status(201).json({
       success: true,
       data: {
@@ -424,6 +578,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
         username: createdUser.username,
         role: createdUser.role,
         branchId,
+        cashboxId: cleanCashboxId,
         isActive,
         createdAt: createdUser.createdAt
       },
@@ -702,13 +857,26 @@ router.put("/users/:id/manage", async (req, res: Response) => {
       action: "UPDATE",
       entity: "User",
       entityId: id,
-      after: { username, isActive, branchId, roleIds: desiredRoleIds, overridesCount: desiredOverrides.size },
+      after: { username, isActive, branchId, roleIds: desiredRoleIds, overridesCount: desiredOverrides.size, ...(typeof cashboxId === "string" && cashboxId.trim() ? { cashboxId: cashboxId.trim() } : {}) },
       ipAddress: req.ip || null
     });
+    const cleanCashboxId = typeof cashboxId === "string" && cashboxId.trim() ? cashboxId.trim() : undefined;
+    if (cleanCashboxId) {
+      await recordRbacAuditLog({
+        tenantId,
+        branchId,
+        userId: authReq.user?.userId || null,
+        action: "UPDATE",
+        entity: "UserCashboxAssignment",
+        entityId: id,
+        after: { cashboxId: cleanCashboxId },
+        ipAddress: req.ip || null
+      });
+    }
     return res.json({
       success: true,
       message: "تم حفظ بيانات الموظف وحالته ودوره وفرعه واستثناءاته في عملية واحدة.",
-      data: { id, username, isActive, branchId, roleIds: desiredRoleIds, overrides: Object.fromEntries(desiredOverrides) }
+      data: { id, username, isActive, branchId, ...(cleanCashboxId ? { cashboxId: cleanCashboxId } : {}), roleIds: desiredRoleIds, overrides: Object.fromEntries(desiredOverrides) }
     });
   } catch (error: any) {
     const status = error?.message === "EMPLOYEE_NOT_FOUND" || error?.message === "EMPLOYEE_MEMBERSHIP_NOT_FOUND" ? 404 :
