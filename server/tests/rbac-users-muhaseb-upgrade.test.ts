@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   userRolesCount: 0,
   activeAdminsCount: 1,
   transactionOptions: [] as any[],
+  transactionTail: Promise.resolve() as Promise<void>,
+  membershipActive: new Map<string, boolean>([["admin-1", true], ["admin-2", true], ["user-sales", true]]),
   targetMembershipRole: "TENANT_ADMIN",
   targetMembershipActive: true,
   targetPasswordHash: "",
@@ -90,7 +92,12 @@ vi.mock("../database/prisma.js", () => ({
     isConnected: () => true,
     $transaction: async (cb: (tx: any) => Promise<any>, options?: any) => {
       state.transactionOptions.push(options);
-      return cb({
+      const previous = state.transactionTail;
+      let release!: () => void;
+      state.transactionTail = new Promise<void>((resolve) => { release = resolve; });
+      await previous;
+      try {
+        return await cb({
       branchUser: {
         deleteMany: mocks.branchUserDeleteMany,
         create: mocks.branchUserCreate
@@ -107,14 +114,20 @@ vi.mock("../database/prisma.js", () => ({
         updateMany: vi.fn(async () => ({ count: 1 }))
       },
       tenantUser: {
-        findFirst: async () => ({ role: state.targetMembershipRole, isActive: state.targetMembershipActive }),
+        findFirst: async ({ where }: any) => ({
+          role: state.targetMembershipRole,
+          isActive: state.membershipActive.get(where?.userId) ?? state.targetMembershipActive
+        }),
         count: async () => state.activeAdminsCount,
         updateMany: mocks.tenantUserUpdateMany
       },
       customRole: {
         delete: vi.fn(async () => ({ id: "custom-role-1" }))
       }
-      });
+        });
+      } finally {
+        release();
+      }
     },
     user: {
       findFirst: async ({ where }: any) => {
@@ -265,6 +278,8 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     };
     state.auditLogs = [];
     state.transactionOptions = [];
+    state.transactionTail = Promise.resolve();
+    state.membershipActive = new Map([["admin-1", true], ["admin-2", true], ["user-sales", true]]);
     state.userRolesCount = 0;
     state.activeAdminsCount = 1;
     state.targetMembershipRole = "TENANT_ADMIN";
@@ -273,7 +288,13 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     state.userEffectivePerms.set("user-sales", new Set(["sales.invoice.view"]));
     state.userAllowedBranches.set("user-sales", ["branch-1"]);
     vi.clearAllMocks();
-    mocks.tenantUserUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.tenantUserUpdateMany.mockImplementation(async ({ where, data }: any) => {
+      if (data?.isActive === false) {
+        state.membershipActive.set(where.userId, false);
+        if (state.activeAdminsCount > 0) state.activeAdminsCount -= 1;
+      }
+      return { count: 1 };
+    });
     server = startServer();
     const addr = server.address() as { port: number };
     baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -383,18 +404,20 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     });
     expect(response.status).toBe(409);
     expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
+    expect(state.transactionOptions.some((options: any) => options?.isolationLevel === "Serializable")).toBe(true);
   });
 
-  it("Scenario 9b: refuses to demote the last active tenant administrator", async () => {
+  it("Scenario 9c: serializes concurrent admin deactivations so the last administrator remains active", async () => {
     state.targetMembershipRole = "TENANT_ADMIN";
-    state.activeAdminsCount = 1;
-    const response = await fetch(`${baseUrl}/api/organization/users/admin-1/manage`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: "main_admin", isActive: true, roleIds: ["sys-role-cashier"], branchId: "branch-1" })
-    });
-    expect(response.status).toBe(409);
-    expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
-    expect(state.transactionOptions.some((options: any) => options?.isolationLevel === "Serializable")).toBe(true);
+    state.activeAdminsCount = 2;
+    const results = await Promise.all([
+      fetch(`${baseUrl}/api/organization/users/admin-1/deactivate`, { method: "POST" }),
+      fetch(`${baseUrl}/api/organization/users/admin-2/deactivate`, { method: "POST" })
+    ]);
+    const statuses = results.map(response => response.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    expect(state.activeAdminsCount).toBe(1);
+    expect(state.transactionOptions.filter((options: any) => options?.isolationLevel === "Serializable")).toHaveLength(2);
   });
 
   it("Scenario 10: supports role compare, copy-from, restore-defaults, prevents self-escalation and in-use role deletion", async () => {
