@@ -21,6 +21,8 @@ on:
     branches: [main, feat/p1-and-rbac-upgrade-20261210]
     paths:
       - 'src/features/accounting/services/AccountingEngine.ts'
+      - 'src/database/repositories/AccountingRepository.ts'
+      - 'src/features/accounting/services/AccountingEngine.sales-tax.test.ts'
       - 'package-lock.json'
       - 'server/tests/purchase-lifecycle-financial-integrity.test.ts'
       - 'vitest.phase-c.config.ts'
