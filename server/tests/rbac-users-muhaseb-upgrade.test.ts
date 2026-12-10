@@ -418,8 +418,9 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: "sales_user", isActive: true, roleIds: ["sys-role-cashier"], branchId: "branch-1" })
     });
-    expect(response.status).toBe(409);
-    expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
+    const responseBody = await response.json();
+    expect(response.status, JSON.stringify(responseBody)).toBe(409);
+    expect(responseBody.error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
     expect(state.transactionOptions.some((options: any) => options?.isolationLevel === "Serializable")).toBe(true);
   });
 
