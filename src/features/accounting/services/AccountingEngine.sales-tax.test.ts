@@ -43,11 +43,12 @@ describe('AccountingEngine local SALE tax split', () => {
       name: 'Foreign inventory', type: 'ASSET', balance: 75, isActive: true
     } as any);
 
+    const foreignAccount = await db.accounts.get(foreignAccountId);
     const tx = {
       table: (name: string) => {
         if (name === 'journalEntries') return { add: vi.fn().mockResolvedValue('JE-CROSS-TENANT-ACCOUNT-001') };
         if (name === 'accounts') return {
-          get: vi.fn().mockResolvedValue(await db.accounts.get(foreignAccountId)),
+          get: vi.fn().mockResolvedValue(foreignAccount),
           update: vi.fn()
         };
         if (name === 'journalLines') return { add: vi.fn() };
