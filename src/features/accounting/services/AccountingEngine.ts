@@ -33,27 +33,64 @@ export class AccountingEngine {
     return (purchase.items || []).reduce((acc, item) => acc + ((item.qty ?? 0) * (item.price ?? 0)), 0);
   }
 
-  static async getCoreAccount(type: 'CASH' | 'BANK' | 'RECEIVABLE' | 'PAYABLE' | 'INVENTORY' | 'SALES_REVENUE' | 'TAX_PAYABLE' | 'COGS' | 'EXPENSE'): Promise<string> {
+  static async getCoreAccount(
+    type: 'CASH' | 'BANK' | 'RECEIVABLE' | 'PAYABLE' | 'INVENTORY' | 'SALES_REVENUE' | 'TAX_PAYABLE' | 'COGS' | 'EXPENSE',
+    tenantId?: string
+  ): Promise<string> {
+    if (!tenantId?.trim()) throw new AccountingError({
+      message: 'Trusted tenant context is required to resolve a core account.',
+      arabicMessage: 'يلزم سياق مؤسسة موثوق لتحديد الحساب المحاسبي الأساسي.',
+      module: 'ACCOUNTING', metadata: { accountType: type }
+    });
+    const definitions: Record<string, { code: string; type: string; match: RegExp }> = {
+      CASH: { code: '101', type: 'ASSET', match: /cash|صندوق|نقد/i },
+      BANK: { code: '104', type: 'ASSET', match: /bank|بنك|بنوك/i },
+      RECEIVABLE: { code: '103', type: 'ASSET', match: /receivable|customer|عميل|ذمم مدينة/i },
+      INVENTORY: { code: '102', type: 'ASSET', match: /inventory|stock|مخزون/i },
+      PAYABLE: { code: '201', type: 'LIABILITY', match: /payable|supplier|vendor|مورد|ذمم دائنة/i },
+      TAX_PAYABLE: { code: '202', type: 'LIABILITY', match: /tax|vat|ضريب|زكاة/i },
+      SALES_REVENUE: { code: '401', type: 'REVENUE', match: /sales|revenue|مبيعات|إيراد/i },
+      COGS: { code: '501', type: 'EXPENSE', match: /cogs|cost of goods|تكلفة البضاعة/i },
+      EXPENSE: { code: '502', type: 'EXPENSE', match: /expense|مصروف/i }
+    };
+    const definition = definitions[type];
+    if (!definition) throw new AccountingError({ message: `Unknown core account type: ${type}`, arabicMessage: 'نوع الحساب الأساسي غير معروف.', module: 'ACCOUNTING' });
+    const tenantAccounts = await db.accounts.where('tenantId').equals(tenantId).toArray();
+    let configured: any;
     try {
       const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
-      if (setting) return typeof setting === 'string' ? setting : setting.value || setting;
-    } catch (e) {
-      console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, e);
+      configured = typeof setting === 'string' ? setting : setting?.value;
+    } catch (error) { console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, error); }
+    if (configured) {
+      const code = String(configured).trim().toUpperCase().replace(/^ACC-/, '');
+      const matches = tenantAccounts.filter((account: any) =>
+        account.tenantId === tenantId && account.isActive !== false &&
+        (account.id === configured || String(account.code ?? '').trim().toUpperCase() === code)
+      );
+      if (matches.length === 1) return matches[0].id;
+      throw new AccountingError({
+        message: matches.length > 1 ? `Configured ${type} account is ambiguous within the active tenant.` : `Configured ${type} account is not owned by the active tenant.`,
+        arabicMessage: 'الحساب المحدد في الإعدادات غير موجود أو غير محدد بشكل فريد داخل المؤسسة الحالية.',
+        module: 'ACCOUNTING', metadata: { tenantId, accountType: type, matchingAccountCount: matches.length }
+      });
     }
-
-    // Fallback to defaults if not configured
-    const defaults: Record<string, string> = {
-      CASH: 'ACC-101',
-      BANK: 'ACC-104',
-      RECEIVABLE: 'ACC-103',
-      PAYABLE: 'ACC-201',
-      INVENTORY: 'ACC-102',
-      SALES_REVENUE: 'ACC-401',
-      TAX_PAYABLE: 'ACC-202',
-      COGS: 'ACC-501',
-      EXPENSE: 'ACC-502'
-    };
-    return defaults[type] || '';
+    const active = tenantAccounts.filter((account: any) =>
+      account.tenantId === tenantId && account.isActive !== false &&
+      String(account.type ?? account.account_type ?? '').toUpperCase() === definition.type
+    );
+    const exact = active.filter((account: any) => {
+      const code = String(account.code ?? '').trim().toUpperCase();
+      return code === definition.code || code === `ACC-${definition.code}`;
+    });
+    const candidates = exact.length ? exact : active.filter((account: any) =>
+      definition.match.test(String(account.name ?? account.account_name ?? ''))
+    );
+    if (candidates.length !== 1 || !candidates[0]?.id) throw new AccountingError({
+      message: candidates.length === 0 ? `No tenant-owned active ${type} account is configured.` : `Multiple tenant-owned active ${type} accounts are ambiguous.`,
+      arabicMessage: candidates.length === 0 ? 'لا يوجد حساب أساسي نشط ومملوك للمؤسسة الحالية.' : 'يوجد أكثر من حساب مرشح لهذا النوع؛ يلزم تحديد الحساب المعتمد صراحةً.',
+      module: 'ACCOUNTING', metadata: { tenantId, accountType: type, matchingAccountCount: candidates.length }
+    });
+    return candidates[0].id;
   }
 
   static async seedAccounts() {
@@ -61,11 +98,12 @@ export class AccountingEngine {
   }
 
   static async generateSalesEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const arAcc = await this.getCoreAccount('RECEIVABLE');
-    const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
-    const cogsAcc = await this.getCoreAccount('COGS');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+    const tenantId = (sale as any).tenantId;
+    const cashAcc = await this.getCoreAccount('CASH', tenantId);
+    const arAcc = await this.getCoreAccount('RECEIVABLE', tenantId);
+    const revenueAcc = await this.getCoreAccount('SALES_REVENUE', tenantId);
+    const cogsAcc = await this.getCoreAccount('COGS', tenantId);
+    const invAcc = await this.getCoreAccount('INVENTORY', tenantId);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');
@@ -101,7 +139,6 @@ export class AccountingEngine {
     const baseTax = new Decimal(String(baseTaxRaw)).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
     const baseAmount = baseRevenue.plus(baseTax).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
 
-    const tenantId = (sale as any).tenantId;
     const branchId = (sale as any).branchId;
 
     // Resolve tax payable strictly from the active tenant's own chart of accounts.
@@ -207,9 +244,10 @@ export class AccountingEngine {
   }
 
   static async generatePurchaseEntry(purchase: Purchase): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const apAcc = await this.getCoreAccount('PAYABLE');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+    const tenantId = (purchase as any).tenantId;
+    const cashAcc = await this.getCoreAccount('CASH', tenantId);
+    const apAcc = await this.getCoreAccount('PAYABLE', tenantId);
+    const invAcc = await this.getCoreAccount('INVENTORY', tenantId);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');
@@ -219,7 +257,6 @@ export class AccountingEngine {
     const rawTotal = (purchase as any).totalAmount ?? (purchase as any).finalTotal ?? (purchase as any).total ?? 0;
     const { baseAmount } = await CurrencyService.convertToBase(rawTotal, currencyCode, purchase.date || new Date().toISOString());
 
-    const tenantId = (purchase as any).tenantId;
     const branchId = (purchase as any).branchId;
 
     // Debit Inventory
@@ -254,11 +291,12 @@ export class AccountingEngine {
   }
 
   static async generateReturnEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const arAcc = await this.getCoreAccount('RECEIVABLE');
-    const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
-    const cogsAcc = await this.getCoreAccount('COGS');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+    const tenantId = (sale as any).tenantId;
+    const cashAcc = await this.getCoreAccount('CASH', tenantId);
+    const arAcc = await this.getCoreAccount('RECEIVABLE', tenantId);
+    const revenueAcc = await this.getCoreAccount('SALES_REVENUE', tenantId);
+    const cogsAcc = await this.getCoreAccount('COGS', tenantId);
+    const invAcc = await this.getCoreAccount('INVENTORY', tenantId);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');
@@ -267,7 +305,6 @@ export class AccountingEngine {
     const rawTotal = (sale as any).totalAmount ?? (sale as any).finalTotal ?? (sale as any).total ?? 0;
     const { baseAmount } = await CurrencyService.convertToBase(rawTotal, currencyCode, sale.date || new Date().toISOString());
 
-    const tenantId = (sale as any).tenantId;
     const branchId = (sale as any).branchId;
 
     // Reverse Revenue: Debit Revenue, Credit Cash/AR
@@ -313,9 +350,10 @@ export class AccountingEngine {
   }
 
   static async generatePurchaseReturnEntry(purchase: Purchase): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const apAcc = await this.getCoreAccount('PAYABLE');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+    const tenantId = (purchase as any).tenantId;
+    const cashAcc = await this.getCoreAccount('CASH', tenantId);
+    const apAcc = await this.getCoreAccount('PAYABLE', tenantId);
+    const invAcc = await this.getCoreAccount('INVENTORY', tenantId);
 
     const lines: JournalLine[] = [];
     const entryId = `JE-${Date.now()}`;
@@ -323,13 +361,14 @@ export class AccountingEngine {
     const currencyCode = (purchase as any).currencyCode || CurrencyService.getCurrentCurrencyCode();
     const { baseAmount } = await CurrencyService.convertToBase(purchase.totalAmount || purchase.finalTotal || 0, currencyCode, purchase.date || new Date().toISOString());
 
+    const branchId = (purchase as any).branchId;
     // Debit Cash or Payable, Credit Inventory
     if (purchase.status === 'PAID') {
-      lines.push(await this.createLine(entryId, cashAcc, baseAmount, 0));
+      lines.push(await this.createLine(entryId, cashAcc, baseAmount, 0, tenantId, branchId));
     } else {
-      lines.push(await this.createLine(entryId, apAcc, baseAmount, 0));
+      lines.push(await this.createLine(entryId, apAcc, baseAmount, 0, tenantId, branchId));
     }
-    lines.push(await this.createLine(entryId, invAcc, 0, baseAmount));
+    lines.push(await this.createLine(entryId, invAcc, 0, baseAmount, tenantId, branchId));
 
     this.validateEntryBalance(lines);
 
@@ -343,6 +382,8 @@ export class AccountingEngine {
       status: 'Posted',
       sourceId: purchase.id,
       sourceType: 'PURCHASE_RETURN',
+      tenantId,
+      branchId,
       lines,
       created_at: new Date().toISOString(),
       lastModified: new Date().toISOString()
@@ -360,10 +401,10 @@ export class AccountingEngine {
     tenantId?: string;
     branchId?: string;
   }): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const bankAcc = await this.getCoreAccount('BANK');
-    const arAcc = await this.getCoreAccount('RECEIVABLE');
-    const apAcc = await this.getCoreAccount('PAYABLE');
+    const cashAcc = await this.getCoreAccount('CASH', params.tenantId);
+    const bankAcc = await this.getCoreAccount('BANK', params.tenantId);
+    const arAcc = await this.getCoreAccount('RECEIVABLE', params.tenantId);
+    const apAcc = await this.getCoreAccount('PAYABLE', params.tenantId);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');

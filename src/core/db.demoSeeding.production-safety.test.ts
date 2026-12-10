@@ -56,9 +56,21 @@ describe('PharmaFlowDB.init demo seed safety', () => {
     expect(await database.invoices.get('INV-1002')).toBeUndefined();
 
     // Required operational defaults remain available; no fictional stock or invoices are created.
-    expect(await database.accounts.count()).toBe(3);
-    expect(await database.accounts.get('acc-cash')).toBeDefined();
+    expect(await database.accounts.count()).toBe(9);
+    expect(await database.accounts.get('core-tenant-demo-seed-test-102')).toMatchObject({ code: '102', tenantId: 'tenant-demo-seed-test' });
     expect(await database.cashboxes.count()).toBe(1);
+  });
+
+  it('completes a legacy tenant chart without overwriting an existing account or its balance', async () => {
+    testDb = new PharmaFlowDB(`pharmaflow-demo-seed-legacy-${Math.random().toString(36).slice(2)}`);
+    await testDb.open();
+    await testDb.accounts.put({ id: 'acc-cash', code: '101', name: 'الصندوق القديم', type: 'ASSET', balance: 735, debit: 735, credit: 0, tenantId: 'tenant-demo-seed-test', isActive: true } as any);
+    await testDb.init();
+    await testDb.init();
+    expect(await testDb.accounts.count()).toBe(9);
+    expect(await testDb.accounts.get('acc-cash')).toMatchObject({ balance: 735, debit: 735, credit: 0 });
+    expect(await testDb.accounts.get('core-tenant-demo-seed-test-102')).toMatchObject({ code: '102', tenantId: 'tenant-demo-seed-test' });
+    expect(await testDb.accounts.get('core-tenant-demo-seed-test-201')).toMatchObject({ code: '201', tenantId: 'tenant-demo-seed-test' });
   });
 
   it('seeds demo products and invoices only when explicitly enabled in development mode', async () => {

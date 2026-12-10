@@ -132,11 +132,15 @@ router.post("/branches", requirePermission("branches.create"), async (req, res: 
       return;
     }
     const created = await (prisma as any).$transaction(async (tx: any) => {
-      const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
-      if (!limits.allowed) throw new Error(`SUBSCRIPTION_LIMIT:${limits.reason || "الاشتراك غير صالح."}`);
-      const branchCount = await tx.branch.count({ where: { tenantId } });
-      if (limits.maxBranches !== -1 && branchCount >= limits.maxBranches) {
-        throw new Error(`SUBSCRIPTION_LIMIT:وصلت المؤسسة إلى الحد الأقصى للفروع في باقة ${limits.planCode} (${limits.maxBranches}). يرجى ترقية الاشتراك.`);
+      const actorUserId = authReq.user?.userId || authReq.user?.id;
+      const isVerifiedPlatformOwner = await SaasService.isPlatformOwner(actorUserId, tx);
+      if (!isVerifiedPlatformOwner) {
+        const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
+        if (!limits.allowed) throw new Error(`SUBSCRIPTION_LIMIT:${limits.reason || "الاشتراك غير صالح."}`);
+        const branchCount = await tx.branch.count({ where: { tenantId } });
+        if (limits.maxBranches !== -1 && branchCount >= limits.maxBranches) {
+          throw new Error(`SUBSCRIPTION_LIMIT:وصلت المؤسسة إلى الحد الأقصى للفروع في باقة ${limits.planCode} (${limits.maxBranches}). يرجى ترقية الاشتراك.`);
+        }
       }
       return tx.branch.create({
         data: {
@@ -349,11 +353,15 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
 
     const passwordHash = await bcrypt.hash(password, 10);
     const createdUser = await (prisma as any).$transaction(async (tx: any) => {
-      const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
-      if (!limits.allowed) throw new Error(`SUBSCRIPTION_LIMIT:${limits.reason || "الاشتراك غير صالح."}`);
-      const userCount = await tx.user.count({ where: { tenantUsers: { some: { tenantId } } } });
-      if (limits.maxUsers !== -1 && userCount >= limits.maxUsers) {
-        throw new Error(`SUBSCRIPTION_LIMIT:وصلت المؤسسة إلى الحد الأقصى للمستخدمين في باقة ${limits.planCode} (${limits.maxUsers}). يرجى ترقية الاشتراك.`);
+      const actorUserId = authReq.user?.userId || authReq.user?.id;
+      const isVerifiedPlatformOwner = await SaasService.isPlatformOwner(actorUserId, tx);
+      if (!isVerifiedPlatformOwner) {
+        const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
+        if (!limits.allowed) throw new Error(`SUBSCRIPTION_LIMIT:${limits.reason || "الاشتراك غير صالح."}`);
+        const userCount = await tx.user.count({ where: { tenantUsers: { some: { tenantId } } } });
+        if (limits.maxUsers !== -1 && userCount >= limits.maxUsers) {
+          throw new Error(`SUBSCRIPTION_LIMIT:وصلت المؤسسة إلى الحد الأقصى للمستخدمين في باقة ${limits.planCode} (${limits.maxUsers}). يرجى ترقية الاشتراك.`);
+        }
       }
       const branch = await tx.branch.findFirst({
         where: { id: branchId, tenantId, isActive: true },

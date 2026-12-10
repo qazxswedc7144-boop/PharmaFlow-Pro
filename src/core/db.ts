@@ -1978,13 +1978,38 @@ export class PharmaFlowDB extends Dexie {
         }
       }
       
-      const count = await this.accounts.count().catch(() => 0);
-      if (count === 0) {
-        await this.accounts.bulkPut([
-          { id: 'acc-cash', code: '101', name: 'الصندوق الرئيسي', type: 'ASSET', balance: 0, isSystem: true, isActive: true, balance_type: 'DEBIT', balanceType: 'DEBIT', debit: 0, credit: 0, updatedAt: new Date().toISOString() },
-          { id: 'acc-sales', code: '401', name: 'إيرادات المبيعات', type: 'REVENUE', balance: 0, isSystem: true, isActive: true, balance_type: 'CREDIT', balanceType: 'CREDIT', debit: 0, credit: 0, updatedAt: new Date().toISOString() },
-          { id: 'acc-cogs', code: '501', name: 'تكلفة البضاعة المباعة', type: 'EXPENSE', balance: 0, isSystem: true, isActive: true, balance_type: 'DEBIT', balanceType: 'DEBIT', debit: 0, credit: 0, updatedAt: new Date().toISOString() }
-        ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Accounts seed warning:', err));
+      // Idempotently complete the core chart for this tenant only. Dexie's
+      // primary key is global, so new IDs include the tenant. Existing rows
+      // and balances are never overwritten.
+      const coreDefinitions = [
+        { code: '101', name: 'الصندوق الرئيسي', type: 'ASSET', balanceType: 'DEBIT', match: /cash|صندوق|نقد/i },
+        { code: '104', name: 'البنك', type: 'ASSET', balanceType: 'DEBIT', match: /bank|بنك|بنوك/i },
+        { code: '103', name: 'العملاء والذمم المدينة', type: 'ASSET', balanceType: 'DEBIT', match: /receivable|customer|عميل|ذمم مدينة/i },
+        { code: '102', name: 'المخزون السلعي', type: 'ASSET', balanceType: 'DEBIT', match: /inventory|stock|مخزون/i },
+        { code: '201', name: 'الموردون والذمم الدائنة', type: 'LIABILITY', balanceType: 'CREDIT', match: /payable|supplier|vendor|مورد|ذمم دائنة/i },
+        { code: '202', name: 'الضريبة المستحقة', type: 'LIABILITY', balanceType: 'CREDIT', match: /tax|vat|ضريب|زكاة/i },
+        { code: '401', name: 'إيرادات المبيعات', type: 'REVENUE', balanceType: 'CREDIT', match: /sales|revenue|مبيعات|إيراد/i },
+        { code: '501', name: 'تكلفة البضاعة المباعة', type: 'EXPENSE', balanceType: 'DEBIT', match: /cogs|cost of goods|تكلفة البضاعة/i },
+        { code: '502', name: 'المصروفات', type: 'EXPENSE', balanceType: 'DEBIT', match: /expense|مصروف/i }
+      ];
+      const tenantAccounts = await this.accounts.where('tenantId').equals(activeTenantId).toArray();
+      const missingCoreAccounts = coreDefinitions.filter(definition => !tenantAccounts.some((account: any) => {
+        if (account.tenantId !== activeTenantId) return false;
+        const code = String(account.code ?? '').trim().toUpperCase();
+        const type = String(account.type ?? account.account_type ?? '').toUpperCase();
+        const name = String(account.name ?? account.account_name ?? '');
+        return code === definition.code || code === `ACC-${definition.code}` ||
+          (type === definition.type && definition.match.test(name));
+      })).map(definition => ({
+        id: `core-${encodeURIComponent(activeTenantId)}-${definition.code}`,
+        code: definition.code, name: definition.name, type: definition.type,
+        balance: 0, isSystem: true, isActive: true,
+        balance_type: definition.balanceType, balanceType: definition.balanceType,
+        debit: 0, credit: 0, tenantId: activeTenantId, updatedAt: new Date().toISOString()
+      }));
+      for (const account of missingCoreAccounts) {
+        try { await this.accounts.add(account as any); }
+        catch (error: any) { if (error?.name !== 'ConstraintError') throw error; }
       }
 
       // Seed the default cashbox without changing existing user or cash movement records.

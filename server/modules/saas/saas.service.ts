@@ -113,13 +113,12 @@ export class SaasService {
     }
   }
 
-  static async isPlatformOwner(userId?: string): Promise<boolean> {
-    if (!userId) return false;
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true, isActive: true },
-    });
-    return Boolean(user?.isActive && user.role === "PLATFORM_OWNER");
+  static async isPlatformOwner(userId?: string, client: PrismaLike = prisma): Promise<boolean> {
+    if (!userId || !client?.user?.findUnique) return false;
+    try {
+      const user = await client.user.findUnique({ where: { id: userId }, select: { role: true, isActive: true } });
+      return user?.role === "PLATFORM_OWNER" && user.isActive === true;
+    } catch { return false; }
   }
 
   static async activateSubscription(input: {
