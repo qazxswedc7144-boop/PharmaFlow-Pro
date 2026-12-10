@@ -260,12 +260,26 @@ export class RoleService {
       if (!prisma.$transaction) {
         throw new Error("ROLE_DELETE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
       }
+      if ((prisma as any).userRole && typeof (prisma as any).userRole.count === "function") {
+        const assignedCount = await (prisma as any).userRole.count({
+          where: { tenantId, roleId }
+        });
+        if (assignedCount > 0) {
+          throw new Error("ROLE_IN_USE: لا يمكن حذف دور مرتبط بمستخدمين حاليين. قم بنقل المستخدمين إلى دور آخر أولاً.");
+        }
+      }
       try {
         await prisma.$transaction((tx: any) => tx.customRole.delete({
           where: { id_tenantId: { id: roleId, tenantId } }
         }));
       } catch (err) {
         throw new Error(`ROLE_DELETE_PERSISTENCE_FAILED: ${(err as Error).message}`);
+      }
+    } else {
+      for (const [key, bindings] of this.inMemoryUserRoles.entries()) {
+        if (key.startsWith(`${tenantId}:`) && bindings.some((b) => b.roleId === roleId)) {
+          throw new Error("ROLE_IN_USE: لا يمكن حذف دور مرتبط بمستخدمين حاليين. قم بنقل المستخدمين إلى دور آخر أولاً.");
+        }
       }
     }
 

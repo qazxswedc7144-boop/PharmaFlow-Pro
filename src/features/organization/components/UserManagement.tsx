@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   Users, UserPlus, Search, Shield, Building2, 
   CheckCircle2, XCircle, Sliders, 
-  X, Check, AlertCircle, RefreshCw
+  X, Check, AlertCircle, RefreshCw, KeyRound, Clock, RotateCcw
 } from 'lucide-react';
 import { TenantUserItem, RoleItem, PermissionBreakdownItem } from '../types';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
@@ -50,6 +50,9 @@ export const UserManagement: React.FC = () => {
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [branches, setBranches] = useState<Array<{ id: string; name: string; code: string; isActive: boolean }>>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
+  const [branchFilter, setBranchFilter] = useState<string>('ALL');
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -69,6 +72,13 @@ export const UserManagement: React.FC = () => {
   const [selectedUserActive, setSelectedUserActive] = useState(true);
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
+  const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>([]);
+
+  // Password reset modal state
+  const [passwordTargetUser, setPasswordTargetUser] = useState<TenantUserItem | null>(null);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
   const [isSavingUser, setIsSavingUser] = useState(false);
 
   const fetchUsersAndRoles = async () => {
@@ -142,6 +152,10 @@ export const UserManagement: React.FC = () => {
     const assignedRoleIds = roles.filter(role => assignedNames.includes(role.name) || assignedNames.includes(role.id)).map(role => role.id);
     setSelectedUserRoles(assignedRoleIds);
     setSelectedBranchId(user.branchId || '');
+    const initialBranches = Array.isArray(user.branchIds) && user.branchIds.length > 0
+      ? user.branchIds
+      : (user.branchId ? [user.branchId] : []);
+    setSelectedBranchIds(initialBranches);
     setUserOverrides({});
     setPermissionBreakdown([]);
     setPermissionBreakdownLoaded(false);
@@ -194,11 +208,13 @@ export const UserManagement: React.FC = () => {
           (effect === 'ALLOW' || effect === 'DENY')
         )
       );
+      const effectiveBranchIds = Array.from(new Set([selectedBranchId, ...selectedBranchIds].filter(Boolean)));
       const managePayload: Record<string, unknown> = {
         username: selectedUsername.trim(),
         isActive: selectedUserActive,
         roleIds: selectedUserRoles,
-        branchId: selectedBranchId
+        branchId: selectedBranchId,
+        branchIds: effectiveBranchIds
       };
       // If the breakdown failed to load, omit overrides so the server preserves existing exceptions.
       if (permissionBreakdownLoaded) managePayload.overrides = safeOverrides;
@@ -213,11 +229,78 @@ export const UserManagement: React.FC = () => {
     }
   };
 
-  const filteredUsers = users.filter(u =>
-    u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    u.role.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (u.branchName && u.branchName.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTargetUser) return;
+    if (resetNewPassword.length < 6) {
+      setFeedback({ type: 'error', message: 'كلمة المرور يجب ألا تقل عن 6 أحرف.' });
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setFeedback({ type: 'error', message: 'كلمتا المرور غير متطابقتين.' });
+      return;
+    }
+    setIsResettingPassword(true);
+    try {
+      const response = await unifiedTransport.put<any>(`/api/organization/users/${passwordTargetUser.id}/password`, {
+        newPassword: resetNewPassword
+      });
+      if (!response?.success) throw new Error(response?.error || 'فشل تغيير كلمة المرور');
+      setFeedback({ type: 'success', message: `تمت إعادة تعيين كلمة مرور (${passwordTargetUser.username}) بنجاح.` });
+      setPasswordTargetUser(null);
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'فشل إعادة تعيين كلمة المرور' });
+    } finally {
+      setIsResettingPassword(false);
+    }
+  };
+
+  const handleRestoreUserDefaults = async () => {
+    if (!selectedUser) return;
+    if (!window.confirm(`هل تريد إزالة جميع الاستثناءات الفردية واستعادة الصلاحيات الافتراضية لـ ${selectedUser.username}؟`)) return;
+    setIsSavingUser(true);
+    try {
+      const response = await unifiedTransport.post<any>(`/api/rbac/users/${selectedUser.id}/restore-defaults`, {});
+      if (!response?.success) throw new Error(response?.error || 'تعذر استعادة الصلاحيات الافتراضية');
+      setUserOverrides({});
+      setFeedback({ type: 'success', message: 'تمت استعادة الصلاحيات الافتراضية للمستخدم بنجاح.' });
+      await openUserDrawer(selectedUser);
+      await fetchUsersAndRoles();
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'فشل استعادة الصلاحيات الافتراضية' });
+    } finally {
+      setIsSavingUser(false);
+    }
+  };
+
+  const formatLastLogin = (val?: string | Date | null) => {
+    if (!val) return 'لم يسجل دخول بعد';
+    try {
+      return new Date(val).toLocaleString('ar-YE', { dateStyle: 'medium', timeStyle: 'short' });
+    } catch {
+      return String(val);
+    }
+  };
+
+  const filteredUsers = users.filter(u => {
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch = !q ||
+      u.username.toLowerCase().includes(q) ||
+      u.role.toLowerCase().includes(q) ||
+      (u.branchName && u.branchName.toLowerCase().includes(q));
+    const matchesStatus = statusFilter === 'ALL' ||
+      (statusFilter === 'ACTIVE' && u.isActive) ||
+      (statusFilter === 'INACTIVE' && !u.isActive);
+    const matchesBranch = branchFilter === 'ALL' ||
+      u.branchId === branchFilter ||
+      (Array.isArray(u.branchIds) && u.branchIds.includes(branchFilter));
+    const matchesRole = roleFilter === 'ALL' ||
+      u.role === roleFilter ||
+      (Array.isArray(u.assignedRoles) && u.assignedRoles.includes(roleFilter));
+    return matchesSearch && matchesStatus && matchesBranch && matchesRole;
+  });
   const permissionSections = permissionBreakdown.reduce((groups, permission) => {
     const moduleLabels: Record<string, string> = {
       sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'الحسابات',
@@ -285,6 +368,44 @@ export const UserManagement: React.FC = () => {
         </div>
       </div>
 
+      {/* Advanced Filters Bar */}
+      <div className="bg-white p-3 rounded-2xl border border-slate-100 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <select
+          aria-label="تصفية حسب الحالة"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE')}
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
+        >
+          <option value="ALL">جميع الحالات ({users.length})</option>
+          <option value="ACTIVE">النشطون فقط ({users.filter(u => u.isActive).length})</option>
+          <option value="INACTIVE">المعطلون فقط ({users.filter(u => !u.isActive).length})</option>
+        </select>
+
+        <select
+          aria-label="تصفية حسب الفرع"
+          value={branchFilter}
+          onChange={(e) => setBranchFilter(e.target.value)}
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
+        >
+          <option value="ALL">جميع الفروع</option>
+          {branches.map(branch => (
+            <option key={branch.id} value={branch.id}>{branch.name}</option>
+          ))}
+        </select>
+
+        <select
+          aria-label="تصفية حسب الدور"
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value)}
+          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700"
+        >
+          <option value="ALL">جميع الأدوار الوظيفية</option>
+          {roles.map(role => (
+            <option key={role.id} value={role.name}>{role.name}</option>
+          ))}
+        </select>
+      </div>
+
       {/* Users Table / Card list */}
       <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
         <div className="divide-y divide-slate-100">
@@ -333,6 +454,17 @@ export const UserManagement: React.FC = () => {
                           {user.overridesCount} استثناءات خاصة
                         </span>
                       ) : null}
+
+                      {Array.isArray(user.branchIds) && user.branchIds.length > 1 ? (
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                          +{user.branchIds.length - 1} فروع إضافية
+                        </span>
+                      ) : null}
+
+                      <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                        <Clock size={10} />
+                        <span>آخر دخول: {formatLastLogin(user.lastLoginAt)}</span>
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -344,6 +476,20 @@ export const UserManagement: React.FC = () => {
                   >
                     <Sliders size={13} />
                     <span>تخصيص الصلاحيات</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordTargetUser(user);
+                      setResetNewPassword('');
+                      setResetConfirmPassword('');
+                    }}
+                    className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors"
+                    title="إعادة تعيين كلمة المرور"
+                  >
+                    <KeyRound size={13} />
+                    <span>كلمة المرور</span>
                   </button>
 
                   <button
@@ -483,19 +629,74 @@ export const UserManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Single branch assignment */}
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60">
-                <label className="block text-xs font-black text-slate-700 mb-2">الفرع الوحيد المخصص للموظف</label>
-                <select
-                  value={selectedBranchId}
-                  onChange={(e) => setSelectedBranchId(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
-                >
-                  <option value="">اختر فرعاً واحداً</option>
-                  {branches.map(branch => (
-                    <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
-                  ))}
-                </select>
+              {/* Multi-branch operational scope */}
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60 space-y-3">
+                <div>
+                  <label className="block text-xs font-black text-slate-700 mb-2">الفرع الرئيسي الافتراضي للموظف</label>
+                  <select
+                    value={selectedBranchId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedBranchId(val);
+                      if (val && !selectedBranchIds.includes(val)) {
+                        setSelectedBranchIds((prev) => [...prev, val]);
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                  >
+                    <option value="">اختر الفرع الرئيسي</option>
+                    {branches.map(branch => (
+                      <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
+                    ))}
+                  </select>
+                </div>
+
+                {branches.length > 1 && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[11px] font-black text-slate-600">الفروع المصرح للموظف بالوصول إليها ({selectedBranchIds.length}/{branches.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedBranchIds.length === branches.length) {
+                            setSelectedBranchIds(selectedBranchId ? [selectedBranchId] : []);
+                          } else {
+                            setSelectedBranchIds(branches.map(b => b.id));
+                          }
+                        }}
+                        className="text-[10px] font-bold text-emerald-700 hover:underline"
+                      >
+                        {selectedBranchIds.length === branches.length ? 'الاقتصار على الفرع الرئيسي' : 'منح الوصول لجميع الفروع'}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {branches.map(branch => {
+                        const checked = selectedBranchIds.includes(branch.id) || branch.id === selectedBranchId;
+                        const isPrimary = branch.id === selectedBranchId;
+                        return (
+                          <label
+                            key={branch.id}
+                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
+                              checked ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-white border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={isPrimary}
+                              onChange={(e) => {
+                                if (e.target.checked) setSelectedBranchIds((prev) => Array.from(new Set([...prev, branch.id])));
+                                else setSelectedBranchIds((prev) => prev.filter(id => id !== branch.id));
+                              }}
+                              className="w-3.5 h-3.5 accent-[#1E4D4D]"
+                            />
+                            <span>{branch.name}{isPrimary ? ' (رئيسي)' : ''}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Role multi-selector */}
@@ -530,7 +731,20 @@ export const UserManagement: React.FC = () => {
               </div>
 
               <div>
-                <h4 className="text-xs font-black text-slate-700 mb-1">مصفوفة صلاحيات الموظف ومصدر كل صلاحية</h4>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <h4 className="text-xs font-black text-slate-700">
+                    مصفوفة صلاحيات الموظف ({permissionBreakdown.filter(p => (userOverrides[p.key] === 'DENY' ? false : userOverrides[p.key] === 'ALLOW' ? true : p.effective)).length} / {permissionBreakdown.length} ممنوحة)
+                  </h4>
+                  <button
+                    type="button"
+                    disabled={isSavingUser}
+                    onClick={handleRestoreUserDefaults}
+                    className="px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold flex items-center gap-1"
+                  >
+                    <RotateCcw size={11} />
+                    <span>استعادة الصلاحيات الافتراضية</span>
+                  </button>
+                </div>
                 <p className="text-[10px] text-slate-500 mb-2">يوضح المصدر الدور المانح أو استثناء ALLOW/DENY، والنتيجة الفعلية بعد تطبيق قاعدة DENY.</p>
                 <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
                   {permissionRows.map(({ sectionName, sectionPermissions, rows }) => (
@@ -630,6 +844,64 @@ export const UserManagement: React.FC = () => {
               </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+      {/* 6. Reset Password Modal */}
+      {passwordTargetUser && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl border border-slate-100">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-black text-slate-800">
+                إعادة تعيين كلمة المرور: {passwordTargetUser.username}
+              </h3>
+              <button type="button" onClick={() => setPasswordTargetUser(null)} className="text-slate-400 hover:text-slate-600">
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleResetPassword} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور الجديدة (6 أحرف على الأقل)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={resetNewPassword}
+                  onChange={(e) => setResetNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">تأكيد كلمة المرور الجديدة</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={resetConfirmPassword}
+                  onChange={(e) => setResetConfirmPassword(e.target.value)}
+                  autoComplete="new-password"
+                  className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
+                />
+              </div>
+              <p className="text-[10px] text-slate-400">سيتم تشفير كلمة المرور الجديدة وإنهاء جلسات الدخول السابقة للمستخدم تلقائياً.</p>
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordTargetUser(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={isResettingPassword}
+                  className="px-5 py-2 bg-[#1E4D4D] hover:bg-[#153838] text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                >
+                  {isResettingPassword ? 'جارٍ الحفظ...' : 'تحديث كلمة المرور'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

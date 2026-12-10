@@ -5,6 +5,7 @@ import { AuthorizationService } from "../services/rbac/authorization.service.js"
 import { UserIdentityContext } from "../services/rbac/types.js";
 import { resolveLockPermission, type InvoicePermissionAction } from "../services/rbac/route-permission.policy.js";
 import { authorizeInvoiceTypePermission } from "../services/rbac/route-permission.authorizer.js";
+import { recordRbacAuditLog } from "../services/rbac/rbac-audit.helper.js";
 
 export function requirePermission(permission: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -58,6 +59,21 @@ export function requirePermission(permission: string) {
     });
 
     if (!hasAccess) {
+      void recordRbacAuditLog({
+        tenantId: tenantId || authReq.user.tenantId || null,
+        branchId: branchId || null,
+        userId: authReq.user.userId || null,
+        action: "UPDATE",
+        entity: "AccessDenied",
+        entityId: permission,
+        after: {
+          result: "DENIED",
+          requiredPermission: permission,
+          method: req.method,
+          path: req.originalUrl || req.path
+        },
+        ipAddress: req.ip || null
+      });
       res.status(403).json({
         error: "PERMISSION_DENIED",
         message: `ليس لديك الصلاحية الكافية لتنفيذ هذا الإجراء (${permission}).`,

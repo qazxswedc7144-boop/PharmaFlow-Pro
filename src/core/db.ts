@@ -1978,14 +1978,9 @@ export class PharmaFlowDB extends Dexie {
         }
       }
       
-      const count = await this.accounts.count().catch(() => 0);
-      if (count === 0) {
-        await this.accounts.bulkPut([
-          { id: 'acc-cash', code: '101', name: 'الصندوق الرئيسي', type: 'ASSET', balance: 0, isSystem: true, isActive: true, balance_type: 'DEBIT', balanceType: 'DEBIT', debit: 0, credit: 0, updatedAt: new Date().toISOString() },
-          { id: 'acc-sales', code: '401', name: 'إيرادات المبيعات', type: 'REVENUE', balance: 0, isSystem: true, isActive: true, balance_type: 'CREDIT', balanceType: 'CREDIT', debit: 0, credit: 0, updatedAt: new Date().toISOString() },
-          { id: 'acc-cogs', code: '501', name: 'تكلفة البضاعة المباعة', type: 'EXPENSE', balance: 0, isSystem: true, isActive: true, balance_type: 'DEBIT', balanceType: 'DEBIT', debit: 0, credit: 0, updatedAt: new Date().toISOString() }
-        ].map(record => ({ ...record, tenantId: activeTenantId })) as any[]).catch((err) => console.warn('[DB] Accounts seed warning:', err));
-      }
+      await ensureCoreTenantAccounts(this, activeTenantId).catch((err) =>
+        console.warn('[DB] Accounts seed warning:', err)
+      );
 
       // Seed the default cashbox without changing existing user or cash movement records.
       const cashboxCount = await this.cashboxes.count().catch(() => 0);
@@ -3354,3 +3349,49 @@ export const db = dbProxy;
         isDbBlocked = true;
     }
 })();
+
+
+export const CORE_TENANT_ACCOUNT_TEMPLATES = [
+  { code: '101', canonicalId: 'ACC-101', name: 'الصندوق الرئيسي', type: 'ASSET', balanceType: 'DEBIT' },
+  { code: '102', canonicalId: 'ACC-102', name: 'المخزون السلعي', type: 'ASSET', balanceType: 'DEBIT' },
+  { code: '103', canonicalId: 'ACC-103', name: 'العملاء والمدينون', type: 'ASSET', balanceType: 'DEBIT' },
+  { code: '104', canonicalId: 'ACC-104', name: 'البنك', type: 'ASSET', balanceType: 'DEBIT' },
+  { code: '201', canonicalId: 'ACC-201', name: 'الموردون والدائنون', type: 'LIABILITY', balanceType: 'CREDIT' },
+  { code: '202', canonicalId: 'ACC-202', name: 'ضريبة القيمة المضافة المستحقة', type: 'LIABILITY', balanceType: 'CREDIT' },
+  { code: '401', canonicalId: 'ACC-401', name: 'إيرادات المبيعات', type: 'REVENUE', balanceType: 'CREDIT' },
+  { code: '501', canonicalId: 'ACC-501', name: 'تكلفة البضاعة المباعة', type: 'EXPENSE', balanceType: 'DEBIT' },
+  { code: '502', canonicalId: 'ACC-502', name: 'المصروفات التشغيلية', type: 'EXPENSE', balanceType: 'DEBIT' },
+] as const;
+
+export async function ensureCoreTenantAccounts(database: any, tenantId: string): Promise<void> {
+  if (!tenantId || !database?.accounts) return;
+  const existingRows = await database.accounts.where('tenantId').equals(tenantId).toArray().catch(() => []);
+  const existingCodes = new Set(existingRows.map((row: any) => String(row?.code || '').trim()));
+  const existingIds = new Set(existingRows.map((row: any) => String(row?.id || '').trim()));
+  const now = new Date().toISOString();
+
+  const missing = CORE_TENANT_ACCOUNT_TEMPLATES
+    .filter((tpl) => {
+      const scopedId = `${tenantId}::${tpl.canonicalId}`;
+      return !existingCodes.has(tpl.code) && !existingIds.has(scopedId) && !existingIds.has(tpl.canonicalId);
+    })
+    .map((tpl) => ({
+      id: `${tenantId}::${tpl.canonicalId}`,
+      code: tpl.code,
+      name: tpl.name,
+      type: tpl.type,
+      balance: 0,
+      isSystem: true,
+      isActive: true,
+      balance_type: tpl.balanceType,
+      balanceType: tpl.balanceType,
+      debit: 0,
+      credit: 0,
+      tenantId,
+      updatedAt: now,
+    }));
+
+  if (missing.length > 0) {
+    await database.accounts.bulkPut(missing as any[]);
+  }
+}

@@ -113,9 +113,11 @@ export class SaasService {
     }
   }
 
-  static async isPlatformOwner(userId?: string): Promise<boolean> {
+  static async isPlatformOwner(userId?: string, client: PrismaLike = prisma): Promise<boolean> {
     if (!userId) return false;
-    const user = await prisma.user.findUnique({
+    const userModel = client?.user || prisma.user;
+    if (!userModel || typeof userModel.findUnique !== "function") return false;
+    const user = await userModel.findUnique({
       where: { id: userId },
       select: { role: true, isActive: true },
     });
@@ -360,13 +362,24 @@ export class SaasService {
     };
   }
 
-  static async getTenantPlanLimits(tenantId: string, client: PrismaLike = prisma): Promise<{
+  static async getTenantPlanLimits(tenantId: string, client: PrismaLike = prisma, userId?: string): Promise<{
     allowed: boolean;
     planCode: string | null;
     maxBranches: number;
     maxUsers: number;
     reason?: string;
   }> {
+    // SaaS exemption is verified from the database user record inside the active transaction/client.
+    // This bypasses subscription plan caps only, never tenant isolation or RBAC permissions.
+    if (userId && (await this.isPlatformOwner(userId, client))) {
+      return {
+        allowed: true,
+        planCode: "ENTERPRISE",
+        maxBranches: -1,
+        maxUsers: -1,
+      };
+    }
+
     const subscription = await client.tenantSubscription.findFirst({
       where: { tenantId, isActive: true },
       include: { plan: true },

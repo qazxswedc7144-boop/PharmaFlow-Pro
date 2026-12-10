@@ -85,8 +85,8 @@ export const RoleManagement: React.FC = () => {
       await unifiedTransport.delete(`/api/rbac/roles/${role.id}`);
       setFeedback({ type: 'success', message: 'تم حذف الدور بنجاح.' });
       fetchRolesAndPermissions();
-    } catch {
-      setFeedback({ type: 'error', message: 'فشل حذف الدور' });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'فشل حذف الدور (قد يكون مرتبطاً بمستخدمين حاليين)' });
     }
   };
 
@@ -318,7 +318,27 @@ export const RoleManagement: React.FC = () => {
                 </div>
 
                 <div>
-                  <h4 className="text-xs font-black text-slate-700 mb-2">تحديد الصلاحيات الممنوحة</h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <h4 className="text-xs font-black text-slate-700">
+                      تحديد الصلاحيات الممنوحة ({selectedPermissions.length} / {Object.values(modulesGrouped).flat().length})
+                    </h4>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPermissions(Object.values(modulesGrouped).flat().map(p => p.key))}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-bold"
+                      >
+                        تحديد جميع الصلاحيات
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPermissions([])}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold"
+                      >
+                        إلغاء جميع الصلاحيات
+                      </button>
+                    </div>
+                  </div>
                   <div className="space-y-3">
                     {Object.entries(modulesGrouped).map(([modName, perms]) => (
                       <div key={modName} className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100">

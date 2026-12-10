@@ -1,4 +1,4 @@
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 import { configurationService } from '@/services/config/configurationService';
 import { AccountingEntry, JournalLine, Sale, Purchase, InvoiceItem, UnifiedInvoice } from '@/types';
 import { CurrencyService } from '@/services/localization/CurrencyService';
@@ -34,14 +34,6 @@ export class AccountingEngine {
   }
 
   static async getCoreAccount(type: 'CASH' | 'BANK' | 'RECEIVABLE' | 'PAYABLE' | 'INVENTORY' | 'SALES_REVENUE' | 'TAX_PAYABLE' | 'COGS' | 'EXPENSE'): Promise<string> {
-    try {
-      const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
-      if (setting) return typeof setting === 'string' ? setting : setting.value || setting;
-    } catch (e) {
-      console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, e);
-    }
-
-    // Fallback to defaults if not configured
     const defaults: Record<string, string> = {
       CASH: 'ACC-101',
       BANK: 'ACC-104',
@@ -53,7 +45,54 @@ export class AccountingEngine {
       COGS: 'ACC-501',
       EXPENSE: 'ACC-502'
     };
-    return defaults[type] || '';
+    const codes: Record<string, string> = {
+      CASH: '101',
+      BANK: '104',
+      RECEIVABLE: '103',
+      PAYABLE: '201',
+      INVENTORY: '102',
+      SALES_REVENUE: '401',
+      TAX_PAYABLE: '202',
+      COGS: '501',
+      EXPENSE: '502'
+    };
+
+    const activeTenantId = getCurrentUserSession()?.tenantId;
+    const tenantAccounts = activeTenantId && (db as any)?.accounts?.where
+      ? await (db as any).accounts.where('tenantId').equals(activeTenantId).toArray().catch(() => [])
+      : [];
+
+    try {
+      const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
+      if (setting) {
+        const configuredId = typeof setting === 'string' ? setting : setting.value || setting;
+        if (configuredId) {
+          if (tenantAccounts.length > 0) {
+            const owned = tenantAccounts.find((acc: any) => acc?.id === configuredId && acc?.tenantId === activeTenantId);
+            if (owned?.id) return owned.id;
+          } else {
+            return configuredId;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, e);
+    }
+
+    const canonicalId = defaults[type] || '';
+    const canonicalCode = codes[type] || '';
+
+    if (tenantAccounts.length > 0 && activeTenantId) {
+      const scopedId = `${activeTenantId}::${canonicalId}`;
+      const matched =
+        tenantAccounts.find((acc: any) => acc?.id === scopedId && acc?.tenantId === activeTenantId) ||
+        tenantAccounts.find((acc: any) => acc?.id === canonicalId && acc?.tenantId === activeTenantId) ||
+        tenantAccounts.find((acc: any) => String(acc?.code || '').trim() === canonicalCode && acc?.tenantId === activeTenantId);
+      if (matched?.id) return matched.id;
+      throw new Error(`ACCOUNT_CORE_NOT_FOUND_FOR_TENANT: Missing ${type} (${canonicalCode}) for tenant ${activeTenantId}`);
+    }
+
+    return canonicalId;
   }
 
   static async seedAccounts() {
