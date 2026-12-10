@@ -194,16 +194,9 @@ describe("Organization user routes tenant isolation", () => {
     mocks.tenantUserCount.mockImplementation(async ({ where }: any) =>
       usersStore.filter((user) => user.tenantIds.includes(where.tenantId) && user.isActive && user.tenantRole === "TENANT_ADMIN").length
     );
-    mocks.tenantUserUpdateMany.mockImplementation(async ({ where, data }: any) => {
-      let count = 0;
-      for (const user of usersStore) {
-        if (user.id === where.userId && user.tenantIds.includes(where.tenantId)) {
-          if (typeof data?.isActive === "boolean") user.isActive = data.isActive;
-          count += 1;
-        }
-      }
-      return { count };
-    });
+    mocks.tenantUserUpdateMany.mockImplementation(async ({ where }: any) => ({
+      count: usersStore.some((user) => user.id === where.userId && user.tenantIds.includes(where.tenantId)) ? 1 : 0
+    }));
     mocks.getUserRoles.mockResolvedValue([{ roleId: "role-1", roleName: "CASHIER" }]);
     mocks.getUserPermissionOverrides.mockResolvedValue([]);
 
