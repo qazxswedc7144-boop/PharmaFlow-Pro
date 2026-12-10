@@ -62,8 +62,16 @@ export class AccountingEngine {
     const canonicalCode = codes[type] || '';
     if (!canonicalId) throw new AccountingError({ message: 'Unknown core account type.', arabicMessage: 'نوع الحساب الأساسي غير معروف.', module: 'ACCOUNTING' });
 
-    // Isolated unit-test fixtures may omit tenant context and the Dexie accounts table.
-    if (!activeTenantId) return canonicalId;
+    // Isolated unit-test fixtures may omit both tenant context and the Dexie accounts table.
+    // A real initialized database without trusted tenant context must fail closed.
+    if (!activeTenantId) {
+      if (!(db as any)?.accounts?.where) return canonicalId;
+      throw new AccountingError({
+        message: 'Trusted tenant context is required to resolve a core account.',
+        arabicMessage: 'يلزم سياق مؤسسة موثوق لتحديد الحساب الأساسي.',
+        module: 'ACCOUNTING'
+      });
+    }
     if (!(db as any)?.accounts?.where) return `${activeTenantId}::${canonicalId}`;
 
     // Never convert an IndexedDB query failure into an empty chart of accounts.
