@@ -43,16 +43,18 @@ describe('AccountingEngine local SALE tax split', () => {
       name: 'Foreign inventory', type: 'ASSET', balance: 75, isActive: true
     } as any);
 
-    await expect(AccountingRepository.addEntry({
-      id: 'JE-CROSS-TENANT-ACCOUNT-001',
-      tenantId: 'TENANT-UNIT-001',
-      branchId: 'BRANCH-UNIT-001',
-      status: 'Posted',
-      lines: [
-        { id: 'JL-CROSS-1', accountId: foreignAccountId, debit: 20, credit: 0 },
-        { id: 'JL-CROSS-2', accountId: foreignAccountId, debit: 0, credit: 20 }
-      ]
-    } as any)).rejects.toThrow(/CROSS_TENANT_ACCOUNT_FORBIDDEN/);
+    await expect(db.runTransaction(async (tx) => {
+      await AccountingRepository.addEntry({
+        id: 'JE-CROSS-TENANT-ACCOUNT-001',
+        tenantId: 'TENANT-UNIT-001',
+        branchId: 'BRANCH-UNIT-001',
+        status: 'Posted',
+        lines: [
+          { id: 'JL-CROSS-1', accountId: foreignAccountId, debit: 20, credit: 0 },
+          { id: 'JL-CROSS-2', accountId: foreignAccountId, debit: 0, credit: 20 }
+        ]
+      } as any, tx);
+    }, ['journalEntries', 'accounts', 'journalLines'])).rejects.toThrow(/CROSS_TENANT_ACCOUNT_FORBIDDEN/);
 
     expect((await db.accounts.get(foreignAccountId))?.balance).toBe(75);
     expect(await db.journalEntries.get('JE-CROSS-TENANT-ACCOUNT-001')).toBeUndefined();
