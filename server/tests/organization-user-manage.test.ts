@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const tx = {
     user: { updateMany: vi.fn() },
-    tenantUser: { updateMany: vi.fn() },
+    tenantUser: {
+      findFirst: vi.fn(async () => ({ role: "CASHIER", isActive: true })),
+      count: vi.fn(async () => 2),
+      updateMany: vi.fn()
+    },
+    branch: { findFirst: vi.fn(async () => ({ id: "branch-new" })) },
     branchUser: { deleteMany: vi.fn(), create: vi.fn() },
     permission: { upsert: vi.fn() },
     userPermissionOverride: { deleteMany: vi.fn(), create: vi.fn() }
