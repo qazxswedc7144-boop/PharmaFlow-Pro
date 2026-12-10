@@ -96,12 +96,16 @@ vi.mock("../database/prisma.js", () => ({
         findMany: async ({ where }: any) => {
           const ids = where?.id?.in || [];
           return state.branchesInDb.filter((b) => ids.includes(b.id) && b.tenantId === where.tenantId);
-        }
+        },
+        findFirst: async ({ where }: any) =>
+          state.branchesInDb.find((b) => b.id === where.id && b.tenantId === where.tenantId && b.isActive) || null
       },
       user: {
         updateMany: vi.fn(async () => ({ count: 1 }))
       },
       tenantUser: {
+        findFirst: async () => ({ role: state.targetMembershipRole, isActive: state.targetMembershipActive }),
+        count: async () => state.activeAdminsCount,
         updateMany: mocks.tenantUserUpdateMany
       },
       customRole: {
@@ -114,7 +118,10 @@ vi.mock("../database/prisma.js", () => ({
         return {
           id: where?.id || "user-sales",
           username: where?.id === "admin-1" ? "main_admin" : "sales_user",
-          passwordHash: state.targetPasswordHash
+          passwordHash: state.targetPasswordHash,
+          _count: { tenantUsers: 1 },
+          tenantUsers: [{ role: state.targetMembershipRole, isActive: state.targetMembershipActive }],
+          branchUsers: [{ branchId: "branch-1", isDefault: true }]
         };
       },
       update: mocks.userUpdate
@@ -324,31 +331,25 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     expect(stillDeleteBlocked.status).toBe(403);
   });
 
-  it("Scenario 7 & 8: assigns multi-branch scope and blocks unauthorized branch access even with module permission", async () => {
-    // Assign branch-1 & branch-2 via PUT /users/:id/branches
-    const assignRes = await fetch(`${baseUrl}/api/organization/users/user-sales/branches`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
+  it("Scenario 7 & 8: assigns exactly one tenant-owned branch and rejects legacy multi-branch assignment", async () => {
+    const legacyRes = await fetch(`${baseUrl}/api/organization/users/user-sales/branches`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ branchIds: ["branch-1", "branch-2"], defaultBranchId: "branch-1" })
     });
-    expect(assignRes.status).toBe(200);
-    expect(mocks.branchUserCreate).toHaveBeenCalledTimes(2);
+    expect(legacyRes.status).toBe(404);
 
-    // Restrict user-sales to branch-1 only and attempt action on branch-2
-    state.actor = {
-      userId: "user-sales",
-      username: "sales_user",
-      role: "CASHIER",
-      tenantId: "TENANT-1",
-      branchId: "branch-1"
-    };
+    const assignRes = await fetch(`${baseUrl}/api/organization/users/user-sales/branch`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ branchId: "branch-2" })
+    });
+    expect(assignRes.status).toBe(200);
+    expect(mocks.branchUserCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.branchUserCreate.mock.calls[0][0].data.branchId).toBe("branch-2");
+
+    state.actor = { userId: "user-sales", username: "sales_user", role: "CASHIER", tenantId: "TENANT-1", branchId: "branch-1" };
     state.userEffectivePerms.set("user-sales", new Set(["sales.invoice.create"]));
     state.userAllowedBranches.set("user-sales", ["branch-1"]);
-
     const crossBranchRes = await fetch(`${baseUrl}/api/test/sales`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ branchId: "branch-2" })
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ branchId: "branch-2" })
     });
     expect(crossBranchRes.status).toBe(403);
   });
@@ -365,6 +366,17 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     state.targetMembershipRole = "CASHIER";
     const okRes = await fetch(`${baseUrl}/api/organization/users/user-sales/deactivate`, { method: "POST" });
     expect(okRes.status).toBe(200);
+  });
+
+  it("Scenario 9b: refuses to demote the last active tenant administrator", async () => {
+    state.targetMembershipRole = "TENANT_ADMIN";
+    state.activeAdminsCount = 1;
+    const response = await fetch(`${baseUrl}/api/organization/users/admin-1/manage`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "main_admin", isActive: true, roleIds: ["sys-role-cashier"], branchId: "branch-1" })
+    });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
   });
 
   it("Scenario 10: supports role compare, copy-from, restore-defaults, prevents self-escalation and in-use role deletion", async () => {
