@@ -213,6 +213,7 @@ vi.mock("../services/rbac/role.service.js", () => ({
       return target;
     },
     getUserRoles: async () => [],
+    getUserPermissionOverrides: async () => [],
     assignUserRoles: async () => undefined,
     setUserPermissionOverride: async () => undefined,
     removeUserPermissionOverride: async () => undefined,
