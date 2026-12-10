@@ -132,7 +132,7 @@ router.post("/branches", requirePermission("branches.create"), async (req, res: 
       return;
     }
     const created = await (prisma as any).$transaction(async (tx: any) => {
-      const actorUserId = authReq.user?.userId || authReq.user?.id;
+      const actorUserId = authReq.user?.userId;
       const isVerifiedPlatformOwner = await SaasService.isPlatformOwner(actorUserId, tx);
       if (!isVerifiedPlatformOwner) {
         const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
@@ -353,7 +353,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
 
     const passwordHash = await bcrypt.hash(password, 10);
     const createdUser = await (prisma as any).$transaction(async (tx: any) => {
-      const actorUserId = authReq.user?.userId || authReq.user?.id;
+      const actorUserId = authReq.user?.userId;
       const isVerifiedPlatformOwner = await SaasService.isPlatformOwner(actorUserId, tx);
       if (!isVerifiedPlatformOwner) {
         const limits = await SaasService.getTenantPlanLimits(tenantId, tx);
