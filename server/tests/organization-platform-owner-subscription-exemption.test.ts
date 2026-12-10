@@ -5,11 +5,12 @@ const state = vi.hoisted(() => ({
   actorId: "platform-owner-a",
   actorRole: "PLATFORM_OWNER",
   ownerActive: true,
+  actorExists: true,
   tx: null as any
 }));
 const tx = {
   user: {
-    findUnique: vi.fn(async ({ where }: any) => where.id === state.actorId
+    findUnique: vi.fn(async ({ where }: any) => where.id === state.actorId && state.actorExists
       ? { role: state.actorRole, isActive: state.ownerActive } : null),
     count: vi.fn(async () => 0),
     create: vi.fn(async ({ data }: any) => ({
@@ -77,6 +78,7 @@ describe("PLATFORM_OWNER subscription-limit exemption", () => {
     state.actorId = "platform-owner-a";
     state.actorRole = "PLATFORM_OWNER";
     state.ownerActive = true;
+    state.actorExists = true;
     state.tx = tx;
     tx.branch.findFirst.mockImplementation(async ({ where }: any) =>
       where.tenantId === "TENANT-A" && where.id === "branch-a" && where.isActive ? { id: "branch-a" } : null
@@ -125,6 +127,28 @@ describe("PLATFORM_OWNER subscription-limit exemption", () => {
     expect(response.status).toBe(403);
     expect(tx.user.create).not.toHaveBeenCalled();
     expect(tx.tenantSubscription.findFirst).toHaveBeenCalled();
+  });
+
+  it("does not exempt a token claiming PLATFORM_OWNER when no matching database user exists", async () => {
+    state.actorRole = "PLATFORM_OWNER";
+    state.actorExists = false;
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "unverified", password: "valid-password", role: "CASHIER", branchId: "branch-a" })
+    });
+    expect(response.status).toBe(403);
+    expect(tx.user.create).not.toHaveBeenCalled();
+    expect(tx.tenantSubscription.findFirst).toHaveBeenCalled();
+  });
+
+  it("never allows a tenant employee to be assigned the PLATFORM_OWNER role", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "platform-role", password: "valid-password", role: "PLATFORM_OWNER", branchId: "branch-a" })
+    });
+    expect(response.status).toBe(400);
+    expect(tx.user.create).not.toHaveBeenCalled();
+    expect(tx.tenantSubscription.findFirst).not.toHaveBeenCalled();
   });
 
   it("rejects a branch owned by another tenant even when the payload supplies that tenantId", async () => {
