@@ -4,6 +4,7 @@ import { CurrencyService } from '@/services/localization/CurrencyService';
 import 'fake-indexeddb/auto';
 import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+import { AccountingRepository } from '@/database/repositories/AccountingRepository';
 
 describe('AccountingEngine local SALE tax split', () => {
   beforeEach(async () => {
@@ -33,6 +34,28 @@ describe('AccountingEngine local SALE tax split', () => {
     });
     await expect(AccountingEngine.getCoreAccount('INVENTORY'))
       .rejects.toThrow('indexeddb-read-failed');
+  });
+
+  it('fails closed and rolls back when a journal line references another tenant account', async () => {
+    const foreignAccountId = 'TENANT-FOREIGN::ACC-102';
+    await db.accounts.put({
+      id: foreignAccountId, tenantId: 'TENANT-FOREIGN', code: '102',
+      name: 'Foreign inventory', type: 'ASSET', balance: 75, isActive: true
+    } as any);
+
+    await expect(AccountingRepository.addEntry({
+      id: 'JE-CROSS-TENANT-ACCOUNT-001',
+      tenantId: 'TENANT-UNIT-001',
+      branchId: 'BRANCH-UNIT-001',
+      status: 'Posted',
+      lines: [
+        { id: 'JL-CROSS-1', accountId: foreignAccountId, debit: 20, credit: 0 },
+        { id: 'JL-CROSS-2', accountId: foreignAccountId, debit: 0, credit: 20 }
+      ]
+    } as any)).rejects.toThrow(/CROSS_TENANT_ACCOUNT_FORBIDDEN/);
+
+    expect((await db.accounts.get(foreignAccountId))?.balance).toBe(75);
+    expect(await db.journalEntries.get('JE-CROSS-TENANT-ACCOUNT-001')).toBeUndefined();
   });
 
   it('debits receivables for gross total and credits net revenue plus tax payable', async () => {
