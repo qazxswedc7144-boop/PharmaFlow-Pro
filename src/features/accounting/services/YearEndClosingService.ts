@@ -2,6 +2,7 @@
 import { db } from '@/core/db';
 import { AccountingEntry, JournalLine } from '@/types';
 import { AccountingEngine } from './AccountingEngine';
+import { TokenProvider } from '@/services/auth/tokenProvider';
 import { createSafeDateRange } from '@/utils/safeRange';
 
 export class YearEndClosingService {
@@ -9,6 +10,9 @@ export class YearEndClosingService {
   static async closeYear(year: number, userId: string) {
     const startDate = `${year}-01-01`;
     const endDate = `${year}-12-31`;
+    const session = TokenProvider.getCurrentSession();
+    const tenantId = session?.tenantId || session?.user?.tenantId;
+    if (!tenantId) throw new Error('FAIL_CLOSED: trusted tenant context is required for year-end closing.');
 
     await db.runTransaction(async () => {
       // 1. Check if period is already locked
@@ -23,8 +27,8 @@ export class YearEndClosingService {
         .where('date')
         .between(`${year}-01-01`, `${year}-12-31`, true, true)
         .toArray();
-      const revenueAcc = await AccountingEngine.getCoreAccount('SALES_REVENUE');
-      const expenseAcc = await AccountingEngine.getCoreAccount('EXPENSE');
+      const revenueAcc = await AccountingEngine.getCoreAccount('SALES_REVENUE', tenantId);
+      const expenseAcc = await AccountingEngine.getCoreAccount('EXPENSE', tenantId);
       const retainedEarningsAcc = 'ACC-RETAINED-EARNINGS';
 
       let totalRevenue = 0;
