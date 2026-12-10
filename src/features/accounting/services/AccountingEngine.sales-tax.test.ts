@@ -36,7 +36,7 @@ describe('AccountingEngine local SALE tax split', () => {
       .rejects.toThrow('indexeddb-read-failed');
   });
 
-  it('fails closed and rolls back when a journal line references another tenant account', async () => {
+  it('fails closed before updating a journal line account owned by another tenant', async () => {
     const foreignAccountId = 'TENANT-FOREIGN::ACC-102';
     await db.accounts.put({
       id: foreignAccountId, tenantId: 'TENANT-FOREIGN', code: '102',
@@ -44,12 +44,13 @@ describe('AccountingEngine local SALE tax split', () => {
     } as any);
 
     const foreignAccount = await db.accounts.get(foreignAccountId);
+    const accountUpdate = vi.fn();
     const tx = {
       table: (name: string) => {
         if (name === 'journalEntries') return { add: vi.fn().mockResolvedValue('JE-CROSS-TENANT-ACCOUNT-001') };
         if (name === 'accounts') return {
           get: vi.fn().mockResolvedValue(foreignAccount),
-          update: vi.fn()
+          update: accountUpdate
         };
         if (name === 'journalLines') return { add: vi.fn() };
         throw new Error(`Unexpected table: ${name}`);
@@ -66,6 +67,7 @@ describe('AccountingEngine local SALE tax split', () => {
       ]
     } as any, tx)).rejects.toThrow(/CROSS_TENANT_ACCOUNT_FORBIDDEN/);
 
+    expect(accountUpdate).not.toHaveBeenCalled();
     expect((await db.accounts.get(foreignAccountId))?.balance).toBe(75);
   });
 
