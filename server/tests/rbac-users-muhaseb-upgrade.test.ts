@@ -21,7 +21,8 @@ const state = vi.hoisted(() => ({
   targetPasswordHash: "",
   branchesInDb: [
     { id: "branch-1", tenantId: "TENANT-1", name: "الفرع الرئيسي", isActive: true },
-    { id: "branch-2", tenantId: "TENANT-1", name: "فرع الزبيري", isActive: true }
+    { id: "branch-2", tenantId: "TENANT-1", name: "فرع الزبيري", isActive: true },
+    { id: "branch-foreign", tenantId: "TENANT-2", name: "فرع مؤسسة أخرى", isActive: true }
   ],
   userAllowedBranches: new Map<string, string[]>([
     ["user-sales", ["branch-1"]],
@@ -363,6 +364,15 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
       body: JSON.stringify({ branchIds: ["branch-1", "branch-2"], defaultBranchId: "branch-1" })
     });
     expect(legacyRes.status).toBe(404);
+
+    const multiManageRes = await fetch(`${baseUrl}/api/organization/users/user-sales/manage`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "sales_user", isActive: true, roleIds: ["sys-role-cashier"], branchId: "branch-1",
+        branchIds: ["branch-1", "branch-2"]
+      })
+    });
+    expect(multiManageRes.status).toBe(400);
 
     const assignRes = await fetch(`${baseUrl}/api/organization/users/user-sales/branch`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ branchId: "branch-2" })
