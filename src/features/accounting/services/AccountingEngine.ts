@@ -74,15 +74,21 @@ export class AccountingEngine {
         module: 'ACCOUNTING', metadata: { tenantId, accountType: type, matchingAccountCount: matches.length }
       });
     }
-    const active = tenantAccounts.filter((account: any) =>
-      account.tenantId === tenantId && account.isActive !== false &&
-      String(account.type ?? account.account_type ?? '').toUpperCase() === definition.type
+    const tenantOwnedActive = tenantAccounts.filter((account: any) =>
+      account.tenantId === tenantId && account.isActive !== false
     );
-    const exact = active.filter((account: any) => {
+    const exact = tenantOwnedActive.filter((account: any) => {
       const code = String(account.code ?? '').trim().toUpperCase();
-      return code === definition.code || code === `ACC-${definition.code}`;
+      const accountId = String(account.id ?? '').trim().toUpperCase();
+      const accountType = String(account.type ?? account.account_type ?? '').toUpperCase();
+      const hasCompatibleType = !accountType || accountType === definition.type;
+      return hasCompatibleType && (
+        code === definition.code || code === `ACC-${definition.code}` ||
+        accountId === `ACC-${definition.code}`
+      );
     });
-    const candidates = exact.length ? exact : active.filter((account: any) =>
+    const candidates = exact.length ? exact : tenantOwnedActive.filter((account: any) =>
+      String(account.type ?? account.account_type ?? '').toUpperCase() === definition.type &&
       definition.match.test(String(account.name ?? account.account_name ?? ''))
     );
     if (candidates.length !== 1 || !candidates[0]?.id) throw new AccountingError({
@@ -401,21 +407,17 @@ export class AccountingEngine {
     tenantId?: string;
     branchId?: string;
   }): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH', params.tenantId);
-    const bankAcc = await this.getCoreAccount('BANK', params.tenantId);
-    const arAcc = await this.getCoreAccount('RECEIVABLE', params.tenantId);
-    const apAcc = await this.getCoreAccount('PAYABLE', params.tenantId);
+    const fundAcc = await this.getCoreAccount(params.paymentMethod === 'TRANSFER' ? 'BANK' : 'CASH', params.tenantId);
+    const counterpartAcc = await this.getCoreAccount(params.type === 'RECEIPT' ? 'RECEIVABLE' : 'PAYABLE', params.tenantId);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');
 
-    const fundAcc = params.paymentMethod === 'TRANSFER' ? bankAcc : cashAcc;
-
     if (params.type === 'RECEIPT') {
       lines.push(await this.createLine(entryId, fundAcc, params.amount, 0, params.tenantId, params.branchId));
-      lines.push(await this.createLine(entryId, arAcc, 0, params.amount, params.tenantId, params.branchId));
+      lines.push(await this.createLine(entryId, counterpartAcc, 0, params.amount, params.tenantId, params.branchId));
     } else {
-      lines.push(await this.createLine(entryId, apAcc, params.amount, 0, params.tenantId, params.branchId));
+      lines.push(await this.createLine(entryId, counterpartAcc, params.amount, 0, params.tenantId, params.branchId));
       lines.push(await this.createLine(entryId, fundAcc, 0, params.amount, params.tenantId, params.branchId));
     }
 
