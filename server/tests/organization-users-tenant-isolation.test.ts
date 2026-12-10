@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   userFindFirst: vi.fn(),
   userUpdateMany: vi.fn(),
   tenantUserUpdateMany: vi.fn(),
+  tenantUserFindFirst: vi.fn(),
+  tenantUserCount: vi.fn(),
   userUpdate: vi.fn(),
   getUserRoles: vi.fn(),
   getUserPermissionOverrides: vi.fn(),
@@ -51,6 +53,13 @@ vi.mock("../middleware/permission.middleware.js", () => ({
 vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: mocks.isConnected,
+    $transaction: async (callback: (tx: any) => Promise<any>) => callback({
+      tenantUser: {
+        findFirst: mocks.tenantUserFindFirst,
+        count: mocks.tenantUserCount,
+        updateMany: mocks.tenantUserUpdateMany
+      }
+    }),
     user: {
       findMany: mocks.userFindMany,
       findFirst: mocks.userFindFirst,
@@ -178,7 +187,16 @@ describe("Organization user routes tenant isolation", () => {
       return { count };
     });
 
-    mocks.tenantUserUpdateMany.mockImplementation(async ({ where }: any) => ({ count: usersStore.some((u) => u.id === where.userId && u.tenantIds.includes(where.tenantId)) ? 1 : 0 }));
+    mocks.tenantUserFindFirst.mockImplementation(async ({ where }: any) => {
+      const user = usersStore.find((candidate) => candidate.id === where.userId && candidate.tenantIds.includes(where.tenantId));
+      return user ? { role: user.tenantRole, isActive: user.isActive } : null;
+    });
+    mocks.tenantUserCount.mockImplementation(async ({ where }: any) =>
+      usersStore.filter((user) => user.tenantIds.includes(where.tenantId) && user.isActive && user.tenantRole === "TENANT_ADMIN").length
+    );
+    mocks.tenantUserUpdateMany.mockImplementation(async ({ where }: any) => ({
+      count: usersStore.some((user) => user.id === where.userId && user.tenantIds.includes(where.tenantId)) ? 1 : 0
+    }));
     mocks.getUserRoles.mockResolvedValue([{ roleId: "role-1", roleName: "CASHIER" }]);
     mocks.getUserPermissionOverrides.mockResolvedValue([]);
 

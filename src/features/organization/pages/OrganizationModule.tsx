@@ -8,10 +8,11 @@ import { UserManagement } from '../components/UserManagement';
 import { RoleManagement } from '../components/RoleManagement';
 import { PermissionMatrix } from '../components/PermissionMatrix';
 import { BranchSecurityManager } from '../components/BranchSecurityManager';
+import { OrganizationAuditLog } from '../components/OrganizationAuditLog';
 import { useAuthStore } from '../../../store/authStore';
 
 export const OrganizationModule: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'roles' | 'matrix' | 'branches'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'roles' | 'matrix' | 'branches' | 'audit'>('dashboard');
   const { tenantId, user } = useAuthStore();
 
   const tabs = [
@@ -20,6 +21,7 @@ export const OrganizationModule: React.FC = () => {
     { id: 'roles', label: 'الأدوار والمجموعات', icon: KeyRound },
     { id: 'matrix', label: 'مصفوفة الصلاحيات', icon: Grid },
     { id: 'branches', label: 'أمان وضوابط الفروع', icon: Building2 },
+    { id: 'audit', label: 'سجل التدقيق', icon: Layers },
   ] as const;
 
   return (
@@ -75,6 +77,7 @@ export const OrganizationModule: React.FC = () => {
         {activeTab === 'roles' && <RoleManagement />}
         {activeTab === 'matrix' && <PermissionMatrix />}
         {activeTab === 'branches' && <BranchSecurityManager />}
+        {activeTab === 'audit' && <OrganizationAuditLog tenantId={tenantId || ''} />}
       </div>
     </div>
   );

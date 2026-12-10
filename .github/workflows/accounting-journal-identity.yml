@@ -2,9 +2,11 @@ name: Accounting Journal Identity Regression
 
 on:
   pull_request:
-    branches: [main, review/iam-001-clean-main-20261205]
+    branches: [main, review/iam-001-clean-main-20261205, feat/p1-and-rbac-upgrade-20261210]
     paths:
       - 'src/features/accounting/services/AccountingEngine.ts'
+      - 'src/database/repositories/AccountingRepository.ts'
+      - 'src/features/accounting/services/AccountingEngine.sales-tax.test.ts'
       - 'package-lock.json'
       - 'server/tests/purchase-lifecycle-financial-integrity.test.ts'
       - 'vitest.phase-c.config.ts'
@@ -16,9 +18,11 @@ on:
       - 'server/tests/permission-middleware-deny.test.ts'
       - 'server/tests/sync-branch-security-hardening.test.ts'
   push:
-    branches: [main]
+    branches: [main, feat/p1-and-rbac-upgrade-20261210]
     paths:
       - 'src/features/accounting/services/AccountingEngine.ts'
+      - 'src/database/repositories/AccountingRepository.ts'
+      - 'src/features/accounting/services/AccountingEngine.sales-tax.test.ts'
       - 'package-lock.json'
       - 'server/tests/purchase-lifecycle-financial-integrity.test.ts'
       - 'vitest.phase-c.config.ts'

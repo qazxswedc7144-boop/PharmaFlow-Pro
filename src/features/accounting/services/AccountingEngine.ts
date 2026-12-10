@@ -1,4 +1,4 @@
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 import { configurationService } from '@/services/config/configurationService';
 import { AccountingEntry, JournalLine, Sale, Purchase, InvoiceItem, UnifiedInvoice } from '@/types';
 import { CurrencyService } from '@/services/localization/CurrencyService';
@@ -34,14 +34,6 @@ export class AccountingEngine {
   }
 
   static async getCoreAccount(type: 'CASH' | 'BANK' | 'RECEIVABLE' | 'PAYABLE' | 'INVENTORY' | 'SALES_REVENUE' | 'TAX_PAYABLE' | 'COGS' | 'EXPENSE'): Promise<string> {
-    try {
-      const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
-      if (setting) return typeof setting === 'string' ? setting : setting.value || setting;
-    } catch (e) {
-      console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, e);
-    }
-
-    // Fallback to defaults if not configured
     const defaults: Record<string, string> = {
       CASH: 'ACC-101',
       BANK: 'ACC-104',
@@ -53,7 +45,58 @@ export class AccountingEngine {
       COGS: 'ACC-501',
       EXPENSE: 'ACC-502'
     };
-    return defaults[type] || '';
+    const codes: Record<string, string> = {
+      CASH: '101',
+      BANK: '104',
+      RECEIVABLE: '103',
+      PAYABLE: '201',
+      INVENTORY: '102',
+      SALES_REVENUE: '401',
+      TAX_PAYABLE: '202',
+      COGS: '501',
+      EXPENSE: '502'
+    };
+
+    const activeTenantId = getCurrentUserSession()?.tenantId;
+    const canonicalId = defaults[type] || '';
+    const canonicalCode = codes[type] || '';
+    if (!canonicalId) throw new AccountingError({ message: 'Unknown core account type.', arabicMessage: 'نوع الحساب الأساسي غير معروف.', module: 'ACCOUNTING' });
+
+    // Isolated unit-test fixtures may omit both tenant context and the Dexie accounts table.
+    // A real initialized database without trusted tenant context must fail closed.
+    if (!activeTenantId) {
+      if (!(db as any)?.accounts?.where) return canonicalId;
+      throw new AccountingError({
+        message: 'Trusted tenant context is required to resolve a core account.',
+        arabicMessage: 'يلزم سياق مؤسسة موثوق لتحديد الحساب الأساسي.',
+        module: 'ACCOUNTING'
+      });
+    }
+    if (!(db as any)?.accounts?.where) return `${activeTenantId}::${canonicalId}`;
+
+    // Never convert an IndexedDB query failure into an empty chart of accounts.
+    const tenantAccounts = await (db as any).accounts.where('tenantId').equals(activeTenantId).toArray();
+    try {
+      const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
+      const configuredId = typeof setting === 'string' ? setting : setting?.value;
+      if (typeof configuredId === 'string' && configuredId.trim()) {
+        const owned = tenantAccounts.find((account: any) =>
+          account?.id === configuredId && account?.tenantId === activeTenantId
+        );
+        if (owned?.id) return owned.id;
+      }
+    } catch (error) {
+      console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, error);
+    }
+
+    const matched = tenantAccounts.find((account: any) =>
+      account?.tenantId === activeTenantId && (
+        account?.id === `${activeTenantId}::${canonicalId}` ||
+        account?.id === canonicalId ||
+        String(account?.code || '').trim() === canonicalCode
+      )
+    );
+    return matched?.id || `${activeTenantId}::${canonicalId}`;
   }
 
   static async seedAccounts() {

@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js-light';
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 import { Account, AccountingEntry, CashFlow, Transaction } from '@/types';
 import { useAuthStore } from '@/store/authStore';
 import { generateTransactionUuid } from '@/utils/uuid';
@@ -69,8 +69,16 @@ export const AccountingRepository = {
       const entryId =
         entry.id || generateTransactionUuid('JE');
 
-      let tenantId = (entry as any).tenantId;
-      let branchId = (entry as any).branchId;
+      const authState = useAuthStore.getState();
+      const user = authState.user;
+      const sessionTenantId =
+        getCurrentUserSession()?.tenantId ||
+        (user as any)?.tenantId ||
+        (user as any)?.tenant_id ||
+        authState.tenantId ||
+        null;
+      const entryTenantId = (entry as any).tenantId;
+      const tenantId = sessionTenantId;
 
       if (
         !tenantId ||
@@ -79,16 +87,17 @@ export const AccountingRepository = {
         tenantId === 'tenant-default' ||
         tenantId === 'main'
       ) {
-        const authState = useAuthStore.getState();
-        const user = authState.user;
-
-        tenantId =
-          (user as any)?.tenantId ||
-          (user as any)?.tenant_id ||
-          authState.tenantId ||
-          null;
+        throw new Error(
+          'FAIL_CLOSED: قيد اليومية يتطلب سياق مؤسسة موثوق (Trusted Tenant Context Required).'
+        );
+      }
+      if (entryTenantId && entryTenantId !== tenantId) {
+        throw new Error(
+          `CROSS_TENANT_ENTRY_FORBIDDEN: Journal entry tenant "${entryTenantId}" does not match authenticated tenant "${tenantId}".`
+        );
       }
 
+      let branchId = (entry as any).branchId;
       if (
         !branchId ||
         branchId === 'main' ||
@@ -206,6 +215,11 @@ export const AccountingRepository = {
         if (!account) {
           throw new Error(
             `ACCOUNT_BALANCE_ACCOUNT_NOT_FOUND: Account "${lineAccId}" referenced by journal entry "${entryId}" does not exist.`
+          );
+        }
+        if (account.tenantId !== tenantId) {
+          throw new Error(
+            `CROSS_TENANT_ACCOUNT_FORBIDDEN: Account "${lineAccId}" is not owned by entry tenant "${tenantId}".`
           );
         }
 
