@@ -208,6 +208,11 @@ export const AccountingRepository = {
             `ACCOUNT_BALANCE_ACCOUNT_NOT_FOUND: Account "${lineAccId}" referenced by journal entry "${entryId}" does not exist.`
           );
         }
+        if (account.tenantId !== tenantId) {
+          throw new Error(
+            `CROSS_TENANT_ACCOUNT_FORBIDDEN: Account "${lineAccId}" is not owned by entry tenant "${tenantId}".`
+          );
+        }
 
         assertWriteContext?.();
         const updated = await accTbl.update(lineAccId, {
