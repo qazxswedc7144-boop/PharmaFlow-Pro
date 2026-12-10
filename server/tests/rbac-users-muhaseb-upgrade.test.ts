@@ -160,6 +160,7 @@ vi.mock("../database/prisma.js", () => ({
       count: async () => state.activeAdminsCount,
       updateMany: mocks.tenantUserUpdateMany
     },
+    branchUser: {},
     userRole: {
       count: async () => state.userRolesCount
     },
