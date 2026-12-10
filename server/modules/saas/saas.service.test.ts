@@ -410,6 +410,23 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     }));
   });
 
+  it("checks PLATFORM_OWNER through the supplied transaction client", async () => {
+    const transactionClient = {
+      user: { findUnique: vi.fn().mockResolvedValue({ role: "PLATFORM_OWNER", isActive: true }) },
+    } as any;
+    await expect(SaasService.isPlatformOwner("owner-in-transaction", transactionClient)).resolves.toBe(true);
+    expect(transactionClient.user.findUnique).toHaveBeenCalledWith({
+      where: { id: "owner-in-transaction" },
+      select: { role: true, isActive: true },
+    });
+    expect(mocks.userFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("fails closed if the transaction cannot verify the platform owner", async () => {
+    const transactionClient = { user: { findUnique: vi.fn().mockRejectedValue(new Error("database unavailable")) } } as any;
+    await expect(SaasService.isPlatformOwner("owner-in-transaction", transactionClient)).resolves.toBe(false);
+  });
+
   it("recognizes PLATFORM_OWNER only from the active database user record", async () => {
     await expect(SaasService.isPlatformOwner("platform-user")).resolves.toBe(true);
     mocks.userFindUnique.mockResolvedValueOnce({ role: "ADMIN", isActive: true });
