@@ -716,6 +716,7 @@ const existingItemIndex = items.findIndex(i =>
             </div>
             <span>التسويات</span>
           </button>
+          {(can('purchases.invoice.create') || can('purchases.invoice.update')) && (
           <button 
             type="button"
             disabled={isSaving || items.length === 0 || isProcessingAI}
