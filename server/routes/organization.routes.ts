@@ -3,7 +3,7 @@ import { Router, Response } from "express";
 import bcrypt from "bcryptjs";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
-import { requireAnyPermission, requirePermission } from "../middleware/permission.middleware.js";
+import { requirePermission } from "../middleware/permission.middleware.js";
 import crypto from "crypto";
 import { prisma } from "../database/prisma.js";
 import { RoleService } from "../services/rbac/role.service.js";
@@ -341,7 +341,7 @@ router.get("/cashboxes", requirePermission("users.view"), async (req, res: Respo
  * POST /api/organization/cashboxes
  * Create a new tenant cashbox definition (persisted in PostgreSQL audit store)
  */
-router.post("/cashboxes", requireAnyPermission(["users.create", "branches.create", "settings.update"]), async (req, res: Response) => {
+router.post("/cashboxes", requirePermission("users.create"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
