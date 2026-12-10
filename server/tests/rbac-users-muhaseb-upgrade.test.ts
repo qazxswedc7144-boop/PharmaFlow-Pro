@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   auditLogs: [] as any[],
   userRolesCount: 0,
   activeAdminsCount: 1,
+  transactionOptions: [] as any[],
   targetMembershipRole: "TENANT_ADMIN",
   targetMembershipActive: true,
   targetPasswordHash: "",
@@ -87,7 +88,9 @@ vi.mock("../middleware/tenant.middleware.js", () => ({
 vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: () => true,
-    $transaction: async (cb: (tx: any) => Promise<any>) => cb({
+    $transaction: async (cb: (tx: any) => Promise<any>, options?: any) => {
+      state.transactionOptions.push(options);
+      return cb({
       branchUser: {
         deleteMany: mocks.branchUserDeleteMany,
         create: mocks.branchUserCreate
@@ -111,7 +114,8 @@ vi.mock("../database/prisma.js", () => ({
       customRole: {
         delete: vi.fn(async () => ({ id: "custom-role-1" }))
       }
-    }),
+      });
+    },
     user: {
       findFirst: async ({ where }: any) => {
         if (where?.id === "foreign-user") return null;
@@ -260,6 +264,7 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
       branchId: "branch-1"
     };
     state.auditLogs = [];
+    state.transactionOptions = [];
     state.userRolesCount = 0;
     state.activeAdminsCount = 1;
     state.targetMembershipRole = "TENANT_ADMIN";
@@ -361,6 +366,7 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     expect(blockedRes.status).toBe(409);
     const blockedBody = await blockedRes.json();
     expect(blockedBody.error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
+    expect(state.transactionOptions.some((options: any) => options?.isolationLevel === "Serializable")).toBe(true);
 
     // Normal cashier deactivation succeeds
     state.targetMembershipRole = "CASHIER";
@@ -377,6 +383,18 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     });
     expect(response.status).toBe(409);
     expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
+  });
+
+  it("Scenario 9b: refuses to demote the last active tenant administrator", async () => {
+    state.targetMembershipRole = "TENANT_ADMIN";
+    state.activeAdminsCount = 1;
+    const response = await fetch(`${baseUrl}/api/organization/users/admin-1/manage`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "main_admin", isActive: true, roleIds: ["sys-role-cashier"], branchId: "branch-1" })
+    });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toBe("LAST_ACTIVE_ADMIN_PROTECTED");
+    expect(state.transactionOptions.some((options: any) => options?.isolationLevel === "Serializable")).toBe(true);
   });
 
   it("Scenario 10: supports role compare, copy-from, restore-defaults, prevents self-escalation and in-use role deletion", async () => {
