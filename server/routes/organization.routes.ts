@@ -295,8 +295,6 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
           tenantUsers: undefined,
           branchId: branchMembership?.branchId || null,
           branchName: branchMembership?.branch?.name || null,
-          branchIds: Array.isArray(u.branchUsers) ? u.branchUsers.map((m: any) => m.branchId) : [],
-          branchNames: Array.isArray(u.branchUsers) ? u.branchUsers.map((m: any) => m.branch?.name).filter(Boolean) : [],
           assignedRoles: roles.map(r => r.roleName || r.roleId),
           overridesCount: overrides.length
         };
@@ -814,21 +812,19 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
       return;
     }
 
-    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).tenantUser) {
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) {
       res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
       return;
     }
-    if (!isActive && await isLastActiveTenantAdmin(tenantId, id)) {
-      res.status(409).json({
-        success: false,
-        error: "LAST_ACTIVE_ADMIN_PROTECTED",
-        message: "لا يمكن تعطيل آخر مدير نظام فعال في المؤسسة."
-      });
-      return;
-    }
-    const updateResult = await (prisma as any).tenantUser.updateMany({
-      where: { userId: id, tenantId }, data: { isActive }
-    });
+    const updateResult = await (prisma as any).$transaction(async (tx: any) => {
+      if (!tx?.tenantUser || typeof tx.tenantUser.updateMany !== "function") {
+        throw new Error("TENANT_USER_MODEL_UNAVAILABLE");
+      }
+      if (!isActive && await isLastActiveTenantAdmin(tenantId, id, tx)) {
+        throw new Error("LAST_ACTIVE_ADMIN_PROTECTED");
+      }
+      return tx.tenantUser.updateMany({ where: { userId: id, tenantId }, data: { isActive } });
+    }, { isolationLevel: "Serializable" });
 
     if (!updateResult || updateResult.count === 0) {
       res.status(404).json({ success: false, error: "المستخدم غير موجود" });
@@ -844,7 +840,8 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
       data: { id, isActive }
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error?.message === "LAST_ACTIVE_ADMIN_PROTECTED" ? 409 : 500)
+      .json({ success: false, error: error.message });
   }
 });
 
