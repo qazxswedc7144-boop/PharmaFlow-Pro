@@ -12,8 +12,16 @@ import { useAuthStore } from '@/store/authStore';
 import { hashLocalPassword } from '@features/auth/services/localPasswordService';
 import SafeMovementReportUI from './SafeMovementReportUI';
 
-type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
+export type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
+export interface OrganizationBranchOption {
+  id: string;
+  code: string;
+  name: string;
+  isActive?: boolean;
+}
+
 const MODULES = ['الحسابات', 'قبض/صرف', 'المشتريات', 'المبيعات', 'النسخ الاحتياطي', 'الصرف/التوريد المخزني'];
+export const ADD_NEW_BRANCH_OPTION = '__ADD_NEW_BRANCH__';
 export const PERMISSION_MATRIX_TITLE_CLASS = 'mb-3 border-b border-slate-100 pb-3 text-center text-sm font-extrabold text-slate-800';
 export const PERMISSION_MATRIX_GRID_CLASS = 'grid grid-cols-4 gap-1.5 sm:gap-2';
 export const PERMISSION_MATRIX_OPTION_CLASS = 'flex cursor-pointer items-center justify-center gap-1 sm:gap-2 rounded-xl border px-1.5 py-2 sm:p-3 text-[11px] sm:text-xs font-bold whitespace-nowrap transition';
@@ -29,12 +37,140 @@ export const shouldShowFloatingAddButton = (userCount: number): boolean => userC
 export const shouldShowCashboxField = (role: string): boolean => role === 'كاشير مبيعات' || role === 'صيدلي مسؤول';
 export const getPasswordInputType = (isVisible: boolean): 'text' | 'password' => isVisible ? 'text' : 'password';
 
+export function mapServerRoleToLocalRole(serverRole?: string): string {
+  const normalized = String(serverRole || '').trim().toUpperCase();
+  if (normalized === 'TENANT_ADMIN' || normalized === 'ADMIN' || normalized === 'OWNER' || normalized === 'SUPER_ADMIN') {
+    return 'مدير نظام';
+  }
+  if (normalized === 'CASHIER') return 'كاشير مبيعات';
+  if (normalized === 'PHARMACIST') return 'صيدلي مسؤول';
+  return 'صيدلي مسؤول';
+}
+
+export function mapLocalRoleToServerRole(localRole?: string): string {
+  const map: Record<string, string> = {
+    'صيدلي مسؤول': 'PHARMACIST',
+    'كاشير مبيعات': 'CASHIER',
+    'مدير نظام': 'ADMIN'
+  };
+  return map[String(localRole || '')] || 'PHARMACIST';
+}
+
+export function mapLocalRoleToSystemRoleId(localRole?: string, existingServerRole?: string): string {
+  const upperExisting = String(existingServerRole || '').trim().toUpperCase();
+  if (localRole === 'مدير نظام' && upperExisting === 'TENANT_ADMIN') {
+    return 'sys-role-tenant-admin';
+  }
+  const map: Record<string, string> = {
+    'صيدلي مسؤول': 'sys-role-pharmacist',
+    'كاشير مبيعات': 'sys-role-cashier',
+    'مدير نظام': 'sys-role-admin'
+  };
+  return map[String(localRole || '')] || 'sys-role-pharmacist';
+}
+
+export function generateBranchCode(branchName: string, existingCodes: string[] = []): string {
+  const existingSet = new Set(existingCodes.map((c) => String(c || '').trim().toUpperCase()));
+  const asciiLetters = branchName
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '')
+    .slice(0, 4);
+  const prefix = asciiLetters || 'BR';
+  for (let i = 1; i <= 999; i += 1) {
+    const candidate = `${prefix}-${String(i).padStart(2, '0')}`;
+    if (!existingSet.has(candidate)) return candidate;
+  }
+  return `BR-${Date.now().toString(36).toUpperCase().slice(-4)}`;
+}
+
+export function mergeServerUserWithLocal(
+  serverUser: any,
+  existingLocal: any,
+  tenantId: string,
+  branchNameById: Map<string, string>
+) {
+  const resolvedBranchId = serverUser.branchId ?? existingLocal?.branchId ?? undefined;
+  const resolvedBranchName =
+    serverUser.branchName ||
+    (resolvedBranchId ? branchNameById.get(resolvedBranchId) : undefined) ||
+    existingLocal?.branch ||
+    'الفرع الرئيسي';
+
+  return {
+    ...(existingLocal || {}),
+    id: serverUser.id,
+    tenantId,
+    username: serverUser.username || existingLocal?.username || '',
+    name: existingLocal?.name || serverUser.name || serverUser.username || 'مستخدم',
+    role: mapServerRoleToLocalRole(serverUser.role),
+    serverRole: serverUser.role || existingLocal?.serverRole,
+    branchId: resolvedBranchId,
+    branch: resolvedBranchName,
+    status: serverUser.isActive === false ? 'inactive' : 'active',
+    cashboxId: existingLocal?.cashboxId,
+    isServerUser: true,
+    createdAt: existingLocal?.createdAt || serverUser.createdAt || new Date().toISOString()
+  };
+}
+
+export function mapModulesPermissionsToServerOverrides(
+  modulesPermissions: Record<string, PermissionSet>
+): Record<string, 'ALLOW' | 'DENY'> {
+  const overrides: Record<string, 'ALLOW' | 'DENY'> = {};
+  const setFlag = (key: string, allowed: boolean) => {
+    overrides[key] = allowed ? 'ALLOW' : 'DENY';
+  };
+
+  const accounting = modulesPermissions['الحسابات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('accounting.journal.view', Boolean(accounting.read));
+  setFlag('accounting.account.view', Boolean(accounting.read));
+  setFlag('accounting.journal.create', Boolean(accounting.add));
+  setFlag('accounting.account.manage', Boolean(accounting.edit));
+  setFlag('accounting.periods.manage', Boolean(accounting.delete));
+
+  const vouchers = modulesPermissions['قبض/صرف'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('accounting.voucher.view', Boolean(vouchers.read));
+  setFlag('accounting.voucher.create', Boolean(vouchers.add));
+  setFlag('accounting.voucher.update', Boolean(vouchers.edit));
+  setFlag('accounting.voucher.delete', Boolean(vouchers.delete));
+
+  const purchases = modulesPermissions['المشتريات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('purchases.invoice.view', Boolean(purchases.read));
+  setFlag('purchases.invoice.create', Boolean(purchases.add));
+  setFlag('purchases.invoice.update', Boolean(purchases.edit));
+  setFlag('purchases.invoice.delete', Boolean(purchases.delete));
+
+  const sales = modulesPermissions['المبيعات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('sales.invoice.view', Boolean(sales.read));
+  setFlag('sales.pos.access', Boolean(sales.read || sales.add));
+  setFlag('sales.invoice.create', Boolean(sales.add));
+  setFlag('sales.invoice.update', Boolean(sales.edit));
+  setFlag('sales.invoice.delete', Boolean(sales.delete));
+
+  const backup = modulesPermissions['النسخ الاحتياطي'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('settings.backup.manage', Boolean(backup.read || backup.add || backup.edit || backup.delete));
+
+  const inventory = modulesPermissions['الصرف/التوريد المخزني'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('inventory.product.view', Boolean(inventory.read));
+  setFlag('inventory.product.create', Boolean(inventory.add));
+  setFlag('inventory.adjust', Boolean(inventory.edit));
+  setFlag('inventory.product.delete', Boolean(inventory.delete));
+
+  return overrides;
+}
+
 export const UsersTab: React.FC = () => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
+  const [branches, setBranches] = useState<OrganizationBranchOption[]>([]);
+  const [isAddingBranch, setIsAddingBranch] = useState(false);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [newBranchCode, setNewBranchCode] = useState('');
+  const [isCreatingBranch, setIsCreatingBranch] = useState(false);
 
   // Subscribe to the auth store so a tenant switch immediately re-scopes live queries.
   const activeTenantId = useAuthStore(state =>
@@ -61,6 +197,63 @@ export const UsersTab: React.FC = () => {
       .catch(error => console.error('[UsersTab] Failed to count orphaned tenant records:', error));
     return () => { cancelled = true; };
   }, [activeTenantId]);
+
+  // Sync organization users and branches from the server on mount when authenticated.
+  useEffect(() => {
+    let cancelled = false;
+    const authState = useAuthStore.getState();
+    const hasServerAuth = Boolean(authState.isAuthenticated && authState.token && activeTenantId);
+    if (!hasServerAuth || !activeTenantId) {
+      setBranches([]);
+      return () => { cancelled = true; };
+    }
+
+    (async () => {
+      try {
+        const [branchesRes, usersRes] = await Promise.all([
+          unifiedTransport.get<any>('/api/organization/branches').catch(() => null),
+          unifiedTransport.get<any>('/api/organization/users').catch(() => null)
+        ]);
+        if (cancelled) return;
+
+        const rawBranches: OrganizationBranchOption[] = Array.isArray(branchesRes?.data)
+          ? branchesRes.data.filter((b: any) => b && b.isActive !== false)
+          : [];
+        setBranches(rawBranches);
+
+        const branchNameById = new Map<string, string>(
+          rawBranches.map((b) => [b.id, b.name])
+        );
+
+        const rawUsers: any[] = Array.isArray(usersRes?.data) ? usersRes.data : [];
+        if (rawUsers.length > 0) {
+          await db.transaction('rw', db.users, async () => {
+            const localUsers = await db.users.where('tenantId').equals(activeTenantId).toArray();
+            const localById = new Map<string, any>(localUsers.map((u: any) => [u.id, u]));
+            const localByUsername = new Map<string, any>(
+              localUsers
+                .filter((u: any) => u.username)
+                .map((u: any) => [String(u.username).trim().toLowerCase(), u])
+            );
+
+            for (const serverUser of rawUsers) {
+              if (!serverUser?.id) continue;
+              const existing =
+                localById.get(serverUser.id) ||
+                localByUsername.get(String(serverUser.username || '').trim().toLowerCase());
+              const merged = mergeServerUserWithLocal(serverUser, existing, activeTenantId, branchNameById);
+              await db.users.put(merged);
+            }
+          });
+        }
+      } catch (err) {
+        console.warn('[UsersTab] Failed to sync organization users/branches:', err);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [activeTenantId]);
+
   const cashboxes = useLiveQuery(async () => {
     if (!activeTenantId) return [];
     return db.cashboxes.where('tenantId').equals(activeTenantId).toArray();
@@ -127,7 +320,7 @@ export const UsersTab: React.FC = () => {
 
   const [formData, setFormData] = useState({
     name: '', username: '', password: '', role: 'صيدلي مسؤول',
-    branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
+    branchId: '', branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
   });
   const [modulesPermissions, setModulesPermissions] = useState<Record<string, PermissionSet>>(EMPTY_PERMISSIONS);
 
@@ -161,19 +354,93 @@ export const UsersTab: React.FC = () => {
     setActiveView('permissions');
   };
 
+  const resolveDefaultBranch = () => {
+    const authState = useAuthStore.getState();
+    const sessionBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id || '';
+    const matched = branches.find((b) => b.id === sessionBranchId) || branches[0];
+    return {
+      branchId: matched?.id || sessionBranchId || '',
+      branch: matched?.name || 'الفرع الرئيسي'
+    };
+  };
+
   const handleOpenAddModal = () => {
+    const defBranch = resolveDefaultBranch();
     setEditingUser(null);
     setIsPasswordVisible(false);
-    setFormData({ name: '', username: '', password: '', role: 'صيدلي مسؤول', branch: 'الفرع الرئيسي', status: 'active', cashboxId: defaultCashboxId });
+    setIsAddingBranch(false);
+    setNewBranchName('');
+    setNewBranchCode('');
+    setFormData({
+      name: '', username: '', password: '', role: 'صيدلي مسؤول',
+      branchId: defBranch.branchId, branch: defBranch.branch,
+      status: 'active', cashboxId: defaultCashboxId
+    });
     setIsModalOpen(true);
   };
 
   const handleOpenEditModal = (user: any, e: React.MouseEvent) => {
     e.stopPropagation();
+    const defBranch = resolveDefaultBranch();
+    const matchedBranch = branches.find((b) => b.id === user.branchId || b.name === user.branch);
     setEditingUser(user);
     setIsPasswordVisible(false);
-    setFormData({ name: user.name || '', username: user.username || '', password: '', role: user.role || 'صيدلي مسؤول', branch: user.branch || 'الفرع الرئيسي', status: user.status || 'active', cashboxId: user.cashboxId || defaultCashboxId });
+    setIsAddingBranch(false);
+    setNewBranchName('');
+    setNewBranchCode('');
+    setFormData({
+      name: user.name || '',
+      username: user.username || '',
+      password: '',
+      role: user.role || 'صيدلي مسؤول',
+      branchId: user.branchId || matchedBranch?.id || defBranch.branchId,
+      branch: matchedBranch?.name || user.branch || defBranch.branch,
+      status: user.status || 'active',
+      cashboxId: user.cashboxId || defaultCashboxId
+    });
     setIsModalOpen(true);
+  };
+
+  const handleBranchSelectChange = (value: string) => {
+    if (value === ADD_NEW_BRANCH_OPTION) {
+      setIsAddingBranch(true);
+      return;
+    }
+    setIsAddingBranch(false);
+    const chosen = branches.find((b) => b.id === value);
+    setFormData((prev) => ({
+      ...prev,
+      branchId: value,
+      branch: chosen?.name || prev.branch || 'الفرع الرئيسي'
+    }));
+  };
+
+  const handleCreateQuickBranch = async () => {
+    const cleanName = newBranchName.trim();
+    if (!cleanName) {
+      useUIStore.getState().addToast('يرجى إدخال اسم الفرع الجديد.', 'error');
+      return;
+    }
+    const cleanCode = newBranchCode.trim() || generateBranchCode(cleanName, branches.map((b) => b.code));
+    setIsCreatingBranch(true);
+    try {
+      const response = await unifiedTransport.post<any>('/api/organization/branches', {
+        name: cleanName,
+        code: cleanCode
+      });
+      const created: OrganizationBranchOption = response?.data?.data || response?.data || response;
+      if (!created?.id) throw new Error(response?.error || 'تعذر إنشاء الفرع الجديد.');
+      setBranches((prev) => [...prev, created]);
+      setFormData((prev) => ({ ...prev, branchId: created.id, branch: created.name }));
+      setIsAddingBranch(false);
+      setNewBranchName('');
+      setNewBranchCode('');
+      useUIStore.getState().addToast(`تم إنشاء الفرع "${created.name}" واختياره بنجاح.`, 'success');
+    } catch (err: any) {
+      useUIStore.getState().addToast(err?.message || 'فشل إنشاء الفرع الجديد.', 'error');
+    } finally {
+      setIsCreatingBranch(false);
+    }
   };
 
   const handleSaveUser = async (e: React.FormEvent) => {
@@ -181,7 +448,33 @@ export const UsersTab: React.FC = () => {
     if (!getAuthorizedTenantSession(editingUser || undefined)) return;
 
     try {
+      const authState = useAuthStore.getState();
+      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      const sessionBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id;
+      const chosenBranch = branches.find((b) => b.id === formData.branchId);
+      const resolvedBranchId = formData.branchId || editingUser?.branchId || sessionBranchId || '';
+      const resolvedBranchName = chosenBranch?.name || formData.branch || 'الفرع الرئيسي';
+
       if (editingUser) {
+        if (formData.password && formData.password.length < 6) {
+          throw new Error('كلمة المرور الجديدة يجب ألا تقل عن 6 أحرف.');
+        }
+
+        if (hasServerAuth && resolvedBranchId) {
+          const roleId = mapLocalRoleToSystemRoleId(formData.role, editingUser.serverRole);
+          await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/manage`, {
+            username: formData.username.trim(),
+            isActive: formData.status === 'active',
+            roleIds: [roleId],
+            branchId: resolvedBranchId
+          });
+          if (formData.password.trim()) {
+            await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/password`, {
+              newPassword: formData.password
+            });
+          }
+        }
+
         // Re-read ownership inside the write transaction to prevent stale-session races.
         await db.transaction('rw', db.users, db.cashboxes, async () => {
           const activeSession = getAuthorizedTenantSession();
@@ -190,7 +483,9 @@ export const UsersTab: React.FC = () => {
           if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
             throw new Error('رفض التعديل: المستخدم لا يتبع المؤسسة النشطة.');
           }
-          const requestedCashboxId = formData.cashboxId || defaultCashboxId;
+          const requestedCashboxId = shouldShowCashboxField(formData.role)
+            ? (formData.cashboxId || defaultCashboxId)
+            : persistedUser.cashboxId;
           const assignedCashbox = requestedCashboxId
             ? await db.cashboxes.get(requestedCashboxId)
             : undefined;
@@ -200,34 +495,49 @@ export const UsersTab: React.FC = () => {
 
           // Persist only a salted PBKDF2 hash; never store plaintext credentials.
           await db.users.update(editingUser.id, {
-            name: formData.name, role: formData.role, branch: formData.branch,
-            status: formData.status, cashboxId: requestedCashboxId,
+            name: formData.name,
+            role: formData.role,
+            branchId: resolvedBranchId || persistedUser.branchId,
+            branch: resolvedBranchName,
+            status: formData.status,
+            cashboxId: requestedCashboxId,
             tenantId: persistedUser.tenantId,
             ...(formData.password ? { passwordHash: await hashLocalPassword(formData.password), password: undefined } : {})
           });
         });
-        useUIStore.getState().addToast('تم تحديث ملف المستخدم. لم يتم تغيير كلمة مرور الدخول.', 'success');
+        useUIStore.getState().addToast(
+          formData.password
+            ? 'تم تحديث بيانات المستخدم وكلمة المرور بنجاح.'
+            : 'تم تحديث بيانات المستخدم بنجاح.',
+          'success'
+        );
       } else {
         if (!formData.password || formData.password.length < 6) throw new Error('يجب إدخال كلمة مرور من 6 أحرف على الأقل.');
         const activeSession = getAuthorizedTenantSession();
         if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
-        const authState = useAuthStore.getState();
-        const serverBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id;
-        const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
-        if (hasServerAuth && (!authState.tenantId || authState.tenantId !== activeSession.tenantId || !serverBranchId)) {
-          throw new Error('جلسة الخادم غير مكتملة أو لا تحتوي على فرع موثوق؛ تعذر إنشاء الحساب بأمان.');
+        if (hasServerAuth && (!authState.tenantId || authState.tenantId !== activeSession.tenantId || !resolvedBranchId)) {
+          throw new Error('جلسة الخادم غير مكتملة أو لم يتم اختيار فرع صالح؛ تعذر إنشاء الحساب بأمان.');
         }
         const requestedCashboxId = shouldShowCashboxField(formData.role) ? (formData.cashboxId || defaultCashboxId) : undefined;
         const passwordHash = await hashLocalPassword(formData.password);
-        const profileData = { name: formData.name, username: formData.username.trim(), role: formData.role, branch: formData.branch, status: formData.status, passwordHash };
+        const profileData = {
+          name: formData.name,
+          username: formData.username.trim(),
+          role: formData.role,
+          branchId: resolvedBranchId || undefined,
+          branch: resolvedBranchName,
+          status: formData.status,
+          passwordHash
+        };
 
         if (hasServerAuth) {
-          const serverRoleByLocalRole: Record<string, string> = { 'صيدلي مسؤول': 'PHARMACIST', 'كاشير مبيعات': 'CASHIER', 'مدير نظام': 'ADMIN' };
-          const serverRole = serverRoleByLocalRole[formData.role];
-          if (!serverRole) throw new Error('الدور المحدد غير مدعوم لإنشاء حساب خادم.');
+          const serverRole = mapLocalRoleToServerRole(formData.role);
           const response = await unifiedTransport.post<any>('/api/organization/users', {
-            username: formData.username.trim(), password: formData.password, role: serverRole,
-            branchId: serverBranchId, isActive: formData.status === 'active'
+            username: formData.username.trim(),
+            password: formData.password,
+            role: serverRole,
+            branchId: resolvedBranchId,
+            isActive: formData.status === 'active'
           });
           const createdUser = response?.data?.data || response?.data || response;
           const serverUserId = createdUser?.id;
@@ -246,8 +556,10 @@ export const UsersTab: React.FC = () => {
                 await db.users.put({
                   ...profileData,
                   tenantId: currentSession.tenantId,
-                  branchId: serverBranchId,
+                  branchId: resolvedBranchId,
+                  branch: resolvedBranchName,
                   cashboxId: requestedCashboxId,
+                  isServerUser: true,
                   id: serverUserId,
                   createdAt: createdUser.createdAt || new Date().toISOString()
                 });
@@ -331,6 +643,31 @@ export const UsersTab: React.FC = () => {
           });
         }
       });
+
+      // Also persist permission overrides on the server when authenticated and linked to a server user.
+      const authState = useAuthStore.getState();
+      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
+      if (hasServerAuth && targetBranchId && selectedUser.username) {
+        const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
+        const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
+        try {
+          await unifiedTransport.put<any>(`/api/organization/users/${selectedUser.id}/manage`, {
+            username: selectedUser.username,
+            isActive: selectedUser.status !== 'inactive',
+            roleIds: [roleId],
+            branchId: targetBranchId,
+            overrides
+          });
+          useUIStore.getState().addToast('تم حفظ الصلاحيات على الخادم ومحلياً بنجاح', 'success');
+          return;
+        } catch (serverErr: any) {
+          console.warn('[UsersTab] Server permission sync failed, kept local permissions:', serverErr);
+          useUIStore.getState().addToast('تم حفظ الصلاحيات محلياً؛ تعذر تحديثها على الخادم حالياً.', 'success');
+          return;
+        }
+      }
+
       useUIStore.getState().addToast('تم حفظ الصلاحيات بنجاح', 'success');
     } catch (err: any) {
       useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${err.message}`, 'error');
@@ -397,7 +734,7 @@ export const UsersTab: React.FC = () => {
                   <div className="mt-4 grid grid-cols-2 gap-2">
                     <div className="flex min-w-0 items-center gap-2 rounded-xl bg-slate-50 p-2.5">
                       <Building2 className="h-4 w-4 shrink-0 text-slate-400" />
-                      <div className="min-w-0"><p className="text-[10px] text-slate-400">الفرع / المخزن</p><p className="truncate text-xs font-bold text-slate-700">{u.branch || 'غير محدد'}</p></div>
+                      <div className="min-w-0"><p className="text-[10px] text-slate-400">الفرع / المخزن</p><p className="truncate text-xs font-bold text-slate-700">{branches.find((b) => b.id === u.branchId)?.name || u.branch || 'غير محدد'}</p></div>
                     </div>
                     <div className="flex min-w-0 items-center gap-2 rounded-xl bg-slate-50 p-2.5">
                       <Wallet className="h-4 w-4 shrink-0 text-slate-400" />
@@ -468,12 +805,97 @@ export const UsersTab: React.FC = () => {
                 <div className="space-y-2.5">
                   <div><label className="mb-1 block text-xs font-bold text-slate-700">الاسم الثلاثي</label><input type="text" required placeholder="الاسم الكامل" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10" /></div>
                   <div><label className="mb-1 block text-xs font-bold text-slate-700">اسم المستخدم</label><input type="text" required disabled={!!editingUser} dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="username" value={formData.username} onChange={(e) => setFormData({ ...formData, username: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-sm outline-none transition focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10 disabled:opacity-50" /></div>
-                  {!editingUser && (
-                    <div><label className="mb-1 block text-xs font-bold text-slate-700">كلمة المرور</label><div className="relative">
-                      <input type={getPasswordInputType(isPasswordVisible)} autoComplete="new-password" minLength={6} required placeholder="أدخل كلمة المرور" value={formData.password} onChange={(e) => setFormData({ ...formData, password: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 pl-12 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white" />
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      {editingUser ? 'كلمة المرور الجديدة (اختياري)' : 'كلمة المرور'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={getPasswordInputType(isPasswordVisible)}
+                        autoComplete="new-password"
+                        minLength={6}
+                        required={!editingUser}
+                        placeholder={editingUser ? 'اتركه فارغاً للإبقاء على كلمة المرور الحالية' : 'أدخل كلمة المرور'}
+                        value={formData.password}
+                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 pl-12 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"
+                      />
                       <button type="button" onClick={() => setIsPasswordVisible((visible) => !visible)} aria-label={isPasswordVisible ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500 hover:bg-slate-100">{isPasswordVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
-                    </div><p className="mt-1 text-[11px] text-slate-500">6 أحرف على الأقل</p></div>
-                  )}
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">6 أحرف على الأقل</p>
+                  </div>
+
+                  {/* Branch Selector + Quick Add Branch (Muhaseb Soft style: single branch per employee) */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="user-branch-select" className="block text-xs font-bold text-slate-700">الفرع</label>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddingBranch((open) => !open)}
+                        className="text-[11px] font-extrabold text-[#1E4D4D] hover:underline"
+                      >
+                        {isAddingBranch ? 'إغلاق إضافة فرع' : '++ إضافة فرع جديد'}
+                      </button>
+                    </div>
+                    <select
+                      id="user-branch-select"
+                      value={isAddingBranch ? ADD_NEW_BRANCH_OPTION : formData.branchId}
+                      onChange={(e) => handleBranchSelectChange(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"
+                    >
+                      {branches.length === 0 ? (
+                        <option value={formData.branchId || ''}>{formData.branch || 'الفرع الرئيسي'}</option>
+                      ) : (
+                        branches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name} ({branch.code})
+                          </option>
+                        ))
+                      )}
+                      <option value={ADD_NEW_BRANCH_OPTION}>++ إضافة فرع جديد</option>
+                    </select>
+
+                    {isAddingBranch && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                        <p className="text-xs font-extrabold text-[#1E4D4D]">إنشاء فرع جديد وربطه بالمستخدم</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="اسم الفرع الجديد (مثلاً: فرع الزبيري)"
+                            value={newBranchName}
+                            onChange={(e) => setNewBranchName(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold outline-none focus:border-[#1E4D4D]"
+                          />
+                          <input
+                            type="text"
+                            dir="ltr"
+                            placeholder="الرمز (تلقائي إن تُرك فارغاً)"
+                            value={newBranchCode}
+                            onChange={(e) => setNewBranchCode(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs font-bold outline-none focus:border-[#1E4D4D]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => { setIsAddingBranch(false); setNewBranchName(''); setNewBranchCode(''); }}
+                            className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-slate-600 border border-slate-200 hover:bg-slate-50"
+                          >
+                            إلغاء
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isCreatingBranch}
+                            onClick={handleCreateQuickBranch}
+                            className="rounded-lg bg-[#1E4D4D] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-[#163d3d] disabled:opacity-50"
+                          >
+                            {isCreatingBranch ? 'جارٍ الإنشاء...' : 'حفظ الفرع'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <div><label className="mb-1 block text-xs font-bold text-slate-700">المسمى الوظيفي</label><select value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value, cashboxId: shouldShowCashboxField(e.target.value) ? (formData.cashboxId || defaultCashboxId) : '' })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"><option value="صيدلي مسؤول">صيدلي مسؤول</option><option value="كاشير مبيعات">كاشير مبيعات</option><option value="مدير نظام">مدير نظام</option></select></div>
                   {shouldShowCashboxField(formData.role) && (
                     <div><label className="mb-1 block text-xs font-bold text-slate-700">الصندوق المالي</label><select value={formData.cashboxId || defaultCashboxId} onChange={(e) => setFormData({ ...formData, cashboxId: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white">{cashboxes.length === 0 ? <option value="cashbox-main">الصندوق الرئيسي</option> : cashboxes.filter((cashbox: any) => cashbox.isActive !== false).map((cashbox: any) => <option key={cashbox.id} value={cashbox.id}>{cashbox.name}</option>)}</select></div>

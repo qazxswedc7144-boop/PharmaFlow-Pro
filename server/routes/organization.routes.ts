@@ -175,6 +175,19 @@ router.post("/branches", requirePermission("branches.create"), async (req, res: 
     }, { isolationLevel: "Serializable" });
     res.status(201).json({ success: true, data: created });
   } catch (error: any) {
+    const targetField = error?.meta?.target;
+    const isDuplicateCode = error?.code === "P2002" && (
+      !targetField ||
+      (Array.isArray(targetField) && targetField.includes("code")) ||
+      String(targetField).includes("code")
+    );
+    if (isDuplicateCode) {
+      res.status(409).json({
+        success: false,
+        error: "رمز الفرع مستخدم بالفعل، يرجى اختيار رمز آخر."
+      });
+      return;
+    }
     const limited = String(error?.message || "").startsWith("SUBSCRIPTION_LIMIT:");
     res.status(limited ? 403 : 400).json({
       success: false,
@@ -417,6 +430,19 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       message: "تم إنشاء المستخدم وربطه بالمؤسسة والفرع المحدد بنجاح"
     });
   } catch (error: any) {
+    const targetField = error?.meta?.target;
+    const isDuplicateUsername = error?.code === "P2002" && (
+      !targetField ||
+      (Array.isArray(targetField) && targetField.includes("username")) ||
+      String(targetField).includes("username")
+    );
+    if (isDuplicateUsername) {
+      res.status(409).json({
+        success: false,
+        error: "اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر."
+      });
+      return;
+    }
     const message = String(error?.message || "");
     if (message.startsWith("SUBSCRIPTION_LIMIT:")) {
       res.status(403).json({ success: false, error: message.slice("SUBSCRIPTION_LIMIT:".length) });
