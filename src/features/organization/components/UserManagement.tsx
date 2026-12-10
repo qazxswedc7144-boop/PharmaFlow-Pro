@@ -72,7 +72,6 @@ export const UserManagement: React.FC = () => {
   const [selectedUserActive, setSelectedUserActive] = useState(true);
   const [selectedUserRoles, setSelectedUserRoles] = useState<string[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState('');
-  const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>([]);
 
   // Password reset modal state
   const [passwordTargetUser, setPasswordTargetUser] = useState<TenantUserItem | null>(null);
@@ -152,10 +151,7 @@ export const UserManagement: React.FC = () => {
     const assignedRoleIds = roles.filter(role => assignedNames.includes(role.name) || assignedNames.includes(role.id)).map(role => role.id);
     setSelectedUserRoles(assignedRoleIds);
     setSelectedBranchId(user.branchId || '');
-    const initialBranches = Array.isArray(user.branchIds) && user.branchIds.length > 0
-      ? user.branchIds
-      : (user.branchId ? [user.branchId] : []);
-    setSelectedBranchIds(initialBranches);
+    setSelectedBranchId(user.branchId || '');
     setUserOverrides({});
     setPermissionBreakdown([]);
     setPermissionBreakdownLoaded(false);
@@ -208,13 +204,11 @@ export const UserManagement: React.FC = () => {
           (effect === 'ALLOW' || effect === 'DENY')
         )
       );
-      const effectiveBranchIds = Array.from(new Set([selectedBranchId, ...selectedBranchIds].filter(Boolean)));
       const managePayload: Record<string, unknown> = {
         username: selectedUsername.trim(),
         isActive: selectedUserActive,
         roleIds: selectedUserRoles,
-        branchId: selectedBranchId,
-        branchIds: effectiveBranchIds
+        branchId: selectedBranchId
       };
       // If the breakdown failed to load, omit overrides so the server preserves existing exceptions.
       if (permissionBreakdownLoaded) managePayload.overrides = safeOverrides;
@@ -629,74 +623,16 @@ export const UserManagement: React.FC = () => {
                 </div>
               </div>
 
-              {/* Multi-branch operational scope */}
+              {/* Single-branch operational scope */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200/60 space-y-3">
                 <div>
-                  <label className="block text-xs font-black text-slate-700 mb-2">الفرع الرئيسي الافتراضي للموظف</label>
-                  <select
-                    value={selectedBranchId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedBranchId(val);
-                      if (val && !selectedBranchIds.includes(val)) {
-                        setSelectedBranchIds((prev) => [...prev, val]);
-                      }
-                    }}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800"
-                  >
-                    <option value="">اختر الفرع الرئيسي</option>
-                    {branches.map(branch => (
-                      <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>
-                    ))}
+                  <label className="block text-xs font-black text-slate-700 mb-2">الفرع المخصص للموظف</label>
+                  <select value={selectedBranchId} onChange={(e) => setSelectedBranchId(e.target.value)} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800">
+                    <option value="">اختر فرعاً واحداً</option>
+                    {branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name} ({branch.code})</option>)}
                   </select>
+                  <p className="text-[10px] text-slate-500 mt-2">يرتبط كل موظف بفرع واحد فقط داخل المؤسسة.</p>
                 </div>
-
-                {branches.length > 1 && (
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-[11px] font-black text-slate-600">الفروع المصرح للموظف بالوصول إليها ({selectedBranchIds.length}/{branches.length})</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (selectedBranchIds.length === branches.length) {
-                            setSelectedBranchIds(selectedBranchId ? [selectedBranchId] : []);
-                          } else {
-                            setSelectedBranchIds(branches.map(b => b.id));
-                          }
-                        }}
-                        className="text-[10px] font-bold text-emerald-700 hover:underline"
-                      >
-                        {selectedBranchIds.length === branches.length ? 'الاقتصار على الفرع الرئيسي' : 'منح الوصول لجميع الفروع'}
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {branches.map(branch => {
-                        const checked = selectedBranchIds.includes(branch.id) || branch.id === selectedBranchId;
-                        const isPrimary = branch.id === selectedBranchId;
-                        return (
-                          <label
-                            key={branch.id}
-                            className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer ${
-                              checked ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-white border-slate-200 text-slate-600'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={isPrimary}
-                              onChange={(e) => {
-                                if (e.target.checked) setSelectedBranchIds((prev) => Array.from(new Set([...prev, branch.id])));
-                                else setSelectedBranchIds((prev) => prev.filter(id => id !== branch.id));
-                              }}
-                              className="w-3.5 h-3.5 accent-[#1E4D4D]"
-                            />
-                            <span>{branch.name}{isPrimary ? ' (رئيسي)' : ''}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Role multi-selector */}
