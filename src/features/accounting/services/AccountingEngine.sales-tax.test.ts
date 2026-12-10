@@ -22,6 +22,19 @@ describe('AccountingEngine local SALE tax split', () => {
     TokenProvider.clearSession();
   });
 
+  it('uses a tenant-qualified fallback when a core account is absent from the active tenant chart', async () => {
+    await expect(AccountingEngine.getCoreAccount('INVENTORY'))
+      .resolves.toBe('TENANT-UNIT-001::ACC-102');
+  });
+
+  it('does not swallow tenant account lookup failures', async () => {
+    vi.spyOn(db.accounts, 'where').mockImplementationOnce(() => {
+      throw new Error('indexeddb-read-failed');
+    });
+    await expect(AccountingEngine.getCoreAccount('INVENTORY'))
+      .rejects.toThrow('indexeddb-read-failed');
+  });
+
   it('debits receivables for gross total and credits net revenue plus tax payable', async () => {
     const accounts: Record<string, string> = {
       CASH: 'ACC-101',
