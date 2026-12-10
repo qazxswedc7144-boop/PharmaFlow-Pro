@@ -116,10 +116,10 @@ export class InventoryAdjustmentWorkflow implements BusinessWorkflow<InventoryAd
     // Generate balanced accounting side-effect through existing architecture
     if (deltaQty !== 0 && adjustmentValue > 0) {
       // التعديل 4: إزالة try/catch بالكامل لضمان التراجع التلقائي
-      const invAcc = await AccountingEngine.getCoreAccount('INVENTORY');
-      const gainLossAcc = deltaQty > 0 
-        ? (await AccountingEngine.getCoreAccount('SALES_REVENUE') || 'ACC-401')
-        : (await AccountingEngine.getCoreAccount('COGS') || 'ACC-501');
+      const invAcc = await AccountingEngine.getCoreAccount('INVENTORY', tenantId);
+      const gainLossAcc = deltaQty > 0
+        ? await AccountingEngine.getCoreAccount('SALES_REVENUE', tenantId)
+        : await AccountingEngine.getCoreAccount('COGS', tenantId);
 
       const entryId = `JE-ADJ-${Date.now()}`;
       const lines: JournalLine[] = [];
