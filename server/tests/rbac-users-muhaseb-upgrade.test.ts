@@ -381,6 +381,11 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     expect(mocks.branchUserCreate).toHaveBeenCalledTimes(1);
     expect(mocks.branchUserCreate.mock.calls[0][0].data.branchId).toBe("branch-2");
 
+    const foreignBranchRes = await fetch(`${baseUrl}/api/organization/users/user-sales/branch`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ branchId: "branch-foreign" })
+    });
+    expect(foreignBranchRes.status).toBe(404);
+
     state.actor = { userId: "user-sales", username: "sales_user", role: "CASHIER", tenantId: "TENANT-1", branchId: "branch-1" };
     state.userEffectivePerms.set("user-sales", new Set(["sales.invoice.create"]));
     state.userAllowedBranches.set("user-sales", ["branch-1"]);
