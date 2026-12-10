@@ -14,6 +14,11 @@ import SafeMovementReportUI from './SafeMovementReportUI';
 
 type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
 const MODULES = ['الحسابات', 'قبض/صرف', 'المشتريات', 'المبيعات', 'النسخ الاحتياطي', 'الصرف/التوريد المخزني'];
+export const PERMISSION_MATRIX_TITLE_CLASS = 'mb-3 border-b border-slate-100 pb-3 text-center text-sm font-extrabold text-slate-800';
+export const PERMISSION_MATRIX_GRID_CLASS = 'grid grid-cols-4 gap-1.5 sm:gap-2';
+export const PERMISSION_MATRIX_OPTION_CLASS = 'flex cursor-pointer items-center justify-center gap-1 sm:gap-2 rounded-xl border px-1.5 py-2 sm:p-3 text-[11px] sm:text-xs font-bold whitespace-nowrap transition';
+export const PERMISSION_MATRIX_CHECKBOX_CLASS = 'h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 cursor-pointer accent-emerald-600';
+
 const EMPTY_PERMISSIONS = MODULES.reduce<Record<string, PermissionSet>>((all, name) => {
   all[name] = { read: false, add: false, edit: false, delete: false };
   return all;
@@ -435,12 +440,12 @@ export const UsersTab: React.FC = () => {
               const perms = modulesPermissions[moduleName] || { read: false, add: false, edit: false, delete: false };
               return (
                 <div key={moduleName} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <h4 className="mb-3 border-b border-slate-100 pb-3 text-sm font-extrabold text-slate-800">{moduleName}</h4>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <h4 className={PERMISSION_MATRIX_TITLE_CLASS}>{moduleName}</h4>
+                  <div className={PERMISSION_MATRIX_GRID_CLASS}>
                     {(['read', 'add', 'edit', 'delete'] as const).map((action) => (
-                      <label key={action} className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-3 text-xs font-bold transition ${perms[action] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'}`}>
+                      <label key={action} className={`${PERMISSION_MATRIX_OPTION_CLASS} ${perms[action] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'}`}>
                         <span>{{ read: 'قراءة', add: 'إضافة', edit: 'تعديل', delete: 'حذف' }[action]}</span>
-                        <input type="checkbox" checked={!!perms[action]} onChange={() => toggleAction(moduleName, action)} className="h-4 w-4 cursor-pointer accent-emerald-600" />
+                        <input type="checkbox" checked={!!perms[action]} onChange={() => toggleAction(moduleName, action)} className={PERMISSION_MATRIX_CHECKBOX_CLASS} />
                       </label>
                     ))}
                   </div>
