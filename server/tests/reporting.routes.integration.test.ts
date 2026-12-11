@@ -280,6 +280,33 @@ describe("reporting.routes.ts real-RBAC integration (DENY precedence, OR semanti
     expect(body.data.some((branch:any)=>branch.id==="branch-x")).toBe(false);
   });
 
+  it("9) DENY on cross-branch permissions overrides TENANT_ADMIN role grants and pins branch listing", async () => {
+    state.actor.role="TENANT_ADMIN";
+    state.actor.rolePermissions=[
+      "reports.view",
+      "reports.financial.view",
+      "reports.branch.view",
+      "branches.report"
+    ];
+    state.actor.overrides=[
+      {key:"reports.branch.view",effect:"DENY"},
+      {key:"branches.report",effect:"DENY"}
+    ];
+    PermissionService.invalidateUserCache("TENANT-A","user-1");
+
+    const scopedRes=await fetch(`${baseUrl}/api/reports/branches`);
+    const scopedBody=await scopedRes.json() as any;
+    expect(scopedRes.status).toBe(200);
+    expect(scopedBody.data).toEqual([{id:"branch-a",name:"Branch A",code:"A"}]);
+
+    state.actor.branchId="";
+    PermissionService.invalidateUserCache("TENANT-A","user-1");
+    const missingBranchRes=await fetch(`${baseUrl}/api/reports/branches`);
+    const missingBranchBody=await missingBranchRes.json() as any;
+    expect(missingBranchRes.status).toBe(403);
+    expect(missingBranchBody.error).toBe("AUTHENTICATED_BRANCH_REQUIRED");
+  });
+
   it("6) enforces read-only view vs export/cache-clear permissions separately", async () => {
     // Actor has reports.view + reports.financial.view, but NO reports.export
     const getRes = await fetch(`${baseUrl}/api/reports/balance-sheet?branchId=branch-a`);
