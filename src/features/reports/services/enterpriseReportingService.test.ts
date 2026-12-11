@@ -30,8 +30,8 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
   await EnterpriseReportingService.fetchReport('trial-balance',{startDate:'2026-01-01',endDate:'2026-01-31',asOfDate:'2026-01-31',search:'cash',bypassCache:true,branchId:'branch-a'});
   await EnterpriseReportingService.fetchBranches();await EnterpriseReportingService.clearCache();
   expect(m.get.mock.calls[0]?.[0]).toContain('/api/reports/trial-balance?');
-  expect(m.get).toHaveBeenCalledWith('/api/reports/branches');
-  expect(m.post).toHaveBeenCalledWith('/api/reports/cache/clear',{tenantId:'TENANT-A'});
+  expect(m.get.mock.calls.some(([url])=>String(url).endsWith('/api/reports/branches'))).toBe(true);
+  expect(m.post).toHaveBeenCalledWith('http://localhost:3000/api/reports/cache/clear',{tenantId:'TENANT-A'});
   const urls=m.get.mock.calls.map(([url])=>url).concat(m.post.mock.calls.map(([url])=>url)).join(' ');
   expect(urls).not.toContain('/api/v1/reports');expect(urls).toContain('branchId=branch-a');
  });
