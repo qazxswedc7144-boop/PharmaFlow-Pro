@@ -160,6 +160,7 @@ jobs:
           src/services/saas/subscriptionEntitlementService.test.ts
           src/features/reports/utils/reportBranchScope.test.ts
           src/features/reports/utils/reportCalculations.test.ts
+          src/services/data/exportService.print.test.ts
           src/features/reports/services/enterpriseReportingService.test.ts
           server/tests/reporting.routes.integration.test.ts
           server/services/reporting/report-query.service.test.ts

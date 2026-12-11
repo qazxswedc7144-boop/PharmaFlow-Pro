@@ -5,6 +5,8 @@ import {
   Search, Filter, ArrowRight, X, Calendar
 } from "lucide-react";
 import { useReportContext } from "@/contexts/ReportContext";
+import { db } from "@/core/db";
+import { getReportBranchScope } from "../utils/reportBranchScope";
 
 interface SummaryCard {
   label: string;
@@ -71,6 +73,38 @@ export default function ReportPageLayout({
   const [isFilterBarVisible, setIsFilterBarVisible] = useState(true);
   
   const menuRef = useRef<HTMLDivElement>(null);
+  const [invoiceConfig, setInvoiceConfig] = useState<any>({
+    pharmacyName: "PharmaFlow", address: "", phone: "", taxNumber: "", footerNote: ""
+  });
+  const [printBranchName, setPrintBranchName] = useState("");
+  const branchScope = React.useMemo(() => getReportBranchScope(), []);
+
+  useEffect(() => {
+    let active = true;
+    const loadPrintSettings = async () => {
+      try {
+        const [settings, branch] = await Promise.all([
+          db.getSetting("invoice_config", {
+            pharmacyName: "PharmaFlow", address: "", phone: "", taxNumber: "", footerNote: ""
+          }),
+          branchScope.branchId ? db.branches.get(branchScope.branchId).catch(() => null) : Promise.resolve(null)
+        ]);
+        if (!active) return;
+        setInvoiceConfig({
+          pharmacyName: settings?.pharmacyName || "PharmaFlow",
+          address: settings?.address || "",
+          phone: settings?.phone || "",
+          taxNumber: settings?.taxNumber || "",
+          footerNote: settings?.footerNote || ""
+        });
+        setPrintBranchName(branch?.name || branch?.Name || branch?.branchName || "");
+      } catch (error) {
+        console.warn("[ReportPageLayout] Print settings unavailable:", error);
+      }
+    };
+    void loadPrintSettings();
+    return () => { active = false; };
+  }, [branchScope.branchId]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -268,16 +302,49 @@ export default function ReportPageLayout({
         </div>
       )}
 
+      {/* PRINT-ONLY PHARMACY AND REPORT HEADER */}
+      <section className="print-header hidden print:block px-4 pb-3 text-right" dir="rtl">
+        <div className="border-b-2 border-slate-700 pb-2 mb-3">
+          <h2 className="text-xl font-black">{invoiceConfig.pharmacyName}</h2>
+          {invoiceConfig.address && <p className="text-xs">{invoiceConfig.address}</p>}
+          <div className="flex flex-wrap gap-x-4 text-xs">
+            {invoiceConfig.phone && <span>الهاتف: {invoiceConfig.phone}</span>}
+            {invoiceConfig.taxNumber && <span>الرقم الضريبي: {invoiceConfig.taxNumber}</span>}
+          </div>
+        </div>
+        <h3 className="text-base font-bold">{title}</h3>
+        <div className="flex flex-wrap justify-between gap-2 text-xs mt-1">
+          <span>الفترة: {fromDate || "—"} إلى {toDate || "—"}</span>
+          <span>الفرع: {printBranchName || branchScope.branchId || "—"}</span>
+          <span>وقت الطباعة: {new Date().toLocaleString("ar-EG")}</span>
+        </div>
+        {summaryCards.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
+            {summaryCards.map((card, index) => (
+              <div key={index} className="border border-slate-300 rounded px-2 py-1">
+                <div className="text-[9px] text-slate-600">{card.label}</div>
+                <div className="text-xs font-bold">{card.value}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 flex flex-col px-0 pb-0">
+      <main className="flex-1 flex flex-col px-0 pb-0 print:block print:overflow-visible">
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex-1 flex flex-col bg-white border-t border-slate-100 overflow-hidden print:border-none"
+          className="flex-1 flex flex-col bg-white border-t border-slate-100 overflow-hidden print:border-none print:block print:overflow-visible"
         >
           {children}
         </motion.div>
       </main>
+      {invoiceConfig.footerNote && (
+        <footer className="print-footer hidden print:block text-center text-xs pt-3 mt-4 border-t border-slate-300">
+          {invoiceConfig.footerNote}
+        </footer>
+      )}
 
       {/* Advanced Search Popover Modal */}
       <AnimatePresence>

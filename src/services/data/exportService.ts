@@ -18,6 +18,82 @@ const sanitizeHTML = (str: any): string => {
     .replace(/'/g, '&' + '#039;');
 };
 
+export interface ReportPrintInvoiceConfig {
+  pharmacyName?: string;
+  address?: string;
+  phone?: string;
+  taxNumber?: string;
+  footerNote?: string;
+}
+
+/** Build the complete, escaped RTL HTML document used by the report print iframe. */
+export async function buildReportPrintHtml(
+  title: string,
+  columns: string[],
+  rows: any[][],
+  filename = "report_document"
+): Promise<string> {
+  const configured = await db.getSetting("invoice_config", {
+    pharmacyName: "PharmaFlow",
+    address: "",
+    phone: "",
+    taxNumber: "",
+    footerNote: ""
+  }) as ReportPrintInvoiceConfig | null;
+  const invoice = {
+    pharmacyName: configured?.pharmacyName || "PharmaFlow",
+    address: configured?.address || "",
+    phone: configured?.phone || "",
+    taxNumber: configured?.taxNumber || "",
+    footerNote: configured?.footerNote || ""
+  };
+  const headerCells = columns.map(column => `<th scope="col">${sanitizeHTML(column)}</th>`).join("");
+  const bodyRows = rows.map((row, rowIndex) => `<tr class="${rowIndex % 2 ? "even" : "odd"}">${columns.map((_, columnIndex) =>
+    `<td>${sanitizeHTML(row?.[columnIndex] ?? "")}</td>`
+  ).join("")}</tr>`).join("");
+  const printedAt = sanitizeHTML(new Date().toLocaleString("ar-EG"));
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${sanitizeHTML(filename)}</title>
+<style>
+@page { margin: 10mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { direction: rtl; text-align: right; font-family: Tahoma, Arial, sans-serif; color: #17212b; background: #fff; margin: 0; padding: 0; }
+body { font-size: 11px; }
+.pharmacy-header { text-align: center; border-bottom: 2px solid #1e4d4d; padding-bottom: 8px; margin-bottom: 12px; }
+.pharmacy-header h1 { margin: 0 0 4px; font-size: 18px; }
+.pharmacy-header p { margin: 2px 0; }
+.report-title { margin: 10px 0 12px; text-align: center; font-size: 16px; }
+.print-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 10px; }
+table { width: 100%; border-collapse: collapse; table-layout: auto; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; page-break-inside: avoid; }
+th, td { border: 1px solid #cbd5e1; padding: 6px 5px; text-align: right; vertical-align: top; overflow-wrap: anywhere; }
+th { background: #e8eeee; font-weight: 700; }
+tr.even { background: #f8fafc; }
+.report-footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; }
+@media print { body { overflow: visible !important; } }
+@media screen { body { padding: 14px; } }
+@media (max-width: 600px) { body { font-size: 10px; } th, td { padding: 4px 3px; } }
+</style>
+</head>
+<body>
+<header class="pharmacy-header">
+<h1>${sanitizeHTML(invoice.pharmacyName)}</h1>
+${invoice.address ? `<p>${sanitizeHTML(invoice.address)}</p>` : ""}
+${invoice.phone ? `<p>الهاتف: ${sanitizeHTML(invoice.phone)}</p>` : ""}
+${invoice.taxNumber ? `<p>الرقم الضريبي: ${sanitizeHTML(invoice.taxNumber)}</p>` : ""}
+</header>
+<h2 class="report-title">${sanitizeHTML(title)}</h2>
+<div class="print-meta"><span>تاريخ الطباعة: ${printedAt}</span><span>اتجاه المستند: RTL</span></div>
+<table dir="rtl"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>
+${invoice.footerNote ? `<footer class="report-footer">${sanitizeHTML(invoice.footerNote)}</footer>` : ""}
+</body></html>`;
+}
+
 /**
  * Export Service - محرك الطباعة والتصدير الموحد المطور (Unified Template Engine)
  */
@@ -139,51 +215,95 @@ ${headers.map(h => `    <Cell ss:StyleID="Header"><Data ss:Type="String">${escap
   /**
    * تصدير PDF للعناصر الرسومية
    */
-  exportToPDFFile: async (titleOrElement: string | HTMLElement, columnsOrFilename: string[] | string, _rowsOrUndefined?: any[][], _maybeFilename?: string) => {
+  exportToPDFFile: async (titleOrElement: string | HTMLElement, columnsOrFilename: string[] | string, rows?: any[][], filename?: string) => {
     try {
-      // استخدام html2canvas للحصول على دعم كامل للغة العربية بدلاً من autoTable
+      if (typeof titleOrElement === "string" && Array.isArray(columnsOrFilename)) {
+        const html = await buildReportPrintHtml(
+          titleOrElement,
+          columnsOrFilename,
+          Array.isArray(rows) ? rows : [],
+          filename || "report_document"
+        );
+        const frame = document.createElement("iframe");
+        frame.setAttribute("title", "Report print document");
+        frame.setAttribute("aria-hidden", "true");
+        frame.style.position = "fixed";
+        frame.style.right = "0";
+        frame.style.bottom = "0";
+        frame.style.width = "1px";
+        frame.style.height = "1px";
+        frame.style.border = "0";
+        frame.style.opacity = "0";
+        frame.style.pointerEvents = "none";
+        document.body.appendChild(frame);
+
+        let cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          frame.remove();
+        };
+        try {
+          const printDocument = frame.contentDocument;
+          const printWindow = frame.contentWindow;
+          if (!printDocument || !printWindow) throw new Error("PRINT_FRAME_UNAVAILABLE");
+          printDocument.open();
+          printDocument.write(html);
+          printDocument.close();
+          const printAfterReady = async () => {
+            try {
+              if (printDocument.fonts?.ready) await printDocument.fonts.ready;
+            } catch { /* Continue with system Arabic fonts when web fonts are unavailable. */ }
+            printWindow.addEventListener("afterprint", cleanup, { once: true });
+            printWindow.focus();
+            printWindow.print();
+            window.setTimeout(cleanup, 60000);
+          };
+          if (printDocument.readyState === "complete") {
+            void printAfterReady();
+          } else {
+            printWindow.addEventListener("load", () => { void printAfterReady(); }, { once: true });
+          }
+        } catch (error) {
+          cleanup();
+          throw error;
+        }
+        await db.addAuditLog("SYSTEM", "OTHER", filename || "report_document", "تم تجهيز تقرير للطباعة بصيغة PDF");
+        return;
+      }
+
       if (
-        (typeof titleOrElement === 'string' && (titleOrElement.startsWith('#') || titleOrElement.startsWith('.') || document.getElementById(titleOrElement))) ||
+        (typeof titleOrElement === "string" &&
+          (titleOrElement.startsWith("#") || titleOrElement.startsWith(".") || document.getElementById(titleOrElement))) ||
         titleOrElement instanceof HTMLElement
       ) {
         const element = titleOrElement instanceof HTMLElement
           ? titleOrElement
-          : (document.getElementById(titleOrElement) || document.querySelector(titleOrElement));
-        const filename = typeof columnsOrFilename === 'string' ? columnsOrFilename : 'report_document';
-        
+          : (document.getElementById(titleOrElement as string) || document.querySelector(titleOrElement as string));
+        const elementFilename = typeof columnsOrFilename === "string" ? columnsOrFilename : "report_document";
         if (element) {
           const canvas = await html2canvas(element as HTMLElement, {
-            scale: 2,
-            useCORS: true,
-            logging: false,
-            backgroundColor: '#ffffff'
+            scale: 2, useCORS: true, logging: false, backgroundColor: "#ffffff"
           });
-          
-          const imgData = canvas.toDataURL('image/png');
+          const imgData = canvas.toDataURL("image/png");
           const pdf = new jsPDF({
-            orientation: canvas.width > canvas.height ? 'landscape' : 'portrait',
-            unit: 'mm',
-            format: 'a4'
+            orientation: canvas.width > canvas.height ? "landscape" : "portrait",
+            unit: "mm", format: "a4"
           });
-          
           const pdfWidth = pdf.internal.pageSize.getWidth();
           const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-          pdf.addImage(imgData, 'PNG', 0, 10, pdfWidth, pdfHeight);
-          pdf.save(`${filename}.pdf`);
-          
-          await db.addAuditLog('SYSTEM', 'OTHER', filename, "تم تصدير التقرير بصيغة PDF بنجاح");
+          pdf.addImage(imgData, "PNG", 0, 10, pdfWidth, pdfHeight);
+          pdf.save(`${elementFilename}.pdf`);
+          await db.addAuditLog("SYSTEM", "OTHER", elementFilename, "تم تصدير التقرير بصيغة PDF بنجاح");
           return;
         }
       }
-      
-      // تم تعطيل الخيار البديل (autoTable) لأنه لا يدعم اللغة العربية ويسبب ظهور مربعات فارغة
-      alert("تعذر إنشاء ملف PDF بالطريقة الرسومية. يرجى استخدام زر الطباعة بدلاً من ذلك.");
+      throw new Error("UNSUPPORTED_PDF_EXPORT_ARGUMENTS");
     } catch (error) {
       console.error("[ExportService] PDF export error:", error);
-      alert("حدث خطأ أثناء تصدير ملف الـ PDF. يرجى المحاولة مرة أخرى.");
+      alert("حدث خطأ أثناء تجهيز التقرير للطباعة. يرجى المحاولة مرة أخرى.");
     }
   },
-
   /**
    * محرك الطباعة الموحد عبر نافذة منبثقة (Popup Print)
    */

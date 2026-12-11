@@ -192,7 +192,23 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
           <div className="w-1/12 min-w-0 text-right">المرجع</div>
         </div>
 
-        {filteredData.length === 0 ? (
+      <table className="hidden print:table w-full border-collapse text-[9px]" dir="rtl">
+        <thead><tr>
+          {["التاريخ", "الحركة", "الصنف", "الكمية", "الرصيد", "المرجع"].map(header => <th key={header} className="border border-slate-400 bg-slate-100 p-1 text-right">{header}</th>)}
+        </tr></thead>
+        <tbody>{filteredData.map((m, index) => (
+          <tr key={m.id || `${m.ref}-${index}`} className="break-inside-avoid">
+            <td className="border border-slate-300 p-1">{new Date(m.date).toLocaleDateString("ar-EG")}</td>
+            <td className="border border-slate-300 p-1">{m.type}</td>
+            <td className="border border-slate-300 p-1">{m.itemName}</td>
+            <td className="border border-slate-300 p-1">{m.qty} {m.unit}</td>
+            <td className="border border-slate-300 p-1">{m.balance} {m.unit}</td>
+            <td className="border border-slate-300 p-1">{m.ref}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+
+                {filteredData.length === 0 ? (
           <div className="flex-1 flex items-center justify-center px-4 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
             لا توجد نتائج تطابق البحث أو الفلترة المختارة
           </div>
@@ -202,7 +218,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
             itemCount={filteredData.length}
             itemSize={60}
             width="100%"
-            className="custom-scrollbar divide-y divide-slate-50"
+            className="custom-scrollbar divide-y divide-slate-50 print:hidden"
           >
             {({ index, style }) => {
               const m = filteredData[index];

@@ -74,11 +74,35 @@
 
         /* الطباعة الذكية للموبايل والبلوتوث */
         @media print {
-            body { background: white !important; padding: 0 !important; }
-            header, aside, footer, .no-print, button, nav { display: none !important; }
-            main { padding: 0 !important; margin: 0 !important; width: 100% !important; }
-            .print-area { display: block !important; width: 100% !important; }
-            #root > div > div:not(.print-container) { display: none !important; }
+            @page { margin: 10mm; }
+            html, body, #root, #root > * {
+                width: auto !important;
+                height: auto !important;
+                min-height: 0 !important;
+                max-height: none !important;
+                overflow: visible !important;
+                background: #fff !important;
+            }
+            body { padding: 0 !important; direction: rtl; }
+            header:not(.print-header), aside, footer:not(.print-footer),
+            .no-print, button, nav { display: none !important; }
+            main, main > *, .print-area, .print-container {
+                display: block !important;
+                width: 100% !important;
+                max-width: none !important;
+                height: auto !important;
+                max-height: none !important;
+                overflow: visible !important;
+                position: static !important;
+                transform: none !important;
+            }
+            .print-header, .print-footer { display: block !important; }
+            table { width: 100% !important; border-collapse: collapse !important; }
+            thead { display: table-header-group !important; }
+            tfoot { display: table-footer-group !important; }
+            tr { break-inside: avoid; page-break-inside: avoid; }
+            th, td { direction: rtl; text-align: right; }
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         }
     </style>
 </head>
