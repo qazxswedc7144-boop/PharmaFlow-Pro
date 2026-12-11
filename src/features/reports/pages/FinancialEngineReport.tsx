@@ -119,6 +119,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [reportData, setReportData] = useState<any>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [syncMeta, setSyncMeta] = useState<ReportSyncMetadata | null>(null);
   const [dataSource, setDataSource] = useState<'ENTERPRISE_SERVER' | 'LOCAL_OFFLINE'>('ENTERPRISE_SERVER');
   const [exportDropdownOpen, setExportDropdownOpen] = useState<boolean>(false);
@@ -200,6 +201,13 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
         }
       );
 
+      if (!result.success) {
+        setReportData(null);
+        setSyncMeta(null);
+        setReportError(result.error || 'تعذر تحميل التقرير من الخادم.');
+        return;
+      }
+      setReportError(null);
       setReportData(result.data);
       setSyncMeta(result.syncMetadata);
       setDataSource(result.source);
@@ -213,6 +221,9 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
       );
     } catch (error) {
       console.error("Error fetching report data:", error);
+      setReportData(null);
+      setSyncMeta(null);
+      setReportError(error instanceof Error ? error.message : "خطأ أثناء تجميع واحتساب بيانات التقرير.");
       addToast("خطأ أثناء تجميع واحتساب بيانات التقرير.", "error");
     } finally {
       setIsLoading(false);
@@ -425,7 +436,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
                 <Cloud size={13} />
                 <span>بيانات موثقة (Cloud Authoritative)</span>
               </span>
-            ) : (
+            ) : dataSource === 'LOCAL_OFFLINE' && reportData && !reportError ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 font-bold text-[11px] border border-amber-200 dark:border-amber-800">
                 <Database size={13} />
                 <span>وضع عدم الاتصال (Local Offline Cache)</span>
@@ -664,6 +675,11 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
                 <div className="flex flex-col items-center justify-center py-24 gap-3">
                   <RefreshCw size={36} className="animate-spin text-[#1E4D4D] dark:text-emerald-400" />
                   <p className="text-sm font-bold text-slate-500">جاري المعالجة واحتساب الأرصدة عبر المحرك المالي...</p>
+                </div>
+              ) : reportError ? (
+                <div role="alert" className="flex flex-col items-center justify-center py-16 gap-3 text-center">
+                  <AlertCircle size={36} className="text-rose-500" />
+                  <p className="text-sm font-bold text-rose-700 dark:text-rose-300">{reportError}</p>
                 </div>
               ) : !reportData ? (
                 <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">

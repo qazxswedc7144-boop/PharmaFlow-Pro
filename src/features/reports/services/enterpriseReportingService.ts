@@ -20,6 +20,9 @@ export type ReportType =
   | 'cash-flow'
   | 'aging-customer'
   | 'aging-supplier'
+  | 'aging-reports-customer'
+  | 'aging-reports-supplier'
+  | 'tax-reports'
   | 'branch-consolidation'
   | 'dashboard-kpis'
   | 'remaining-stock'
@@ -65,7 +68,7 @@ export interface ClientReportFilterParams {
 export interface EnterpriseReportResponse<T = any> {
   success: boolean;
   reportType: string;
-  data: T;
+  data: T | null;
   syncMetadata: ReportSyncMetadata;
   generatedAt: string;
   executionTimeMs?: number;
@@ -76,7 +79,7 @@ export interface EnterpriseReportResponse<T = any> {
 export class EnterpriseReportingService {
   private static getApiUrl(endpoint: string): string {
     const base = typeof window !== 'undefined' ? '' : 'http://localhost:3000';
-    return `${base}/api/v1/reports${endpoint}`;
+    return `${base}/api/reports${endpoint}`;
   }
 
   /**
@@ -103,81 +106,43 @@ export class EnterpriseReportingService {
    * Builds an enterprise financial report, preferring the authoritative backend engine
    * with seamless local fallback to client Dexie / IndexedDB if offline or server is unavailable.
    */
-  public static async fetchReport(
-    reportType: ReportType,
-    filters: ClientReportFilterParams
-  ): Promise<EnterpriseReportResponse> {
-    const auth = this.getAuthContext();
+  public static async fetchReport(reportType: ReportType, filters: ClientReportFilterParams): Promise<EnterpriseReportResponse> {
     const startTime = Date.now();
-
-    // 1. Attempt authoritative server-side report build
-    try {
-      const json = await unifiedTransport.post<any>(this.getApiUrl('/build'), {
-        reportType,
-        tenantId: auth.tenantId,
-        userId: auth.userId,
-        userRole: auth.userRole,
-        branchId: filters.branchId || null,
-        filters: {
-          tenantId: auth.tenantId,
-          branchId: filters.branchId || null,
-          startDate: filters.startDate,
-          endDate: filters.endDate,
-          asOfDate: filters.asOfDate || filters.endDate,
-          search: filters.search
-        },
-        bypassCache: filters.bypassCache ?? false
-      });
-
-      if (json && json.success && json.data) {
-        return {
-          success: true,
-          reportType,
-          data: json.data,
-          syncMetadata: json.syncMetadata || {
-            overallState: 'CLOUD_AUTHORITATIVE',
-            hasUnsyncedData: false,
-            hasConflictedData: false,
-            authoritativeRecordsCount: 100,
-            syncedRecordsCount: 100,
-            unsyncedRecordsCount: 0,
-            conflictedRecordsCount: 0,
-            asOfServerTimestamp: Date.now(),
-            source: 'ENTERPRISE_CORE',
-            freshnessSeconds: 0
-          },
-          generatedAt: json.generatedAt || new Date().toISOString(),
-          executionTimeMs: json.executionTimeMs || (Date.now() - startTime),
-          source: 'ENTERPRISE_SERVER'
-        };
-      }
-    } catch (serverErr) {
-      console.warn('[EnterpriseReportingService] Server API unavailable, gracefully switching to client fallback engine:', serverErr);
+    const localOnly: ReportType[] = ['remaining-stock','expiry-items','item-sales-movement','aging-reports-customer','aging-reports-supplier'];
+    const failed = (error: string): EnterpriseReportResponse => ({
+      success:false, reportType, data:null,
+      syncMetadata:{overallState:'CONFLICTED',hasUnsyncedData:false,hasConflictedData:false,authoritativeRecordsCount:0,syncedRecordsCount:0,unsyncedRecordsCount:0,conflictedRecordsCount:0,asOfServerTimestamp:Date.now(),source:'ENTERPRISE_CORE'},
+      generatedAt:new Date().toISOString(),executionTimeMs:Date.now()-startTime,source:'ENTERPRISE_SERVER',error
+    });
+    if(localOnly.includes(reportType)){
+      const alias:Record<string,ReportType>={'aging-reports-customer':'aging-customer','aging-reports-supplier':'aging-supplier'};
+      const data=await this.buildLocalFallbackReport(alias[reportType]||reportType,filters);
+      return {success:true,reportType,data,syncMetadata:{overallState:'LOCAL_OFFLINE',hasUnsyncedData:true,hasConflictedData:false,syncWarningArabic:'هذا التقرير محلي حالياً ولا يتوفر له مسار خادمي مخصص.',authoritativeRecordsCount:0,syncedRecordsCount:0,unsyncedRecordsCount:1,conflictedRecordsCount:0,asOfServerTimestamp:Date.now(),source:'LOCAL_CACHE',freshnessSeconds:0},generatedAt:new Date().toISOString(),executionTimeMs:Date.now()-startTime,source:'LOCAL_OFFLINE'};
     }
-
-    // 2. Client-side Local Fallback Engine (Offline resilient)
-    const localData = await this.buildLocalFallbackReport(reportType, filters);
-    return {
-      success: true,
-      reportType,
-      data: localData,
-      syncMetadata: {
-        overallState: 'LOCAL_OFFLINE',
-        hasUnsyncedData: true,
-        hasConflictedData: false,
-        syncWarningArabic: 'يعمل التقرير حالياً بالوضع المحلي غير المتزامن لحين استعادة الاتصال بالخادم المركزي.',
-        authoritativeRecordsCount: 0,
-        syncedRecordsCount: 0,
-        unsyncedRecordsCount: 1,
-        conflictedRecordsCount: 0,
-        asOfServerTimestamp: Date.now(),
-        source: 'LOCAL_CACHE',
-        freshnessSeconds: 0
-      },
-      generatedAt: new Date().toISOString(),
-      executionTimeMs: Date.now() - startTime,
-      source: 'LOCAL_OFFLINE'
-    };
+    const routes:Partial<Record<ReportType,string>>={'balance-sheet':'/balance-sheet','profit-loss':'/profit-loss','trial-balance':'/trial-balance','general-ledger':'/general-ledger','account-movement':'/general-ledger','inventory-valuation':'/inventory-valuation','customer-balances':'/customers','supplier-balances':'/suppliers','tax-report':'/tax','tax-reports':'/tax','cash-flow':'/cash-flow','audit-trail':'/audit-logs'};
+    const endpoint=routes[reportType];
+    if(!endpoint)return failed('لا يوجد مسار خادمي معتمد لهذا النوع من التقارير.');
+    const params=new URLSearchParams();
+    if(filters.startDate)params.set('startDate',filters.startDate);
+    if(filters.endDate)params.set('endDate',filters.endDate);
+    if(filters.asOfDate||filters.endDate)params.set('asOfDate',filters.asOfDate||filters.endDate!);
+    if(filters.search)params.set('search',filters.search);
+    if(filters.bypassCache!==undefined)params.set('bypassCache',String(filters.bypassCache));
+    if(filters.branchId&&filters.branchId!=='all')params.set('branchId',filters.branchId);
+    const query=params.toString();
+    try{
+      const json=await unifiedTransport.get<any>(this.getApiUrl(endpoint)+(query?'?'+query:''));
+      if(json?.success&&json.data!==undefined)return {success:true,reportType,data:json.data,syncMetadata:json.syncMetadata||{overallState:'CLOUD_AUTHORITATIVE',hasUnsyncedData:false,hasConflictedData:false,authoritativeRecordsCount:0,syncedRecordsCount:0,unsyncedRecordsCount:0,conflictedRecordsCount:0,asOfServerTimestamp:Date.now(),source:'ENTERPRISE_CORE',freshnessSeconds:0},generatedAt:json.generatedAt||new Date().toISOString(),executionTimeMs:json.executionTimeMs||(Date.now()-startTime),source:'ENTERPRISE_SERVER'};
+      return failed(json?.message||json?.error||'لم يتمكن الخادم من إنشاء التقرير المطلوب.');
+    }catch(err:any){
+      const status=typeof err?.status==='number'?err.status:undefined;
+      if(status!==undefined)return failed(status===403?'لا توجد صلاحية لعرض هذا التقرير أو الفرع.':status===401?'انتهت صلاحية الجلسة؛ يرجى تسجيل الدخول مجدداً.':`تعذر إنشاء التقرير؛ أعاد الخادم HTTP ${status}.`);
+      const offline=(typeof navigator!=='undefined'&&navigator.onLine===false)||err?.code==='NETWORK_OFFLINE'||err?.code==='UNKNOWN_NETWORK_ERROR'||err?.code==='ECONNREFUSED'||err?.name==='TypeError';
+      if(!offline)return failed('تعذر الاتصال بخادم التقارير بسبب خطأ غير متوقع.');
+      console.warn('[EnterpriseReportingService] Network unavailable; using local report fallback:',err);
+    }
+    const data=await this.buildLocalFallbackReport(reportType,filters);
+    return {success:true,reportType,data,syncMetadata:{overallState:'LOCAL_OFFLINE',hasUnsyncedData:true,hasConflictedData:false,syncWarningArabic:'يعمل التقرير حالياً بالوضع المحلي غير المتزامن بسبب انقطاع الاتصال بالخادم.',authoritativeRecordsCount:0,syncedRecordsCount:0,unsyncedRecordsCount:1,conflictedRecordsCount:0,asOfServerTimestamp:Date.now(),source:'LOCAL_CACHE',freshnessSeconds:0},generatedAt:new Date().toISOString(),executionTimeMs:Date.now()-startTime,source:'LOCAL_OFFLINE'};
   }
 
   /**
@@ -328,23 +293,12 @@ export class EnterpriseReportingService {
   /**
    * Retrieves available branches for consolidation filtering
    */
-  public static async fetchBranches(): Promise<{ id: string; name: string; code?: string }[]> {
-    const auth = this.getAuthContext();
+  public static async fetchBranches(): Promise<{ id:string; name:string; code?:string }[]> {
     try {
-      const json = await unifiedTransport.get<any>(this.getApiUrl(`/meta/branches?tenantId=${auth.tenantId}`));
-      if (json && json.success && Array.isArray(json.data) && json.data.length > 0) {
-        return json.data;
-      }
-    } catch (e) {
-      console.warn('[EnterpriseReportingService] Failed to load server branches, using local list:', e);
-    }
-
-    // Fallback: local branches if any
-    return [
-      { id: 'all', name: 'المركز المالي الموحد (كافة الفروع)' },
-      { id: 'main', name: 'الفرع الرئيسي - الصيدلية المركزية' },
-      { id: 'branch-2', name: 'فرع صيدلية الأمل' }
-    ];
+      const json=await unifiedTransport.get<any>(this.getApiUrl('/branches'));
+      if(json?.success&&Array.isArray(json.data))return json.data;
+    } catch(e) { console.warn('[EnterpriseReportingService] Failed to load authorized server branches:',e); }
+    return [];
   }
 
   /**
@@ -381,8 +335,8 @@ export class EnterpriseReportingService {
         method: 'POST',
         raw: true,
         body: {
-          reportType,
-          exportFormat: format,
+          reportType: reportType === 'tax-reports' ? 'tax-report' : reportType === 'account-movement' ? 'general-ledger' : reportType,
+          format,
           tenantId: auth.tenantId,
           userId: auth.userId,
           userRole: auth.userRole,
@@ -409,8 +363,12 @@ export class EnterpriseReportingService {
         window.URL.revokeObjectURL(url);
         return;
       }
-    } catch (serverErr) {
-      console.warn('[EnterpriseReportingService] Server export failed, falling back to client ExportService:', serverErr);
+    } catch (serverErr: any) {
+      const status=typeof serverErr?.status==='number'?serverErr.status:undefined;
+      if(status!==undefined)throw new Error(status===403?'لا توجد صلاحية لتصدير هذا التقرير.':status===401?'انتهت صلاحية الجلسة؛ يرجى تسجيل الدخول مجدداً.':`رفض الخادم تصدير التقرير (HTTP ${status}).`);
+      const offline=(typeof navigator!=='undefined'&&navigator.onLine===false)||serverErr?.code==='NETWORK_OFFLINE'||serverErr?.code==='UNKNOWN_NETWORK_ERROR'||serverErr?.code==='ECONNREFUSED'||serverErr?.name==='TypeError';
+      if(!offline)throw new Error('تعذر تصدير التقرير بسبب خطأ غير متوقع في الاتصال بالخادم.');
+      console.warn('[EnterpriseReportingService] Network unavailable; using local export fallback:',serverErr);
     }
 
     // Client fallback export
