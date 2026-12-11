@@ -130,12 +130,12 @@ export const ExportService = {
     const csvContent = [
       resolvedHeaders.map(escapeCsv).join(","),
       ...(data || []).map(row => resolvedHeaders.map(header => escapeCsv(row?.[header])).join(","))
-    ].join("\\r\\n");
+    ].join("\r\n");
     const blob = new Blob([String.fromCharCode(0xFEFF), csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
     link.setAttribute("href", url);
-    link.setAttribute("download", `${filename.replace(/\\.csv$/i, "")}.csv`);
+    link.setAttribute("download", `${filename.replace(/\.csv$/i, "")}.csv`);
     link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
@@ -193,18 +193,18 @@ xmlns:html="http://www.w3.org/TR/REC-html40">
 <Worksheet ss:Name="${escapeXml(fileName.substring(0, 31))}">
 <Table ss:DefaultRowHeight="22" ss:DefaultColumnWidth="120">
 <Row ss:Height="26">
-${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`).join("\\n")}
+${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`).join("\n")}
 </Row>
 `;
     (items || []).forEach((item, index) => {
       const styleId = index % 2 === 0 ? "RowOdd" : "RowEven";
-      xml += `<Row ss:Height="20">\\n`;
+      xml += `<Row ss:Height="20">\n`;
       headers.forEach(header => {
         const value = item?.[header] ?? "";
         const isNumber = typeof value === "number";
-        xml += `<Cell ss:StyleID="${styleId}"><Data ss:Type="${isNumber ? "Number" : "String"}">${escapeXml(value)}</Data></Cell>\\n`;
+        xml += `<Cell ss:StyleID="${styleId}"><Data ss:Type="${isNumber ? "Number" : "String"}">${escapeXml(value)}</Data></Cell>\n`;
       });
-      xml += "</Row>\\n";
+      xml += "</Row>\n";
     });
     xml += "</Table></Worksheet></Workbook>";
 
@@ -212,7 +212,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
     const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
     link.setAttribute("href", url);
-    link.setAttribute("download", `${fileName.replace(/\\.xls$/i, "")}.xls`);
+    link.setAttribute("download", `${fileName.replace(/\.xls$/i, "")}.xls`);
     link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
