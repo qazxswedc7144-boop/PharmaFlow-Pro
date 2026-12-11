@@ -54,7 +54,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
 
         const fifoIndex = buildFifoCostIndex(fifoRead.data, branchScope.tenantId);
         const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
-        const productMap = new Map(products.map(product => [String(product.id), product]));
+        const productMap = new Map(products.map(product => [String(product.id), product] as const));
         const customerMap = new Map<string, any>();
         customers.forEach(customer => {
           if (customer.id) customerMap.set(String(customer.id), customer);
