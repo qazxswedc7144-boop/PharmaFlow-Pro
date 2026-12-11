@@ -442,7 +442,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
                 <Database size={13} />
                 <span>وضع عدم الاتصال (Local Offline Cache)</span>
               </span>
-            )}
+            ) : null}
 
             {/* Sync Metadata Details */}
             {syncMeta && (
