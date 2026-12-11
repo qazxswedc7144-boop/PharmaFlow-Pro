@@ -15,6 +15,7 @@ export interface ResolvedItemCost {
   source: ReportCostSource;
   fifoCoveredQty: number;
   fallbackQty: number;
+  fallbackSource?: ReportCostSource;
 }
 
 export function resolveInvoiceItemProductId(item: any): string | null {
@@ -56,7 +57,7 @@ export function buildFifoCostIndex(logs: any[], tenantId: string | null | undefi
 
     const quantity = Number(log?.quantity_consumed);
     const unitCost = Number(log?.unit_cost ?? log?.unitCost);
-    if (!Number.isFinite(quantity) || quantity === 0 || !Number.isFinite(unitCost) || unitCost < 0) continue;
+    if (!Number.isFinite(quantity) || quantity === 0 || !Number.isFinite(unitCost) || unitCost <= 0) continue;
 
     const saleId = String(saleIdValue);
     const productId = String(productIdValue);
@@ -119,7 +120,7 @@ export function createInvoiceItemCostResolver(fifoIndex: Map<string, FifoCostEnt
       ? Number.NaN
       : Number(itemUnitCostValue);
     const hasItemUnitCost = Number.isFinite(itemUnitCost) && itemUnitCost >= 0;
-    const productUnitCost = Number(product?.CostPrice ?? product?.avgCost ?? 0);
+    const productUnitCost = Number(product?.CostPrice || product?.avgCost || 0);
     const fallbackUnitCost = hasItemUnitCost
       ? itemUnitCost
       : (Number.isFinite(productUnitCost) && productUnitCost >= 0 ? productUnitCost : 0);
@@ -129,7 +130,8 @@ export function createInvoiceItemCostResolver(fifoIndex: Map<string, FifoCostEnt
       cost: fifoCost + sign * fallbackQty * fallbackUnitCost,
       source: fifoCoveredQty > 0 ? 'FIFO' : fallbackSource,
       fifoCoveredQty,
-      fallbackQty
+      fallbackQty,
+      ...(fifoCoveredQty > 0 ? { fallbackSource } : {})
     };
   };
 }
