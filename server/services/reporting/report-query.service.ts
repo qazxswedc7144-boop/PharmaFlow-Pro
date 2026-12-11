@@ -242,7 +242,10 @@ export class ReportQueryService {
           },
           include: {
             inventoryBatches: {
-              where: { quantity: { gt: 0 } },
+              where: {
+                quantity: { gt: 0 },
+                ...(filters.branchId ? { inventoryMovements: { some: { branchId: filters.branchId } } } : {})
+              },
               orderBy: { expiryDate: "asc" }
             }
           }
