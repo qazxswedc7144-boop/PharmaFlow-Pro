@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => {
     branch: { findFirst: vi.fn(async () => ({ id: "branch-new" })) },
     branchUser: { deleteMany: vi.fn(), create: vi.fn() },
     permission: { upsert: vi.fn() },
-    userPermissionOverride: { deleteMany: vi.fn(), create: vi.fn() }
+    userPermissionOverride: { deleteMany: vi.fn(), create: vi.fn() },
+    auditLog: { create: vi.fn() }
   };
   return {
     tx,
@@ -25,7 +26,11 @@ const mocks = vi.hoisted(() => {
     assignUserRoles: vi.fn(),
     invalidateUserCache: vi.fn(),
     getTenantPermissions: vi.fn(),
-    can: vi.fn()
+    actorRole: "TENANT_ADMIN",
+    actorBranchId: "branch-admin" as string | undefined,
+    can: vi.fn(),
+    auditLogFindMany: vi.fn(),
+    auditLogCreate: vi.fn()
   };
 });
 
@@ -34,9 +39,9 @@ vi.mock("../middleware/auth.middleware.js", () => ({
     req.user = {
       userId: "admin-a",
       username: "admin_a",
-      role: "TENANT_ADMIN",
+      role: mocks.actorRole,
       tenantId: "TENANT-A",
-      branchId: "branch-admin"
+      ...(mocks.actorBranchId ? { branchId: mocks.actorBranchId } : {})
     };
     next();
   }
@@ -68,7 +73,8 @@ vi.mock("../database/prisma.js", () => ({
     branch: { findFirst: mocks.branchFindFirst },
     tenantUser: {},
     branchUser: {},
-    userPermissionOverride: {}
+    userPermissionOverride: {},
+    auditLog: { findMany: mocks.auditLogFindMany, create: mocks.auditLogCreate }
   }
 }));
 vi.mock("../services/rbac/role.service.js", () => ({
@@ -125,8 +131,13 @@ describe("PUT /api/organization/users/:id/manage", () => {
     mocks.getTenantPermissions.mockReturnValue([
       { key: "sales.invoice.view", module: "sales", action: "view", description: "عرض فواتير المبيعات" }
     ]);
+    mocks.actorRole = "TENANT_ADMIN";
+    mocks.actorBranchId = "branch-admin";
     mocks.can.mockResolvedValue(true);
     mocks.tx.permission.upsert.mockResolvedValue({ id: "permission-sales-view" });
+    mocks.auditLogFindMany.mockResolvedValue([]);
+    mocks.auditLogCreate.mockResolvedValue({ id: "audit-1" });
+    mocks.tx.auditLog.create.mockResolvedValue({ id: "audit-tx-1" });
     server = appListen();
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     const address = server!.address();
@@ -311,5 +322,125 @@ describe("PUT /api/organization/users/:id/manage", () => {
     expect(response.status).toBe(400);
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.can).not.toHaveBeenCalled();
+  });
+
+  it("rejects assigning a cashbox from another branch before running the manage transaction", async () => {
+    mocks.auditLogFindMany.mockResolvedValueOnce([
+      {
+        entityId: "cb-other-branch",
+        branchId: "branch-other",
+        after: JSON.stringify({ id: "cb-other-branch", name: "صندوق فرع آخر", branchId: "branch-other", isActive: true })
+      }
+    ]);
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new",
+        cashboxId: "cb-other-branch"
+      })
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown or cross-tenant cashboxId before running the manage transaction", async () => {
+    mocks.auditLogFindMany.mockResolvedValueOnce([]);
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new",
+        cashboxId: "cashbox-tenant-b"
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 without misleading success when persisting UserCashboxAssignment fails inside manage transaction", async () => {
+    mocks.tx.auditLog.create.mockRejectedValueOnce(new Error("audit write failed"));
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new",
+        cashboxId: "cashbox-main"
+      })
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("returns 503 and never writes outside transaction when tx.auditLog is missing", async () => {
+    mocks.transaction.mockImplementationOnce(async (callback: (tx: any) => Promise<any>) => {
+      const { auditLog: _omitted, ...txWithoutAudit } = mocks.tx;
+      return callback(txWithoutAudit);
+    });
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new",
+        cashboxId: "cashbox-main"
+      })
+    });
+    expect(response.status).toBe(503);
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("blocks a non-admin without a session branchId from managing a user in a target branch without users.branch.assign", async () => {
+    mocks.actorRole = "PHARMACIST";
+    mocks.actorBranchId = undefined;
+    mocks.can.mockResolvedValueOnce(false);
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new"
+      })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(403);
+    expect(body.error).toBe("BRANCH_ACCESS_DENIED");
+    expect(mocks.can).toHaveBeenCalledWith(expect.objectContaining({ role: "PHARMACIST" }), "users.branch.assign", {
+      tenantId: "TENANT-A",
+      branchId: "branch-new"
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("blocks a non-admin bound to branch-old from managing a user into branch-new without target-branch permission", async () => {
+    mocks.actorRole = "PHARMACIST";
+    mocks.actorBranchId = "branch-old";
+    mocks.can.mockResolvedValueOnce(false);
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new"
+      })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(403);
+    expect(body.error).toBe("BRANCH_ACCESS_DENIED");
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });

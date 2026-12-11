@@ -2,6 +2,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { db } from '@/core/db';
 import { useUI, useAccounting } from '@/contexts/AppContext';
+import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Button, Modal, Input } from '@/components/shared/SharedUI';
 import { 
   Users, Search, MoreVertical, Phone, ArrowRight, 
@@ -28,6 +29,7 @@ const mapSubTypeToTab = (type?: string): 'CUSTOMERS' | 'SUPPLIERS' | 'PARTNERS' 
 
 const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, initialTab }) => {
   const { customers, suppliers, refreshAccounting } = useAccounting();
+  const can = useUiPermissionCheck();
   const { currency, addToast } = useUI();
   
   const [activeTab, setActiveTab] = useState<'CUSTOMERS' | 'SUPPLIERS' | 'PARTNERS' | 'ALL'>(
@@ -194,6 +196,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
+        {can(activeTab === 'SUPPLIERS' ? 'partners.supplier.create' : activeTab === 'PARTNERS' ? 'partners.partner.create' : 'partners.customer.create') && (
         <button 
           onClick={() => { setEditingPartner({}); setIsModalOpen(true); }}
           className="w-12 h-12 shrink-0 bg-[#1E4D4D] text-white rounded-xl flex items-center justify-center shadow-sm hover:bg-[#163D3D] active:scale-95 transition-all"
@@ -202,6 +205,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
         >
           <UserPlus size={20} />
         </button>
+        )}
       </div>
 
       {/* Partner list */}
@@ -240,6 +244,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    {can(p.partnerCategory === 'SUPPLIER' || activeTab === 'SUPPLIERS' ? 'partners.supplier.update' : p.partnerCategory === 'PARTNER' || activeTab === 'PARTNERS' ? 'partners.partner.update' : 'partners.customer.update') && (
                     <button
                       onClick={() => { setEditingPartner({ id, name, phone: p.Phone, address: p.Address, taxNumber: p.Tax_Number, email: p.Email, balance, category: p.partnerCategory }); setIsModalOpen(true); }}
                       className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-[#1E4D4D] hover:bg-slate-50 rounded-lg transition-colors"
@@ -248,6 +253,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
                     >
                       <MoreVertical size={17} />
                     </button>
+                    )}
                     <button
                       onClick={() => onNavigate?.(p.partnerCategory === 'SUPPLIER' || activeTab === 'SUPPLIERS' ? 'purchases' : 'sales')}
                       className="hidden sm:flex h-9 px-2 items-center justify-center text-[10px] font-bold text-slate-500 hover:text-[#1E4D4D] rounded-lg transition-colors"

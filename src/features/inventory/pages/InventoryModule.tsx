@@ -1,6 +1,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useInventory, useUI, useAccounting } from '@/contexts/AppContext';
+import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Product, PriceHistory, Purchase, InventoryTransaction, WarehouseStock } from '@/types';
 import { ProductRepository } from '@features/inventory/services/ProductRepository';
 import { db } from '@/core/db';
@@ -24,6 +25,7 @@ import { ProductDrillDownModal } from '../components/ProductDrillDownModal';
 
 const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { products, categories } = useInventory();
+  const can = useUiPermissionCheck();
   const { suppliers } = useAccounting();
   const { refreshGlobal, addToast, currency } = useUI();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -425,6 +427,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
             </button>
           </div>
           <div className="grid grid-cols-3 gap-2 sm:gap-3 flex-1 w-full lg:w-auto min-w-0">
+            {can('inventory.product.create') && (
             <button onClick={() => { 
               const newId = db.generateId('PROD');
               setEditingProduct({ id: newId, name: '', Name: '', DefaultUnit: 'حبة', LastPurchasePrice: 0, TaxDefault: 15, price: 0, CostPrice: 0, stock: 0, StockQuantity: 0, ExpiryDate: '', MinLevel: 5, categoryName: 'أدوية', categoryId: 'CAT-MED' } as any); 
@@ -432,6 +435,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
             }} className="min-w-0 h-14 sm:h-16 bg-[#1E4D4D] text-white rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-xl shadow-emerald-900/20 hover:scale-[1.02] active:scale-95 transition-all px-2 sm:px-4">
               <Plus size={19} /><span className="truncate">إضافة</span>
             </button>
+            )}
             <button onClick={() => onNavigate?.('inventory-audit')} className="min-w-0 h-14 sm:h-16 bg-white border-2 border-slate-50 text-[#1E4D4D] rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm hover:bg-slate-50 active:scale-95 transition-all px-2 sm:px-4">
               <ClipboardCheck size={19} /><span className="truncate">جرد</span>
             </button>
@@ -692,12 +696,14 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                       <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">الكمية</label><input type="number" className="w-full h-14 bg-slate-50 border border-slate-100 rounded-2xl px-6 text-lg font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="0" value={Math.abs(adjustment.qty)} onChange={e => setAdjustment({...adjustment, qty: (parseFloat(e.target.value) || 0) * (adjustment.qty < 0 ? -1 : 1)})} /></div>
                     </div>
                     <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">سبب التسوية</label><input className="w-full h-14 bg-slate-50 border border-slate-100 rounded-2xl px-6 text-sm font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="مثال: تلف، خطأ جرد، هدايا..." value={adjustment.reason} onChange={e => setAdjustment({...adjustment, reason: e.target.value})} /></div>
+                    {can('inventory.adjust') && (
                     <button onClick={handleAdjustment} className="w-full h-14 rounded-2xl bg-[#1E4D4D] text-white font-black text-sm shadow-lg shadow-emerald-900/20 active:scale-95 transition-all">تأكيد التسوية المخزنية</button>
+                    )}
                   </div>
                 )}
               </div>
 
-              {activeTab === 'details' && <div className="p-3 sm:p-5 border-t border-slate-50 shrink-0 flex"><button onClick={async () => { await ProductRepository.save(editingProduct); refreshGlobal(); setEditingProduct(null); addToast("تم تحديث البيانات بنجاح ✅", "success"); }} className="w-fit mr-auto px-8 h-14 bg-[#1E4D4D] text-white rounded-[24px] font-black text-sm shadow-2xl shadow-emerald-900/40 active:scale-95 transition-all flex items-center justify-center gap-3"><Save size={20} /><span>تأكيد وحفظ بيانات الصنف</span></button></div>}
+              {activeTab === 'details' && (can('inventory.product.update') || can('inventory.product.create')) && <div className="p-3 sm:p-5 border-t border-slate-50 shrink-0 flex"><button onClick={async () => { await ProductRepository.save(editingProduct); refreshGlobal(); setEditingProduct(null); addToast("تم تحديث البيانات بنجاح ✅", "success"); }} className="w-fit mr-auto px-8 h-14 bg-[#1E4D4D] text-white rounded-[24px] font-black text-sm shadow-2xl shadow-emerald-900/40 active:scale-95 transition-all flex items-center justify-center gap-3"><Save size={20} /><span>تأكيد وحفظ بيانات الصنف</span></button></div>}
             </div>
           </Modal>
         )}

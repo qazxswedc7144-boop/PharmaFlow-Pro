@@ -191,4 +191,28 @@ describe("Tenant branch management API", () => {
     expect(response.status).toBe(404);
     expect(mocks.branchFindFirst).not.toHaveBeenCalled();
   });
+
+  it("returns 409 with clear Arabic message when branch code is duplicated (P2002)", async () => {
+    mocks.branchCreate.mockRejectedValueOnce({ code: "P2002", meta: { target: ["tenantId", "code"] } });
+    const response = await fetch(`${baseUrl}/api/organization/branches`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: "A-01", name: "فرع مكرر" })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(409);
+    expect(body.error).toBe("رمز الفرع مستخدم بالفعل، يرجى اختيار رمز آخر.");
+  });
+
+  it("returns 409 with clear Arabic message when username is duplicated (P2002)", async () => {
+    mocks.userCreate.mockRejectedValueOnce({ code: "P2002", meta: { target: ["username"] } });
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "existing_user", password: "valid-password", branchId: "branch-a" })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(409);
+    expect(body.error).toBe("اسم المستخدم مستخدم بالفعل، يرجى اختيار اسم آخر.");
+  });
 });

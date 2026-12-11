@@ -10,6 +10,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { usePurchases } from '@features/purchases/hooks/usePurchases';
 import { useUI } from '@/contexts/AppContext';
+import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { CameraModule } from '@features/shared/pages/CameraModule';
 import { DocumentViewer } from '@/components/shared/DocumentViewer';
 import { AnimatedNumber } from '@/components/shared/AnimatedNumber';
@@ -117,6 +118,7 @@ const InvoiceItemRow = React.memo(({
 
 const PurchasesInvoice: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { addToast, refreshGlobal } = useUI();
+  const can = useUiPermissionCheck();
   const [isAddItemModalOpen, setIsAddItemModalOpen] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const attachmentInputRef = React.useRef<HTMLInputElement>(null);
@@ -714,6 +716,7 @@ const existingItemIndex = items.findIndex(i =>
             </div>
             <span>التسويات</span>
           </button>
+          {(can('purchases.invoice.create') || can('purchases.invoice.update')) && (
           <button 
             type="button"
             disabled={isSaving || items.length === 0 || isProcessingAI}
@@ -729,6 +732,7 @@ const existingItemIndex = items.findIndex(i =>
               </>
             )}
           </button>
+          )}
         </div>
       </div>
 

@@ -12,8 +12,29 @@ import { useAuthStore } from '@/store/authStore';
 import { hashLocalPassword } from '@features/auth/services/localPasswordService';
 import SafeMovementReportUI from './SafeMovementReportUI';
 
-type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
-const MODULES = ['الحسابات', 'قبض/صرف', 'المشتريات', 'المبيعات', 'النسخ الاحتياطي', 'الصرف/التوريد المخزني'];
+export type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
+export interface OrganizationBranchOption {
+  id: string;
+  code: string;
+  name: string;
+  isActive?: boolean;
+}
+
+const MODULES = [
+  'الحسابات',
+  'قبض/صرف',
+  'المشتريات',
+  'المبيعات',
+  'الأسعار والمرتجعات',
+  'الصرف/التوريد المخزني',
+  'العملاء والموردون',
+  'التقارير والتحليلات',
+  'الفروع والتحويلات',
+  'النسخ الاحتياطي'
+];
+export const ADD_NEW_BRANCH_OPTION = '__ADD_NEW_BRANCH__';
+export const ADD_NEW_CASHBOX_OPTION = '__ADD_NEW_CASHBOX__';
+export const DEFAULT_NEW_USER_ROLE = '';
 export const PERMISSION_MATRIX_TITLE_CLASS = 'mb-3 border-b border-slate-100 pb-3 text-center text-sm font-extrabold text-slate-800';
 export const PERMISSION_MATRIX_GRID_CLASS = 'grid grid-cols-4 gap-1.5 sm:gap-2';
 export const PERMISSION_MATRIX_OPTION_CLASS = 'flex cursor-pointer items-center justify-center gap-1 sm:gap-2 rounded-xl border px-1.5 py-2 sm:p-3 text-[11px] sm:text-xs font-bold whitespace-nowrap transition';
@@ -26,8 +47,272 @@ const EMPTY_PERMISSIONS = MODULES.reduce<Record<string, PermissionSet>>((all, na
 
 export const shouldShowFirstUserAddButton = (userCount: number): boolean => userCount === 0;
 export const shouldShowFloatingAddButton = (userCount: number): boolean => userCount > 0;
-export const shouldShowCashboxField = (role: string): boolean => role === 'كاشير مبيعات' || role === 'صيدلي مسؤول';
+export const shouldShowCashboxField = (_role: string): boolean => true;
 export const getPasswordInputType = (isVisible: boolean): 'text' | 'password' => isVisible ? 'text' : 'password';
+
+export function filterVisibleUsers<T extends { status?: string }>(
+  list: T[],
+  showInactive: boolean
+): T[] {
+  if (showInactive) return list;
+  return list.filter((u) => u.status !== 'inactive');
+}
+
+export function mapServerRoleToLocalRole(serverRole?: string): string {
+  const normalized = String(serverRole || '').trim().toUpperCase();
+  if (normalized === 'TENANT_ADMIN' || normalized === 'ADMIN' || normalized === 'OWNER' || normalized === 'SUPER_ADMIN') {
+    return 'مدير نظام';
+  }
+  if (normalized === 'CASHIER') return 'كاشير مبيعات';
+  if (normalized === 'ACCOUNTANT') return 'محاسب';
+  if (normalized === 'INVENTORY_MANAGER') return 'مسؤول مخزون';
+  if (normalized === 'AUDITOR') return 'مراجع';
+  if (normalized === 'PHARMACIST') return 'صيدلي مسؤول';
+  return '';
+}
+
+export function mapLocalRoleToServerRole(localRole?: string): string {
+  const map: Record<string, string> = {
+    'صيدلي مسؤول': 'PHARMACIST',
+    'كاشير مبيعات': 'CASHIER',
+    'محاسب': 'ACCOUNTANT',
+    'مسؤول مخزون': 'INVENTORY_MANAGER',
+    'مراجع': 'AUDITOR',
+    'مدير نظام': 'ADMIN'
+  };
+  return map[String(localRole || '').trim()] || 'PHARMACIST';
+}
+
+export function mapLocalRoleToSystemRoleId(localRole?: string, existingServerRole?: string): string {
+  const upperExisting = String(existingServerRole || '').trim().toUpperCase();
+  if (localRole === 'مدير نظام' && upperExisting === 'TENANT_ADMIN') {
+    return 'sys-role-tenant-admin';
+  }
+  const map: Record<string, string> = {
+    'صيدلي مسؤول': 'sys-role-pharmacist',
+    'كاشير مبيعات': 'sys-role-cashier',
+    'محاسب': 'sys-role-accountant',
+    'مسؤول مخزون': 'sys-role-inventory-manager',
+    'مراجع': 'sys-role-auditor',
+    'مدير نظام': 'sys-role-admin'
+  };
+  return map[String(localRole || '').trim()] || 'sys-role-pharmacist';
+}
+
+export function generateBranchCode(branchName: string, existingCodes: string[] = []): string {
+  const existingSet = new Set(existingCodes.map((c) => String(c || '').trim().toUpperCase()));
+  const asciiLetters = branchName
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '')
+    .slice(0, 4);
+  const prefix = asciiLetters || 'BR';
+  for (let i = 1; i <= 999; i += 1) {
+    const candidate = `${prefix}-${String(i).padStart(2, '0')}`;
+    if (!existingSet.has(candidate)) return candidate;
+  }
+  return `BR-${Date.now().toString(36).toUpperCase().slice(-4)}`;
+}
+
+export function mergeServerUserWithLocal(
+  serverUser: any,
+  existingLocal: any,
+  tenantId: string,
+  branchNameById: Map<string, string>
+) {
+  const resolvedBranchId = serverUser.branchId ?? existingLocal?.branchId ?? undefined;
+  const resolvedBranchName =
+    serverUser.branchName ||
+    (resolvedBranchId ? branchNameById.get(resolvedBranchId) : undefined) ||
+    existingLocal?.branch ||
+    'الفرع الرئيسي';
+
+  return {
+    ...(existingLocal || {}),
+    id: serverUser.id,
+    tenantId,
+    username: serverUser.username || existingLocal?.username || '',
+    name: existingLocal?.name || serverUser.name || serverUser.username || 'مستخدم',
+    role: mapServerRoleToLocalRole(serverUser.role),
+    serverRole: serverUser.role || existingLocal?.serverRole,
+    branchId: resolvedBranchId,
+    branch: resolvedBranchName,
+    status: serverUser.isActive === false ? 'inactive' : 'active',
+    cashboxId: serverUser.cashboxId || existingLocal?.cashboxId || 'cashbox-main',
+    isServerUser: true,
+    createdAt: existingLocal?.createdAt || serverUser.createdAt || new Date().toISOString()
+  };
+}
+
+export function mapModulesPermissionsToServerOverrides(
+  modulesPermissions: Record<string, PermissionSet>
+): Record<string, 'ALLOW' | 'DENY'> {
+  const overrides: Record<string, 'ALLOW' | 'DENY'> = {};
+  const setFlag = (key: string, allowed: boolean) => {
+    overrides[key] = allowed ? 'ALLOW' : 'DENY';
+  };
+
+  const accounting = modulesPermissions['الحسابات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('accounting.journal.view', Boolean(accounting.read));
+  setFlag('accounting.account.view', Boolean(accounting.read));
+  setFlag('accounting.journal.create', Boolean(accounting.add));
+  setFlag('accounting.account.manage', Boolean(accounting.edit));
+  setFlag('accounting.periods.manage', Boolean(accounting.delete));
+
+  const vouchers = modulesPermissions['قبض/صرف'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('accounting.voucher.view', Boolean(vouchers.read));
+  setFlag('accounting.voucher.create', Boolean(vouchers.add));
+  setFlag('accounting.voucher.update', Boolean(vouchers.edit));
+  setFlag('accounting.voucher.delete', Boolean(vouchers.delete));
+
+  const purchases = modulesPermissions['المشتريات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('purchases.invoice.view', Boolean(purchases.read));
+  setFlag('purchases.invoice.create', Boolean(purchases.add));
+  setFlag('purchases.invoice.update', Boolean(purchases.edit));
+  setFlag('purchases.invoice.delete', Boolean(purchases.delete));
+
+  const sales = modulesPermissions['المبيعات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('sales.invoice.view', Boolean(sales.read));
+  setFlag('sales.pos.access', Boolean(sales.read || sales.add));
+  setFlag('sales.invoice.create', Boolean(sales.add));
+  setFlag('sales.invoice.update', Boolean(sales.edit));
+  setFlag('sales.invoice.delete', Boolean(sales.delete));
+
+  const pricing = modulesPermissions['الأسعار والمرتجعات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('sales.price.override', Boolean(pricing.edit));
+  setFlag('sales.refund', Boolean(pricing.delete));
+  setFlag('sales.invoice.approve', Boolean(pricing.add));
+
+  const inventory = modulesPermissions['الصرف/التوريد المخزني'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('inventory.product.view', Boolean(inventory.read));
+  setFlag('inventory.product.create', Boolean(inventory.add));
+  setFlag('inventory.adjust', Boolean(inventory.edit));
+  setFlag('inventory.product.delete', Boolean(inventory.delete));
+
+  const partners = modulesPermissions['العملاء والموردون'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('partners.view', Boolean(partners.read));
+  setFlag('partners.customer.view', Boolean(partners.read));
+  setFlag('partners.supplier.view', Boolean(partners.read));
+  setFlag('partners.customer.create', Boolean(partners.add));
+  setFlag('partners.supplier.create', Boolean(partners.add));
+  setFlag('partners.customer.update', Boolean(partners.edit));
+  setFlag('partners.supplier.update', Boolean(partners.edit));
+  setFlag('partners.customer.delete', Boolean(partners.delete));
+  setFlag('partners.supplier.delete', Boolean(partners.delete));
+
+  const reports = modulesPermissions['التقارير والتحليلات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('reports.view', Boolean(reports.read));
+  setFlag('reports.export', Boolean(reports.add));
+  setFlag('reports.export.pdf', Boolean(reports.add));
+  setFlag('reports.export.excel', Boolean(reports.add));
+  setFlag('reports.financial.view', Boolean(reports.edit));
+  setFlag('reports.branch.view', Boolean(reports.delete));
+
+  const branchesPerms = modulesPermissions['الفروع والتحويلات'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('branches.view', Boolean(branchesPerms.read));
+  setFlag('branches.create', Boolean(branchesPerms.add));
+  setFlag('branches.update', Boolean(branchesPerms.edit));
+  setFlag('branches.transfer', Boolean(branchesPerms.delete));
+  setFlag('inventory.transfer.create', Boolean(branchesPerms.add || branchesPerms.delete));
+  setFlag('inventory.transfer.approve', Boolean(branchesPerms.delete));
+
+  const backup = modulesPermissions['النسخ الاحتياطي'] || { read: false, add: false, edit: false, delete: false };
+  setFlag('settings.backup.manage', Boolean(backup.read || backup.add || backup.edit || backup.delete));
+
+  return overrides;
+}
+
+export function mapServerEffectivePermissionsToModules(
+  effectiveKeys: Iterable<string>
+): Record<string, PermissionSet> {
+  const keySet = new Set(Array.from(effectiveKeys, (k) => String(k || '').trim()));
+  const has = (...keys: string[]) => keys.some((k) => keySet.has(k));
+
+  return {
+    'الحسابات': {
+      read: has('accounting.journal.view', 'accounting.account.view'),
+      add: has('accounting.journal.create'),
+      edit: has('accounting.account.manage'),
+      delete: has('accounting.periods.manage')
+    },
+    'قبض/صرف': {
+      read: has('accounting.voucher.view'),
+      add: has('accounting.voucher.create'),
+      edit: has('accounting.voucher.update'),
+      delete: has('accounting.voucher.delete')
+    },
+    'المشتريات': {
+      read: has('purchases.invoice.view'),
+      add: has('purchases.invoice.create'),
+      edit: has('purchases.invoice.update'),
+      delete: has('purchases.invoice.delete')
+    },
+    'المبيعات': {
+      read: has('sales.invoice.view'),
+      add: has('sales.invoice.create'),
+      edit: has('sales.invoice.update'),
+      delete: has('sales.invoice.delete')
+    },
+    'الأسعار والمرتجعات': {
+      read: has('sales.invoice.view', 'sales.price.override', 'sales.refund'),
+      add: has('sales.invoice.approve'),
+      edit: has('sales.price.override'),
+      delete: has('sales.refund')
+    },
+    'الصرف/التوريد المخزني': {
+      read: has('inventory.product.view'),
+      add: has('inventory.product.create'),
+      edit: has('inventory.adjust'),
+      delete: has('inventory.product.delete')
+    },
+    'العملاء والموردون': {
+      read: has('partners.view', 'partners.customer.view', 'partners.supplier.view'),
+      add: has('partners.customer.create', 'partners.supplier.create'),
+      edit: has('partners.customer.update', 'partners.supplier.update'),
+      delete: has('partners.customer.delete', 'partners.supplier.delete')
+    },
+    'التقارير والتحليلات': {
+      read: has('reports.view'),
+      add: has('reports.export', 'reports.export.pdf', 'reports.export.excel'),
+      edit: has('reports.financial.view'),
+      delete: has('reports.branch.view')
+    },
+    'الفروع والتحويلات': {
+      read: has('branches.view'),
+      add: has('branches.create'),
+      edit: has('branches.update'),
+      delete: has('branches.transfer', 'inventory.transfer.approve')
+    },
+    'النسخ الاحتياطي': {
+      read: has('settings.backup.manage'),
+      add: has('settings.backup.manage'),
+      edit: has('settings.backup.manage'),
+      delete: has('settings.backup.manage')
+    }
+  };
+}
+
+export function resolveServerEffectivePermissionsPayload(res: any): { ok: boolean; keys: string[] } {
+  if (Array.isArray(res?.data)) {
+    return { ok: true, keys: res.data.filter((k: unknown): k is string => typeof k === 'string') };
+  }
+  if (Array.isArray(res?.permissions)) {
+    return { ok: true, keys: res.permissions.filter((k: unknown): k is string => typeof k === 'string') };
+  }
+  return { ok: false, keys: [] };
+}
+
+export function canSaveUserPermissions(state: {
+  hasServerAuth: boolean;
+  isServerUser: boolean;
+  loading: boolean;
+  error: string | null;
+  loadedFromServer: boolean;
+}): boolean {
+  if (state.loading || Boolean(state.error)) return false;
+  if (state.hasServerAuth && state.isServerUser && !state.loadedFromServer) return false;
+  return true;
+}
 
 export const UsersTab: React.FC = () => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
@@ -35,6 +320,15 @@ export const UsersTab: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
+  const [branches, setBranches] = useState<OrganizationBranchOption[]>([]);
+  const [isAddingBranch, setIsAddingBranch] = useState(false);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [newBranchCode, setNewBranchCode] = useState('');
+  const [isCreatingBranch, setIsCreatingBranch] = useState(false);
+  const [isAddingCashbox, setIsAddingCashbox] = useState(false);
+  const [newCashboxName, setNewCashboxName] = useState('');
+  const [isCreatingCashbox, setIsCreatingCashbox] = useState(false);
+  const [showInactiveUsers, setShowInactiveUsers] = useState(false);
 
   // Subscribe to the auth store so a tenant switch immediately re-scopes live queries.
   const activeTenantId = useAuthStore(state =>
@@ -43,11 +337,19 @@ export const UsersTab: React.FC = () => {
       : undefined
   );
 
-  const users = useLiveQuery(async () => {
+  const allUsers = useLiveQuery(async () => {
     if (!activeTenantId) return [];
     // Query the tenant index directly; never load other tenants' staff into memory.
     return db.users.where('tenantId').equals(activeTenantId).toArray();
   }, [activeTenantId]) || [];
+  const users = useMemo(
+    () => filterVisibleUsers(allUsers, showInactiveUsers),
+    [allUsers, showInactiveUsers]
+  );
+  const inactiveUsersCount = useMemo(
+    () => allUsers.filter((u: any) => u.status === 'inactive').length,
+    [allUsers]
+  );
   const [orphanedRecordsCount, setOrphanedRecordsCount] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -61,6 +363,92 @@ export const UsersTab: React.FC = () => {
       .catch(error => console.error('[UsersTab] Failed to count orphaned tenant records:', error));
     return () => { cancelled = true; };
   }, [activeTenantId]);
+
+  // Sync organization users and branches from the server on mount when authenticated.
+  useEffect(() => {
+    let cancelled = false;
+    const authState = useAuthStore.getState();
+    const hasServerAuth = Boolean(authState.isAuthenticated && authState.token && activeTenantId);
+    if (!hasServerAuth || !activeTenantId) {
+      setBranches([]);
+      return () => { cancelled = true; };
+    }
+
+    (async () => {
+      try {
+        const [branchesRes, usersRes, cashboxesRes] = await Promise.all([
+          unifiedTransport.get<any>('/api/organization/branches').catch(() => null),
+          unifiedTransport.get<any>('/api/organization/users').catch(() => null),
+          unifiedTransport.get<any>('/api/organization/cashboxes').catch(() => null)
+        ]);
+        if (cancelled) return;
+
+        const rawCashboxes: any[] = Array.isArray(cashboxesRes?.data) ? cashboxesRes.data : [];
+        if (rawCashboxes.length > 0) {
+          await db.transaction('rw', db.cashboxes, async () => {
+            for (const box of rawCashboxes) {
+              if (!box?.id || !box?.name) continue;
+              const existingBox = await db.cashboxes.get(box.id);
+              await db.cashboxes.put({
+                ...(existingBox || {}),
+                id: box.id,
+                name: box.name,
+                branchId: box.branchId || existingBox?.branchId || 'MAIN',
+                isActive: box.isActive !== false,
+                tenantId: activeTenantId
+              });
+            }
+          });
+        }
+
+        const rawBranches: OrganizationBranchOption[] = Array.isArray(branchesRes?.data)
+          ? branchesRes.data.filter((b: any) => b && b.isActive !== false)
+          : [];
+        setBranches(rawBranches);
+
+        const branchNameById = new Map<string, string>(
+          rawBranches.map((b) => [b.id, b.name])
+        );
+
+        const rawUsers: any[] = Array.isArray(usersRes?.data) ? usersRes.data : [];
+        if (rawUsers.length > 0) {
+          await db.transaction('rw', db.users, async () => {
+            const localUsers = await db.users.where('tenantId').equals(activeTenantId).toArray();
+            const localById = new Map<string, any>(localUsers.map((u: any) => [u.id, u]));
+            const localByUsername = new Map<string, any>(
+              localUsers
+                .filter((u: any) => u.username)
+                .map((u: any) => [String(u.username).trim().toLowerCase(), u])
+            );
+
+            const serverIds = new Set<string>();
+            for (const serverUser of rawUsers) {
+              if (!serverUser?.id) continue;
+              serverIds.add(serverUser.id);
+              const existing =
+                localById.get(serverUser.id) ||
+                localByUsername.get(String(serverUser.username || '').trim().toLowerCase());
+              const merged = mergeServerUserWithLocal(serverUser, existing, activeTenantId, branchNameById);
+              await db.users.put(merged);
+              if (existing && existing.id !== serverUser.id) {
+                await db.users.delete(existing.id);
+              }
+            }
+            for (const localUser of localUsers) {
+              if (localUser.isServerUser && !serverIds.has(localUser.id)) {
+                await db.users.delete(localUser.id);
+              }
+            }
+          });
+        }
+      } catch (err) {
+        console.warn('[UsersTab] Failed to sync organization users/branches:', err);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [activeTenantId]);
+
   const cashboxes = useLiveQuery(async () => {
     if (!activeTenantId) return [];
     return db.cashboxes.where('tenantId').equals(activeTenantId).toArray();
@@ -126,27 +514,88 @@ export const UsersTab: React.FC = () => {
   };
 
   const [formData, setFormData] = useState({
-    name: '', username: '', password: '', role: 'صيدلي مسؤول',
-    branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
+    name: '', username: '', password: '', role: DEFAULT_NEW_USER_ROLE,
+    branchId: '', branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
   });
   const [modulesPermissions, setModulesPermissions] = useState<Record<string, PermissionSet>>(EMPTY_PERMISSIONS);
+  const [permissionsLoading, setPermissionsLoading] = useState(false);
+  const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
+  const [permissionsLoadedFromServer, setPermissionsLoadedFromServer] = useState(false);
+  const [permissionsReloadNonce, setPermissionsReloadNonce] = useState(0);
 
   useEffect(() => {
-    if (selectedUser) {
-      if (!activeTenantId || !selectedUser.tenantId || selectedUser.tenantId !== activeTenantId) {
-        setSelectedUser(null);
-        setActiveView('users');
+    let cancelled = false;
+    if (!selectedUser) {
+      setPermissionsLoading(false);
+      setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false);
+      return () => { cancelled = true; };
+    }
+
+    if (!activeTenantId || !selectedUser.tenantId || selectedUser.tenantId !== activeTenantId) {
+      setSelectedUser(null);
+      setActiveView('users');
+      setPermissionsLoading(false);
+      setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false);
+      return () => { cancelled = true; };
+    }
+
+    (async () => {
+      const authState = useAuthStore.getState();
+      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      const isServerUser = selectedUser.isServerUser !== false;
+      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || '';
+
+      if (hasServerAuth && isServerUser && selectedUser.id) {
+        setPermissionsLoading(true);
+        setPermissionsLoadError(null);
+        setPermissionsLoadedFromServer(false);
+        setModulesPermissions(EMPTY_PERMISSIONS);
+        try {
+          const query = targetBranchId ? `?branchId=${encodeURIComponent(targetBranchId)}` : '';
+          const res = await unifiedTransport.get<any>(
+            `/api/rbac/users/${encodeURIComponent(selectedUser.id)}/effective-permissions${query}`
+          );
+          const parsed = resolveServerEffectivePermissionsPayload(res);
+          if (!parsed.ok) {
+            throw new Error('استجابة صلاحيات غير صالحة من الخادم.');
+          }
+          if (!cancelled) {
+            // Empty array from server is authoritative; never fall back to local Dexie cache.
+            setModulesPermissions(mapServerEffectivePermissionsToModules(parsed.keys));
+            setPermissionsLoadedFromServer(true);
+            setPermissionsLoadError(null);
+            setPermissionsLoading(false);
+          }
+        } catch (err: any) {
+          console.warn('[UsersTab] Failed to load server effective permissions (Fail-Closed, no local fallback):', err);
+          if (!cancelled) {
+            setModulesPermissions(EMPTY_PERMISSIONS);
+            setPermissionsLoadedFromServer(false);
+            setPermissionsLoadError(
+              err?.message || 'تعذر تحميل الصلاحيات الحالية من الخادم. تم تعطيل الحفظ لمنع الكتابة فوق صلاحيات الخادم ببيانات قديمة.'
+            );
+            setPermissionsLoading(false);
+          }
+        }
         return;
       }
 
-      db.userPermissions
+      setPermissionsLoading(true);
+      setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false);
+      const perms = await db.userPermissions
         .where('[tenantId+userId]').equals([activeTenantId, selectedUser.id])
-        .first()
-        .then((perms) => {
-          setModulesPermissions({ ...EMPTY_PERMISSIONS, ...(perms?.permissions || {}) });
-        });
-    }
-  }, [selectedUser, activeTenantId]);
+        .first();
+      if (!cancelled) {
+        setModulesPermissions({ ...EMPTY_PERMISSIONS, ...(perms?.permissions || {}) });
+        setPermissionsLoading(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [selectedUser, activeTenantId, permissionsReloadNonce]);
 
   const toggleAction = (moduleName: string, action: keyof PermissionSet) => {
     setModulesPermissions((prev) => {
@@ -161,19 +610,156 @@ export const UsersTab: React.FC = () => {
     setActiveView('permissions');
   };
 
+  const resolveDefaultBranch = () => {
+    const authState = useAuthStore.getState();
+    const sessionBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id || '';
+    const matched = branches.find((b) => b.id === sessionBranchId) || branches[0];
+    return {
+      branchId: matched?.id || sessionBranchId || '',
+      branch: matched?.name || 'الفرع الرئيسي'
+    };
+  };
+
   const handleOpenAddModal = () => {
+    const defBranch = resolveDefaultBranch();
     setEditingUser(null);
     setIsPasswordVisible(false);
-    setFormData({ name: '', username: '', password: '', role: 'صيدلي مسؤول', branch: 'الفرع الرئيسي', status: 'active', cashboxId: defaultCashboxId });
+    setIsAddingBranch(false);
+    setNewBranchName('');
+    setNewBranchCode('');
+    setIsAddingCashbox(false);
+    setNewCashboxName('');
+    setFormData({
+      name: '', username: '', password: '', role: DEFAULT_NEW_USER_ROLE,
+      branchId: defBranch.branchId, branch: defBranch.branch,
+      status: 'active', cashboxId: defaultCashboxId
+    });
     setIsModalOpen(true);
   };
 
   const handleOpenEditModal = (user: any, e: React.MouseEvent) => {
     e.stopPropagation();
+    const defBranch = resolveDefaultBranch();
+    const matchedBranch = branches.find((b) => b.id === user.branchId || b.name === user.branch);
     setEditingUser(user);
     setIsPasswordVisible(false);
-    setFormData({ name: user.name || '', username: user.username || '', password: '', role: user.role || 'صيدلي مسؤول', branch: user.branch || 'الفرع الرئيسي', status: user.status || 'active', cashboxId: user.cashboxId || defaultCashboxId });
+    setIsAddingBranch(false);
+    setNewBranchName('');
+    setNewBranchCode('');
+    setIsAddingCashbox(false);
+    setNewCashboxName('');
+    setFormData({
+      name: user.name || '',
+      username: user.username || '',
+      password: '',
+      role: user.role || DEFAULT_NEW_USER_ROLE,
+      branchId: user.branchId || matchedBranch?.id || defBranch.branchId,
+      branch: matchedBranch?.name || user.branch || defBranch.branch,
+      status: user.status || 'active',
+      cashboxId: user.cashboxId || defaultCashboxId
+    });
     setIsModalOpen(true);
+  };
+
+  const handleBranchSelectChange = (value: string) => {
+    if (value === ADD_NEW_BRANCH_OPTION) {
+      setIsAddingBranch(true);
+      return;
+    }
+    setIsAddingBranch(false);
+    const chosen = branches.find((b) => b.id === value);
+    setFormData((prev) => ({
+      ...prev,
+      branchId: value,
+      branch: chosen?.name || prev.branch || 'الفرع الرئيسي'
+    }));
+  };
+
+  const handleCreateQuickBranch = async () => {
+    const cleanName = newBranchName.trim();
+    if (!cleanName) {
+      useUIStore.getState().addToast('يرجى إدخال اسم الفرع الجديد.', 'error');
+      return;
+    }
+    const cleanCode = newBranchCode.trim() || generateBranchCode(cleanName, branches.map((b) => b.code));
+    setIsCreatingBranch(true);
+    try {
+      const response = await unifiedTransport.post<any>('/api/organization/branches', {
+        name: cleanName,
+        code: cleanCode
+      });
+      const created: OrganizationBranchOption = response?.data?.data || response?.data || response;
+      if (!created?.id) throw new Error(response?.error || 'تعذر إنشاء الفرع الجديد.');
+      setBranches((prev) => [...prev, created]);
+      setFormData((prev) => ({ ...prev, branchId: created.id, branch: created.name }));
+      setIsAddingBranch(false);
+      setNewBranchName('');
+      setNewBranchCode('');
+      useUIStore.getState().addToast(`تم إنشاء الفرع "${created.name}" واختياره بنجاح.`, 'success');
+    } catch (err: any) {
+      useUIStore.getState().addToast(err?.message || 'فشل إنشاء الفرع الجديد.', 'error');
+    } finally {
+      setIsCreatingBranch(false);
+    }
+  };
+
+
+  const handleCashboxSelectChange = (value: string) => {
+    if (value === ADD_NEW_CASHBOX_OPTION) {
+      setIsAddingCashbox(true);
+      return;
+    }
+    setIsAddingCashbox(false);
+    setFormData((prev) => ({ ...prev, cashboxId: value }));
+  };
+
+  const handleCreateQuickCashbox = async () => {
+    const cleanName = newCashboxName.trim();
+    if (!cleanName) {
+      useUIStore.getState().addToast('يرجى إدخال اسم الصندوق الجديد.', 'error');
+      return;
+    }
+    const activeSession = getAuthorizedTenantSession();
+    if (!activeSession) return;
+    setIsCreatingCashbox(true);
+    try {
+      const authState = useAuthStore.getState();
+      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      let createdId = `cashbox-${crypto.randomUUID()}`;
+      let createdName = cleanName;
+      const targetBranchId = formData.branchId || activeSession.branchId || 'MAIN';
+
+      if (hasServerAuth) {
+        const response = await unifiedTransport.post<any>('/api/organization/cashboxes', {
+          name: cleanName,
+          branchId: targetBranchId
+        });
+        const created = response?.data?.data || response?.data || response;
+        if (!created?.id) throw new Error(response?.error || 'تعذر إنشاء الصندوق الجديد.');
+        createdId = created.id;
+        createdName = created.name || cleanName;
+      }
+
+      const cashAccount = await db.accounts.where('code').equals('101').first().catch(() => undefined);
+      await db.cashboxes.put({
+        id: createdId,
+        name: createdName,
+        ...(cashAccount?.id ? { accountId: cashAccount.id } : {}),
+        branchId: targetBranchId,
+        isActive: true,
+        openingBalance: 0,
+        tenantId: activeSession.tenantId
+      });
+
+      setFormData((prev) => ({ ...prev, cashboxId: createdId }));
+      setIsAddingCashbox(false);
+      setNewCashboxName('');
+      useUIStore.getState().addToast(`تم إنشاء الصندوق "${createdName}" واختياره بنجاح.`, 'success');
+    } catch (err: any) {
+      useUIStore.getState().addToast(err?.message || 'فشل إنشاء الصندوق الجديد.', 'error');
+    } finally {
+      setIsCreatingCashbox(false);
+    }
   };
 
   const handleSaveUser = async (e: React.FormEvent) => {
@@ -181,7 +767,37 @@ export const UsersTab: React.FC = () => {
     if (!getAuthorizedTenantSession(editingUser || undefined)) return;
 
     try {
+      if (!formData.role.trim()) {
+        throw new Error('يرجى اختيار المسمى الوظيفي للمستخدم.');
+      }
+      const authState = useAuthStore.getState();
+      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      const sessionBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id;
+      const chosenBranch = branches.find((b) => b.id === formData.branchId);
+      const resolvedBranchId = formData.branchId || editingUser?.branchId || sessionBranchId || '';
+      const resolvedBranchName = chosenBranch?.name || formData.branch || 'الفرع الرئيسي';
+
       if (editingUser) {
+        if (formData.password && formData.password.length < 6) {
+          throw new Error('كلمة المرور الجديدة يجب ألا تقل عن 6 أحرف.');
+        }
+
+        if (hasServerAuth && resolvedBranchId) {
+          const roleId = mapLocalRoleToSystemRoleId(formData.role, editingUser.serverRole);
+          await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/manage`, {
+            username: formData.username.trim(),
+            isActive: formData.status === 'active',
+            roleIds: [roleId],
+            branchId: resolvedBranchId,
+            cashboxId: formData.cashboxId || defaultCashboxId
+          });
+          if (formData.password.trim()) {
+            await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/password`, {
+              newPassword: formData.password
+            });
+          }
+        }
+
         // Re-read ownership inside the write transaction to prevent stale-session races.
         await db.transaction('rw', db.users, db.cashboxes, async () => {
           const activeSession = getAuthorizedTenantSession();
@@ -190,7 +806,9 @@ export const UsersTab: React.FC = () => {
           if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
             throw new Error('رفض التعديل: المستخدم لا يتبع المؤسسة النشطة.');
           }
-          const requestedCashboxId = formData.cashboxId || defaultCashboxId;
+          const requestedCashboxId = shouldShowCashboxField(formData.role)
+            ? (formData.cashboxId || defaultCashboxId)
+            : persistedUser.cashboxId;
           const assignedCashbox = requestedCashboxId
             ? await db.cashboxes.get(requestedCashboxId)
             : undefined;
@@ -200,34 +818,50 @@ export const UsersTab: React.FC = () => {
 
           // Persist only a salted PBKDF2 hash; never store plaintext credentials.
           await db.users.update(editingUser.id, {
-            name: formData.name, role: formData.role, branch: formData.branch,
-            status: formData.status, cashboxId: requestedCashboxId,
+            name: formData.name,
+            role: formData.role,
+            branchId: resolvedBranchId || persistedUser.branchId,
+            branch: resolvedBranchName,
+            status: formData.status,
+            cashboxId: requestedCashboxId,
             tenantId: persistedUser.tenantId,
             ...(formData.password ? { passwordHash: await hashLocalPassword(formData.password), password: undefined } : {})
           });
         });
-        useUIStore.getState().addToast('تم تحديث ملف المستخدم. لم يتم تغيير كلمة مرور الدخول.', 'success');
+        useUIStore.getState().addToast(
+          formData.password
+            ? 'تم تحديث بيانات المستخدم وكلمة المرور بنجاح.'
+            : 'تم تحديث بيانات المستخدم بنجاح.',
+          'success'
+        );
       } else {
         if (!formData.password || formData.password.length < 6) throw new Error('يجب إدخال كلمة مرور من 6 أحرف على الأقل.');
         const activeSession = getAuthorizedTenantSession();
         if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
-        const authState = useAuthStore.getState();
-        const serverBranchId = authState.branchId || authState.user?.branchId || authState.user?.branch_id;
-        const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
-        if (hasServerAuth && (!authState.tenantId || authState.tenantId !== activeSession.tenantId || !serverBranchId)) {
-          throw new Error('جلسة الخادم غير مكتملة أو لا تحتوي على فرع موثوق؛ تعذر إنشاء الحساب بأمان.');
+        if (hasServerAuth && (!authState.tenantId || authState.tenantId !== activeSession.tenantId || !resolvedBranchId)) {
+          throw new Error('جلسة الخادم غير مكتملة أو لم يتم اختيار فرع صالح؛ تعذر إنشاء الحساب بأمان.');
         }
         const requestedCashboxId = shouldShowCashboxField(formData.role) ? (formData.cashboxId || defaultCashboxId) : undefined;
         const passwordHash = await hashLocalPassword(formData.password);
-        const profileData = { name: formData.name, username: formData.username.trim(), role: formData.role, branch: formData.branch, status: formData.status, passwordHash };
+        const profileData = {
+          name: formData.name,
+          username: formData.username.trim(),
+          role: formData.role,
+          branchId: resolvedBranchId || undefined,
+          branch: resolvedBranchName,
+          status: formData.status,
+          passwordHash
+        };
 
         if (hasServerAuth) {
-          const serverRoleByLocalRole: Record<string, string> = { 'صيدلي مسؤول': 'PHARMACIST', 'كاشير مبيعات': 'CASHIER', 'مدير نظام': 'ADMIN' };
-          const serverRole = serverRoleByLocalRole[formData.role];
-          if (!serverRole) throw new Error('الدور المحدد غير مدعوم لإنشاء حساب خادم.');
+          const serverRole = mapLocalRoleToServerRole(formData.role);
           const response = await unifiedTransport.post<any>('/api/organization/users', {
-            username: formData.username.trim(), password: formData.password, role: serverRole,
-            branchId: serverBranchId, isActive: formData.status === 'active'
+            username: formData.username.trim(),
+            password: formData.password,
+            role: serverRole,
+            branchId: resolvedBranchId,
+            cashboxId: requestedCashboxId || defaultCashboxId,
+            isActive: formData.status === 'active'
           });
           const createdUser = response?.data?.data || response?.data || response;
           const serverUserId = createdUser?.id;
@@ -246,8 +880,10 @@ export const UsersTab: React.FC = () => {
                 await db.users.put({
                   ...profileData,
                   tenantId: currentSession.tenantId,
-                  branchId: serverBranchId,
+                  branchId: resolvedBranchId,
+                  branch: resolvedBranchName,
                   cashboxId: requestedCashboxId,
+                  isServerUser: true,
                   id: serverUserId,
                   createdAt: createdUser.createdAt || new Date().toISOString()
                 });
@@ -280,10 +916,17 @@ export const UsersTab: React.FC = () => {
 
   const handleDeleteUser = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    const targetUser = users.find((user: any) => user.id === id);
+    const targetUser = allUsers.find((user: any) => user.id === id);
     if (!targetUser || !getAuthorizedTenantSession(targetUser)) return;
-    if (window.confirm('هل أنت متأكد من حذف هذا المستخدم؟')) {
+    if (window.confirm('هل أنت متأكد من تعطيل/حذف هذا المستخدم؟')) {
       try {
+        const authState = useAuthStore.getState();
+        const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+
+        if (hasServerAuth && targetUser.isServerUser !== false) {
+          await unifiedTransport.post<any>(`/api/organization/users/${encodeURIComponent(id)}/deactivate`, {});
+        }
+
         await db.transaction('rw', db.users, async () => {
           const activeSession = getAuthorizedTenantSession();
           if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
@@ -291,20 +934,81 @@ export const UsersTab: React.FC = () => {
           if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
             throw new Error('رفض الحذف: المستخدم لا يتبع المؤسسة النشطة.');
           }
-          await db.users.delete(id);
+          if (hasServerAuth && persistedUser.isServerUser !== false) {
+            await db.users.update(id, { status: 'inactive' });
+          } else {
+            await db.users.delete(id);
+          }
         });
-        useUIStore.getState().addToast('تم حذف المستخدم', 'success');
+        useUIStore.getState().addToast(
+          hasServerAuth ? 'تم تعطيل حساب المستخدم وإزالته من القائمة النشطة بنجاح.' : 'تم حذف المستخدم',
+          'success'
+        );
       } catch (err: any) {
-        useUIStore.getState().addToast(`فشل حذف المستخدم: ${err.message}`, 'error');
+        const rawErr = String(err?.message || '');
+        const friendlyMsg = rawErr.includes('LAST_ACTIVE_ADMIN_PROTECTED')
+          ? 'لا يمكن تعطيل آخر مدير نظام نشط في المؤسسة.'
+          : rawErr || 'تعذر تنفيذ العملية على الخادم.';
+        useUIStore.getState().addToast(`فشل تعطيل/حذف المستخدم: ${friendlyMsg}`, 'error');
       }
     }
   };
+
+  const authSnapshot = useAuthStore.getState();
+  const isServerAuthoritativePermissions = Boolean(
+    authSnapshot.isAuthenticated && authSnapshot.token && selectedUser?.isServerUser !== false
+  );
+  const canSavePermissionsNow = canSaveUserPermissions({
+    hasServerAuth: Boolean(authSnapshot.isAuthenticated && authSnapshot.token),
+    isServerUser: selectedUser?.isServerUser !== false,
+    loading: permissionsLoading,
+    error: permissionsLoadError,
+    loadedFromServer: permissionsLoadedFromServer
+  });
 
   const handleSavePermissions = async () => {
     if (!selectedUser) return;
     if (!getAuthorizedTenantSession(selectedUser)) return;
 
+    const authState = useAuthStore.getState();
+    const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+    const isServerUser = selectedUser.isServerUser !== false;
+    if (!canSaveUserPermissions({
+      hasServerAuth,
+      isServerUser,
+      loading: permissionsLoading,
+      error: permissionsLoadError,
+      loadedFromServer: permissionsLoadedFromServer
+    })) {
+      useUIStore.getState().addToast(
+        permissionsLoadError || 'لا يمكن حفظ الصلاحيات قبل اكتمال تحميلها بنجاح من الخادم.',
+        'error'
+      );
+      return;
+    }
+
     try {
+      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
+
+      // Server is the authoritative RBAC source of truth when authenticated.
+      if (hasServerAuth && isServerUser) {
+        if (!targetBranchId || !selectedUser.username) {
+          throw new Error('تعذر تحديد فرع أو اسم المستخدم لحفظ الصلاحيات على الخادم.');
+        }
+        const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
+        const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
+        await unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
+          username: selectedUser.username,
+          isActive: selectedUser.status !== 'inactive',
+          roleIds: [roleId],
+          branchId: targetBranchId,
+          overrides
+        });
+        // In server-authoritative mode, do not write local fallback permissions separately.
+        useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+        return;
+      }
+
       await db.transaction('rw', db.users, db.userPermissions, async () => {
         const activeSession = getAuthorizedTenantSession();
         if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
@@ -331,7 +1035,11 @@ export const UsersTab: React.FC = () => {
           });
         }
       });
-      useUIStore.getState().addToast('تم حفظ الصلاحيات بنجاح', 'success');
+
+      useUIStore.getState().addToast(
+        hasServerAuth ? 'تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.' : 'تم حفظ الصلاحيات محلياً بنجاح.',
+        'success'
+      );
     } catch (err: any) {
       useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${err.message}`, 'error');
     }
@@ -363,6 +1071,19 @@ export const UsersTab: React.FC = () => {
           <div className="flex min-h-12 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-xs">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1E4D4D]/10 text-[#1E4D4D]"><Users className="h-4 w-4" /></div>
             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">(النظام والأمان)</span>
+            {inactiveUsersCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowInactiveUsers((prev) => !prev)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                  showInactiveUsers
+                    ? 'bg-rose-100 text-rose-700'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {showInactiveUsers ? 'إخفاء المعطلين' : `المعطلون (${inactiveUsersCount})`}
+              </button>
+            )}
             <span className="mr-auto shrink-0 rounded-full bg-[#1E4D4D]/10 px-2.5 py-1 text-[11px] font-bold text-[#1E4D4D]">({users.length} مستخدم)</span>
           </div>
 
@@ -379,7 +1100,7 @@ export const UsersTab: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-              {users.map((u: any) => (
+              {users.map((u: any, index: number) => (
                 <article key={u.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-[#1E4D4D]/30 hover:shadow-md">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
@@ -389,15 +1110,18 @@ export const UsersTab: React.FC = () => {
                         <p className="mt-1 truncate text-xs text-slate-500" dir="ltr">@{u.username || '—'}</p>
                       </div>
                     </div>
-                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${u.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-slate-100 px-2 text-[11px] font-extrabold text-slate-600">{index}</span>
+                      <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${u.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
                       <span className={`h-1.5 w-1.5 rounded-full ${u.status === 'active' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
                       {u.status === 'active' ? 'نشط' : 'معطل'}
                     </span>
+                    </div>
                   </div>
                   <div className="mt-4 grid grid-cols-2 gap-2">
                     <div className="flex min-w-0 items-center gap-2 rounded-xl bg-slate-50 p-2.5">
                       <Building2 className="h-4 w-4 shrink-0 text-slate-400" />
-                      <div className="min-w-0"><p className="text-[10px] text-slate-400">الفرع / المخزن</p><p className="truncate text-xs font-bold text-slate-700">{u.branch || 'غير محدد'}</p></div>
+                      <div className="min-w-0"><p className="text-[10px] text-slate-400">الفرع / المخزن</p><p className="truncate text-xs font-bold text-slate-700">{branches.find((b) => b.id === u.branchId)?.name || u.branch || 'غير محدد'}</p></div>
                     </div>
                     <div className="flex min-w-0 items-center gap-2 rounded-xl bg-slate-50 p-2.5">
                       <Wallet className="h-4 w-4 shrink-0 text-slate-400" />
@@ -409,7 +1133,7 @@ export const UsersTab: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button type="button" title="تعديل بيانات المستخدم" aria-label="تعديل بيانات المستخدم" onClick={(e) => handleOpenEditModal(u, e)} className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-[#1E4D4D]"><Edit3 className="h-4 w-4" /></button>
                       <button type="button" title="إدارة الصلاحيات" aria-label="إدارة الصلاحيات" onClick={() => handleSelectUserPermissions(u)} className="rounded-lg p-2 text-slate-500 transition hover:bg-emerald-50 hover:text-emerald-700"><KeyRound className="h-4 w-4" /></button>
-                      <button type="button" title="تقرير حركة الصندوق (عرض تجريبي)" aria-label="تقرير حركة الصندوق" onClick={() => { setSelectedUser(u); setActiveView('cash-report'); }} className="rounded-lg p-2 text-slate-500 transition hover:bg-amber-50 hover:text-amber-700"><Wallet className="h-4 w-4" /></button>
+                      <button type="button" title="تقرير حركة الصندوق" aria-label="تقرير حركة الصندوق" onClick={() => { setSelectedUser(u); setActiveView('cash-report'); }} className="rounded-lg p-2 text-slate-500 transition hover:bg-amber-50 hover:text-amber-700"><Wallet className="h-4 w-4" /></button>
                       <button type="button" title="حذف المستخدم" aria-label="حذف المستخدم" onClick={(e) => handleDeleteUser(u.id, e)} className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
                     </div>
                   </div>
@@ -431,10 +1155,34 @@ export const UsersTab: React.FC = () => {
               <div className="min-w-0"><p className="text-xs text-emerald-100">مصفوفة الصلاحيات</p><h3 className="truncate text-sm font-extrabold">المستخدم: {selectedUser?.name || '—'}</h3></div>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={handleSavePermissions} className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-400">حفظ الصلاحيات</button>
-              <button onClick={() => setActiveView('users')} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20"><ArrowRight className="h-4 w-4" /> رجوع</button>
+              <button
+                type="button"
+                onClick={handleSavePermissions}
+                disabled={!canSavePermissionsNow}
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                حفظ الصلاحيات
+              </button>
+              <button type="button" onClick={() => setActiveView('users')} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20"><ArrowRight className="h-4 w-4" /> رجوع</button>
             </div>
           </header>
+          {permissionsLoading && (
+            <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
+              جاري تحميل الصلاحيات الفعلية من الخادم...
+            </div>
+          )}
+          {permissionsLoadError && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+              <span>{permissionsLoadError}</span>
+              <button
+                type="button"
+                onClick={() => setPermissionsReloadNonce((n) => n + 1)}
+                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-rose-700"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {MODULES.map((moduleName) => {
               const perms = modulesPermissions[moduleName] || { read: false, add: false, edit: false, delete: false };
@@ -445,7 +1193,13 @@ export const UsersTab: React.FC = () => {
                     {(['read', 'add', 'edit', 'delete'] as const).map((action) => (
                       <label key={action} className={`${PERMISSION_MATRIX_OPTION_CLASS} ${perms[action] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'}`}>
                         <span>{{ read: 'قراءة', add: 'إضافة', edit: 'تعديل', delete: 'حذف' }[action]}</span>
-                        <input type="checkbox" checked={!!perms[action]} onChange={() => toggleAction(moduleName, action)} className={PERMISSION_MATRIX_CHECKBOX_CLASS} />
+                        <input
+                          type="checkbox"
+                          disabled={permissionsLoading || Boolean(permissionsLoadError) || (isServerAuthoritativePermissions && !permissionsLoadedFromServer)}
+                          checked={!!perms[action]}
+                          onChange={() => toggleAction(moduleName, action)}
+                          className={PERMISSION_MATRIX_CHECKBOX_CLASS}
+                        />
                       </label>
                     ))}
                   </div>
@@ -468,15 +1222,156 @@ export const UsersTab: React.FC = () => {
                 <div className="space-y-2.5">
                   <div><label className="mb-1 block text-xs font-bold text-slate-700">الاسم الثلاثي</label><input type="text" required placeholder="الاسم الكامل" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10" /></div>
                   <div><label className="mb-1 block text-xs font-bold text-slate-700">اسم المستخدم</label><input type="text" required disabled={!!editingUser} dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="username" value={formData.username} onChange={(e) => setFormData({ ...formData, username: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-sm outline-none transition focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10 disabled:opacity-50" /></div>
-                  {!editingUser && (
-                    <div><label className="mb-1 block text-xs font-bold text-slate-700">كلمة المرور</label><div className="relative">
-                      <input type={getPasswordInputType(isPasswordVisible)} autoComplete="new-password" minLength={6} required placeholder="أدخل كلمة المرور" value={formData.password} onChange={(e) => setFormData({ ...formData, password: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 pl-12 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white" />
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-slate-700">
+                      {editingUser ? 'كلمة المرور الجديدة (اختياري)' : 'كلمة المرور'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={getPasswordInputType(isPasswordVisible)}
+                        autoComplete="new-password"
+                        minLength={6}
+                        required={!editingUser}
+                        placeholder={editingUser ? 'اتركه فارغاً للإبقاء على كلمة المرور الحالية' : 'أدخل كلمة المرور'}
+                        value={formData.password}
+                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 pl-12 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"
+                      />
                       <button type="button" onClick={() => setIsPasswordVisible((visible) => !visible)} aria-label={isPasswordVisible ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-slate-500 hover:bg-slate-100">{isPasswordVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button>
-                    </div><p className="mt-1 text-[11px] text-slate-500">6 أحرف على الأقل</p></div>
-                  )}
-                  <div><label className="mb-1 block text-xs font-bold text-slate-700">المسمى الوظيفي</label><select value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value, cashboxId: shouldShowCashboxField(e.target.value) ? (formData.cashboxId || defaultCashboxId) : '' })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"><option value="صيدلي مسؤول">صيدلي مسؤول</option><option value="كاشير مبيعات">كاشير مبيعات</option><option value="مدير نظام">مدير نظام</option></select></div>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">6 أحرف على الأقل</p>
+                  </div>
+
+                  {/* Branch Selector + Quick Add Branch (Muhaseb Soft style: single branch per employee) */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="user-branch-select" className="block text-xs font-bold text-slate-700">الفرع</label>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddingBranch((open) => !open)}
+                        className="text-[11px] font-extrabold text-[#1E4D4D] hover:underline"
+                      >
+                        {isAddingBranch ? 'إغلاق إضافة فرع' : '++ إضافة فرع جديد'}
+                      </button>
+                    </div>
+                    <select
+                      id="user-branch-select"
+                      value={isAddingBranch ? ADD_NEW_BRANCH_OPTION : formData.branchId}
+                      onChange={(e) => handleBranchSelectChange(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"
+                    >
+                      {branches.length === 0 ? (
+                        <option value={formData.branchId || ''}>{formData.branch || 'الفرع الرئيسي'}</option>
+                      ) : (
+                        branches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name} ({branch.code})
+                          </option>
+                        ))
+                      )}
+                      <option value={ADD_NEW_BRANCH_OPTION}>++ إضافة فرع جديد</option>
+                    </select>
+
+                    {isAddingBranch && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                        <p className="text-xs font-extrabold text-[#1E4D4D]">إنشاء فرع جديد وربطه بالمستخدم</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="اسم الفرع الجديد (مثلاً: فرع الزبيري)"
+                            value={newBranchName}
+                            onChange={(e) => setNewBranchName(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold outline-none focus:border-[#1E4D4D]"
+                          />
+                          <input
+                            type="text"
+                            dir="ltr"
+                            placeholder="الرمز (تلقائي إن تُرك فارغاً)"
+                            value={newBranchCode}
+                            onChange={(e) => setNewBranchCode(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs font-bold outline-none focus:border-[#1E4D4D]"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => { setIsAddingBranch(false); setNewBranchName(''); setNewBranchCode(''); }}
+                            className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-slate-600 border border-slate-200 hover:bg-slate-50"
+                          >
+                            إلغاء
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isCreatingBranch}
+                            onClick={handleCreateQuickBranch}
+                            className="rounded-lg bg-[#1E4D4D] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-[#163d3d] disabled:opacity-50"
+                          >
+                            {isCreatingBranch ? 'جارٍ الإنشاء...' : 'حفظ الفرع'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div><label htmlFor="user-role-select" className="mb-1 block text-xs font-bold text-slate-700">المسمى الوظيفي</label><select id="user-role-select" required value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value, cashboxId: shouldShowCashboxField(e.target.value) ? (formData.cashboxId || defaultCashboxId) : '' })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"><option value="" disabled>اختر المسمى الوظيفي...</option><option value="صيدلي مسؤول">صيدلي مسؤول</option><option value="كاشير مبيعات">كاشير مبيعات</option><option value="محاسب">محاسب</option><option value="مسؤول مخزون">مسؤول مخزون</option><option value="مراجع">مراجع</option><option value="مدير نظام">مدير نظام</option></select></div>
                   {shouldShowCashboxField(formData.role) && (
-                    <div><label className="mb-1 block text-xs font-bold text-slate-700">الصندوق المالي</label><select value={formData.cashboxId || defaultCashboxId} onChange={(e) => setFormData({ ...formData, cashboxId: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white">{cashboxes.length === 0 ? <option value="cashbox-main">الصندوق الرئيسي</option> : cashboxes.filter((cashbox: any) => cashbox.isActive !== false).map((cashbox: any) => <option key={cashbox.id} value={cashbox.id}>{cashbox.name}</option>)}</select></div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="user-cashbox-select" className="block text-xs font-bold text-slate-700">الصندوق المالي</label>
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingCashbox((open) => !open)}
+                          className="text-[11px] font-extrabold text-[#1E4D4D] hover:underline"
+                        >
+                          {isAddingCashbox ? 'إغلاق إضافة صندوق' : '++ إضافة صندوق جديد'}
+                        </button>
+                      </div>
+                      <select
+                        id="user-cashbox-select"
+                        value={isAddingCashbox ? ADD_NEW_CASHBOX_OPTION : (formData.cashboxId || defaultCashboxId)}
+                        onChange={(e) => handleCashboxSelectChange(e.target.value)}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white"
+                      >
+                        {cashboxes.length === 0 ? (
+                          <option value="cashbox-main">الصندوق الرئيسي</option>
+                        ) : (
+                          cashboxes.filter((cashbox: any) => cashbox.isActive !== false).map((cashbox: any) => (
+                            <option key={cashbox.id} value={cashbox.id}>{cashbox.name}</option>
+                          ))
+                        )}
+                        <option value={ADD_NEW_CASHBOX_OPTION}>++ إضافة صندوق جديد</option>
+                      </select>
+
+                      {isAddingCashbox && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                          <p className="text-xs font-extrabold text-[#1E4D4D]">إنشاء صندوق مالي جديد وربطه بالمستخدم</p>
+                          <input
+                            type="text"
+                            placeholder="اسم الصندوق الجديد (مثلاً: صندوق الكاشير المسائي)"
+                            value={newCashboxName}
+                            onChange={(e) => setNewCashboxName(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold outline-none focus:border-[#1E4D4D]"
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => { setIsAddingCashbox(false); setNewCashboxName(''); }}
+                              className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-slate-600 border border-slate-200 hover:bg-slate-50"
+                            >
+                              إلغاء
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isCreatingCashbox}
+                              onClick={handleCreateQuickCashbox}
+                              className="rounded-lg bg-[#1E4D4D] px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-[#163d3d] disabled:opacity-50"
+                            >
+                              {isCreatingCashbox ? 'جارٍ الإنشاء...' : 'حفظ الصندوق'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
                   <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-2.5"><span><span className="block text-sm font-bold text-slate-700">حالة الحساب</span><span className="mt-0.5 block text-xs text-slate-500">{formData.status === 'active' ? 'الحساب نشط ويمكنه الدخول' : 'الحساب معطل'}</span></span><input type="checkbox" checked={formData.status === 'active'} onChange={(e) => setFormData({ ...formData, status: e.target.checked ? 'active' : 'inactive' })} className="h-5 w-5 accent-emerald-600" /></label>
                 </div>
