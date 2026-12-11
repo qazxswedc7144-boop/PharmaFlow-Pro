@@ -273,7 +273,7 @@ export default function ReportPageLayout({
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex-1 bg-white border-t border-slate-100 overflow-hidden print:border-none"
+          className="flex-1 flex flex-col bg-white border-t border-slate-100 overflow-hidden print:border-none"
         >
           {children}
         </motion.div>

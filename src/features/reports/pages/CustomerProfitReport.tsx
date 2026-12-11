@@ -160,7 +160,8 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       onPrint={() => window.print()}
     >
       {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
-      <div className="overflow-x-auto">
+      <div className="flex-1 flex flex-col">
+        <div className="overflow-x-auto">
         <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
@@ -171,7 +172,8 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
               <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">المساهمة (%)</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-50">
+          {filteredData.length > 0 && (
+            <tbody className="divide-y divide-slate-50">
             {filteredData.map((c, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
                 <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">
@@ -204,15 +206,15 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                 </td>
               </tr>
             ))}
-            {filteredData.length === 0 && (
-              <tr>
-                <td colSpan={5} className="px-3 py-12 sm:py-16 text-center text-slate-300 font-black italic">
-                  لا توجد نتائج تطابق البحث أو الفلترة المختارة
-                </td>
-              </tr>
-            )}
           </tbody>
+          )}
         </table>
+      </div>
+        {filteredData.length === 0 && (
+          <div className="flex-1 flex items-center justify-center px-4 py-12 text-center text-slate-300 font-black italic text-[11px] sm:text-xs">
+            لا توجد نتائج تطابق البحث أو الفلترة المختارة
+          </div>
+        )}
       </div>
     </ReportPageLayout>
   );

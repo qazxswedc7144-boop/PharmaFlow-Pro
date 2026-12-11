@@ -111,7 +111,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
       )}
       onPrint={() => window.print()}
     >
-      <div className="bg-white overflow-hidden">
+      <div className="flex-1 flex flex-col bg-white overflow-hidden">
         <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs">
           <div className="w-2/12 min-w-0 text-right">التاريخ</div>
           <div className="w-2/12 min-w-0 text-right">رقم العملية</div>
@@ -122,7 +122,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         </div>
 
         {filteredData.length === 0 ? (
-          <div className="px-2 sm:px-4 md:px-6 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
+          <div className="flex-1 flex items-center justify-center px-4 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
             لا توجد نتائج تطابق البحث أو الفلترة المختارة
           </div>
         ) : (

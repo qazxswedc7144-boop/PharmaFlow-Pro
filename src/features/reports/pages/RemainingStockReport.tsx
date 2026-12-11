@@ -75,7 +75,8 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       )}
       onPrint={() => window.print()}
     >
-      <div className="overflow-x-auto">
+      <div className="flex-1 flex flex-col">
+        <div className="overflow-x-auto">
         <table className="w-full text-right zebra-table border-collapse text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
@@ -87,7 +88,8 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
               <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الحالة</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-50">
+          {filteredData.length > 0 && (
+            <tbody className="divide-y divide-slate-50">
             {filteredData.map((item, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
                 <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">{item.name}</td>
@@ -113,15 +115,15 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                 </td>
               </tr>
             ))}
-            {filteredData.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-3 py-12 sm:py-16 text-center text-slate-300 font-black italic">
-                  لا توجد نتائج تطابق البحث أو الفلترة
-                </td>
-              </tr>
-            )}
           </tbody>
+          )}
         </table>
+      </div>
+        {filteredData.length === 0 && (
+          <div className="flex-1 flex items-center justify-center px-4 py-12 text-center text-slate-300 font-black italic text-[11px] sm:text-xs">
+            لا توجد نتائج تطابق البحث أو الفلترة
+          </div>
+        )}
       </div>
     </ReportPageLayout>
   );
