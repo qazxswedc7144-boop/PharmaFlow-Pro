@@ -18,13 +18,13 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
   const urls=m.get.mock.calls.map(([url])=>url).concat(m.post.mock.calls.map(([url])=>url)).join(' ');
   expect(urls).not.toContain('/api/v1/reports');expect(urls).toContain('branchId=branch-a');
  });
- it('omits all-branches branchId from query parameters',async()=>{await EnterpriseReportingService.fetchReport('trial-balance',{branchId:'all'});expect(m.get.mock.calls[0][0]).not.toContain('branchId=');});
+ it('omits all-branches branchId from query parameters',async()=>{await EnterpriseReportingService.fetchReport('trial-balance',{branchId:'all'});expect(m.get.mock.calls[0]?.[0]).not.toContain('branchId=');});
  it('sends format and normalized reportType to export',async()=>{
   vi.stubGlobal('window',{URL:{createObjectURL:vi.fn(()=>'blob:x'),revokeObjectURL:vi.fn()},print:vi.fn()});
   vi.stubGlobal('document',{createElement:()=>({click:vi.fn()}),body:{appendChild:vi.fn(),removeChild:vi.fn()}});
   m.request.mockResolvedValue({ok:true,blob:async()=>new Blob(['x'])});
   await EnterpriseReportingService.exportReport('CSV','account-movement','حركة الحسابات',[],{});
-  const cfg=m.request.mock.calls[0][0];expect(cfg.url).toBe('/api/reports/export');expect(cfg.body.format).toBe('CSV');expect(cfg.body.reportType).toBe('general-ledger');expect(cfg.body).not.toHaveProperty('exportFormat');
+  const cfg=m.request.mock.calls[0]?.[0] as any;expect(cfg.url).toBe('/api/reports/export');expect(cfg.body.format).toBe('CSV');expect(cfg.body.reportType).toBe('general-ledger');expect(cfg.body).not.toHaveProperty('exportFormat');
  });
  it.each([400,401,403,404,500])('fails fetchReport closed for HTTP %s',async status=>{m.get.mockRejectedValue({status});const result=await EnterpriseReportingService.fetchReport('trial-balance',{});expect(result.success).toBe(false);expect(result.data).toBeNull();expect(result.source).toBe('ENTERPRISE_SERVER');expect(result.syncMetadata.overallState).not.toBe('LOCAL_OFFLINE');expect(m.trial).not.toHaveBeenCalled();});
  it.each([400,401,403,404,500])('fails export closed for HTTP %s',async status=>{m.request.mockRejectedValue({status});await expect(EnterpriseReportingService.exportReport('CSV','trial-balance','ميزان المراجعة',[],{})).rejects.toThrow();expect(m.excel).not.toHaveBeenCalled();expect(m.pdf).not.toHaveBeenCalled();});
