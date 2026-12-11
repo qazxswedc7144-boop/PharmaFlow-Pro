@@ -1199,7 +1199,7 @@ function MainLayout() {
                   case 'adjustments-registry': return <AdjustmentsArchiveModule onNavigate={handleNav} />;
                   case 'aging-report': return <AgingReportModule onNavigate={handleNav} />;
                   case 'financial-dashboard': return <FinancialDashboard onNavigate={handleNav} />;
-                  case 'reports': return <ReportsModule onNavigate={handleNav} />;
+                  case 'reports': return <ReportsModule onBack={() => handleNav('dashboard')} onNavigate={handleNav} />;
                   case 'partners': return <PartnersModule onNavigate={handleNav} />;
                   case 'saas-portal': return <SaaSModule onNavigate={handleNav} />;
                   case 'advanced-reports': return <AdvancedReportsModule onBack={() => handleNav('dashboard')} />;
