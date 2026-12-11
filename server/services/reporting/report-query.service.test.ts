@@ -20,7 +20,10 @@ describe('ReportQueryService branch isolation', () => {
         inventoryBatches: expect.objectContaining({
           where: {
             quantity: { gt: 0 },
-            inventoryMovements: { some: { branchId: 'branch-A' } }
+            inventoryMovements: {
+              some: { branchId: 'branch-A' },
+              every: { branchId: 'branch-A' }
+            }
           }
         })
       }
