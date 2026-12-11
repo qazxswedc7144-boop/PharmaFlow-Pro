@@ -125,9 +125,9 @@ describe('reports center navigation authorization', () => {
     expect(VIEW_PERMISSION_REQUIREMENTS[route]).toBeDefined();
 
     const hasReportsPermission = (permission: string) =>
-      permission === 'reports.view' || permission === 'reports.financial.view';
+      permission === 'reports.view' || permission === 'reports.financial.view' || permission === 'reports.aging.view';
 
-    expect(hasNavigationPermission(route, hasReportsPermission, () => false)).toBe(true);
+    expect(hasNavigationPermission(route, hasReportsPermission, (keys) => keys.some(hasReportsPermission))).toBe(true);
 
     const toast = vi.fn();
     expect(hasNavigationPermission(route, () => false, () => false)).toBe(false);
