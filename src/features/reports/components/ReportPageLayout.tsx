@@ -134,7 +134,7 @@ export default function ReportPageLayout({
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#F8FAFA] font-cairo text-slate-900" dir="rtl">
+    <div className="flex flex-col min-h-screen print:min-h-0 bg-[#F8FAFA] font-cairo text-slate-900" dir="rtl">
       {/* HEADER */}
       <header className="sticky top-0 z-[100] bg-white/90 backdrop-blur-xl border-b border-slate-100 px-2 sm:px-4 h-16 sm:h-20 flex items-center justify-between shadow-sm print:hidden">
         <div className="flex items-center gap-2 sm:gap-4 min-w-0">
@@ -154,7 +154,9 @@ export default function ReportPageLayout({
           <motion.button
             whileTap={{ scale: 0.95 }}
             onClick={() => {
-              if (onPrint) {
+              if (onExportPDF) {
+                onExportPDF();
+              } else if (onPrint) {
                 onPrint();
               } else {
                 window.print();
@@ -196,16 +198,6 @@ export default function ReportPageLayout({
                   exit={{ opacity: 0, scale: 0.9, y: -10 }}
                   className="absolute left-0 mt-2 w-56 bg-white rounded-3xl shadow-2xl border border-slate-100 p-2 z-[200]"
                 >
-                  <button 
-                    onClick={() => { 
-                      if (onPrint) { onPrint(); } else { window.print(); } 
-                      setIsMenuOpen(false); 
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
-                  >
-                    <Printer size={16} />
-                    <span>طباعة التقرير</span>
-                  </button>
                   <button 
                     onClick={() => { onExportExcel?.(); setIsMenuOpen(false); }}
                     className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-emerald-600 transition-all"
