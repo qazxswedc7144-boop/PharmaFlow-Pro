@@ -188,6 +188,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
   // Main Report Data Fetching Engine with Enterprise Engine Integration
   const fetchReportData = async (bypassCache = false) => {
     setIsLoading(true);
+    setReportError(null);
     try {
       const result = await EnterpriseReportingService.fetchReport(
         activeTabConfig.serverReportType,

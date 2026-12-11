@@ -108,7 +108,7 @@ export class EnterpriseReportingService {
    */
   public static async fetchReport(reportType: ReportType, filters: ClientReportFilterParams): Promise<EnterpriseReportResponse> {
     const startTime = Date.now();
-    const localOnly: ReportType[] = ['remaining-stock','expiry-items','item-sales-movement','aging-reports-customer','aging-reports-supplier'];
+    const localOnly: ReportType[] = ['remaining-stock','expiry-items','item-sales-movement','aging-customer','aging-supplier','aging-reports-customer','aging-reports-supplier'];
     const failed = (error: string): EnterpriseReportResponse => ({
       success:false, reportType, data:null,
       syncMetadata:{overallState:'CONFLICTED',hasUnsyncedData:false,hasConflictedData:false,authoritativeRecordsCount:0,syncedRecordsCount:0,unsyncedRecordsCount:0,conflictedRecordsCount:0,asOfServerTimestamp:Date.now(),source:'ENTERPRISE_CORE'},
