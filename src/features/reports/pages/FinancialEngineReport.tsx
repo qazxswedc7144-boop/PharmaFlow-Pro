@@ -280,15 +280,15 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
           
           {/* Title and Navigation Back Button */}
           <div className="flex items-center gap-3">
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => onNavigate ? onNavigate('reports') : window.history.back()}
-              className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-slate-600 dark:text-slate-200 hover:bg-slate-100 transition-colors shrink-0"
+            <button
+              type="button"
+              aria-label="رجوع"
               title="العودة لمركز التقارير"
+              onClick={() => onNavigate ? onNavigate('reports') : window.history.back()}
+              className="p-1.5 text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 rounded-xl shrink-0 transition-colors active:scale-95"
             >
-              <ArrowRight size={18} strokeWidth={2.5} />
-            </motion.button>
+              <ArrowRight className="w-4 h-4" />
+            </button>
 
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">

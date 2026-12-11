@@ -104,13 +104,15 @@ export default function ReportPageLayout({
       {/* HEADER */}
       <header className="sticky top-0 z-[100] bg-white/90 backdrop-blur-xl border-b border-slate-100 px-6 h-20 flex items-center justify-between shadow-sm print:hidden">
         <div className="flex items-center gap-4">
-          <motion.button 
-            whileTap={{ scale: 0.9 }}
+          <button
+            type="button"
+            aria-label="رجوع"
+            title="العودة لمركز التقارير"
             onClick={onBack}
-            className="w-10 h-10 bg-slate-50 border border-slate-100 flex items-center justify-center rounded-xl text-slate-500 hover:bg-white hover:text-[#1E4D4D] transition-all"
+            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-xl shrink-0 transition-colors active:scale-95"
           >
-            <ArrowRight size={20} />
-          </motion.button>
+            <ArrowRight className="w-4 h-4" />
+          </button>
           <h1 className="text-lg font-black text-[#1E4D4D] truncate">{title}</h1>
         </div>
 
