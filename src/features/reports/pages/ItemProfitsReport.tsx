@@ -7,6 +7,8 @@ import { Sale } from '@/types';
 import { TrendingUp, Package, DollarSign, BarChart3 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection, resolveInvoiceItemProductId, type FifoCostEntry } from '../utils/reportCalculations';
+import { db } from '@/core/db';
 
 
 const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
@@ -15,17 +17,32 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   const branchScope = getReportBranchScope();
   const [sales, setSales] = useState<Sale[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fifoStatus, setFifoStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [fifoError, setFifoError] = useState<string | null>(null);
+  const [fifoIndex, setFifoIndex] = useState<Map<string, FifoCostEntry>>(new Map());
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const allSales = await SalesRepository.getAll();
-        // Filter only posted/finalized sales
+        if (!branchScope.tenantId) throw new Error('تعذر تحديد المؤسسة الحالية؛ تم إيقاف حساب تكلفة التقرير.');
+        const [allSales, fifoRead] = await Promise.all([
+          SalesRepository.getAll(),
+          readReportCollection(() => db.fifo_consumption_log.toArray())
+        ]);
+        if (fifoRead.status === 'error') {
+          setFifoStatus('error');
+          setFifoError('تعذر تحميل سجل التكلفة التاريخية FIFO. لم يتم استخدام تكلفة المنتج الحالية كبديل.');
+          return;
+        }
+        setFifoIndex(buildFifoCostIndex(fifoRead.data, branchScope.tenantId));
+        setFifoStatus('ready');
         setSales(allSales.filter(s => matchesReportBranch((s as any).branchId || (s as any).BranchID, branchScope) && s.InvoiceStatus !== 'CANCELLED' && s.InvoiceStatus !== 'DRAFT'));
       } catch (error) {
-        console.error("Error fetching sales for report:", error);
+        console.error("Error fetching sales or FIFO cost history for report:", error);
+        setFifoStatus('error');
+        setFifoError(error instanceof Error ? error.message : 'تعذر تحميل بيانات التكلفة التاريخية.');
       } finally {
         setLoading(false);
       }
@@ -34,7 +51,9 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   }, [branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const data = useMemo(() => {
-    if (loading) return [];
+    if (loading || fifoStatus !== 'ready') return [];
+    const productMap = new Map(products.map(product => [String(product.id), product]));
+    const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
 
     const itemStats: Record<string, { 
       id: string,
@@ -52,10 +71,11 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       if (!matchesFrom || !matchesTo) return;
 
       sale.items.forEach(item => {
-        const productId = item.product_id || 'UNKNOWN';
-        if (dateFilter.productId && productId !== dateFilter.productId) return;
+        const resolvedProductId = resolveInvoiceItemProductId(item);
+        const productId = resolvedProductId || `name:${item.name || 'UNKNOWN'}`;
+        if (dateFilter.productId && resolvedProductId !== dateFilter.productId) return;
 
-        const product = products.find(p => p.id === productId);
+        const product = resolvedProductId ? productMap.get(resolvedProductId) : undefined;
         
         if (!itemStats[productId]) {
           itemStats[productId] = {
@@ -71,11 +91,12 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
 
         const qty = Number(item.qty) || 0;
         const price = Number(item.price) || 0;
-        const cost = Number(product?.CostPrice || product?.avgCost) || 0;
+        const saleId = (sale as any).SaleID || (sale as any).id || (sale as any).sale_id;
+        const itemCost = resolveItemCost(saleId, item, product);
 
         itemStats[productId].qty += qty;
         itemStats[productId].revenue += qty * price;
-        itemStats[productId].cost += qty * cost;
+        itemStats[productId].cost += itemCost.cost;
       });
     });
 
@@ -88,7 +109,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
         margin
       };
     }).sort((a, b) => b.profit - a.profit);
-  }, [sales, products, loading, dateFilter]);
+  }, [sales, products, loading, dateFilter, fifoStatus, fifoIndex]);
 
   const filteredData = useMemo(() => {
     return data.filter(d => d.name.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -103,7 +124,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     }), { revenue: 0, cost: 0, profit: 0, qty: 0 });
   }, [filteredData]);
 
-  if (loading) {
+  if (loading || fifoStatus === 'loading') {
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
@@ -131,6 +152,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       )}
       onPrint={() => window.print()}
     >
+      {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
       <div className="overflow-x-auto">
         <table className="w-full text-right border-collapse zebra-table text-[11px] sm:text-xs">
           <thead>
