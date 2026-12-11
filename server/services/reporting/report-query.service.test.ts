@@ -90,7 +90,7 @@ describe('FinancialReportEngine.generateInventoryValuation',()=>{
   expect(r.items[0]?.expiryStatus).toBe('EXPIRED');expect(r.items[0]?.nearestExpiryDate).toBe('2026-12-11');
  });
  it('uses weighted average and warns that detailed expiry valuation is unavailable',async()=>{
-  mocks.productFindMany.mockResolvedValue([product({stockQuantity:4,cost:6,inventoryBatches:[{expiryDate:new Date('2026-12-10T00:00:00Z')}]})]);
+  mocks.productFindMany.mockResolvedValue([product({stockQuantity:4,cost:6,branchInventories:[{stockQuantity:4}],inventoryBatches:[{expiryDate:new Date('2026-12-10T00:00:00Z')}]})]);
   const r=await run();expect(r.valuationMethod).toBe('WEIGHTED_AVERAGE');expect(r.summary.totalCostValuation).toBe(24);
   expect(r.summary.expiredValue).toBe(0);expect(r.summary.nearExpiryValue).toBe(0);
   expect(r.header.syncMetadata.syncWarningArabic).toContain('تقييم الصلاحية التفصيلي غير متاح');
