@@ -49,7 +49,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
   const { products } = useInventory();
-  const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product])), [products]);
+  const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product] as const)), [products]);
   const branchScope = getReportBranchScope();
 
   useEffect(() => {
