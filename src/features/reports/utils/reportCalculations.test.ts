@@ -70,6 +70,7 @@ describe('report calculations', () => {
     expect(partial.fifoCoveredQty).toBe(2);
     expect(partial.fallbackQty).toBe(2);
     expect(partial.source).toBe('FIFO');
+    expect(partial.fallbackSource).toBe('PRODUCT_CURRENT_COST');
     const returned = createInvoiceItemCostResolver(index)('S-1', { productId: 'P-1', qty: -2 });
     expect(returned.cost).toBe(-20);
   });
@@ -109,6 +110,7 @@ describe('report calculations', () => {
     );
     expect(fallback[0].qty).toBe(12);
     expect(fallback[0].qty).not.toBe(999);
+    expect(fallback[0].expiryDate).toBe('2027-01-01');
   });
 
   it('excludes unspecified expiry dates whenever a date filter is active', () => {
