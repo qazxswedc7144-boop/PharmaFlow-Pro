@@ -183,17 +183,17 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
       onPrint={() => window.print()}
     >
       <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden shadow-sm">
-        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-6 py-4">
-          <div className="w-2/12 text-right">التاريخ</div>
-          <div className="w-2/12 text-right">نوع الحركة</div>
-          <div className="w-3/12 text-right">الصنف</div>
-          <div className="w-2/12 text-center">الكمية</div>
-          <div className="w-2/12 text-center">الرصيد بعد الحركة</div>
-          <div className="w-1/12 text-right">المرجع</div>
+        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs">
+          <div className="w-2/12 min-w-0 text-right">التاريخ</div>
+          <div className="w-2/12 min-w-0 text-right">نوع الحركة</div>
+          <div className="w-3/12 min-w-0 text-right">الصنف</div>
+          <div className="w-2/12 min-w-0 text-center">الكمية</div>
+          <div className="w-2/12 min-w-0 text-center">الرصيد بعد الحركة</div>
+          <div className="w-1/12 min-w-0 text-right">المرجع</div>
         </div>
 
         {filteredData.length === 0 ? (
-          <div className="px-6 py-20 text-center text-slate-300 font-black italic">
+          <div className="px-2 sm:px-4 md:px-6 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
             لا توجد نتائج تطابق البحث أو الفلترة المختارة
           </div>
         ) : (
@@ -212,27 +212,27 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
                 <div
                   style={style}
                   key={index}
-                  className="flex items-center text-right text-xs px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
+                  className="flex items-center text-right text-[11px] sm:text-xs px-2 sm:px-4 md:px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
                 >
-                  <div className="w-2/12 font-bold text-slate-500">
+                  <div className="w-2/12 min-w-0 font-bold text-slate-500">
                     {new Date(m.date).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' })}
                   </div>
-                  <div className="w-2/12">
+                  <div className="w-2/12 min-w-0">
                     <div className="flex items-center gap-2">
                       {getTypeIcon(m.typeName)}
                       {getTypeBadge(m)}
                     </div>
                   </div>
-                  <div className="w-3/12 font-bold text-slate-700 truncate">
+                  <div className="w-3/12 min-w-0 font-bold text-slate-700 truncate">
                     {m.itemName}
                   </div>
-                  <div className={`w-2/12 text-center font-black ${m.qty > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                  <div className={`w-2/12 min-w-0 text-center font-black ${m.qty > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                     {m.qty > 0 ? `+${m.qty}` : m.qty} {m.unit}
                   </div>
-                  <div className="w-2/12 text-center font-black text-[#1E4D4D]">
+                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D]">
                     {m.balance} {m.unit}
                   </div>
-                  <div className="w-1/12 text-slate-400 font-mono text-[10px] truncate">
+                  <div className="w-1/12 min-w-0 text-slate-400 font-mono text-[10px] truncate">
                     {m.ref}
                   </div>
                 </div>

@@ -73,29 +73,29 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       onPrint={() => window.print()}
     >
       <div className="overflow-x-auto">
-        <table className="w-full text-right zebra-table border-collapse">
+        <table className="w-full text-right zebra-table border-collapse text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
-              <th className="px-6 py-5 text-right">الصنف</th>
-              <th className="px-6 py-5 text-right">الرصيد</th>
-              <th className="px-6 py-5 text-right">التكلفة</th>
-              <th className="px-6 py-5 text-right">القيمة</th>
-              <th className="px-6 py-5 text-right">تنبؤ الطلب</th>
-              <th className="px-6 py-5 text-right">الحالة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الصنف</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الرصيد</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">التكلفة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">القيمة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">تنبؤ الطلب</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الحالة</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
             {filteredData.map((item, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                <td className="px-6 py-5 font-bold text-slate-700">{item.name}</td>
-                <td className="px-6 py-5 font-black text-[#1E4D4D]">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">{item.name}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">
                   <span className={item.qty <= item.minLevel ? 'text-red-500' : ''}>
                     {item.qty} {item.unit}
                   </span>
                 </td>
-                <td className="px-6 py-5 text-slate-500 text-xs">{item.cost.toLocaleString()} {currency}</td>
-                <td className="px-6 py-5 font-black text-[#1E4D4D]">{item.stockValue.toLocaleString()} {currency}</td>
-                <td className="px-6 py-5">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500 text-xs">{item.cost.toLocaleString()} {currency}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">{item.stockValue.toLocaleString()} {currency}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
                   <div className="flex flex-col">
                     <span className="text-emerald-600 font-black text-sm">
                       {predict([item, item])}
@@ -103,7 +103,7 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                     <span className="text-[8px] text-slate-300 font-bold uppercase tracking-widest">متوقع</span>
                   </div>
                 </td>
-                <td className="px-6 py-5">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
                   <Badge variant={item.qty <= 0 ? 'danger' : item.qty <= item.minLevel ? 'warning' : 'success'}>
                     {item.qty <= 0 ? 'منتهي' : item.qty <= item.minLevel ? 'منخفض' : 'متوفر'}
                   </Badge>
@@ -112,7 +112,7 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
             ))}
             {filteredData.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-6 py-20 text-center text-slate-300 font-black italic">
+                <td colSpan={6} className="px-3 py-12 sm:py-16 text-center text-slate-300 font-black italic">
                   لا توجد نتائج تطابق البحث أو الفلترة
                 </td>
               </tr>

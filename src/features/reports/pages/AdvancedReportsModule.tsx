@@ -93,7 +93,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
 
     return (
       <div className="space-y-6">
-        <div className="flex justify-between items-center bg-emerald-50 p-6 rounded-[24px] border border-emerald-100 shadow-inner">
+        <div className="flex flex-wrap justify-between items-center gap-3 bg-emerald-50 p-3 sm:p-5 rounded-2xl border border-emerald-100 shadow-inner">
           <div className="flex flex-col">
             <h4 className="text-sm font-black text-[#1E4D4D]">التحليلات الذكية</h4>
             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-0.5">Gemini AI Insights Engine</p>
@@ -109,7 +109,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
         </div>
 
         {aiAnalysis && (
-          <div className="bg-white p-8 rounded-[32px] border border-indigo-100 shadow-2xl animate-in fade-in slide-in-from-top-4 duration-500 overflow-hidden relative">
+          <div className="bg-white p-3 sm:p-6 rounded-2xl sm:rounded-[28px] border border-indigo-100 shadow-2xl animate-in fade-in slide-in-from-top-4 duration-500 overflow-hidden relative">
             <div className="absolute top-0 right-0 w-2 h-full bg-indigo-500" />
             <div className="prose prose-slate max-w-none text-right" dir="rtl">
               <SafeMarkdown>{aiAnalysis}</SafeMarkdown>
@@ -118,39 +118,39 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
         )}
 
         <div className="overflow-x-auto relative">
-          <table className="w-full text-right zebra-table">
+          <table className="w-full text-right text-[11px] sm:text-xs zebra-table">
             <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
               <tr>
                 {activeSection === 'inventory' && (
                   <>
-                    <th className="px-6 py-5">الصنف</th>
-                    <th className="px-6 py-5">الفئة</th>
-                    <th className="px-6 py-5">الكمية</th>
-                    <th className="px-6 py-5">الحالة</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الصنف</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الفئة</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الكمية</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الحالة</th>
                   </>
                 )}
                 {activeSection === 'customer-profits' && (
                   <>
-                    <th className="px-6 py-5">العميل</th>
-                    <th className="px-6 py-5">إجمالي المشتريات</th>
-                    <th className="px-6 py-5">صافي الربح</th>
-                    <th className="px-6 py-5">عدد العمليات</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">العميل</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">إجمالي المشتريات</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">صافي الربح</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">عدد العمليات</th>
                   </>
                 )}
                 {activeSection === 'account-movements' && (
                   <>
-                    <th className="px-6 py-5">التاريخ</th>
-                    <th className="px-6 py-5">النوع</th>
-                    <th className="px-6 py-5">المبلغ</th>
-                    <th className="px-6 py-5">الوصف</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">التاريخ</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">النوع</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">المبلغ</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الوصف</th>
                   </>
                 )}
                 {activeSection === 'item-profits' && (
                   <>
-                    <th className="px-6 py-5">الصنف</th>
-                    <th className="px-6 py-5">المبيعات</th>
-                    <th className="px-6 py-5">الربح</th>
-                    <th className="px-6 py-5">الهامش</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الصنف</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">المبيعات</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الربح</th>
+                    <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">الهامش</th>
                   </>
                 )}
               </tr>
@@ -160,10 +160,10 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
                 <tr key={idx} className="hover:bg-slate-50 transition-colors">
                   {activeSection === 'inventory' && (
                     <>
-                      <td className="px-6 py-5 font-bold text-slate-700">{item.itemName}</td>
-                      <td className="px-6 py-5 text-slate-500 text-xs">{item.category}</td>
-                      <td className="px-6 py-5 font-black">{item.currentQuantity}</td>
-                      <td className="px-6 py-5">
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-bold text-slate-700">{item.itemName}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs text-slate-500 text-xs">{item.category}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-black">{item.currentQuantity}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">
                         <Badge variant={item.status === 'low_stock' ? 'danger' : 'success'}>
                           {item.status === 'low_stock' ? 'منخفض' : 'جيد'}
                         </Badge>
@@ -172,30 +172,30 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
                   )}
                   {activeSection === 'customer-profits' && (
                     <>
-                      <td className="px-6 py-5 font-bold text-slate-700">{item.customerName}</td>
-                      <td className="px-6 py-5 font-black">{item.totalPurchases.toLocaleString()} {currency}</td>
-                      <td className="px-6 py-5 font-black text-emerald-600">{item.totalProfit.toLocaleString()} {currency}</td>
-                      <td className="px-6 py-5 text-slate-400 text-xs">{item.transactionsCount}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-bold text-slate-700">{item.customerName}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-black">{item.totalPurchases.toLocaleString()} {currency}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-black text-emerald-600">{item.totalProfit.toLocaleString()} {currency}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs text-slate-400 text-xs">{item.transactionsCount}</td>
                     </>
                   )}
                   {activeSection === 'account-movements' && (
                     <>
-                      <td className="px-6 py-5 text-slate-500 text-xs">{new Date(item.date).toLocaleDateString()}</td>
-                      <td className="px-6 py-5">
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs text-slate-500 text-xs">{new Date(item.date).toLocaleDateString()}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs">
                         <Badge variant={item.type === 'income' ? 'success' : 'danger'}>
                           {item.type === 'income' ? 'دخل' : 'مصروف'}
                         </Badge>
                       </td>
-                      <td className="px-6 py-5 font-black">{item.amount.toLocaleString()} {currency}</td>
-                      <td className="px-6 py-5 text-slate-600 text-xs">{item.description}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-black">{item.amount.toLocaleString()} {currency}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs text-slate-600 text-xs">{item.description}</td>
                     </>
                   )}
                   {activeSection === 'item-profits' && (
                     <>
-                      <td className="px-6 py-5 font-bold text-slate-700">{item.itemName}</td>
-                      <td className="px-6 py-5 font-black text-blue-600">{item.totalSales.toLocaleString()} {currency}</td>
-                      <td className="px-6 py-5 font-black text-emerald-600">{item.grossProfit.toLocaleString()} {currency}</td>
-                      <td className="px-6 py-5 text-slate-400 text-xs">%{item.profitMargin}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-bold text-slate-700">{item.itemName}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-black text-blue-600">{item.totalSales.toLocaleString()} {currency}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs font-black text-emerald-600">{item.grossProfit.toLocaleString()} {currency}</td>
+                      <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[11px] sm:text-xs text-slate-400 text-xs">%{item.profitMargin}</td>
                     </>
                   )}
                 </tr>
@@ -215,20 +215,20 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
       onSearchChange={setSearchTerm}
       onPrint={() => window.print()}
     >
-      <div className="p-8">
+      <div className="p-2 sm:p-4 md:p-6">
         {!activeSection ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
             {sections.map((section) => (
               <button
                 key={section.id}
                 onClick={() => setActiveSection(section.id)}
-                className="group relative bg-white p-6 rounded-[32px] border border-slate-100 hover:border-[#1E4D4D]/20 hover:shadow-xl transition-all duration-500 text-right active:scale-95 flex items-center gap-5"
+                className="group relative bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-[28px] border border-slate-100 hover:border-[#1E4D4D]/20 hover:shadow-xl transition-all duration-500 text-right active:scale-95 flex items-center gap-3 sm:gap-4"
               >
-                <div className={`w-16 h-16 ${section.bg} ${section.color} rounded-2xl flex items-center justify-center shrink-0 shadow-inner group-hover:scale-110 transition-transform duration-500`}>
+                <div className={`w-11 h-11 sm:w-14 sm:h-14 ${section.bg} ${section.color} rounded-2xl flex items-center justify-center shrink-0 shadow-inner group-hover:scale-110 transition-transform duration-500`}>
                   {React.cloneElement(section.icon as React.ReactElement<any>, { sx: { fontSize: 32 } })}
                 </div>
-                <div className="flex-1">
-                  <h3 className="text-lg font-black text-[#1E4D4D] mb-1">{section.title}</h3>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-sm sm:text-base md:text-lg font-black text-[#1E4D4D] mb-1">{section.title}</h3>
                   <p className="text-[10px] text-slate-400 font-bold leading-relaxed">عرض التقارير التفصيلية والتحليلات الذكية.</p>
                 </div>
                 <Sparkles size={18} className="text-indigo-400 opacity-0 group-hover:opacity-100 transition-opacity absolute top-4 left-6" />

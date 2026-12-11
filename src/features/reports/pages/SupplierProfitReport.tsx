@@ -150,20 +150,20 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       onPrint={() => window.print()}
     >
       <div className="overflow-x-auto">
-        <table className="w-full text-right zebra-table min-w-[900px]">
+        <table className="w-full text-right zebra-table w-full text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
-              <th className="px-6 py-5 text-right font-black">اسم المورد</th>
-              <th className="px-6 py-5 text-center font-black">إجمالي الكميات</th>
-              <th className="px-6 py-5 text-center font-black">إجمالي المشتريات</th>
-              <th className="px-6 py-5 text-center font-black">صافي الربح</th>
-              <th className="px-6 py-5 text-center font-black">المساهمة (%)</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right font-black">اسم المورد</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">إجمالي الكميات</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">إجمالي المشتريات</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">صافي الربح</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">المساهمة (%)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
             {filteredData.map((s, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                <td className="px-6 py-5 font-bold text-slate-700">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 bg-slate-50 rounded-lg flex items-center justify-center text-[#1E4D4D]">
                       <Truck size={14} />
@@ -171,16 +171,16 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                     <span>{s.name}</span>
                   </div>
                 </td>
-                <td className="px-6 py-5 text-center font-black text-slate-700">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black text-slate-700">
                   {s.totalQty.toLocaleString()} وحدة
                 </td>
-                <td className="px-6 py-5 text-center font-bold text-slate-400 text-xs">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-slate-400 text-xs">
                   {s.totalPurchases.toLocaleString()} {currency}
                 </td>
-                <td className={`px-6 py-5 text-center font-black ${s.netProfit >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                <td className={`px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black ${s.netProfit >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                   {s.netProfit.toLocaleString()} {currency}
                 </td>
-                <td className="px-6 py-5 text-center">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center">
                   <div className="flex items-center justify-center gap-2">
                     <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden hidden sm:block">
                       <div 
@@ -195,7 +195,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
             ))}
             {filteredData.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-6 py-20 text-center text-slate-300 font-black italic">
+                <td colSpan={5} className="px-3 py-12 sm:py-16 text-center text-slate-300 font-black italic">
                   لا توجد نتائج تطابق البحث أو الفلترة المختارة
                 </td>
               </tr>

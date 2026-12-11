@@ -109,17 +109,17 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
       onPrint={() => window.print()}
     >
       <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden shadow-sm">
-        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-6 py-4">
-          <div className="w-2/12 text-right">التاريخ</div>
-          <div className="w-2/12 text-right">رقم العملية</div>
-          <div className="w-2/12 text-right">نوع العملية</div>
-          <div className="w-3/12 text-right">الحساب</div>
-          <div className="w-1/12 text-center">المبلغ</div>
-          <div className="w-2/12 text-center">الرصيد بعد العملية</div>
+        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs">
+          <div className="w-2/12 min-w-0 text-right">التاريخ</div>
+          <div className="w-2/12 min-w-0 text-right">رقم العملية</div>
+          <div className="w-2/12 min-w-0 text-right">نوع العملية</div>
+          <div className="w-3/12 min-w-0 text-right">الحساب</div>
+          <div className="w-1/12 min-w-0 text-center">المبلغ</div>
+          <div className="w-2/12 min-w-0 text-center">الرصيد بعد العملية</div>
         </div>
 
         {filteredData.length === 0 ? (
-          <div className="px-6 py-20 text-center text-slate-300 font-black italic">
+          <div className="px-2 sm:px-4 md:px-6 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
             لا توجد نتائج تطابق البحث أو الفلترة المختارة
           </div>
         ) : (
@@ -138,27 +138,27 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
                 <div
                   style={style}
                   key={index}
-                  className="flex items-center text-right text-xs px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
+                  className="flex items-center text-right text-[11px] sm:text-xs px-2 sm:px-4 md:px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
                 >
-                  <div className="w-2/12 font-bold text-slate-500">
+                  <div className="w-2/12 min-w-0 font-bold text-slate-500">
                     {new Date(m.date).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' })}
                   </div>
-                  <div className="w-2/12 text-slate-700 font-bold truncate">
+                  <div className="w-2/12 min-w-0 text-slate-700 font-bold truncate">
                     <div className="flex items-center gap-2">
                       <Hash size={12} className="text-slate-300 shrink-0" />
                       <span className="truncate">{m.ref}</span>
                     </div>
                   </div>
-                  <div className="w-2/12">
+                  <div className="w-2/12 min-w-0">
                     <Badge variant="info">{m.type}</Badge>
                   </div>
-                  <div className="w-3/12 font-bold text-slate-700 truncate">
+                  <div className="w-3/12 min-w-0 font-bold text-slate-700 truncate">
                     {m.accountName}
                   </div>
-                  <div className={`w-1/12 text-center font-black ${m.amount >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                  <div className={`w-1/12 min-w-0 text-center font-black ${m.amount >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                     {m.amount.toLocaleString()} {currency}
                   </div>
-                  <div className="w-2/12 text-center font-black text-[#1E4D4D]">
+                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D]">
                     {m.balanceAfter.toLocaleString()} {currency}
                   </div>
                 </div>

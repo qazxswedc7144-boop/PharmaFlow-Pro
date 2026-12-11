@@ -76,29 +76,29 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       onPrint={() => window.print()}
     >
       <div className="overflow-x-auto">
-        <table className="w-full text-right zebra-table min-w-[700px]">
+        <table className="w-full text-right zebra-table w-full text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
-              <th className="px-6 py-5 text-right">الصنف</th>
-              <th className="px-6 py-5 text-right">الكمية المتبقية</th>
-              <th className="px-6 py-5 text-right">تاريخ الانتهاء</th>
-              <th className="px-6 py-5 text-right">حالة الصنف</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الصنف</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الكمية المتبقية</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">تاريخ الانتهاء</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">حالة الصنف</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
             {filteredData.map((item, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                <td className="px-6 py-5 font-bold text-slate-700">{item.name}</td>
-                <td className="px-6 py-5 font-black text-[#1E4D4D]">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">{item.name}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">
                   {item.qty} {item.unit}
                 </td>
-                <td className={`px-6 py-5 font-black ${
+                <td className={`px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black ${
                   item.status === 'expired' ? 'text-red-500' : 
                   item.status === 'expiring_soon' ? 'text-orange-500' : 'text-slate-500'
                 }`}>
                   {item.expiryDate}
                 </td>
-                <td className="px-6 py-5">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
                   <Badge variant={
                     item.status === 'expired' ? 'danger' : 
                     item.status === 'expiring_soon' ? 'warning' : 'success'
@@ -111,7 +111,7 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
             ))}
             {filteredData.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-6 py-20 text-center text-slate-300 font-black italic">
+                <td colSpan={4} className="px-3 py-12 sm:py-16 text-center text-slate-300 font-black italic">
                   لا توجد نتائج تطابق البحث أو الفلترة
                 </td>
               </tr>
