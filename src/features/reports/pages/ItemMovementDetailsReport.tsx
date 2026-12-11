@@ -8,13 +8,15 @@ import { ArrowLeftRight, ArrowUpRight, ArrowDownLeft, RotateCcw, BarChart3 } fro
 import { ExportService } from '@/services/data/exportService';
 import { Sale, Purchase, UnifiedInvoice } from '@/types';
 import { FixedSizeList as List } from 'react-window';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
   return {
     ...inv,
     SaleID: inv.id,
     customerId: inv.partnerId,
-    branchId: 'main',
+    branchId: inv.branchId || inv.BranchID || undefined,
     totalCost: inv.subtotal * 0.7, // COGS estimate
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
@@ -46,6 +48,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
   const { products } = useInventory();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
@@ -54,8 +57,8 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
           db.getSales(),
           db.getPurchases()
         ]);
-        const sales = rawSales.map(mapInvoiceToSale);
-        const purchases = rawPurchases.map(mapInvoiceToPurchase);
+        const sales = rawSales.map(mapInvoiceToSale).filter(sale => matchesReportBranch(sale.branchId, branchScope));
+        const purchases = rawPurchases.map(mapInvoiceToPurchase).filter(purchase => matchesReportBranch((purchase as any).branchId || (purchase as any).BranchID, branchScope));
 
         const allMovements: any[] = [];
 
@@ -116,7 +119,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     };
 
     fetchData();
-  }, [products]);
+  }, [products, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return movements.filter(m => {
