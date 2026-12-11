@@ -10,6 +10,8 @@ import { GeminiAnalyticsService } from '@features/ai/services/GeminiAnalyticsSer
 import { AccountingReportsService } from '@features/accounting/services/AccountingReportsService';
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { addToast, currency } = useUI();
@@ -19,6 +21,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const branchScope = getReportBranchScope();
 
   const sections = [
     { id: 'inventory', title: 'المخزون المتبقي', icon: <Package />, color: 'text-blue-600', bg: 'bg-blue-50' },
@@ -34,7 +37,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
     if (activeSection) {
       loadSectionData(activeSection);
     }
-  }, [activeSection]);
+  }, [activeSection, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const loadSectionData = async (sectionId: string) => {
     setLoading(true);
@@ -65,7 +68,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
           result = await AccountingReportsService.getExpiringSoonItems();
           break;
       }
-      setData(result);
+      setData(result.filter(record => matchesReportBranch(record.branchId || record.BranchID, branchScope)));
     } catch (error) {
       addToast("فشل تحميل البيانات", "error");
     } finally {
