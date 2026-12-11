@@ -118,7 +118,7 @@ function postedSales(rows: any[], scope: ReportBranchScope): any[] {
 }
 function invoiceItemRevenue(item: any): number {
   const quantity = Number(item?.qty ?? item?.quantity ?? 0);
-  return Number(item?.sum ?? (Number(item?.price || 0) * quantity));
+  return Number(item?.price || 0) * quantity;
 }
 
 const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => {
@@ -200,7 +200,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
             credit: (entry.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0)
           }));
       } else if (sectionId === 'purchases') {
-        const purchases = scopeAdvancedReportRows(await db.getPurchases(), branchScope)
+        const purchases = scopeAdvancedReportRows((await db.getPurchases()) as any[], branchScope)
           .filter(purchase => !['CANCELLED', 'DRAFT'].includes(purchase.documentStatus || purchase.invoiceStatus));
         const totals = new Map<string, ReportRow>();
         purchases.forEach(purchase => invoiceItems(purchase).forEach(item => {
@@ -221,9 +221,9 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
         const fifoLogs = scopeAdvancedReportRows(requireFifoData(fifoRead), branchScope);
         const fifoIndex = buildFifoCostIndex(fifoLogs, branchScope.tenantId);
         const resolveCost = createInvoiceItemCostResolver(fifoIndex);
-        const productMap = new Map(products
+        const productMap = new Map<string, any>(products
           .filter((product: any) => tenantOf(product) === branchScope.tenantId)
-          .map((product: any) => [String(product.id), product]));
+          .map((product: any) => [String(product.id), product] as [string, any]));
         const customerMap = new Map<string, any>();
         customers.forEach((customer: any) => {
           const id = customer.id || customer.Customer_ID;
@@ -283,7 +283,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
             return { ...row, profit, margin: row.revenue ? (profit / row.revenue) * 100 : 0 };
           }).sort((a, b) => b.profit - a.profit);
         } else if (sectionId === 'supplier-profits') {
-          const rawPurchases = scopeAdvancedReportRows(await db.getPurchases(), branchScope).filter(isPosted);
+          const rawPurchases = scopeAdvancedReportRows((await db.getPurchases()) as any[], branchScope).filter(isPosted);
           const supplierStats = new Map<string, ReportRow>();
           suppliers.forEach((supplier: any) => {
             const id = String(supplier.id || supplier.Supplier_ID || 'UNKNOWN');
