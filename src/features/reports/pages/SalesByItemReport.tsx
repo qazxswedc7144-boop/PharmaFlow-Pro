@@ -7,6 +7,7 @@ import { Package, DollarSign, BarChart3 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { resolveInvoiceItemProductId } from '../utils/reportCalculations';
 
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -15,7 +16,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     SaleID: inv.id,
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
-    totalCost: inv.subtotal * 0.7, // COGS estimate
+    totalCost: inv.totalCost ?? 0,
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
@@ -33,6 +34,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   const [productIdFilter, setProductIdFilter] = useState("");
   const { currency } = useUI();
   const { products } = useInventory();
+  const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product])), [products]);
   const branchScope = getReportBranchScope();
 
   useEffect(() => {
@@ -52,13 +54,14 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
 
           if (matchesFrom && matchesTo) {
             sale.items.forEach(item => {
-              const itemId = item.product_id || item.id || item.name;
+              const productId = resolveInvoiceItemProductId(item);
+              const itemId = productId || `name:${item.name || 'UNKNOWN'}`;
               
               // Filter by product if selected
-              if (productIdFilter && itemId !== productIdFilter) return;
+              if (productIdFilter && productId !== productIdFilter) return;
+              const prod = productId ? productMap.get(productId) : undefined;
 
               if (!itemMap[itemId]) {
-                const prod = products.find(p => p.id === itemId);
                 itemMap[itemId] = {
                   id: itemId,
                   name: item.name || prod?.Name || 'صنف غير معروف',
@@ -89,7 +92,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     };
 
     fetchData();
-  }, [fromDate, toDate, productIdFilter, products, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
+  }, [fromDate, toDate, productIdFilter, products, productMap, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(item => 
