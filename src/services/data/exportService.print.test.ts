@@ -140,5 +140,3 @@ describe("CSV and Excel empty-data exports", () => {
     expect(window.alert).toHaveBeenCalledWith("لا توجد بيانات متاحة للتصدير حالياً");
   });
 });
-  });
-});
