@@ -659,6 +659,20 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       res.status(400).json({ success: false, error: "يجب تعيين الموظف إلى فرع واحد" });
       return;
     }
+    const postActorRole = String(authReq.user?.role || "").toUpperCase();
+    const postIsTenantWide = ELEVATED_TENANT_ROLES.has(postActorRole) || postActorRole === "OWNER" || postActorRole === "PLATFORM_OWNER";
+    const postSessionBranchId = typeof authReq.user?.branchId === "string" && authReq.user.branchId.trim() ? authReq.user.branchId.trim() : null;
+    if (!postIsTenantWide && postSessionBranchId && branchId !== postSessionBranchId) {
+      const canAssignTargetBranch = await AuthorizationService.can(
+        authReq.user,
+        "users.branch.assign",
+        { tenantId, branchId }
+      );
+      if (!canAssignTargetBranch) {
+        res.status(403).json({ success: false, error: "BRANCH_ACCESS_DENIED", message: "لا تملك صلاحية تعيين موظف على فرع آخر." });
+        return;
+      }
+    }
     if (typeof isActive !== "boolean") {
       res.status(400).json({ success: false, error: "حالة التفعيل غير صالحة" });
       return;
@@ -693,7 +707,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       await tx.branchUser.create({ data: { tenantId, branchId, userId: user.id, isDefault: true } });
       if (roleIds.length > 0) await RoleService.assignUserRoles(tenantId, user.id, roleIds, branchId, tx);
       if (cleanCashboxId) {
-        await persistCashboxAuditEntry(tx.auditLog ? tx : prisma, {
+        await persistCashboxAuditEntry(tx, {
           tenantId,
           branchId,
           userId: authReq.user?.userId || null,
@@ -900,10 +914,28 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     }
 
     const userContext = authReq.user as any;
+    const manageActorRole = String(userContext?.role || "").toUpperCase();
+    const manageIsTenantWide = ELEVATED_TENANT_ROLES.has(manageActorRole) || manageActorRole === "OWNER" || manageActorRole === "PLATFORM_OWNER";
+    const manageSessionBranchId = typeof userContext?.branchId === "string" && userContext.branchId.trim() ? userContext.branchId.trim() : null;
+    if (!manageIsTenantWide && manageSessionBranchId && branchId !== manageSessionBranchId) {
+      const canManageTargetBranch = await AuthorizationService.can(userContext, "users.branch.assign", {
+        tenantId,
+        branchId
+      });
+      if (!canManageTargetBranch) {
+        return res.status(403).json({
+          success: false,
+          error: "BRANCH_ACCESS_DENIED",
+          requiredPermission: "users.branch.assign",
+          message: "لا تملك صلاحية نقل أو إدارة موظف ضمن فرع آخر."
+        });
+      }
+    }
     for (const permission of permissionChecks) {
+      const scopeBranchId = permission === "users.branch.assign" ? branchId : (userContext?.branchId || null);
       const allowed = await AuthorizationService.can(userContext, permission, {
         tenantId,
-        branchId: userContext?.branchId || null
+        branchId: scopeBranchId
       });
       if (!allowed) {
         return res.status(403).json({
@@ -1008,7 +1040,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
         }
       }
       if (cleanCashboxId) {
-        await persistCashboxAuditEntry(tx.auditLog ? tx : prisma, {
+        await persistCashboxAuditEntry(tx, {
           tenantId,
           branchId,
           userId: authReq.user?.userId || null,

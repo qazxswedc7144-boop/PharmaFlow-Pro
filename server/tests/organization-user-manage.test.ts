@@ -375,4 +375,24 @@ describe("PUT /api/organization/users/:id/manage", () => {
     });
     expect(response.status).toBe(503);
   });
+
+  it("returns 503 and never writes outside transaction when tx.auditLog is missing", async () => {
+    mocks.transaction.mockImplementationOnce(async (callback: (tx: any) => Promise<any>) => {
+      const { auditLog: _omitted, ...txWithoutAudit } = mocks.tx;
+      return callback(txWithoutAudit);
+    });
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new",
+        cashboxId: "cashbox-main"
+      })
+    });
+    expect(response.status).toBe(503);
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
 });
