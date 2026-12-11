@@ -71,17 +71,40 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
     return t;
   }, [data]);
 
+  const exportHeaders = [
+    'الاسم',
+    '0-30 يوم',
+    '31-60 يوم',
+    '61-90 يوم',
+    '+90 يوم',
+    'الإجمالي',
+    'تاريخ أقدم فاتورة'
+  ];
+
+  const getExportRows = () => filteredData.map(d => ({
+    'الاسم': d.partnerName,
+    '0-30 يوم': d.buckets.current,
+    '31-60 يوم': d.buckets.overdue30,
+    '61-90 يوم': d.buckets.overdue60,
+    '+90 يوم': d.buckets.overdue90,
+    'الإجمالي': d.buckets.total,
+    'تاريخ أقدم فاتورة': d.oldestInvoiceDate ? new Date(d.oldestInvoiceDate).toLocaleDateString('ar-EG') : '-'
+  }));
+
+  const getReportFileName = () => `تقرير_تعمير_${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`;
+
   const handleExport = () => {
-    const exportData = filteredData.map(d => ({
-      'الاسم': d.partnerName,
-      '0-30 يوم': d.buckets.current,
-      '31-60 يوم': d.buckets.overdue30,
-      '61-90 يوم': d.buckets.overdue60,
-      '+90 يوم': d.buckets.overdue90,
-      'الإجمالي': d.buckets.total,
-      'تاريخ أقدم فاتورة': d.oldestInvoiceDate ? new Date(d.oldestInvoiceDate).toLocaleDateString('ar-EG') : '-'
-    }));
-    ExportService.exportToExcel(exportData, `تقرير_تعمير_${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`, Object.keys(exportData[0] || {}));
+    void ExportService.exportToCSV(getExportRows(), getReportFileName(), exportHeaders);
+  };
+
+  const handlePrint = () => {
+    const rows = getExportRows().map(row => exportHeaders.map(header => row[header]));
+    void ExportService.exportToPDFFile(
+      `تقرير تعمير الذمم - ${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`,
+      exportHeaders,
+      rows,
+      getReportFileName()
+    );
   };
 
   const getRiskStatus = (buckets: any) => {
@@ -117,7 +140,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
           <Button 
             variant="print" 
             size="sm"
-            onClick={() => window.print()} 
+            onClick={handlePrint} 
             className="!py-1.5 !px-4 !text-[10px] bg-[#1E4D4D] text-white hover:bg-[#153737] border-transparent shadow-sm print:hidden"
             icon={<Printer size={14}/>}
           >
