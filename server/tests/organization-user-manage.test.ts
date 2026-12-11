@@ -26,6 +26,8 @@ const mocks = vi.hoisted(() => {
     assignUserRoles: vi.fn(),
     invalidateUserCache: vi.fn(),
     getTenantPermissions: vi.fn(),
+    actorRole: "TENANT_ADMIN",
+    actorBranchId: "branch-admin" as string | undefined,
     can: vi.fn(),
     auditLogFindMany: vi.fn(),
     auditLogCreate: vi.fn()
@@ -37,9 +39,9 @@ vi.mock("../middleware/auth.middleware.js", () => ({
     req.user = {
       userId: "admin-a",
       username: "admin_a",
-      role: "TENANT_ADMIN",
+      role: mocks.actorRole,
       tenantId: "TENANT-A",
-      branchId: "branch-admin"
+      ...(mocks.actorBranchId ? { branchId: mocks.actorBranchId } : {})
     };
     next();
   }
@@ -129,6 +131,8 @@ describe("PUT /api/organization/users/:id/manage", () => {
     mocks.getTenantPermissions.mockReturnValue([
       { key: "sales.invoice.view", module: "sales", action: "view", description: "عرض فواتير المبيعات" }
     ]);
+    mocks.actorRole = "TENANT_ADMIN";
+    mocks.actorBranchId = "branch-admin";
     mocks.can.mockResolvedValue(true);
     mocks.tx.permission.upsert.mockResolvedValue({ id: "permission-sales-view" });
     mocks.auditLogFindMany.mockResolvedValue([]);
@@ -394,5 +398,49 @@ describe("PUT /api/organization/users/:id/manage", () => {
     });
     expect(response.status).toBe(503);
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("blocks a non-admin without a session branchId from managing a user in a target branch without users.branch.assign", async () => {
+    mocks.actorRole = "PHARMACIST";
+    mocks.actorBranchId = undefined;
+    mocks.can.mockResolvedValueOnce(false);
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new"
+      })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(403);
+    expect(body.error).toBe("BRANCH_ACCESS_DENIED");
+    expect(mocks.can).toHaveBeenCalledWith(expect.objectContaining({ role: "PHARMACIST" }), "users.branch.assign", {
+      tenantId: "TENANT-A",
+      branchId: "branch-new"
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("blocks a non-admin bound to branch-old from managing a user into branch-new without target-branch permission", async () => {
+    mocks.actorRole = "PHARMACIST";
+    mocks.actorBranchId = "branch-old";
+    mocks.can.mockResolvedValueOnce(false);
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "employee",
+        isActive: true,
+        roleIds: ["role-old"],
+        branchId: "branch-new"
+      })
+    });
+    const body = await response.json() as any;
+    expect(response.status).toBe(403);
+    expect(body.error).toBe("BRANCH_ACCESS_DENIED");
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
