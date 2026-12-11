@@ -111,7 +111,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
       )}
       onPrint={() => window.print()}
     >
-      <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden shadow-sm">
+      <div className="bg-white overflow-hidden">
         <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs">
           <div className="w-2/12 min-w-0 text-right">التاريخ</div>
           <div className="w-2/12 min-w-0 text-right">رقم العملية</div>
