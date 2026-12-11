@@ -250,7 +250,13 @@ export class ReportQueryService {
                 } } : {})
               },
               orderBy: { expiryDate: "asc" }
-            }
+            },
+            ...(filters.branchId ? {
+              branchInventories: {
+                where: { tenantId: filters.tenantId, branchId: filters.branchId },
+                select: { stockQuantity: true }
+              }
+            } : {})
           }
         });
 
@@ -264,7 +270,9 @@ export class ReportQueryService {
             category: "عام",
             cost: Number(r.cost || 0),
             price: Number(r.price || 0),
-            stockQuantity: Number(r.stockQuantity || 0),
+            stockQuantity: filters.branchId
+              ? Number((r as any).branchInventories?.[0]?.stockQuantity ?? 0)
+              : Number(r.stockQuantity || 0),
             expiryDate: nearestBatch?.expiryDate ? nearestBatch.expiryDate.toISOString().split("T")[0] : undefined,
             tenantId: r.tenantId,
             isSynced: true
