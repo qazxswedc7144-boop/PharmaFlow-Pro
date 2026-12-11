@@ -16,7 +16,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     ...inv,
     SaleID: inv.id,
     customerId: inv.partnerId,
-    branchId: inv.branchId || inv.BranchID || undefined,
+    branchId: inv.branchId || (inv as any).BranchID || undefined,
     totalCost: inv.subtotal * 0.7, // COGS estimate
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
