@@ -4,15 +4,18 @@ import { Badge } from '@/components/shared/SharedUI';
 import ReportPageLayout from '../components/ReportPageLayout';
 import { Package, DollarSign, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const { products } = useInventory();
   const { currency } = useUI();
+  const branchScope = getReportBranchScope();
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
 
   const rawData = useMemo(() => {
-    return products.map(p => ({
+    return products.filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, branchScope)).map(p => ({
       id: p.id,
       name: p.Name || p.name || 'بدون اسم',
       date: (p as any).LastPurchaseDate || p.Created_At || new Date().toISOString().split('T')[0],
@@ -22,7 +25,7 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       minLevel: p.MinLevel || 5,
       unit: p.DefaultUnit || 'قطعة'
     }));
-  }, [products]);
+  }, [products, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return rawData.filter(item => {
