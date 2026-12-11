@@ -68,7 +68,7 @@ function stubDownloadEnvironment() {
       if (name === "download") this.download = value;
     }),
     click: vi.fn(function(this: any) {
-      downloads.push({ blob: createdBlobs[createdBlobs.length - 1], filename: this.download });
+      downloads.push({ blob: createdBlobs[createdBlobs.length - 1]!, filename: this.download });
     }),
     download: ""
   };
@@ -106,19 +106,20 @@ describe("CSV and Excel empty-data exports", () => {
   it("exports CSV data and preserves Arabic headers and UTF-8 BOM", async () => {
     const env = stubDownloadEnvironment();
     await ExportService.exportToCSV([{ الاسم: "دواء", الكمية: 3 }], "items", ["الاسم", "الكمية"]);
-    expect(env.downloads[0].filename).toBe("items.csv");
-    const content = await env.downloads[0].blob.text();
+    expect(env.downloads[0]!.filename).toBe("items.csv");
+    const content = await env.downloads[0]!.blob.text();
+    const bytes = new Uint8Array(await env.downloads[0]!.blob.arrayBuffer());
     expect(content).toContain("الاسم");
     expect(content).toContain("دواء");
-    expect(content.charCodeAt(0)).toBe(0xFEFF);
-    expect(env.timers[0].delay).toBe(1000);
+    expect(Array.from(bytes.slice(0, 3))).toEqual([0xEF, 0xBB, 0xBF]);
+    expect(env.timers[0]!.delay).toBe(1000);
   });
 
   it("exports header-only CSV when data is empty and alerts when both data and headers are empty", async () => {
     const env = stubDownloadEnvironment();
     await ExportService.exportToCSV([], "empty", ["الاسم", "الإجمالي"]);
-    expect(env.downloads[0].filename).toBe("empty.csv");
-    expect(await env.downloads[0].blob.text()).toContain("الإجمالي");
+    expect(env.downloads[0]!.filename).toBe("empty.csv");
+    expect(await env.downloads[0]!.blob.text()).toContain("الإجمالي");
     await ExportService.exportToCSV([], "no-columns");
     expect(window.alert).toHaveBeenCalledWith("لا توجد بيانات متاحة للتصدير حالياً");
   });
@@ -126,11 +127,11 @@ describe("CSV and Excel empty-data exports", () => {
   it("exports Excel data and header-only Excel when rows are empty", async () => {
     const env = stubDownloadEnvironment();
     await ExportService.exportToExcel([{ الاسم: "مورد" }], "aging", ["الاسم"]);
-    expect(env.downloads[0].filename).toBe("aging.xls");
-    expect(await env.downloads[0].blob.text()).toContain("مورد");
+    expect(env.downloads[0]!.filename).toBe("aging.xls");
+    expect(await env.downloads[0]!.blob.text()).toContain("مورد");
     await ExportService.exportToExcel([], "empty-aging", ["الاسم", "الإجمالي"]);
-    expect(env.downloads[1].filename).toBe("empty-aging.xls");
-    expect(await env.downloads[1].blob.text()).toContain("الإجمالي");
+    expect(env.downloads[1]!.filename).toBe("empty-aging.xls");
+    expect(await env.downloads[1]!.blob.text()).toContain("الإجمالي");
     expect(env.timers.every(timer => timer.delay === 1000)).toBe(true);
   });
 
