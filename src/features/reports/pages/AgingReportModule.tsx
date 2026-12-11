@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { motion } from 'motion/react';
+import { getReportBranchScope } from '../utils/reportBranchScope';
 
 const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavigate }) => {
   const { currency, version } = useUI();
@@ -20,6 +21,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PartnerAging[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const branchScope = getReportBranchScope();
 
   const handleBack = useCallback(() => {
     if (onNavigate) {
@@ -42,14 +44,14 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
     const loadAging = async () => {
       setLoading(true);
       try {
-        const report = await accountingService.getAgingReport(activeTab);
+        const report = await accountingService.getAgingReport(activeTab, branchScope.branchId);
         setData(report);
       } finally {
         setLoading(false);
       }
     };
     loadAging();
-  }, [activeTab, version]);
+  }, [activeTab, version, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     if (!searchTerm.trim()) return data;
