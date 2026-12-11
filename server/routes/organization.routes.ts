@@ -662,7 +662,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     const postActorRole = String(authReq.user?.role || "").toUpperCase();
     const postIsTenantWide = ELEVATED_TENANT_ROLES.has(postActorRole) || postActorRole === "OWNER" || postActorRole === "PLATFORM_OWNER";
     const postSessionBranchId = typeof authReq.user?.branchId === "string" && authReq.user.branchId.trim() ? authReq.user.branchId.trim() : null;
-    if (!postIsTenantWide && postSessionBranchId && branchId !== postSessionBranchId) {
+    if (!postIsTenantWide && (!postSessionBranchId || branchId !== postSessionBranchId)) {
       const canAssignTargetBranch = await AuthorizationService.can(
         authReq.user,
         "users.branch.assign",
@@ -917,7 +917,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     const manageActorRole = String(userContext?.role || "").toUpperCase();
     const manageIsTenantWide = ELEVATED_TENANT_ROLES.has(manageActorRole) || manageActorRole === "OWNER" || manageActorRole === "PLATFORM_OWNER";
     const manageSessionBranchId = typeof userContext?.branchId === "string" && userContext.branchId.trim() ? userContext.branchId.trim() : null;
-    if (!manageIsTenantWide && manageSessionBranchId && branchId !== manageSessionBranchId) {
+    if (!manageIsTenantWide && (!manageSessionBranchId || branchId !== manageSessionBranchId)) {
       const canManageTargetBranch = await AuthorizationService.can(userContext, "users.branch.assign", {
         tenantId,
         branchId
