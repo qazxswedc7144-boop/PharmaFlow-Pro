@@ -52,7 +52,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
 
   const data = useMemo(() => {
     if (loading || fifoStatus !== 'ready') return [];
-    const productMap = new Map(products.map(product => [String(product.id), product]));
+    const productMap = new Map(products.map(product => [String(product.id), product] as const));
     const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
 
     const itemStats: Record<string, { 
