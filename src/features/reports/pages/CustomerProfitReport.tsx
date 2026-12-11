@@ -6,13 +6,15 @@ import ReportPageLayout from '../components/ReportPageLayout';
 import { User, TrendingUp, DollarSign, Wallet, Users } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
   return {
     ...inv,
     SaleID: inv.id,
     customerId: inv.partnerId,
-    branchId: 'main',
+    branchId: inv.branchId || inv.BranchID || undefined,
     totalCost: inv.subtotal * 0.7, // COGS estimate
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
@@ -31,6 +33,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
   const { customers } = useAccounting();
   const { products } = useInventory();
   const { currency } = useUI();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
@@ -39,7 +42,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
         const stats: Record<string, any> = {};
         let totalSystemProfit = 0;
 
-        sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
+        sales.filter(s => matchesReportBranch(s.branchId, branchScope) && s.InvoiceStatus === 'POSTED').forEach(sale => {
           const saleDate = sale.date;
           const matchesFrom = !dateFilter.from || saleDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || saleDate <= dateFilter.to;
@@ -92,7 +95,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     };
 
     fetchData();
-  }, [customers, products, dateFilter]);
+  }, [customers, products, dateFilter, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(c => c.name.toLowerCase().includes(searchTerm.toLowerCase()));
