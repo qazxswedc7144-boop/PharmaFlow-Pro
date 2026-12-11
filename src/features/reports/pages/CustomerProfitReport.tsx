@@ -7,6 +7,7 @@ import { User, TrendingUp, DollarSign, Wallet, Users } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection, resolveInvoiceItemProductId } from '../utils/reportCalculations';
 
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -15,7 +16,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     SaleID: inv.id,
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
-    totalCost: inv.subtotal * 0.7, // COGS estimate
+    totalCost: inv.totalCost ?? 0,
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
@@ -28,6 +29,8 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
 const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fifoStatus, setFifoStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [fifoError, setFifoError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", customerId: "" });
   const { customers } = useAccounting();
@@ -38,7 +41,26 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const sales = (await db.getSales()).map(mapInvoiceToSale);
+        if (!branchScope.tenantId) throw new Error('تعذر تحديد المؤسسة الحالية؛ تم إيقاف حساب تكلفة التقرير.');
+        const [rawSales, fifoRead] = await Promise.all([
+          db.getSales(),
+          readReportCollection(() => db.fifo_consumption_log.toArray())
+        ]);
+        if (fifoRead.status === 'error') {
+          setFifoStatus('error');
+          setFifoError('تعذر تحميل سجل التكلفة التاريخية FIFO. لم يتم استخدام تكلفة المنتج الحالية كبديل.');
+          return;
+        }
+
+        const fifoIndex = buildFifoCostIndex(fifoRead.data, branchScope.tenantId);
+        const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
+        const productMap = new Map(products.map(product => [String(product.id), product]));
+        const customerMap = new Map<string, any>();
+        customers.forEach(customer => {
+          if (customer.id) customerMap.set(String(customer.id), customer);
+          if (customer.Supplier_ID) customerMap.set(String(customer.Supplier_ID), customer);
+        });
+        const sales = rawSales.map(mapInvoiceToSale);
         const stats: Record<string, any> = {};
         let totalSystemProfit = 0;
 
@@ -48,28 +70,27 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           const matchesTo = !dateFilter.to || saleDate <= dateFilter.to;
 
           if (matchesFrom && matchesTo) {
-            const cId = sale.customerId;
-            
-            // Filter by customer if selected
+            const cId = String(sale.customerId || 'UNKNOWN');
             if (dateFilter.customerId && cId !== dateFilter.customerId) return;
 
             if (!stats[cId]) {
-              const customer = customers.find(c => c.id === cId || c.Supplier_ID === cId);
+              const customer = customerMap.get(cId);
               stats[cId] = {
                 id: cId,
-                name: customer?.Supplier_Name || 'عميل غير معروف',
+                name: customer?.Supplier_Name || customer?.name || 'عميل غير معروف',
                 totalSales: 0,
                 totalCost: 0,
                 netProfit: 0,
               };
             }
 
-            stats[cId].totalSales += (sale.finalTotal || 0);
-            
+            stats[cId].totalSales += Number(sale.finalTotal || 0);
+            const saleId = (sale as any).SaleID || (sale as any).id || (sale as any).sale_id;
             let saleCost = 0;
             sale.items.forEach((item: any) => {
-              const prod = products.find(p => p.id === (item.product_id || item.id));
-              saleCost += (item.qty || 0) * (prod?.CostPrice || 0);
+              const productId = resolveInvoiceItemProductId(item);
+              const product = productId ? productMap.get(productId) : undefined;
+              saleCost += resolveItemCost(saleId, item, product).cost;
             });
             stats[cId].totalCost += saleCost;
           }
@@ -80,15 +101,17 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           totalSystemProfit += netProfit;
           return { ...s, netProfit };
         });
-
         const final = processed.map(s => ({
           ...s,
           contribution: totalSystemProfit > 0 ? (s.netProfit / totalSystemProfit) * 100 : 0
         })).sort((a, b) => b.netProfit - a.netProfit);
 
         setData(final);
+        setFifoStatus('ready');
       } catch (error) {
         console.error("Failed to fetch customer profit report:", error);
+        setFifoStatus('error');
+        setFifoError(error instanceof Error ? error.message : 'تعذر تحميل بيانات التكلفة التاريخية.');
       } finally {
         setLoading(false);
       }
@@ -108,7 +131,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     }), { sales: 0, profit: 0 });
   }, [filteredData]);
 
-  if (loading) {
+  if (loading || fifoStatus === 'loading') {
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
@@ -136,6 +159,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       )}
       onPrint={() => window.print()}
     >
+      {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
       <div className="overflow-x-auto">
         <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
