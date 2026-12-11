@@ -7,6 +7,8 @@ import { Badge } from '@/components/shared/SharedUI';
 import { Hash, ArrowUpRight, ArrowDownLeft, Wallet, CreditCard } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { FixedSizeList as List } from 'react-window';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const [data, setData] = useState<any[]>([]);
@@ -15,11 +17,12 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", accountId: "" });
   const { currency } = useUI();
   const { accounts } = useAccounting();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const entries = await db.getJournalEntries();
+        const entries = (await db.getJournalEntries()).filter((entry: any) => matchesReportBranch(entry.branchId || entry.BranchID, branchScope));
         const movements: any[] = [];
         
         // Sort entries by date first
@@ -58,7 +61,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     };
 
     fetchData();
-  }, []);
+  }, [branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(m => {
