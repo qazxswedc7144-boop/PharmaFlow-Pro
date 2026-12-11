@@ -5,14 +5,17 @@ import { Badge } from '@/components/shared/SharedUI';
 import ReportPageLayout from '../components/ReportPageLayout';
 import { AlertCircle, Calendar, CheckCircle2, Clock } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const { products } = useInventory();
+  const branchScope = getReportBranchScope();
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
 
   const rawData = useMemo(() => {
-    return products.map(p => {
+    return products.filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, branchScope)).map(p => {
       const expiryDate = p.ExpiryDate || (p as any).expiryDate;
       const daysUntil = expiryDate ? (new Date(expiryDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24) : 9999;
       
@@ -30,7 +33,7 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
         unit: p.DefaultUnit || 'قطعة'
       };
     });
-  }, [products]);
+  }, [products, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return rawData.filter(item => {
