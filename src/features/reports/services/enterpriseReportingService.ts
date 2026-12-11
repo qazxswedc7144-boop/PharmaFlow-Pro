@@ -6,6 +6,8 @@ import { ExportService } from '@/services/data/exportService';
 import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
+import { getReportBranchScope, matchesReportBranch } from '@features/reports/utils/reportBranchScope';
+import { accountingService } from '@features/accounting/services/accountingService';
 
 export type ReportType =
   | 'balance-sheet'
@@ -154,6 +156,7 @@ export class EnterpriseReportingService {
   ): Promise<any> {
     const startDate = filters.startDate || '2020-01-01';
     const endDate = filters.endDate || new Date().toISOString().substring(0, 10);
+    const scope = getReportBranchScope(filters.branchId);
 
     try {
       switch (reportType) {
@@ -176,7 +179,7 @@ export class EnterpriseReportingService {
           }
         case 'remaining-stock': {
           try {
-            const products = await db.getProducts();
+            const products = (await db.getProducts()).filter((p: any) => matchesReportBranch((p as any).branchId || (p as any).BranchID, scope));
             return products.map((p: any) => ({
               id: p.id,
               name: p.name,
@@ -194,7 +197,7 @@ export class EnterpriseReportingService {
         }
         case 'expiry-items': {
           try {
-            const products = await db.getProducts();
+            const products = (await db.getProducts()).filter((p: any) => matchesReportBranch((p as any).branchId || (p as any).BranchID, scope));
             const today = new Date();
             return products
               .filter((p: any) => p.expiryDate || p.ExpiryDate)
@@ -219,7 +222,7 @@ export class EnterpriseReportingService {
         }
         case 'item-sales-movement': {
           try {
-            const sales = await db.invoices.where('type').equals('SALE').toArray();
+            const sales = (await db.invoices.where('type').equals('SALE').toArray()).filter((s: any) => matchesReportBranch((s as any).branchId || (s as any).BranchID, scope));
             const itemMap: Record<string, { name: string; qty: number; totalSales: number; profit: number }> = {};
             
             sales.forEach((s: any) => {
@@ -267,13 +270,13 @@ export class EnterpriseReportingService {
           }
         case 'aging-customer':
           try {
-            return await ReportEngine.getAgingReport('CUSTOMER');
+            return await accountingService.getAgingReport('CUSTOMER', scope.branchId);
           } catch {
             return { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0, total: 0, details: [] };
           }
         case 'aging-supplier':
           try {
-            return await ReportEngine.getAgingReport('SUPPLIER');
+            return await accountingService.getAgingReport('SUPPLIER', scope.branchId);
           } catch {
             return { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0, total: 0, details: [] };
           }
