@@ -5,9 +5,23 @@ import { useAccounting, useUI, useInventory } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
 import { Truck, Package, TrendingUp, ShoppingBag } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
-import { Purchase, UnifiedInvoice } from '@/types';
+import { Purchase, Sale, UnifiedInvoice } from '@/types';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection, resolveInvoiceItemProductId } from '../utils/reportCalculations';
 
+
+function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
+  return {
+    ...inv,
+    SaleID: inv.id,
+    customerId: inv.partnerId,
+    branchId: inv.branchId || (inv as any).BranchID || undefined,
+    InvoiceStatus: inv.documentStatus,
+    items: inv.items,
+    finalTotal: inv.finalTotal,
+    date: inv.date
+  } as unknown as Sale;
+}
 
 function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
   return {
@@ -27,6 +41,8 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
 const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fifoStatus, setFifoStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [fifoError, setFifoError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", supplierId: "" });
   const { suppliers } = useAccounting();
@@ -37,28 +53,40 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [rawPurchases, sales] = await Promise.all([
+        if (!branchScope.tenantId) throw new Error('تعذر تحديد المؤسسة الحالية؛ تم إيقاف حساب تكلفة التقرير.');
+        const [rawPurchases, rawSales, fifoRead] = await Promise.all([
           db.getPurchases(),
-          db.getSales()
+          db.getSales(),
+          readReportCollection(() => db.fifo_consumption_log.toArray())
         ]);
+        if (fifoRead.status === 'error') {
+          setFifoStatus('error');
+          setFifoError('تعذر تحميل سجل التكلفة التاريخية FIFO. لم يتم استخدام تكلفة المنتج الحالية كبديل.');
+          return;
+        }
+
+        const fifoIndex = buildFifoCostIndex(fifoRead.data, branchScope.tenantId);
+        const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
+        const productMap = new Map(products.map(product => [String(product.id), product]));
+        const supplierMap = new Map<string, any>();
+        suppliers.forEach(supplier => {
+          if (supplier.id) supplierMap.set(String(supplier.id), supplier);
+          if (supplier.Supplier_ID) supplierMap.set(String(supplier.Supplier_ID), supplier);
+        });
         const purchases = rawPurchases.map(mapInvoiceToPurchase).filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, branchScope));
+        const sales = rawSales.map(mapInvoiceToSale).filter(s => matchesReportBranch(s.branchId, branchScope));
 
         const stats: Record<string, any> = {};
         let totalSystemProfit = 0;
-
-        // Initialize from suppliers list
         suppliers.forEach(s => {
-          const sId = s.id || s.Supplier_ID || 'UNKNOWN';
-          
-          // Filter by supplier if selected
+          const sId = String(s.id || s.Supplier_ID || 'UNKNOWN');
           if (dateFilter.supplierId && sId !== dateFilter.supplierId) return;
-
           stats[sId] = {
             id: sId,
-            name: s.Supplier_Name || 'مورد غير معروف',
+            name: s.Supplier_Name || s.name || 'مورد غير معروف',
             totalPurchases: 0,
             totalQty: 0,
-            netProfit: 0,
+            netProfit: 0
           };
         });
 
@@ -66,32 +94,34 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           const pDate = purchase.date || (purchase as any).timestamp;
           const matchesFrom = !dateFilter.from || pDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || pDate <= dateFilter.to;
-
           if (matchesFrom && matchesTo) {
-            const sId = purchase.partnerId;
-            if (stats[sId]) {
-              stats[sId].totalPurchases += (purchase.totalAmount || 0);
+            const supplierId = String(purchase.partnerId || purchase.supplierId || '');
+            if (stats[supplierId]) {
+              stats[supplierId].totalPurchases += Number(purchase.totalAmount || 0);
               purchase.items.forEach((item: any) => {
-                stats[sId].totalQty += (item.qty || 0);
+                stats[supplierId].totalQty += Number(item.qty || 0);
               });
             }
           }
         });
 
-        // Calculate profit from sales of items from this supplier
-        sales.filter(s => matchesReportBranch((s as any).branchId || (s as any).BranchID, branchScope) && s.InvoiceStatus === 'POSTED').forEach(sale => {
+        sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
           const sDate = sale.date || (sale as any).timestamp;
           const matchesFrom = !dateFilter.from || sDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || sDate <= dateFilter.to;
-
           if (matchesFrom && matchesTo) {
+            const saleId = (sale as any).SaleID || (sale as any).id || (sale as any).sale_id;
             sale.items.forEach(item => {
-              const prod = products.find(p => p.id === (item.product_id || item.id));
-              if (prod && prod.supplierId && stats[prod.supplierId]) {
-                const profit = ((item.price || 0) - (prod.CostPrice || 0)) * (item.qty || 0);
-                stats[prod.supplierId].netProfit += profit;
-                totalSystemProfit += profit;
-              }
+              const productId = resolveInvoiceItemProductId(item);
+              const product = productId ? productMap.get(productId) : undefined;
+              const supplierId = String(product?.supplierId || product?.Supplier_ID || '');
+              if (!product || !supplierId || !stats[supplierId] || !supplierMap.has(supplierId)) return;
+              const qty = Number(item.qty || 0);
+              const revenue = Number(item.price || 0) * qty;
+              const cost = resolveItemCost(saleId, item, product).cost;
+              const profit = revenue - cost;
+              stats[supplierId].netProfit += profit;
+              totalSystemProfit += profit;
             });
           }
         });
@@ -100,10 +130,12 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           ...s,
           contribution: totalSystemProfit > 0 ? (s.netProfit / totalSystemProfit) * 100 : 0
         })).sort((a, b) => b.netProfit - a.netProfit);
-
         setData(final);
+        setFifoStatus('ready');
       } catch (error) {
         console.error("Failed to fetch supplier profit report:", error);
+        setFifoStatus('error');
+        setFifoError(error instanceof Error ? error.message : 'تعذر تحميل بيانات التكلفة التاريخية.');
       } finally {
         setLoading(false);
       }
@@ -124,7 +156,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     }), { purchases: 0, profit: 0, qty: 0 });
   }, [filteredData]);
 
-  if (loading) {
+  if (loading || fifoStatus === 'loading') {
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
@@ -152,6 +184,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       )}
       onPrint={() => window.print()}
     >
+      {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
       <div className="overflow-x-auto">
         <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
