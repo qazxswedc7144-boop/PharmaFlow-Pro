@@ -67,7 +67,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
 
         const fifoIndex = buildFifoCostIndex(fifoRead.data, branchScope.tenantId);
         const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
-        const productMap = new Map(products.map(product => [String(product.id), product]));
+        const productMap = new Map(products.map(product => [String(product.id), product] as const));
         const supplierMap = new Map<string, any>();
         suppliers.forEach(supplier => {
           if (supplier.id) supplierMap.set(String(supplier.id), supplier);
