@@ -48,9 +48,11 @@ export async function buildReportPrintHtml(
     footerNote: configured?.footerNote || ""
   };
   const headerCells = columns.map(column => `<th scope="col">${sanitizeHTML(column)}</th>`).join("");
-  const bodyRows = rows.map((row, rowIndex) => `<tr class="${rowIndex % 2 ? "even" : "odd"}">${columns.map((_, columnIndex) =>
-    `<td>${sanitizeHTML(row?.[columnIndex] ?? "")}</td>`
-  ).join("")}</tr>`).join("");
+  const bodyRows = rows.length
+    ? rows.map((row, rowIndex) => `<tr class="${rowIndex % 2 ? "even" : "odd"}">${columns.map((_, columnIndex) =>
+        `<td>${sanitizeHTML(row?.[columnIndex] ?? "")}</td>`
+      ).join("")}</tr>`).join("")
+    : `<tr class="empty-row"><td colspan="${Math.max(columns.length, 1)}">لا توجد بيانات مسجلة</td></tr>`;
   const printedAt = sanitizeHTML(new Date().toLocaleString("ar-EG"));
   return `<!doctype html>
 <html lang="ar" dir="rtl">
@@ -68,9 +70,21 @@ body { font-size: 11px; }
 .pharmacy-header p { margin: 2px 0; }
 .report-title { margin: 10px 0 12px; text-align: center; font-size: 16px; }
 .print-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 10px; }
-table { width: 100%; border-collapse: collapse; table-layout: auto; }
+table { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
 thead { display: table-header-group; }
 tr { break-inside: avoid; page-break-inside: avoid; }
+.empty-row td { text-align: center; padding: 18px 8px; color: #64748b; }
+@media print {
+  html, body { width: 100% !important; max-width: 100% !important; overflow: visible !important; }
+  table { width: 100% !important; }
+  th, td { overflow-wrap: anywhere; word-break: normal; }
+}
+@media print and (max-width: 148mm) {
+  body { font-size: 9px; }
+  .pharmacy-header h1 { font-size: 15px; }
+  .report-title { font-size: 13px; }
+  th, td { padding: 3px 2px; font-size: 8px; }
+}
 th, td { border: 1px solid #cbd5e1; padding: 6px 5px; text-align: right; vertical-align: top; overflow-wrap: anywhere; }
 th { background: #e8eeee; font-weight: 700; }
 tr.even { background: #f8fafc; }
@@ -88,7 +102,7 @@ ${invoice.phone ? `<p>الهاتف: ${sanitizeHTML(invoice.phone)}</p>` : ""}
 ${invoice.taxNumber ? `<p>الرقم الضريبي: ${sanitizeHTML(invoice.taxNumber)}</p>` : ""}
 </header>
 <h2 class="report-title">${sanitizeHTML(title)}</h2>
-<div class="print-meta"><span>تاريخ الطباعة: ${printedAt}</span><span>اتجاه المستند: RTL</span></div>
+<div class="print-meta"><span>تاريخ الطباعة: ${printedAt}</span></div>
 <table dir="rtl"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>
 ${invoice.footerNote ? `<footer class="report-footer">${sanitizeHTML(invoice.footerNote)}</footer>` : ""}
 </body></html>`;
@@ -101,49 +115,60 @@ export const ExportService = {
   /**
    * تصدير البيانات إلى ملف CSV
    */
-  exportToCSV: async (data: any[], filename: string) => {
-    if (!data || data.length === 0) return;
-    
-    const headers = Object.keys(data[0]);
-    const BOM = '\uFEFF';
+  exportToCSV: async (data: any[], filename: string, headers?: string[]) => {
+    const resolvedHeaders = headers?.length
+      ? headers
+      : data?.length
+        ? Object.keys(data[0] ?? {})
+        : [];
+    if (resolvedHeaders.length === 0) {
+      if (typeof window !== "undefined") window.alert("لا توجد بيانات متاحة للتصدير حالياً");
+      return;
+    }
+
+    const escapeCsv = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const csvContent = [
-      headers.join(','),
-      ...data.map(row => headers.map(header => {
-        const val = row[header] !== undefined ? row[header] : '';
-        return `"${String(val).replace(/"/g, '""')}"`;
-      }).join(','))
-    ].join('\n');
-    
-    const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
+      resolvedHeaders.map(escapeCsv).join(","),
+      ...(data || []).map(row => resolvedHeaders.map(header => escapeCsv(row?.[header])).join(","))
+    ].join("\\r\\n");
+    const blob = new Blob([String.fromCharCode(0xFEFF), csvContent], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `${filename}.csv`);
-    link.style.visibility = 'hidden';
+    link.setAttribute("href", url);
+    link.setAttribute("download", `${filename.replace(/\\.csv$/i, "")}.csv`);
+    link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    
-    await db.addAuditLog('SYSTEM', 'OTHER', filename, "تم تصدير البيانات بصيغة جدولية (CSV)");
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    await db.addAuditLog("SYSTEM", "OTHER", filename, "تم تصدير البيانات بصيغة جدولية (CSV)");
   },
 
   /**
    * تصدير جداول البيانات بصيغة Excel XML Spreadsheet الرسمية المتوافقة مع Microsoft Excel و Google Sheets
    */
   exportToExcel: async function(items: any[], fileName: string, customHeaders?: string[]) {
-    if (!items || items.length === 0) return;
-    
-    const headers = customHeaders || Object.keys(items[0]);
+    const headers = customHeaders?.length
+      ? customHeaders
+      : items?.length
+        ? Object.keys(items[0] ?? {})
+        : [];
+    if (headers.length === 0) {
+      if (typeof window !== "undefined") window.alert("لا توجد بيانات متاحة للتصدير حالياً");
+      return;
+    }
+
     const escapeXml = (unsafe: any) => {
-      if (unsafe === null || unsafe === undefined) return '';
+      if (unsafe === null || unsafe === undefined) return "";
       return String(unsafe)
-        .replace(/&/g, '&' + 'amp;')
-        .replace(/</g, '&' + 'lt;')
-        .replace(/>/g, '&' + 'gt;')
-        .replace(/"/g, '&' + 'quot;')
-        .replace(/'/g, '&' + 'apos;');
+        .replace(/&/g, "&" + "amp;")
+        .replace(/</g, "&" + "lt;")
+        .replace(/>/g, "&" + "gt;")
+        .replace(/"/g, "&" + "quot;")
+        .replace(/'/g, "&" + "apos;");
     };
-    
+
     let xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
@@ -158,58 +183,43 @@ xmlns:html="http://www.w3.org/TR/REC-html40">
 </Style>
 <Style ss:ID="Header">
  <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
- <Borders>
- <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#0F766E"/>
- </Borders>
+ <Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#0F766E"/></Borders>
  <Font ss:FontName="Segoe UI" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/>
  <Interior ss:Color="#1E4D4D" ss:Pattern="Solid"/>
 </Style>
-<Style ss:ID="RowEven">
- <Alignment ss:Vertical="Center"/>
- <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
-</Style>
-<Style ss:ID="RowOdd">
- <Alignment ss:Vertical="Center"/>
- <Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/>
-</Style>
-<Style ss:ID="NumberCell">
- <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
- <NumberFormat ss:Format="#,##0.00"/>
-</Style>
+<Style ss:ID="RowEven"><Alignment ss:Vertical="Center"/><Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/></Style>
+<Style ss:ID="RowOdd"><Alignment ss:Vertical="Center"/><Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/></Style>
 </Styles>
- <Worksheet ss:Name="${escapeXml(fileName.substring(0, 31))}">
- <Table ss:DefaultRowHeight="22" ss:DefaultColumnWidth="120">
- <Row ss:Height="26">
-${headers.map(h => `    <Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`).join('\n')}
- </Row>
+<Worksheet ss:Name="${escapeXml(fileName.substring(0, 31))}">
+<Table ss:DefaultRowHeight="22" ss:DefaultColumnWidth="120">
+<Row ss:Height="26">
+${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`).join("\\n")}
+</Row>
 `;
-    
-    items.forEach((item, index) => {
-      const styleId = index % 2 === 0 ? 'RowOdd' : 'RowEven';
-      xml += `   <Row ss:Height="20">\n`;
-      headers.forEach(h => {
-        const val = item[h] !== undefined ? item[h] : '';
-        const isNum = typeof val === 'number';
-        xml += `    <Cell ss:StyleID="${styleId}"><Data ss:Type="${isNum ? 'Number' : 'String'}">${escapeXml(val)}</Data></Cell>\n`;
+    (items || []).forEach((item, index) => {
+      const styleId = index % 2 === 0 ? "RowOdd" : "RowEven";
+      xml += `<Row ss:Height="20">\\n`;
+      headers.forEach(header => {
+        const value = item?.[header] ?? "";
+        const isNumber = typeof value === "number";
+        xml += `<Cell ss:StyleID="${styleId}"><Data ss:Type="${isNumber ? "Number" : "String"}">${escapeXml(value)}</Data></Cell>\\n`;
       });
-      xml += `   </Row>\n`;
+      xml += "</Row>\\n";
     });
-    
-    xml += `  </Table>
-</Worksheet>
-</Workbook>`;
-    
-    const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-    const link = document.createElement('a');
+    xml += "</Table></Worksheet></Workbook>";
+
+    const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8;" });
+    const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `${fileName}.xls`);
-    link.style.visibility = 'hidden';
+    link.setAttribute("href", url);
+    link.setAttribute("download", `${fileName.replace(/\\.xls$/i, "")}.xls`);
+    link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    
-    await db.addAuditLog('SYSTEM', 'OTHER', fileName, "تم تصدير تقرير بصيغة Excel (XLS/Spreadsheet)");
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    await db.addAuditLog("SYSTEM", "OTHER", fileName, "تم تصدير تقرير بصيغة Excel (XLS/Spreadsheet)");
   },
 
   /**
