@@ -108,9 +108,10 @@ describe('report calculations', () => {
       scope,
       new Date('2026-12-11T00:00:00Z').getTime()
     );
-    expect(fallback[0].qty).toBe(12);
-    expect(fallback[0].qty).not.toBe(999);
-    expect(fallback[0].expiryDate).toBe('2027-01-01');
+    const fallbackRow = fallback[0];
+    expect(fallbackRow?.qty).toBe(12);
+    expect(fallbackRow?.qty).not.toBe(999);
+    expect(fallbackRow?.expiryDate).toBe('2027-01-01');
   });
 
   it('excludes unspecified expiry dates whenever a date filter is active', () => {
