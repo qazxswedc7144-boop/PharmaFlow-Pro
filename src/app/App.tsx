@@ -1202,7 +1202,7 @@ function MainLayout() {
                   case 'reports': return <ReportsModule onBack={() => handleNav('dashboard')} onNavigate={handleNav} />;
                   case 'partners': return <PartnersModule onNavigate={handleNav} />;
                   case 'saas-portal': return <SaaSModule onNavigate={handleNav} />;
-                  case 'advanced-reports': return <AdvancedReportsModule onBack={() => handleNav('dashboard')} />;
+                  case 'advanced-reports': return <AdvancedReportsModule onBack={() => handleNav('reports')} />;
                   
                   // Multi-branch module routing definitions
                   case 'branches': return <BranchesList onNavigate={handleNav} />;

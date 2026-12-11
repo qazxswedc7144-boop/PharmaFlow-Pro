@@ -283,9 +283,9 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
             <motion.button
               whileHover={{ scale: 1.05 }}
               whileTap={{ scale: 0.95 }}
-              onClick={() => onNavigate ? onNavigate('dashboard') : window.history.back()}
+              onClick={() => onNavigate ? onNavigate('reports') : window.history.back()}
               className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600 flex items-center justify-center text-slate-600 dark:text-slate-200 hover:bg-slate-100 transition-colors shrink-0"
-              title="العودة للرئيسية"
+              title="العودة لمركز التقارير"
             >
               <ArrowRight size={18} strokeWidth={2.5} />
             </motion.button>
