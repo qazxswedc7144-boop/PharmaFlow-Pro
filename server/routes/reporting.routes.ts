@@ -30,11 +30,11 @@ reportingRouter.get("/branches", async (req, res) => {
     const tenantId=String((req as any).tenantId||user?.tenantId||"").trim();
     if(!tenantId)return res.status(400).json({success:false,error:"TENANT_CONTEXT_REQUIRED"});
     const role=String(user?.role||"").toUpperCase();
-    const userContext={userId:String(user?.userId||user?.id||""),username:user?.username,role,tenantId,branchId:typeof user?.branchId==="string"?user.branchId:undefined};
-    const admin=["OWNER","TENANT_ADMIN","PLATFORM_OWNER"].includes(role);
-    const cross=admin||await AuthorizationService.canAny(userContext,["reports.cross_branch.view","branches.view_all"],{tenantId,branchId:userContext.branchId});
+    const authenticatedBranchId=typeof user?.branchId==="string"&&user.branchId.trim()?user.branchId.trim():undefined;
+    const userContext={userId:String(user?.userId||user?.id||""),username:user?.username,role,tenantId,branchId:authenticatedBranchId};
+    const cross=await AuthorizationService.canAny(userContext,CROSS_BRANCH_REPORT_PERMISSIONS,{tenantId,branchId:authenticatedBranchId});
     const where:any={tenantId,isActive:true,deletedAt:null};
-    if(!cross){if(!userContext.branchId)return res.status(403).json({success:false,error:"AUTHENTICATED_BRANCH_REQUIRED"});where.id=userContext.branchId;}
+    if(!cross){if(!authenticatedBranchId)return res.status(403).json({success:false,error:"AUTHENTICATED_BRANCH_REQUIRED"});where.id=authenticatedBranchId;}
     const data=await prisma.branch.findMany({where,select:{id:true,name:true,code:true},orderBy:{createdAt:"asc"}});
     return res.json({success:true,data});
   }catch(error:any){console.error("[ReportingAPI] Branch list error:",error);return res.status(500).json({success:false,error:"BRANCH_LIST_UNAVAILABLE"});}
