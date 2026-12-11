@@ -2,7 +2,7 @@ import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 const m=vi.hoisted(()=>({
  get:vi.fn(),post:vi.fn(),request:vi.fn(),trial:vi.fn(),excel:vi.fn(),pdf:vi.fn(),
  products:vi.fn(),sales:vi.fn(),aging:vi.fn(),
- session:{tenantId:'TENANT-A',branchId:'branch-a',roles:[],permissions:[],user:{id:'user-1',role:'ACCOUNTANT'}}
+ session:{tenantId:'TENANT-A',branchId:'branch-a' as string|null,roles:[] as string[],permissions:[] as string[],user:{id:'user-1',role:'ACCOUNTANT'}}
 }));
 vi.mock('@/services/reports/reportEngine',()=>({ReportEngine:{getTrialBalance:m.trial,getProfitLoss:vi.fn(),getBalanceSheet:vi.fn(),getCashFlow:vi.fn(),getAccountMovement:vi.fn()}}));
 vi.mock('@/services/data/exportService',()=>({ExportService:{exportToExcel:m.excel,exportToPDFFile:m.pdf}}));
@@ -29,7 +29,7 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
  it('uses real /api/reports endpoints only',async()=>{
   await EnterpriseReportingService.fetchReport('trial-balance',{startDate:'2026-01-01',endDate:'2026-01-31',asOfDate:'2026-01-31',search:'cash',bypassCache:true,branchId:'branch-a'});
   await EnterpriseReportingService.fetchBranches();await EnterpriseReportingService.clearCache();
-  expect(m.get).toHaveBeenCalledWith(expect.stringMatching(/^\\/api\\/reports\\/trial-balance\\?/));
+  expect(m.get.mock.calls[0]?.[0]).toContain('/api/reports/trial-balance?');
   expect(m.get).toHaveBeenCalledWith('/api/reports/branches');
   expect(m.post).toHaveBeenCalledWith('/api/reports/cache/clear',{tenantId:'TENANT-A'});
   const urls=m.get.mock.calls.map(([url])=>url).concat(m.post.mock.calls.map(([url])=>url)).join(' ');
