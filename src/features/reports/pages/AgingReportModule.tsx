@@ -95,8 +95,8 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
   return (
     <div className="flex flex-col min-h-full bg-[#F8FAFA] font-sans" dir="rtl">
       {/* Top Toolbar */}
-      <div className="bg-white border-b border-slate-100 px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-sm">
-        <div className="flex items-center gap-3">
+      <div className="bg-white border-b border-slate-100 px-2 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between sticky top-0 z-30 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             aria-label="رجوع"
@@ -107,7 +107,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
             <ArrowRight className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-sm font-black text-[#1E4D4D]">تقرير تعمير الذمم (Aging)</h1>
+            <h1 className="text-xs sm:text-sm font-black text-[#1E4D4D]">تقرير تعمير الذمم (Aging)</h1>
             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">تحليل المديونيات المتأخرة</p>
           </div>
         </div>
@@ -133,7 +133,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
         </div>
       </div>
 
-      <div className="flex-1 p-4 md:p-6 space-y-6 max-w-[1600px] mx-auto w-full">
+      <div className="flex-1 px-1 sm:px-4 py-3 sm:py-5 space-y-4 sm:space-y-6 w-full">
         {/* Tabs */}
         <div className="flex bg-white p-1 rounded-xl w-fit border border-slate-100 shadow-sm mx-auto">
            <button 

@@ -102,8 +102,8 @@ export default function ReportPageLayout({
   return (
     <div className="flex flex-col min-h-screen bg-[#F8FAFA] font-cairo text-slate-900" dir="rtl">
       {/* HEADER */}
-      <header className="sticky top-0 z-[100] bg-white/90 backdrop-blur-xl border-b border-slate-100 px-6 h-20 flex items-center justify-between shadow-sm print:hidden">
-        <div className="flex items-center gap-4">
+      <header className="sticky top-0 z-[100] bg-white/90 backdrop-blur-xl border-b border-slate-100 px-2 sm:px-4 h-16 sm:h-20 flex items-center justify-between shadow-sm print:hidden">
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
           <button
             type="button"
             aria-label="رجوع"
@@ -113,7 +113,7 @@ export default function ReportPageLayout({
           >
             <ArrowRight className="w-4 h-4" />
           </button>
-          <h1 className="text-lg font-black text-[#1E4D4D] truncate">{title}</h1>
+          <h1 className="text-sm sm:text-lg font-black text-[#1E4D4D] truncate">{title}</h1>
         </div>
 
         <div className="flex items-center gap-3">
@@ -202,7 +202,7 @@ export default function ReportPageLayout({
       </header>
 
       {/* FILTER BAR & SEARCH */}
-      <div className="sticky top-20 z-40 bg-[#F8FAFA] px-6 py-4 space-y-4 print:hidden">
+      <div className="sticky top-16 sm:top-20 z-40 bg-[#F8FAFA] px-1.5 sm:px-4 py-2 sm:py-3 space-y-4 print:hidden">
         <AnimatePresence>
           {isFilterBarVisible && filterOptions.length > 0 && (
             <motion.div 
@@ -247,14 +247,14 @@ export default function ReportPageLayout({
 
       {/* SUMMARY CARDS */}
       {summaryCards.length > 0 && (
-        <div className="px-6 mb-6 grid grid-cols-2 md:grid-cols-4 gap-4 print:hidden">
+        <div className="px-1.5 sm:px-4 mb-4 grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4 print:hidden">
           {summaryCards.map((card, idx) => (
             <motion.div 
               key={idx}
               initial={{ opacity: 0, scale: 0.9 }}
               whileInView={{ opacity: 1, scale: 1 }}
               viewport={{ once: true }}
-              className="bg-white p-5 rounded-[28px] border border-slate-50 shadow-sm flex flex-col justify-between"
+              className="bg-white p-3 sm:p-5 rounded-2xl sm:rounded-[28px] border border-slate-50 shadow-sm flex flex-col justify-between"
             >
               <div className="flex items-center justify-between mb-2">
                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${card.color || 'bg-slate-50 text-slate-500'}`}>
@@ -262,18 +262,18 @@ export default function ReportPageLayout({
                  </div>
                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-tight">{card.label}</span>
               </div>
-              <div className="text-lg font-black text-[#1E4D4D]">{card.value}</div>
+              <div className="text-base sm:text-lg font-black text-[#1E4D4D]">{card.value}</div>
             </motion.div>
           ))}
         </div>
       )}
 
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 px-6 pb-12">
+      <main className="flex-1 px-1 sm:px-4 pb-8">
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-white rounded-[32px] border border-slate-100 shadow-xl overflow-hidden print:shadow-none print:border-none"
+          className="bg-white rounded-2xl sm:rounded-[32px] border border-slate-100 shadow-xl overflow-hidden print:shadow-none print:border-none"
         >
           {children}
         </motion.div>

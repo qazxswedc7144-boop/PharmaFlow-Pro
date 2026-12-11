@@ -275,8 +275,8 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
     <div className="flex flex-col h-full h-dvh bg-slate-50 dark:bg-slate-900 font-cairo overflow-hidden select-none" dir="rtl">
       
       {/* 1. Top Enterprise Control Header */}
-      <header className="bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700 px-4 sm:px-6 py-3 shrink-0 z-40 shadow-xs">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <header className="bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700 px-2 sm:px-4 py-3 shrink-0 z-40 shadow-xs">
+        <div className="w-full flex flex-col md:flex-row md:items-center justify-between gap-3">
           
           {/* Title and Navigation Back Button */}
           <div className="flex items-center gap-3">
@@ -292,7 +292,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
 
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base sm:text-lg font-black text-[#1E4D4D] dark:text-emerald-400 tracking-tight truncate">
+                <h1 className="text-sm sm:text-base md:text-lg font-black text-[#1E4D4D] dark:text-emerald-400 tracking-tight truncate">
                   مركز التقارير والذكاء المالي الموحد
                 </h1>
                 <span className="px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-black rounded-full whitespace-nowrap flex items-center gap-1">
@@ -415,8 +415,8 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
       </header>
 
       {/* 2. Authority & Sync Status Bar */}
-      <div className="bg-slate-100/80 dark:bg-slate-800/60 border-b border-slate-200/60 dark:border-slate-700/60 px-4 sm:px-6 py-2 shrink-0 z-30 print:hidden text-xs">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-slate-100/80 dark:bg-slate-800/60 border-b border-slate-200/60 dark:border-slate-700/60 px-2 sm:px-4 py-2 shrink-0 z-30 print:hidden text-xs">
+        <div className="w-full flex flex-wrap items-center justify-between gap-2">
           
           <div className="flex items-center gap-2 flex-wrap">
             {/* Authority Tag */}
@@ -468,8 +468,8 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
       </div>
 
       {/* 3. Category Bar (Scrollable on Mobile) */}
-      <div className="bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700 px-4 sm:px-6 py-2 shrink-0 z-20 print:hidden">
-        <div className="max-w-7xl mx-auto flex items-center gap-2 overflow-x-auto custom-scrollbar pb-1">
+      <div className="bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700 px-2 sm:px-4 py-2 shrink-0 z-20 print:hidden">
+        <div className="w-full flex items-center gap-2 overflow-x-auto custom-scrollbar pb-1">
           {CATEGORIES.map(cat => {
             const isActive = activeCategory === cat.id;
             return (
@@ -495,7 +495,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
       </div>
 
       {/* 4. Main Scrollable Container */}
-      <main className="flex-1 min-h-0 overflow-y-auto max-w-7xl w-full mx-auto p-4 sm:p-6 custom-scrollbar">
+      <main className="flex-1 min-h-0 overflow-y-auto w-full px-1 sm:px-3 py-2 sm:py-4 custom-scrollbar">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           
           {/* Side Controls & Tabs Selection */}
