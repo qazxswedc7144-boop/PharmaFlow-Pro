@@ -6,13 +6,15 @@ import { useReportContext } from '@/contexts/ReportContext';
 import { Package, DollarSign, BarChart3 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
   return {
     ...inv,
     SaleID: inv.id,
     customerId: inv.partnerId,
-    branchId: 'main',
+    branchId: inv.branchId || inv.BranchID || undefined,
     totalCost: inv.subtotal * 0.7, // COGS estimate
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
@@ -31,11 +33,12 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   const [productIdFilter, setProductIdFilter] = useState("");
   const { currency } = useUI();
   const { products } = useInventory();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const sales = (await db.getSales()).map(mapInvoiceToSale);
+        const sales = (await db.getSales()).map(mapInvoiceToSale).filter(sale => matchesReportBranch(sale.branchId, branchScope));
         
         const itemMap: Record<string, any> = {};
         let grandTotalSales = 0;
@@ -86,7 +89,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     };
 
     fetchData();
-  }, [fromDate, toDate, productIdFilter, products]);
+  }, [fromDate, toDate, productIdFilter, products, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(item => 
