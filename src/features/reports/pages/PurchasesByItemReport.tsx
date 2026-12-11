@@ -6,6 +6,8 @@ import ReportPageLayout from '../components/ReportPageLayout';
 import { ShoppingBag, DollarSign, Package, TrendingUp } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Purchase, UnifiedInvoice } from '@/types';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
   return {
@@ -30,11 +32,12 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
   const [productIdFilter, setProductIdFilter] = useState("");
   const { currency } = useUI();
   const { products } = useInventory();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const purchases = (await db.getPurchases()).map(mapInvoiceToPurchase);
+        const purchases = (await db.getPurchases()).map(mapInvoiceToPurchase).filter(purchase => matchesReportBranch((purchase as any).branchId || (purchase as any).BranchID, branchScope));
         
         // Aggregate by item
         const itemMap: Record<string, any> = {};
@@ -72,7 +75,7 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     };
 
     fetchData();
-  }, [fromDate, toDate, productIdFilter]);
+  }, [fromDate, toDate, productIdFilter, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(d => d.name.toLowerCase().includes(searchTerm.toLowerCase()));
