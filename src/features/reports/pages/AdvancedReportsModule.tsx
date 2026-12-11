@@ -22,12 +22,12 @@ type FifoCostResolution = { cost: number; source: string; fallbackQty: number; f
 const tenantOf = (row: any) => row?.tenantId ?? row?.tenant_id ?? null;
 const branchOf = (row: any) => row?.branchId ?? row?.BranchID ?? row?.branch_id ?? null;
 
-export function scopeAdvancedReportRows<T extends ReportRow>(rows: T[], scope: ReportBranchScope): T[] {
+export function scopeAdvancedReportRows<T>(rows: T[], scope: ReportBranchScope): T[] {
   if (!scope.tenantId) throw new Error('تعذر تحديد المؤسسة الحالية؛ تم إيقاف التقرير حمايةً لعزل البيانات.');
   return (rows || []).filter(row =>
-    tenantOf(row) === scope.tenantId &&
-    Boolean(branchOf(row)) &&
-    matchesReportBranch(branchOf(row), scope)
+    tenantOf(row as any) === scope.tenantId &&
+    Boolean(branchOf(row as any)) &&
+    matchesReportBranch(branchOf(row as any), scope)
   );
 }
 
@@ -87,7 +87,7 @@ const reportColumns: Record<SectionId, string[]> = {
 
 export function mapAdvancedReportExport(section: SectionId, rows: ReportRow[]) {
   const headers = reportColumns[section];
-  const records = rows.map(row => {
+  const records: Array<Record<string, any>> = rows.map(row => {
     switch (section) {
       case 'inventory': return { 'الصنف': row.name, 'الفئة': row.category, 'الكمية المتبقية': row.quantity, 'حد إعادة الطلب': row.minimum, 'الحالة': row.status };
       case 'item-profits': return { 'الصنف': row.name, 'الكمية المباعة': row.quantity, 'إجمالي المبيعات': row.revenue, 'التكلفة التاريخية': row.cost, 'الربح': row.profit, 'هامش الربح': row.margin };
@@ -122,7 +122,7 @@ function invoiceItemRevenue(item: any): number {
 }
 
 const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const { addToast, currency } = useUI();
+  const { addToast } = useUI();
   const { customers, suppliers } = useAccounting();
   const [activeSection, setActiveSection] = useState<SectionId | null>(null);
   const [data, setData] = useState<ReportRow[]>([]);
