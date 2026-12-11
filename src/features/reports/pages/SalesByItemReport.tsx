@@ -34,7 +34,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   const [productIdFilter, setProductIdFilter] = useState("");
   const { currency } = useUI();
   const { products } = useInventory();
-  const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product])), [products]);
+  const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product] as const)), [products]);
   const branchScope = getReportBranchScope();
 
   useEffect(() => {
