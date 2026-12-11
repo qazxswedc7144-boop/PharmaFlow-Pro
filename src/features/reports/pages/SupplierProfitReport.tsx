@@ -6,6 +6,8 @@ import ReportPageLayout from '../components/ReportPageLayout';
 import { Truck, Package, TrendingUp, ShoppingBag } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Purchase, UnifiedInvoice } from '@/types';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
   return {
@@ -30,6 +32,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
   const { suppliers } = useAccounting();
   const { products } = useInventory();
   const { currency } = useUI();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
@@ -38,7 +41,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           db.getPurchases(),
           db.getSales()
         ]);
-        const purchases = rawPurchases.map(mapInvoiceToPurchase);
+        const purchases = rawPurchases.map(mapInvoiceToPurchase).filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, branchScope));
 
         const stats: Record<string, any> = {};
         let totalSystemProfit = 0;
@@ -76,7 +79,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
         });
 
         // Calculate profit from sales of items from this supplier
-        sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
+        sales.filter(s => matchesReportBranch((s as any).branchId || (s as any).BranchID, branchScope) && s.InvoiceStatus === 'POSTED').forEach(sale => {
           const sDate = sale.date || (sale as any).timestamp;
           const matchesFrom = !dateFilter.from || sDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || sDate <= dateFilter.to;
@@ -107,7 +110,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     };
 
     fetchData();
-  }, [suppliers, products, dateFilter]);
+  }, [suppliers, products, dateFilter, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(s => s.name.toLowerCase().includes(searchTerm.toLowerCase()));
