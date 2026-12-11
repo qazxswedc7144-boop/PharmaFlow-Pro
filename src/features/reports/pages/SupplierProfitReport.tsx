@@ -114,7 +114,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
             sale.items.forEach(item => {
               const productId = resolveInvoiceItemProductId(item);
               const product = productId ? productMap.get(productId) : undefined;
-              const supplierId = String(product?.supplierId || product?.Supplier_ID || '');
+              const supplierId = String(product?.supplierId || (product as any)?.Supplier_ID || '');
               if (!product || !supplierId || !stats[supplierId] || !supplierMap.has(supplierId)) return;
               const qty = Number(item.qty || 0);
               const revenue = Number(item.price || 0) * qty;
