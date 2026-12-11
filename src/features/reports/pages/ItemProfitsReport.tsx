@@ -6,10 +6,13 @@ import { SalesRepository } from '@/database/repositories/SalesRepository';
 import { Sale } from '@/types';
 import { TrendingUp, Package, DollarSign, BarChart3 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const { products } = useInventory();
   const { currency } = useUI();
+  const branchScope = getReportBranchScope();
   const [sales, setSales] = useState<Sale[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -20,7 +23,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       try {
         const allSales = await SalesRepository.getAll();
         // Filter only posted/finalized sales
-        setSales(allSales.filter(s => s.InvoiceStatus !== 'CANCELLED' && s.InvoiceStatus !== 'DRAFT'));
+        setSales(allSales.filter(s => matchesReportBranch((s as any).branchId || (s as any).BranchID, branchScope) && s.InvoiceStatus !== 'CANCELLED' && s.InvoiceStatus !== 'DRAFT'));
       } catch (error) {
         console.error("Error fetching sales for report:", error);
       } finally {
@@ -28,7 +31,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       }
     };
     fetchData();
-  }, []);
+  }, [branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const data = useMemo(() => {
     if (loading) return [];
