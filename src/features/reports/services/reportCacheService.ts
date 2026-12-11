@@ -1,5 +1,13 @@
 
 import { db } from '@/core/db';
+import { TokenProvider } from '@/services/auth/tokenProvider';
+
+export function buildReportCacheKey(key: string): string {
+  const session = TokenProvider.getCurrentSession();
+  const tenantId = session.tenantId || 'no-tenant';
+  const branchId = session.branchId || 'all';
+  return `${tenantId}_${branchId}_${key}`;
+}
 
 interface CacheEntry<T> {
   version: number;
@@ -30,7 +38,8 @@ class ReportCacheService {
    */
   get<T>(key: string): T | null {
     const currentDataVersion = db.getDataVersion();
-    const entry = this.cache.get(key);
+    const scopedKey = buildReportCacheKey(key);
+    const entry = this.cache.get(scopedKey);
 
     if (!entry) return null;
 
@@ -45,7 +54,7 @@ class ReportCacheService {
     const isOldVersion = entry.version !== currentDataVersion;
 
     if (isExpired || isOldVersion) {
-      this.cache.delete(key);
+      this.cache.delete(scopedKey);
       console.debug(`[CachePurge] Entry "${key}" removed. Reason: ${isExpired ? 'Time Limit' : 'Version Update'}`);
       return null;
     }
@@ -64,7 +73,7 @@ class ReportCacheService {
     }
 
     const now = Date.now();
-    this.cache.set(key, {
+    this.cache.set(buildReportCacheKey(key), {
       version: db.getDataVersion(),
       data,
       CacheTimestamp: now,
