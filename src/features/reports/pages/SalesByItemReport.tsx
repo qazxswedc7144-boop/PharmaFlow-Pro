@@ -143,7 +143,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full text-right zebra-table w-full text-[11px] sm:text-xs">
+          <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
             <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
               <tr>
                 <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right font-black">الصنف</th>
