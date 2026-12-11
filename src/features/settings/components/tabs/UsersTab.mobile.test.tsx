@@ -8,6 +8,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ADD_NEW_BRANCH_OPTION,
   ADD_NEW_CASHBOX_OPTION,
+  canSaveUserPermissions,
+  resolveServerEffectivePermissionsPayload,
   DEFAULT_NEW_USER_ROLE,
   filterVisibleUsers,
   generateBranchCode,
@@ -206,5 +208,30 @@ describe('UsersTab mobile UX', () => {
     expect(roundTrip['التقارير والتحليلات']).toEqual({ read: true, add: true, edit: true, delete: false });
     expect(roundTrip['الفروع والتحويلات']).toEqual({ read: true, add: false, edit: true, delete: false });
     expect(roundTrip['الأسعار والمرتجعات']).toEqual({ read: true, add: false, edit: true, delete: true });
+  });
+
+  it('enforces fail-closed server-authoritative permission loading without Dexie fallback', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    // Must never fall back to local cache after server effective-permissions error
+    expect(componentSource).not.toContain('falling back to local cache');
+    expect(componentSource).toContain('permissionsLoading');
+    expect(componentSource).toContain('permissionsLoadError');
+    expect(componentSource).toContain('disabled={!canSavePermissionsNow}');
+
+    // Empty array from server is authoritative (ok: true, keys: [])
+    expect(resolveServerEffectivePermissionsPayload({ success: true, data: [] })).toEqual({ ok: true, keys: [] });
+    expect(resolveServerEffectivePermissionsPayload({ permissions: ['sales.invoice.view'] })).toEqual({
+      ok: true,
+      keys: ['sales.invoice.view']
+    });
+    expect(resolveServerEffectivePermissionsPayload({ success: false })).toEqual({ ok: false, keys: [] });
+
+    // Save disabled during loading, error, or before server load completes in server-authoritative mode
+    expect(canSaveUserPermissions({ hasServerAuth: true, isServerUser: true, loading: true, error: null, loadedFromServer: false })).toBe(false);
+    expect(canSaveUserPermissions({ hasServerAuth: true, isServerUser: true, loading: false, error: '503', loadedFromServer: false })).toBe(false);
+    expect(canSaveUserPermissions({ hasServerAuth: true, isServerUser: true, loading: false, error: null, loadedFromServer: false })).toBe(false);
+    expect(canSaveUserPermissions({ hasServerAuth: true, isServerUser: true, loading: false, error: null, loadedFromServer: true })).toBe(true);
+    // Offline/local user can still save when not loading or errored
+    expect(canSaveUserPermissions({ hasServerAuth: false, isServerUser: false, loading: false, error: null, loadedFromServer: false })).toBe(true);
   });
 });

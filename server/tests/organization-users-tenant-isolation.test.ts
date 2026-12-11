@@ -24,7 +24,9 @@ const mocks = vi.hoisted(() => ({
   userUpdate: vi.fn(),
   getUserRoles: vi.fn(),
   getUserPermissionOverrides: vi.fn(),
-  invalidateUserCache: vi.fn()
+  invalidateUserCache: vi.fn(),
+  auditLogFindMany: vi.fn(),
+  auditLogCreate: vi.fn()
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -66,7 +68,8 @@ vi.mock("../database/prisma.js", () => ({
       updateMany: mocks.userUpdateMany,
       update: mocks.userUpdate
     },
-    tenantUser: { updateMany: mocks.tenantUserUpdateMany }
+    tenantUser: { updateMany: mocks.tenantUserUpdateMany },
+    auditLog: { findMany: mocks.auditLogFindMany, create: mocks.auditLogCreate }
   }
 }));
 
@@ -199,6 +202,8 @@ describe("Organization user routes tenant isolation", () => {
     }));
     mocks.getUserRoles.mockResolvedValue([{ roleId: "role-1", roleName: "CASHIER" }]);
     mocks.getUserPermissionOverrides.mockResolvedValue([]);
+    mocks.auditLogFindMany.mockResolvedValue([]);
+    mocks.auditLogCreate.mockResolvedValue({ id: "audit-1" });
 
     server = appListen();
     await new Promise<void>((resolve) => server!.once("listening", resolve));
@@ -448,6 +453,31 @@ describe("Organization user routes tenant isolation", () => {
       expect(body.success).toBe(false);
       expect(mocks.userUpdateMany).not.toHaveBeenCalled();
       expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("cashboxes and assignments Fail-Closed 503", () => {
+    it("returns 503 on GET /api/organization/cashboxes when auditLog.findMany rejects instead of falling back to cashbox-main", async () => {
+      mocks.auditLogFindMany.mockRejectedValueOnce(new Error("audit table unavailable"));
+      const response = await fetch(`${baseUrl}/api/organization/cashboxes`);
+      const body = await response.json() as any;
+      expect(response.status).toBe(503);
+      expect(body.success).toBe(false);
+      expect(body.data).toBeUndefined();
+    });
+
+    it("returns 503 on GET /api/organization/cashboxes when audit payload JSON is malformed", async () => {
+      mocks.auditLogFindMany.mockResolvedValueOnce([
+        { entityId: "cb-corrupt", after: "{bad-json", branchId: "branch-a" }
+      ]);
+      const response = await fetch(`${baseUrl}/api/organization/cashboxes`);
+      expect(response.status).toBe(503);
+    });
+
+    it("returns 503 on GET /api/organization/users when loading UserCashboxAssignment fails", async () => {
+      mocks.auditLogFindMany.mockRejectedValueOnce(new Error("DB connection reset"));
+      const response = await fetch(`${baseUrl}/api/organization/users`);
+      expect(response.status).toBe(503);
     });
   });
 });

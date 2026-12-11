@@ -32,71 +32,176 @@ const DEFAULT_MAIN_CASHBOX = {
   isActive: true
 };
 
-async function loadTenantCashboxes(tenantId: string): Promise<Array<{ id: string; name: string; branchId: string | null; isActive: boolean }>> {
-  const result = new Map<string, { id: string; name: string; branchId: string | null; isActive: boolean }>();
-  result.set(DEFAULT_MAIN_CASHBOX.id, { ...DEFAULT_MAIN_CASHBOX });
+class CashboxStoreUnavailableError extends Error {
+  public readonly status = 503;
+  constructor(message = "خدمة الصناديق غير متاحة حالياً بسبب تعطل مخزن التدقيق.") {
+    super(message);
+    this.name = "CashboxStoreUnavailableError";
+  }
+}
 
+class CashboxScopeError extends Error {
+  public readonly status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "CashboxScopeError";
+    this.status = status;
+  }
+}
+
+function assertAuditLogReadAvailable(): any {
+  if (!prisma.isConnected || !prisma.isConnected()) {
+    throw new CashboxStoreUnavailableError("قاعدة البيانات غير متاحة حالياً");
+  }
   const auditModel = (prisma as any)?.auditLog;
   if (!auditModel || typeof auditModel.findMany !== "function") {
-    return Array.from(result.values());
+    throw new CashboxStoreUnavailableError("مخزن التدقيق غير متاح لقراءة الصناديق حالياً");
   }
+  return auditModel;
+}
 
+async function persistCashboxAuditEntry(
+  dbClient: any,
+  input: {
+    tenantId: string;
+    branchId: string | null;
+    userId: string | null;
+    action: "CREATE" | "UPDATE";
+    entity: "CashboxDefinition" | "UserCashboxAssignment";
+    entityId: string;
+    after: unknown;
+    ipAddress?: string | null;
+  }
+): Promise<void> {
+  if (!prisma.isConnected || !prisma.isConnected()) {
+    throw new CashboxStoreUnavailableError("قاعدة البيانات غير متاحة حالياً");
+  }
+  const auditModel = dbClient?.auditLog;
+  if (!auditModel || typeof auditModel.create !== "function") {
+    throw new CashboxStoreUnavailableError("مخزن التدقيق غير متاح لحفظ بيانات الصندوق حالياً");
+  }
   try {
-    const logs = await auditModel.findMany({
+    await auditModel.create({
+      data: {
+        tenantId: input.tenantId,
+        branchId: input.branchId,
+        userId: input.userId,
+        action: input.action,
+        entity: input.entity,
+        entityId: input.entityId,
+        before: null,
+        after: JSON.stringify(input.after),
+        ipAddress: input.ipAddress ?? null,
+        requestId: null
+      }
+    });
+  } catch (err: any) {
+    throw new CashboxStoreUnavailableError(err?.message || "تعذر حفظ بيانات الصندوق في مخزن التدقيق");
+  }
+}
+
+async function loadTenantCashboxes(
+  tenantId: string,
+  branchFilter?: string | null
+): Promise<Array<{ id: string; name: string; branchId: string | null; isActive: boolean }>> {
+  const auditModel = assertAuditLogReadAvailable();
+  let logs: any[];
+  try {
+    logs = await auditModel.findMany({
       where: { tenantId, entity: "CashboxDefinition" },
       orderBy: { createdAt: "asc" },
       select: { entityId: true, after: true, branchId: true }
     });
-    for (const log of logs) {
-      if (!log?.entityId || !log?.after) continue;
-      try {
-        const parsed = JSON.parse(log.after);
-        if (parsed?.name) {
-          result.set(log.entityId, {
-            id: log.entityId,
-            name: String(parsed.name).trim(),
-            branchId: parsed.branchId || log.branchId || null,
-            isActive: parsed.isActive !== false
-          });
-        }
-      } catch {
-        // Ignore malformed legacy audit payloads
-      }
-    }
-  } catch {
-    // Gracefully fall back to default cashbox when audit table is mocked/unavailable
+  } catch (err: any) {
+    throw new CashboxStoreUnavailableError(err?.message || "تعذر قراءة تعريفات الصناديق من قاعدة البيانات");
   }
-  return Array.from(result.values());
+
+  if (!Array.isArray(logs)) {
+    throw new CashboxStoreUnavailableError("استجابة غير صالحة من مخزن الصناديق");
+  }
+
+  const result = new Map<string, { id: string; name: string; branchId: string | null; isActive: boolean }>();
+  // Explicit approved default main cashbox is included only AFTER a successful DB read, never on error.
+  result.set(DEFAULT_MAIN_CASHBOX.id, { ...DEFAULT_MAIN_CASHBOX });
+
+  for (const log of logs) {
+    if (!log?.entityId || typeof log?.after !== "string") {
+      throw new CashboxStoreUnavailableError("سجل تعريف صندوق تالف في مخزن التدقيق");
+    }
+    let parsed: any;
+    try {
+      parsed = JSON.parse(log.after);
+    } catch {
+      throw new CashboxStoreUnavailableError("سجل JSON مشوّه لتعريف الصندوق في مخزن التدقيق");
+    }
+    if (!parsed || typeof parsed.name !== "string" || !parsed.name.trim()) {
+      throw new CashboxStoreUnavailableError("بيانات تعريف الصندوق غير مكتملة في مخزن التدقيق");
+    }
+    const payloadBranchId = typeof parsed.branchId === "string" && parsed.branchId.trim() ? parsed.branchId.trim() : null;
+    const columnBranchId = typeof log.branchId === "string" && log.branchId.trim() ? log.branchId.trim() : null;
+    if (payloadBranchId && columnBranchId && payloadBranchId !== columnBranchId) {
+      throw new CashboxStoreUnavailableError("تضارب في معرف الفرع لسجل الصندوق داخل مخزن التدقيق");
+    }
+    result.set(log.entityId, {
+      id: log.entityId,
+      name: parsed.name.trim(),
+      branchId: payloadBranchId || columnBranchId || null,
+      isActive: parsed.isActive !== false
+    });
+  }
+
+  const all = Array.from(result.values());
+  if (branchFilter) {
+    return all.filter((c) => c.branchId === null || c.branchId === branchFilter);
+  }
+  return all;
 }
 
 async function loadUserCashboxAssignments(tenantId: string): Promise<Map<string, string>> {
-  const assignments = new Map<string, string>();
-  const auditModel = (prisma as any)?.auditLog;
-  if (!auditModel || typeof auditModel.findMany !== "function") {
-    return assignments;
-  }
-
+  const auditModel = assertAuditLogReadAvailable();
+  let logs: any[];
   try {
-    const logs = await auditModel.findMany({
+    logs = await auditModel.findMany({
       where: { tenantId, entity: "UserCashboxAssignment" },
       orderBy: { createdAt: "asc" },
       select: { entityId: true, after: true }
     });
-    for (const log of logs) {
-      if (!log?.entityId || !log?.after) continue;
-      try {
-        const parsed = JSON.parse(log.after);
-        if (parsed?.cashboxId) {
-          assignments.set(log.entityId, String(parsed.cashboxId));
-        }
-      } catch {
-        // Ignore malformed legacy audit payloads
-      }
+  } catch (err: any) {
+    throw new CashboxStoreUnavailableError(err?.message || "تعذر قراءة تعيينات الصناديق من قاعدة البيانات");
+  }
+
+  if (!Array.isArray(logs)) {
+    throw new CashboxStoreUnavailableError("استجابة غير صالحة من مخزن تعيينات الصناديق");
+  }
+
+  const assignments = new Map<string, string>();
+  for (const log of logs) {
+    if (!log?.entityId || typeof log?.after !== "string") {
+      throw new CashboxStoreUnavailableError("سجل تعيين صندوق تالف في مخزن التدقيق");
     }
-  } catch {
-    // Gracefully fall back when audit table is mocked/unavailable
+    let parsed: any;
+    try {
+      parsed = JSON.parse(log.after);
+    } catch {
+      throw new CashboxStoreUnavailableError("سجل JSON مشوّه لتعيين الصندوق في مخزن التدقيق");
+    }
+    if (!parsed || typeof parsed.cashboxId !== "string" || !parsed.cashboxId.trim()) {
+      throw new CashboxStoreUnavailableError("بيانات تعيين الصندوق غير مكتملة في مخزن التدقيق");
+    }
+    assignments.set(log.entityId, parsed.cashboxId.trim());
   }
   return assignments;
+}
+
+async function validateCashboxForBranch(tenantId: string, branchId: string, cashboxId: string): Promise<void> {
+  const cashboxes = await loadTenantCashboxes(tenantId);
+  const matched = cashboxes.find((c) => c.id === cashboxId && c.isActive);
+  if (!matched) {
+    throw new CashboxScopeError("الصندوق المحدد غير موجود أو لا يتبع المؤسسة الحالية.", 400);
+  }
+  if (matched.branchId !== null && matched.branchId !== branchId) {
+    throw new CashboxScopeError("لا يمكن ربط الموظف بصندوق يتبع فرعاً آخر.", 403);
+  }
 }
 
 
@@ -330,10 +435,21 @@ router.get("/cashboxes", requirePermission("users.view"), async (req, res: Respo
       res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
       return;
     }
-    const cashboxes = await loadTenantCashboxes(tenantId);
+    const actorRole = String(authReq.user?.role || "").toUpperCase();
+    const isTenantWideAdmin = ELEVATED_TENANT_ROLES.has(actorRole) || actorRole === "OWNER" || actorRole === "PLATFORM_OWNER";
+    const sessionBranchId = typeof authReq.user?.branchId === "string" && authReq.user.branchId.trim() ? authReq.user.branchId.trim() : null;
+    const requestedBranchId = typeof req.query?.branchId === "string" && req.query.branchId.trim() ? req.query.branchId.trim() : null;
+
+    if (!isTenantWideAdmin && requestedBranchId && sessionBranchId && requestedBranchId !== sessionBranchId) {
+      res.status(403).json({ success: false, error: "لا تملك صلاحية عرض صناديق فرع آخر." });
+      return;
+    }
+    const effectiveBranchScope = isTenantWideAdmin ? requestedBranchId : sessionBranchId;
+    const cashboxes = await loadTenantCashboxes(tenantId, effectiveBranchScope);
     res.json({ success: true, data: cashboxes });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const status = error instanceof CashboxStoreUnavailableError ? 503 : error instanceof CashboxScopeError ? error.status : 500;
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 
@@ -350,10 +466,35 @@ router.post("/cashboxes", requirePermission("users.create"), async (req, res: Re
       return;
     }
     const cleanName = String(req.body?.name || "").trim();
-    const branchId = typeof req.body?.branchId === "string" && req.body.branchId.trim() ? req.body.branchId.trim() : null;
+    const requestedBranchId = typeof req.body?.branchId === "string" && req.body.branchId.trim() ? req.body.branchId.trim() : null;
     if (!cleanName) {
       res.status(400).json({ success: false, error: "اسم الصندوق مطلوب." });
       return;
+    }
+
+    const actorRole = String(authReq.user?.role || "").toUpperCase();
+    const isTenantWideAdmin = ELEVATED_TENANT_ROLES.has(actorRole) || actorRole === "OWNER" || actorRole === "PLATFORM_OWNER";
+    const sessionBranchId = typeof authReq.user?.branchId === "string" && authReq.user.branchId.trim() ? authReq.user.branchId.trim() : null;
+    if (!isTenantWideAdmin && requestedBranchId && sessionBranchId && requestedBranchId !== sessionBranchId) {
+      res.status(403).json({ success: false, error: "لا تملك صلاحية إنشاء صندوق لفرع آخر." });
+      return;
+    }
+    const branchId = requestedBranchId || (!isTenantWideAdmin ? sessionBranchId : null);
+
+    if (branchId) {
+      const branchModel = (prisma as any)?.branch;
+      if (!prisma.isConnected || !prisma.isConnected() || !branchModel || typeof branchModel.findFirst !== "function") {
+        res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
+        return;
+      }
+      const validBranch = await branchModel.findFirst({
+        where: { id: branchId, tenantId, isActive: true },
+        select: { id: true }
+      });
+      if (!validBranch) {
+        res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو غير نشط أو لا يتبع المؤسسة." });
+        return;
+      }
     }
 
     const existing = await loadTenantCashboxes(tenantId);
@@ -364,7 +505,7 @@ router.post("/cashboxes", requirePermission("users.create"), async (req, res: Re
 
     const id = `cashbox-${crypto.randomUUID()}`;
     const created = { id, name: cleanName, branchId, isActive: true };
-    await recordRbacAuditLog({
+    await persistCashboxAuditEntry(prisma, {
       tenantId,
       branchId,
       userId: authReq.user?.userId || null,
@@ -376,7 +517,8 @@ router.post("/cashboxes", requirePermission("users.create"), async (req, res: Re
     });
     res.status(201).json({ success: true, data: created });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const status = error instanceof CashboxStoreUnavailableError ? 503 : error instanceof CashboxScopeError ? error.status : 500;
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 
@@ -457,7 +599,8 @@ router.get("/users", requirePermission("users.view"), async (req, res: Response)
 
     res.json({ success: true, data: enriched });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const status = error instanceof CashboxStoreUnavailableError ? 503 : 500;
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 
@@ -539,12 +682,28 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       });
       if (!branch) throw new Error("BRANCH_NOT_FOUND");
 
+      if (cleanCashboxId) {
+        await validateCashboxForBranch(tenantId, branchId, cleanCashboxId);
+      }
+
       const user = await tx.user.create({
         data: { username: username.trim(), passwordHash, role: role as any, isActive: true }
       });
       await tx.tenantUser.create({ data: { tenantId, userId: user.id, role, isActive } });
       await tx.branchUser.create({ data: { tenantId, branchId, userId: user.id, isDefault: true } });
       if (roleIds.length > 0) await RoleService.assignUserRoles(tenantId, user.id, roleIds, branchId, tx);
+      if (cleanCashboxId) {
+        await persistCashboxAuditEntry(tx.auditLog ? tx : prisma, {
+          tenantId,
+          branchId,
+          userId: authReq.user?.userId || null,
+          action: "CREATE",
+          entity: "UserCashboxAssignment",
+          entityId: user.id,
+          after: { cashboxId: cleanCashboxId },
+          ipAddress: req.ip || null
+        });
+      }
       return user;
     }, { isolationLevel: "Serializable" });
 
@@ -559,18 +718,6 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       after: { username: createdUser.username, role: createdUser.role, branchId, isActive, cashboxId: cleanCashboxId },
       ipAddress: req.ip || null
     });
-    if (cleanCashboxId) {
-      await recordRbacAuditLog({
-        tenantId,
-        branchId,
-        userId: authReq.user?.userId || null,
-        action: "CREATE",
-        entity: "UserCashboxAssignment",
-        entityId: createdUser.id,
-        after: { cashboxId: cleanCashboxId },
-        ipAddress: req.ip || null
-      });
-    }
     res.status(201).json({
       success: true,
       data: {
@@ -605,6 +752,14 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     }
     if (message === "BRANCH_NOT_FOUND") {
       res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
+      return;
+    }
+    if (error instanceof CashboxStoreUnavailableError) {
+      res.status(503).json({ success: false, error: error.message });
+      return;
+    }
+    if (error instanceof CashboxScopeError) {
+      res.status(error.status).json({ success: false, error: error.message });
       return;
     }
     res.status(500).json({ success: false, error: error.message });
@@ -766,6 +921,11 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     });
     if (!branch) return res.status(404).json({ success: false, error: "الفرع المحدد غير موجود أو لا يتبع المؤسسة" });
 
+    const cleanCashboxId = typeof cashboxId === "string" && cashboxId.trim() ? cashboxId.trim() : undefined;
+    if (cleanCashboxId) {
+      await validateCashboxForBranch(tenantId, branchId, cleanCashboxId);
+    }
+
     const selectedRoles = roleChanged
       ? await Promise.all(desiredRoleIds.map((roleId) => RoleService.getRoleById(roleId, tenantId)))
       : [];
@@ -847,6 +1007,18 @@ router.put("/users/:id/manage", async (req, res: Response) => {
           });
         }
       }
+      if (cleanCashboxId) {
+        await persistCashboxAuditEntry(tx.auditLog ? tx : prisma, {
+          tenantId,
+          branchId,
+          userId: authReq.user?.userId || null,
+          action: "UPDATE",
+          entity: "UserCashboxAssignment",
+          entityId: id,
+          after: { cashboxId: cleanCashboxId },
+          ipAddress: req.ip || null
+        });
+      }
     }, { isolationLevel: "Serializable" });
 
     PermissionService.invalidateUserCache(tenantId, id);
@@ -857,29 +1029,18 @@ router.put("/users/:id/manage", async (req, res: Response) => {
       action: "UPDATE",
       entity: "User",
       entityId: id,
-      after: { username, isActive, branchId, roleIds: desiredRoleIds, overridesCount: desiredOverrides.size, ...(typeof cashboxId === "string" && cashboxId.trim() ? { cashboxId: cashboxId.trim() } : {}) },
+      after: { username, isActive, branchId, roleIds: desiredRoleIds, overridesCount: desiredOverrides.size, ...(cleanCashboxId ? { cashboxId: cleanCashboxId } : {}) },
       ipAddress: req.ip || null
     });
-    const cleanCashboxId = typeof cashboxId === "string" && cashboxId.trim() ? cashboxId.trim() : undefined;
-    if (cleanCashboxId) {
-      await recordRbacAuditLog({
-        tenantId,
-        branchId,
-        userId: authReq.user?.userId || null,
-        action: "UPDATE",
-        entity: "UserCashboxAssignment",
-        entityId: id,
-        after: { cashboxId: cleanCashboxId },
-        ipAddress: req.ip || null
-      });
-    }
     return res.json({
       success: true,
       message: "تم حفظ بيانات الموظف وحالته ودوره وفرعه واستثناءاته في عملية واحدة.",
       data: { id, username, isActive, branchId, ...(cleanCashboxId ? { cashboxId: cleanCashboxId } : {}), roleIds: desiredRoleIds, overrides: Object.fromEntries(desiredOverrides) }
     });
   } catch (error: any) {
-    const status = error?.message === "EMPLOYEE_NOT_FOUND" || error?.message === "EMPLOYEE_MEMBERSHIP_NOT_FOUND" ? 404 :
+    const status = error instanceof CashboxStoreUnavailableError ? 503 :
+      error instanceof CashboxScopeError ? error.status :
+      error?.message === "EMPLOYEE_NOT_FOUND" || error?.message === "EMPLOYEE_MEMBERSHIP_NOT_FOUND" ? 404 :
       error?.message === "LAST_ACTIVE_ADMIN_PROTECTED" ? 409 :
       error?.message === "INVALID_BRANCH_SCOPE" ? 404 : 500;
     return res.status(status).json({ success: false, error: error.message });

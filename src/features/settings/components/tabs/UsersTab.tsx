@@ -292,6 +292,28 @@ export function mapServerEffectivePermissionsToModules(
   };
 }
 
+export function resolveServerEffectivePermissionsPayload(res: any): { ok: boolean; keys: string[] } {
+  if (Array.isArray(res?.data)) {
+    return { ok: true, keys: res.data.filter((k: unknown): k is string => typeof k === 'string') };
+  }
+  if (Array.isArray(res?.permissions)) {
+    return { ok: true, keys: res.permissions.filter((k: unknown): k is string => typeof k === 'string') };
+  }
+  return { ok: false, keys: [] };
+}
+
+export function canSaveUserPermissions(state: {
+  hasServerAuth: boolean;
+  isServerUser: boolean;
+  loading: boolean;
+  error: string | null;
+  loadedFromServer: boolean;
+}): boolean {
+  if (state.loading || Boolean(state.error)) return false;
+  if (state.hasServerAuth && state.isServerUser && !state.loadedFromServer) return false;
+  return true;
+}
+
 export const UsersTab: React.FC = () => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
   const [selectedUser, setSelectedUser] = useState<any>(null);
@@ -496,52 +518,84 @@ export const UsersTab: React.FC = () => {
     branchId: '', branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
   });
   const [modulesPermissions, setModulesPermissions] = useState<Record<string, PermissionSet>>(EMPTY_PERMISSIONS);
+  const [permissionsLoading, setPermissionsLoading] = useState(false);
+  const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
+  const [permissionsLoadedFromServer, setPermissionsLoadedFromServer] = useState(false);
+  const [permissionsReloadNonce, setPermissionsReloadNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    if (!selectedUser) return () => { cancelled = true; };
+    if (!selectedUser) {
+      setPermissionsLoading(false);
+      setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false);
+      return () => { cancelled = true; };
+    }
 
     if (!activeTenantId || !selectedUser.tenantId || selectedUser.tenantId !== activeTenantId) {
       setSelectedUser(null);
       setActiveView('users');
+      setPermissionsLoading(false);
+      setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false);
       return () => { cancelled = true; };
     }
 
     (async () => {
       const authState = useAuthStore.getState();
       const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+      const isServerUser = selectedUser.isServerUser !== false;
       const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || '';
 
-      if (hasServerAuth && selectedUser.id) {
+      if (hasServerAuth && isServerUser && selectedUser.id) {
+        setPermissionsLoading(true);
+        setPermissionsLoadError(null);
+        setPermissionsLoadedFromServer(false);
+        setModulesPermissions(EMPTY_PERMISSIONS);
         try {
           const query = targetBranchId ? `?branchId=${encodeURIComponent(targetBranchId)}` : '';
           const res = await unifiedTransport.get<any>(
             `/api/rbac/users/${encodeURIComponent(selectedUser.id)}/effective-permissions${query}`
           );
-          const effectiveKeys: string[] = Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res?.permissions)
-              ? res.permissions
-              : [];
-          if (!cancelled && effectiveKeys.length > 0) {
-            setModulesPermissions(mapServerEffectivePermissionsToModules(effectiveKeys));
-            return;
+          const parsed = resolveServerEffectivePermissionsPayload(res);
+          if (!parsed.ok) {
+            throw new Error('استجابة صلاحيات غير صالحة من الخادم.');
           }
-        } catch (err) {
-          console.warn('[UsersTab] Failed to load server effective permissions, falling back to local cache:', err);
+          if (!cancelled) {
+            // Empty array from server is authoritative; never fall back to local Dexie cache.
+            setModulesPermissions(mapServerEffectivePermissionsToModules(parsed.keys));
+            setPermissionsLoadedFromServer(true);
+            setPermissionsLoadError(null);
+            setPermissionsLoading(false);
+          }
+        } catch (err: any) {
+          console.warn('[UsersTab] Failed to load server effective permissions (Fail-Closed, no local fallback):', err);
+          if (!cancelled) {
+            setModulesPermissions(EMPTY_PERMISSIONS);
+            setPermissionsLoadedFromServer(false);
+            setPermissionsLoadError(
+              err?.message || 'تعذر تحميل الصلاحيات الحالية من الخادم. تم تعطيل الحفظ لمنع الكتابة فوق صلاحيات الخادم ببيانات قديمة.'
+            );
+            setPermissionsLoading(false);
+          }
         }
+        return;
       }
 
+      setPermissionsLoading(true);
+      setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false);
       const perms = await db.userPermissions
         .where('[tenantId+userId]').equals([activeTenantId, selectedUser.id])
         .first();
       if (!cancelled) {
         setModulesPermissions({ ...EMPTY_PERMISSIONS, ...(perms?.permissions || {}) });
+        setPermissionsLoading(false);
       }
     })();
 
     return () => { cancelled = true; };
-  }, [selectedUser, activeTenantId]);
+  }, [selectedUser, activeTenantId, permissionsReloadNonce]);
 
   const toggleAction = (moduleName: string, action: keyof PermissionSet) => {
     setModulesPermissions((prev) => {
@@ -900,17 +954,44 @@ export const UsersTab: React.FC = () => {
     }
   };
 
+  const authSnapshot = useAuthStore.getState();
+  const isServerAuthoritativePermissions = Boolean(
+    authSnapshot.isAuthenticated && authSnapshot.token && selectedUser?.isServerUser !== false
+  );
+  const canSavePermissionsNow = canSaveUserPermissions({
+    hasServerAuth: Boolean(authSnapshot.isAuthenticated && authSnapshot.token),
+    isServerUser: selectedUser?.isServerUser !== false,
+    loading: permissionsLoading,
+    error: permissionsLoadError,
+    loadedFromServer: permissionsLoadedFromServer
+  });
+
   const handleSavePermissions = async () => {
     if (!selectedUser) return;
     if (!getAuthorizedTenantSession(selectedUser)) return;
 
+    const authState = useAuthStore.getState();
+    const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
+    const isServerUser = selectedUser.isServerUser !== false;
+    if (!canSaveUserPermissions({
+      hasServerAuth,
+      isServerUser,
+      loading: permissionsLoading,
+      error: permissionsLoadError,
+      loadedFromServer: permissionsLoadedFromServer
+    })) {
+      useUIStore.getState().addToast(
+        permissionsLoadError || 'لا يمكن حفظ الصلاحيات قبل اكتمال تحميلها بنجاح من الخادم.',
+        'error'
+      );
+      return;
+    }
+
     try {
-      const authState = useAuthStore.getState();
-      const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
       const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
 
       // Server is the authoritative RBAC source of truth when authenticated.
-      if (hasServerAuth && selectedUser.isServerUser !== false) {
+      if (hasServerAuth && isServerUser) {
         if (!targetBranchId || !selectedUser.username) {
           throw new Error('تعذر تحديد فرع أو اسم المستخدم لحفظ الصلاحيات على الخادم.');
         }
@@ -923,6 +1004,9 @@ export const UsersTab: React.FC = () => {
           branchId: targetBranchId,
           overrides
         });
+        // In server-authoritative mode, do not write local fallback permissions separately.
+        useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+        return;
       }
 
       await db.transaction('rw', db.users, db.userPermissions, async () => {
@@ -1071,10 +1155,34 @@ export const UsersTab: React.FC = () => {
               <div className="min-w-0"><p className="text-xs text-emerald-100">مصفوفة الصلاحيات</p><h3 className="truncate text-sm font-extrabold">المستخدم: {selectedUser?.name || '—'}</h3></div>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={handleSavePermissions} className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-400">حفظ الصلاحيات</button>
-              <button onClick={() => setActiveView('users')} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20"><ArrowRight className="h-4 w-4" /> رجوع</button>
+              <button
+                type="button"
+                onClick={handleSavePermissions}
+                disabled={!canSavePermissionsNow}
+                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                حفظ الصلاحيات
+              </button>
+              <button type="button" onClick={() => setActiveView('users')} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20"><ArrowRight className="h-4 w-4" /> رجوع</button>
             </div>
           </header>
+          {permissionsLoading && (
+            <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
+              جاري تحميل الصلاحيات الفعلية من الخادم...
+            </div>
+          )}
+          {permissionsLoadError && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+              <span>{permissionsLoadError}</span>
+              <button
+                type="button"
+                onClick={() => setPermissionsReloadNonce((n) => n + 1)}
+                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-rose-700"
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {MODULES.map((moduleName) => {
               const perms = modulesPermissions[moduleName] || { read: false, add: false, edit: false, delete: false };
@@ -1085,7 +1193,13 @@ export const UsersTab: React.FC = () => {
                     {(['read', 'add', 'edit', 'delete'] as const).map((action) => (
                       <label key={action} className={`${PERMISSION_MATRIX_OPTION_CLASS} ${perms[action] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'}`}>
                         <span>{{ read: 'قراءة', add: 'إضافة', edit: 'تعديل', delete: 'حذف' }[action]}</span>
-                        <input type="checkbox" checked={!!perms[action]} onChange={() => toggleAction(moduleName, action)} className={PERMISSION_MATRIX_CHECKBOX_CLASS} />
+                        <input
+                          type="checkbox"
+                          disabled={permissionsLoading || Boolean(permissionsLoadError) || (isServerAuthoritativePermissions && !permissionsLoadedFromServer)}
+                          checked={!!perms[action]}
+                          onChange={() => toggleAction(moduleName, action)}
+                          className={PERMISSION_MATRIX_CHECKBOX_CLASS}
+                        />
                       </label>
                     ))}
                   </div>
