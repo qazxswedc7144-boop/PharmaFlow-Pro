@@ -9,6 +9,7 @@ import { ExportService } from '@/services/data/exportService';
 import { Sale, Purchase, UnifiedInvoice } from '@/types';
 import { FixedSizeList as List } from 'react-window';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { calculateRunningBalances, resolveInvoiceItemProductId } from '../utils/reportCalculations';
 
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -17,7 +18,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     SaleID: inv.id,
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
-    totalCost: inv.subtotal * 0.7, // COGS estimate
+    totalCost: inv.totalCost ?? 0,
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
@@ -48,6 +49,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
   const { products } = useInventory();
+  const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product])), [products]);
   const branchScope = getReportBranchScope();
 
   useEffect(() => {
@@ -65,8 +67,8 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         // Map Sales
         sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
           sale.items.forEach(item => {
-            const pId = item.product_id || item.id;
-            const prod = products.find(p => p.id === pId);
+            const pId = resolveInvoiceItemProductId(item);
+            const prod = pId ? productMap.get(pId) : undefined;
             allMovements.push({
               productId: pId,
               date: sale.date || (sale as any).timestamp,
@@ -83,8 +85,8 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         // Map Purchases
         purchases.filter(p => p.invoiceStatus === 'POSTED').forEach(purchase => {
           purchase.items.forEach(item => {
-            const pId = item.product_id || item.id;
-            const prod = products.find(p => p.id === pId);
+            const pId = resolveInvoiceItemProductId(item);
+            const prod = pId ? productMap.get(pId) : undefined;
             const isReturn = (purchase as any).isReturn || (purchase as any).invoiceType === 'مرتجع';
             allMovements.push({
               productId: pId,
@@ -103,12 +105,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         allMovements.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
         // Calculate running balance per item
-        const balances: Record<string, number> = {};
-        const finalMovements = allMovements.map(m => {
-          if (!balances[m.itemName]) balances[m.itemName] = 0;
-          balances[m.itemName] += m.qty;
-          return { ...m, balance: balances[m.itemName] };
-        });
+        const finalMovements = calculateRunningBalances(allMovements);
 
         setMovements(finalMovements.reverse());
       } catch (error) {
@@ -119,7 +116,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     };
 
     fetchData();
-  }, [products, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
+  }, [products, productMap, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return movements.filter(m => {
