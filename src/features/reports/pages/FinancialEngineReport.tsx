@@ -397,7 +397,8 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
       
       {/* 1. Top Enterprise Control Header */}
       <header className="bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700 px-2 sm:px-4 py-3 shrink-0 z-40 shadow-xs print:hidden">
-        <div className="w-full flex flex-col gap-3">\n        <div className="w-full flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="w-full flex flex-col gap-3">
+        <div className="w-full flex flex-col md:flex-row md:items-center justify-between gap-3">
           
           {/* Title and Navigation Back Button */}
           <div className="flex items-center gap-3">
@@ -684,7 +685,6 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
                       if (activeTab !== item.id) {
                         setReportData(null);
                         setActiveTab(item.id);
-                        setSearchTerm("");
                       }
                     }}
                     className={`w-full flex items-start text-right p-2.5 rounded-xl transition-all ${
