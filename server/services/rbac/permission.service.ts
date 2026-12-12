@@ -158,7 +158,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
   // Platform Owner is a global identity, not a tenant role.
   PLATFORM_OWNER: [],
   TENANT_ADMIN: ENTERPRISE_PERMISSIONS
-    .filter(({ key, module }) => module !== 'platform' && key !== 'system.admin_reset')
+    .filter(({ key, module }) => module !== 'platform' && key !== 'system.admin_reset' && key !== 'inventory.return.cost.override')
     .map(({ key }) => key),
   ADMIN: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
@@ -211,7 +211,7 @@ export class PermissionService {
   /** Tenant role catalog excludes platform control-plane and emergency permissions. */
   static getTenantPermissions(): StandardPermission[] {
     return ENTERPRISE_PERMISSIONS.filter(({ key, module }) =>
-      module !== 'platform' && key !== 'system.admin_reset' && key !== 'inventory.return.cost.override'
+      module !== 'platform' && key !== 'system.admin_reset'
     );
   }
 
