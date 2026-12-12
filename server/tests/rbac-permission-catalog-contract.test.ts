@@ -30,9 +30,19 @@ describe("unified RBAC permission catalog contract", () => {
       "partners.partner.delete",
       "users.branch.assign",
       "purchases.return.create",
-      "inventory.return.cost.override"
     ]) {
       expect(tenantKeys, `missing canonical permission: ${key}`).toContain(key);
+    }
+  });
+
+  it("registers the exceptional FIFO cost override without granting it by default", () => {
+    expect(PermissionService.getAllPermissions().map(({ key }) => key)).toContain("inventory.return.cost.override");
+    expect(tenantKeys).not.toContain("inventory.return.cost.override");
+    for (const permissions of Object.values(SYSTEM_ROLE_PERMISSIONS)) {
+      expect(permissions).not.toContain("inventory.return.cost.override");
+    }
+    for (const permissions of Object.values(ROLE_PERMISSIONS)) {
+      expect(permissions).not.toContain("inventory.return.cost.override");
     }
   });
 
