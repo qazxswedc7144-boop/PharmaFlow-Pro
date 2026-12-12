@@ -19,6 +19,8 @@ import {
   ReportSyncMetadata,
   ExportFormat,
   isValidReportDateRange,
+  filterReportRows,
+  scheduleDebouncedReportSearch,
   REPORT_SEARCH_DEBOUNCE_MS
 } from "../services/enterpriseReportingService";
 import { auditLogService } from "@/services/audit/auditLog";
@@ -264,8 +266,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
       searchDebounceInitialized.current = true;
       return;
     }
-    const timer = window.setTimeout(() => fetchReportData(), REPORT_SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
+    return scheduleDebouncedReportSearch(() => fetchReportData(), REPORT_SEARCH_DEBOUNCE_MS);
   }, [searchTerm]);
 
   // Cache Clear Handler
@@ -793,11 +794,7 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
   // 1. Trial Balance (ميزان المراجعة)
   if (activeTab === 'trial-balance') {
     const rows = Array.isArray(data) ? data : (data?.accounts || []);
-    const filtered = rows.filter((r: any) => 
-      !searchTerm || 
-      (r.name && r.name.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (r.code && r.code.includes(searchTerm))
-    );
+    const filtered = filterReportRows(rows, searchTerm);
 
     const totalDebit = filtered.reduce((acc: number, r: any) => acc + (Number(r.endingDebit) || 0), 0);
     const totalCredit = filtered.reduce((acc: number, r: any) => acc + (Number(r.endingCredit) || 0), 0);
@@ -929,11 +926,7 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
 
   // 4. Default / Generic Table View
   const rows = Array.isArray(data) ? data : (data?.rows || data?.items || data?.records || []);
-  const filtered = rows.filter((r: any) => {
-    if (!searchTerm) return true;
-    const str = JSON.stringify(r).toLowerCase();
-    return str.includes(searchTerm.toLowerCase());
-  });
+  const filtered = filterReportRows(rows, searchTerm);
 
   if (filtered.length === 0) {
     return (
