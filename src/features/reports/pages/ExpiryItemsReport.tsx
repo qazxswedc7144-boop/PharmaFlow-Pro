@@ -83,6 +83,7 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     filename: "ExpiryReport",
     meta: {},
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: sourceStatus === 'ready',
     addToast
   });
 
