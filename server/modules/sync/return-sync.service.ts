@@ -2,7 +2,7 @@ export interface NormalizedReturnItem {
   productId: string;
   qty: number;
   unitPrice: number;
-  unitCost: number;
+  unitCost?: number;
 }
 
 export interface NormalizedSalesReturn {
@@ -23,7 +23,7 @@ export interface NormalizedPurchaseReturn {
 
 type RawReturnPayload = Record<string, any>;
 
-function normalizeItems(rawItems: unknown): NormalizedReturnItem[] {
+function normalizeItems(rawItems: unknown, allowMissingCost: boolean): NormalizedReturnItem[] {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new Error("RETURN_ITEMS_REQUIRED");
   }
@@ -43,6 +43,10 @@ function normalizeItems(rawItems: unknown): NormalizedReturnItem[] {
       throw new Error("RETURN_UNIT_PRICE_INVALID");
     }
     // Inventory valuation must never be inferred from the commercial return price.
+    if (unitCost === undefined || Number.isNaN(unitCost)) {
+      if (!allowMissingCost) throw new Error("RETURN_COST_BASIS_REQUIRED");
+      return { productId, qty, unitPrice, unitCost: undefined };
+    }
     if (!Number.isFinite(unitCost) || unitCost <= 0) {
       throw new Error("RETURN_COST_BASIS_REQUIRED");
     }
@@ -51,7 +55,7 @@ function normalizeItems(rawItems: unknown): NormalizedReturnItem[] {
   });
 }
 
-function normalizeCommon(payload: unknown) {
+function normalizeCommon(payload: unknown, allowMissingCost: boolean) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("RETURN_PAYLOAD_INVALID");
   }
@@ -62,7 +66,7 @@ function normalizeCommon(payload: unknown) {
   if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
     throw new Error("RETURN_TOTAL_INVALID");
   }
-  return { data, returnId, totalAmount, items: normalizeItems(data.items) };
+  return { data, returnId, totalAmount, items: normalizeItems(data.items, allowMissingCost) };
 }
 
 /**
@@ -71,8 +75,9 @@ function normalizeCommon(payload: unknown) {
  */
 export class ReturnSyncService {
   static normalizeSalesReturn(payload: unknown): NormalizedSalesReturn {
-    const { data, returnId, totalAmount, items } = normalizeCommon(payload);
-    const originalSaleId = String(data.originalSaleId ?? data.originalInvoiceId ?? "").trim();
+    const raw = payload && typeof payload === "object" ? payload as RawReturnPayload : {};
+    const originalSaleId = String(raw.originalSaleId ?? raw.originalInvoiceId ?? "").trim();
+    const { data, returnId, totalAmount, items } = normalizeCommon(payload, Boolean(originalSaleId));
     const customerId = String(data.customerId ?? data.partnerId ?? "").trim();
     return {
       returnId,
@@ -84,8 +89,9 @@ export class ReturnSyncService {
   }
 
   static normalizePurchaseReturn(payload: unknown): NormalizedPurchaseReturn {
-    const { data, returnId, totalAmount, items } = normalizeCommon(payload);
-    const originalPurchaseId = String(data.originalPurchaseId ?? "").trim();
+    const raw = payload && typeof payload === "object" ? payload as RawReturnPayload : {};
+    const originalPurchaseId = String(raw.originalPurchaseId ?? "").trim();
+    const { data, returnId, totalAmount, items } = normalizeCommon(payload, Boolean(originalPurchaseId));
     const supplierId = String(data.supplierId ?? data.partnerId ?? "").trim();
     return {
       returnId,
