@@ -141,6 +141,7 @@ export class ReturnPostingService {
     const { tx, tenantId, branchId, returnId, userId, userRole, originalSaleId, items, payload } = params;
     const rows: any[] = [];
     const overrideAudits: any[] = [];
+    const processedOriginalLines = new Set<string>();
     let totalCost = ZERO;
 
     if (!originalSaleId) {
@@ -193,6 +194,8 @@ export class ReturnPostingService {
       );
       if (candidates.length !== 1) fail("ORIGINAL_SALE_LINE_AMBIGUOUS_OR_NOT_FOUND");
       const sourceItem = candidates[0];
+      if (processedOriginalLines.has(sourceItem.id)) fail("DUPLICATE_ORIGINAL_SALE_RETURN_LINE");
+      processedOriginalLines.add(sourceItem.id);
       const consumptions = await tx.fifoConsumption.findMany({
         where: {
           tenantId, branchId, productId: item.productId,
