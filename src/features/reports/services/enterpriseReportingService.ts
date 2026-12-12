@@ -168,7 +168,7 @@ const REPORT_PDF_MAPPERS: Record<ReportType, (data: any) => ReportPdfTable> = {
   "balance-sheet": data => mapFinancialSummary(data, [
     ["إجمالي الأصول",["assets","totalAssets"]],
     ["إجمالي الالتزامات",["liabilities","totalLiabilities"]],
-    ["حقوق الملكية",["equity","totalEquity"],true]
+    ["حقوق الملكية",["equity","totalEquity"]]
   ]),
   "cash-flow": data => mapPdfFields(data,
     ["date","category","description","amount","balance"],["التاريخ","التصنيف","البيان","القيمة","الرصيد"],
