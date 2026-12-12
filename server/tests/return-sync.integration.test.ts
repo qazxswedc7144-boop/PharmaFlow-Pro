@@ -269,6 +269,41 @@ definePostgresHttpSuite(
       expect(audit?.after).toContain("inventory.return.cost.override");
       expect(audit?.after).toContain("Physical return verified by manager");
       expect(audit?.after).toContain(ctx.userId);
+
+      // Legacy linked sale with no server FIFO consumption provenance must use
+      // the same explicit override permission and create a second audit record.
+      const legacySaleId = randomUUID();
+      const legacySaleItemId = randomUUID();
+      await ctx.prisma.invoice.create({
+        data: {
+          id: legacySaleId, invoiceNumber: `LEGACY-SALE-${raw.suffix}`, date: new Date(),
+          type: "SALE", partnerId: customer.id, partnerType: "CUSTOMER",
+          subtotalAmount: 8, totalAmount: 8, status: "CONFIRMED",
+          paymentStatus: "UNPAID", documentStatus: "POSTED",
+          branchId: ctx.branchId, tenantId: ctx.tenantId
+        }
+      });
+      await ctx.prisma.invoiceItem.create({
+        data: {
+          id: legacySaleItemId, invoiceId: legacySaleId, tenantId: ctx.tenantId,
+          productId: product.id, qty: 1, price: 8, cost: 3, total: 8
+        }
+      });
+      const linkedOverrideId = randomUUID();
+      const linkedOverride = await pushReturn(ctx, {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "SALES_RETURN",
+        returnId: linkedOverrideId,
+        payload: {
+          returnId: linkedOverrideId, originalSaleId: legacySaleId, customerId: customer.id,
+          totalAmount: 8, paymentStatus: "CASH", costApprovalReason: "Legacy FIFO provenance missing",
+          items: [{ productId: product.id, originalItemId: legacySaleItemId, qty: 1, unitPrice: 8, unitCost: 3 }]
+        }
+      });
+      expect(linkedOverride.result?.status).toBe("SUCCESS");
+      const linkedOverrideAudit = await ctx.prisma.auditLog.findFirst({
+        where: { tenantId: ctx.tenantId, entity: "ReturnCostOverride", entityId: linkedOverrideId }
+      });
+      expect(linkedOverrideAudit?.after).toContain("Legacy FIFO provenance missing");
     });
 
     it("rolls back FIFO depletion, invoice, journal and idempotency on variance-account conflict; rejects cross-tenant source references", async () => {
