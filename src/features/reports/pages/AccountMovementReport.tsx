@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
 import { useUI, useAccounting } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { Badge } from '@/components/shared/SharedUI';
 import { Hash, ArrowUpRight, ArrowDownLeft, Wallet, CreditCard } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
@@ -15,7 +16,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", accountId: "" });
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const { accounts } = useAccounting();
   const branchScope = getReportBranchScope();
 
@@ -87,6 +88,16 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير حركة الحسابات",
+    columns: ["التاريخ", "المرجع", "النوع", "الحساب", "المبلغ", "الرصيد"],
+    rows: filteredData.map(d => [d.date, d.ref, d.type, d.accountName, d.amount, d.balanceAfter]),
+    filename: "AccountMovementReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="حركة الحسابات"
@@ -109,6 +120,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         filteredData.map(d => [d.date, d.ref, d.type, d.accountName, d.amount, d.balanceAfter]),
         "AccountMovementReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       <div className="flex-1 flex flex-col bg-white overflow-hidden">
