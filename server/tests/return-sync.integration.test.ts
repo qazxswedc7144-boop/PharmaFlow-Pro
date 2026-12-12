@@ -176,6 +176,21 @@ definePostgresHttpSuite(
       });
       expect(mismatch.result).toMatchObject({ status: "REJECTED", errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH" });
       expect(await ctx.prisma.journalEntry.count({ where: { tenantId: ctx.tenantId, sourceId: returnId } })).toBe(1);
+
+      const overReturnId = randomUUID();
+      const overReturn = await pushReturn(ctx, {
+        ...options,
+        returnId: overReturnId,
+        idempotencyKey: randomUUID(),
+        payload: {
+          ...payload, returnId: overReturnId, invoiceNumber: `RET-SALE-OVER-${raw.suffix}`,
+          totalAmount: 20,
+          items: [{ productId: product.id, originalItemId: sale.saleItemId, qty: 2, unitPrice: 10 }]
+        }
+      });
+      expect(overReturn.result?.status).toBe("REJECTED");
+      expect(overReturn.result?.errorCode).toBe("SALES_RETURN_EXCEEDS_UNRETURNED_FIFO_QUANTITY");
+      expect(await ctx.prisma.invoice.findFirst({ where: { id: overReturnId, tenantId: ctx.tenantId } })).toBeNull();
     });
 
     it("derives purchase return cost from the specific source FIFO layer and posts price variance without touching COGS", async () => {
@@ -228,6 +243,20 @@ definePostgresHttpSuite(
       const unlinkedVariance = unlinkedJournal?.lines.find((line: any) => line.account.code === "509901");
       expect(Number(unlinkedVariance?.credit)).toBeCloseTo(2, 4);
       expect(await ctx.prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantId } }).then((row: any) => row.stockQuantity)).toBe(0);
+
+      const exhaustedLayerReturnId = randomUUID();
+      const exhaustedLayer = await pushReturn(ctx, {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "PURCHASE_RETURN",
+        returnId: exhaustedLayerReturnId,
+        payload: {
+          returnId: exhaustedLayerReturnId, supplierId: receipt.supplier.id,
+          invoiceNumber: `RET-PUR-EXHAUSTED-${raw.suffix}`, totalAmount: 6, paymentStatus: "UNPAID",
+          items: [{ productId: product.id, inventoryLayerId: receipt.layer.id, qty: 1, unitPrice: 6 }]
+        }
+      });
+      expect(exhaustedLayer.result?.status).toBe("REJECTED");
+      expect(exhaustedLayer.result?.errorCode).toBe("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
+      expect(await ctx.prisma.invoice.findFirst({ where: { id: exhaustedLayerReturnId, tenantId: ctx.tenantId } })).toBeNull();
     });
 
     it("fails closed for unlinked sales cost override until the independent permission is explicitly granted and audited", async () => {
