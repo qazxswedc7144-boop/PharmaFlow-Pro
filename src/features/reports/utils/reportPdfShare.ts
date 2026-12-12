@@ -8,6 +8,7 @@ export interface ReportPdfShareInput {
   filename: string;
   meta?: ReportPdfMeta;
   scopeKey?: string;
+  enabled?: boolean;
   addToast: (message: string, type: 'success' | 'info' | 'error') => void;
 }
 
@@ -83,6 +84,7 @@ export function useReportPdfShare(input: ReportPdfShareInput): () => void {
       addToast: (message, type) => addToastRef.current(message, type)
     });
     controllerRef.current = controller;
+    if (stableInput.enabled === false) return () => { controller.invalidate(); if (controllerRef.current === controller) controllerRef.current = null; };
     void controller.prepare().catch(error => {
       controller.invalidate();
       addToastRef.current(
