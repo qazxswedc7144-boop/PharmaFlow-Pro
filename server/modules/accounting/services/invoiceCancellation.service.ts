@@ -24,10 +24,10 @@ function fail(code: string, message = code): never {
 }
 
 export class InvoiceCancellationService {
-  private static async assertOpenPeriod(tx: Prisma.TransactionClient, tenantId: string, invoiceDate: Date): Promise<void> {
+  private static async assertOpenPeriod(tx: Prisma.TransactionClient, tenantId: string, postingDate: Date): Promise<void> {
     const periods = await tx.$queryRaw<Array<{ id: string; isLocked: boolean }>>(
       Prisma.sql`SELECT id, "isLocked" FROM "accounting_periods"
-        WHERE "tenantId" = ${tenantId} AND "startDate" <= ${invoiceDate} AND "endDate" >= ${invoiceDate}
+        WHERE "tenantId" = ${tenantId} AND "startDate" <= ${postingDate} AND "endDate" >= ${postingDate}
         ORDER BY "startDate" DESC FOR UPDATE`
     );
     if (periods.length === 0) fail("ACCOUNTING_PERIOD_NOT_CONFIGURED");
@@ -220,7 +220,9 @@ export class InvoiceCancellationService {
       };
     }
 
-    await this.assertOpenPeriod(tx, tenantId, invoice.date);
+    // The reversal is a new accounting event: validate and persist it on the same server timestamp.
+    const cancellationDate = new Date();
+    await this.assertOpenPeriod(tx, tenantId, cancellationDate);
     const originalJournal = await tx.journalEntry.findFirst({
       where: { sourceId: invoice.id, sourceType: "INVOICE", tenantId, branchId, status: "POSTED" },
       include: { lines: true }
@@ -251,7 +253,7 @@ export class InvoiceCancellationService {
     );
     const reversalJournal = await tx.journalEntry.create({
       data: {
-        date: new Date(), sourceId: invoice.id, sourceType: "INVOICE_REVERSAL",
+        date: cancellationDate, sourceId: invoice.id, sourceType: "INVOICE_REVERSAL",
         referenceId: invoice.invoiceNumber, status: "POSTED",
         description: `عكس قيد فاتورة ${invoice.invoiceNumber}`,
         debitTotal: reversalDebit, creditTotal: reversalCredit,

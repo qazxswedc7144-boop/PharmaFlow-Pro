@@ -1000,11 +1000,53 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     });
   }
 
+  it("rejects cancellation in a locked cancellation-date period and succeeds after it is reopened", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "period-cancel");
+    const seeded = await seedPostedInvoice(ctx, "SALE");
+
+    const locked = await request(ctx, "/api/accounting/periods/CI-DEFAULT-A/lock", {
+      method: "PATCH",
+      token: ctx.tokenA
+    });
+    expect(locked.status, JSON.stringify(locked.body)).toBe(200);
+
+    try {
+      const rejected = await cancel(ctx, deviceId, seeded.invoice.id);
+      expect(rejected.status).toBe(400);
+      expect(rejected.body.results?.[0]?.errorCode).toBe("ACCOUNTING_PERIOD_LOCKED");
+      expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CONFIRMED");
+      expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(0);
+      expect(await prisma.inventoryMovement.count({
+        where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" }
+      })).toBe(0);
+    } finally {
+      const unlocked = await request(ctx, "/api/accounting/periods/CI-DEFAULT-A/unlock", {
+        method: "PATCH",
+        token: ctx.tokenA
+      });
+      expect(unlocked.status, JSON.stringify(unlocked.body)).toBe(200);
+    }
+
+    const cancellationStartedAt = Date.now();
+    const accepted = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    expect(accepted.body.results?.[0]?.status).toBe("SUCCESS");
+    const reversal = await prisma.journalEntry.findFirst({
+      where: { reversalOfId: seeded.journal.id }
+    });
+    expect(reversal).toBeTruthy();
+    expect(reversal!.date.getTime()).toBeGreaterThanOrEqual(cancellationStartedAt);
+    expect(reversal!.date.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
   it("cancels a POSTED SALE once, reverses FIFO and journal, and preserves original records", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
     const deviceId = await setupDevice(ctx, "sale");
     const seeded = await seedPostedInvoice(ctx, "SALE");
+    const customerBalanceBefore = Number(seeded.customer?.balance ?? 0);
     const beforeStock = (await prisma.product.findUnique({ where: { id: ctx.productAId } }))!.stockQuantity;
 
     const response = await cancel(ctx, deviceId, seeded.invoice.id);
@@ -1023,6 +1065,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(1);
     expect((await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))?.quantityRemaining).toBe(5);
     expect((await prisma.product.findUnique({ where: { id: ctx.productAId } }))?.stockQuantity).toBe(beforeStock + 1);
+    const customerAfterCancellation = await prisma.customer.findUnique({ where: { id: seeded.customer!.id } });
+    expect(Number(customerAfterCancellation?.balance)).toBe(customerBalanceBefore);
     expect(await prisma.fifoConsumption.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE" } })).toBe(1);
     expect(await prisma.syncEvent.findFirst({
       where: { tenantId: ctx.tenantAId, entityType: "INVOICE", entityId: seeded.invoice.id, eventType: "CANCEL" }
@@ -1046,6 +1090,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     const { prisma } = await import("../database/prisma.js");
     const deviceId = await setupDevice(ctx, "purchase");
     const seeded = await seedPostedInvoice(ctx, "PURCHASE");
+    const supplierBalanceBefore = Number(seeded.supplier?.balance ?? 0);
     const beforeStock = (await prisma.product.findUnique({ where: { id: ctx.productAId } }))!.stockQuantity;
 
     const response = await cancel(ctx, deviceId, seeded.invoice.id);
@@ -1054,6 +1099,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CANCELLED");
     expect((await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))?.quantityRemaining).toBe(0);
     expect((await prisma.product.findUnique({ where: { id: ctx.productAId } }))?.stockQuantity).toBe(beforeStock - 2);
+    const supplierAfterCancellation = await prisma.supplier.findUnique({ where: { id: seeded.supplier!.id } });
+    expect(Number(supplierAfterCancellation?.balance)).toBe(supplierBalanceBefore);
     expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE" } })).toBe(1);
     expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(1);
     expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(1);
