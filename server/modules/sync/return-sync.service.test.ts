@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ReturnSyncService } from "./return-sync.service.js";
+import { SyncIdempotencyService } from "./sync-idempotency.service.js";
 
 describe("ReturnSyncService contract normalization", () => {
   it("accepts a sales return without originalSaleId and keeps custom unitPrice separate from unitCost", () => {
@@ -69,4 +70,39 @@ describe("ReturnSyncService contract normalization", () => {
     expect(result.items[0].unitCost).toBeUndefined();
   });
 
+});
+
+describe("Return sync idempotency replay safety", () => {
+  it("rejects a reused idempotency key when the payload hash differs", () => {
+    const result = SyncIdempotencyService.resolveReplay("mutation-1", {
+      isDuplicate: true,
+      isPayloadMismatch: true,
+      previousResult: { mutationId: "mutation-1", status: "SUCCESS", success: true }
+    });
+
+    expect(result).toMatchObject({
+      id: "mutation-1",
+      mutationId: "mutation-1",
+      status: "REJECTED",
+      success: false,
+      errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH"
+    });
+  });
+
+  it("returns an exact replay as a duplicate without reapplying it", () => {
+    const result = SyncIdempotencyService.resolveReplay("mutation-2", {
+      isDuplicate: true,
+      isPayloadMismatch: false,
+      previousResult: { mutationId: "mutation-2", status: "SUCCESS", success: true }
+    });
+
+    expect(result).toMatchObject({ mutationId: "mutation-2", status: "DUPLICATE", success: true });
+  });
+
+  it("does not classify a new key as a replay", () => {
+    expect(SyncIdempotencyService.resolveReplay("mutation-3", {
+      isDuplicate: false,
+      isPayloadMismatch: false
+    })).toBeNull();
+  });
 });
