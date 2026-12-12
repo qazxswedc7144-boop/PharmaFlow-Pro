@@ -256,7 +256,8 @@ export class SyncIdempotencyService {
     idempotencyKey: string,
     payload: unknown,
     result: PerMutationResult,
-    tx?: any
+    tx?: any,
+    atomicClaim = false
   ): Promise<void> {
     const scopedKey = this.getScopedKey(tenantId, deviceId, idempotencyKey);
     const now = Date.now();
@@ -290,16 +291,17 @@ export class SyncIdempotencyService {
       expiresAt: new Date(expiresAt)
     };
 
-    if (tx) {
-      // Unique-key conflicts must abort the enclosing business transaction;
-      // silently swallowing this error could commit stock or journals twice.
+    if (tx && atomicClaim) {
+      // Return mutations use a unique insert in the same transaction as stock,
+      // invoice and journal writes. The processor serializes their key first.
       await tx.idempotencyKey.create({ data });
       return;
     }
 
     this.store.set(scopedKey, record);
     try {
-      await prisma.idempotencyKey.upsert({
+      const client = tx || prisma;
+      await client.idempotencyKey.upsert({
         where: { tenantId_key: { tenantId, key: scopedKey } },
         create: data,
         update: {
