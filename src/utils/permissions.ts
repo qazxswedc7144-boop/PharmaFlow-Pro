@@ -162,6 +162,8 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     'purchases.invoice.delete',
     'purchases.invoice.approve',
     'purchases.invoice.export',
+    'purchases.return.create',
+    'purchases.return.create',
     'inventory.product.view',
     'inventory.product.create',
     'inventory.product.update',
