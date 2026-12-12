@@ -3,6 +3,7 @@ import { db } from '@/core/db';
 import { useUI, useInventory } from '@/contexts/AppContext';
 import { useReportContext } from '@/contexts/ReportContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { ShoppingBag, DollarSign, Package, TrendingUp } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Purchase, UnifiedInvoice } from '@/types';
@@ -30,7 +31,7 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [productIdFilter, setProductIdFilter] = useState("");
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const { products } = useInventory();
   const branchScope = getReportBranchScope();
 
@@ -92,6 +93,16 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير المبيعات حسب الصنف",
+    columns: ["اسم الصنف", "الكمية المشتراة", "إجمالي التكلفة"],
+    rows: filteredData.map(d => [d.name, d.qty, d.total.toLocaleString()]),
+    filename: "PurchasesByItemReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="المشتريات حسب الصنف"
@@ -114,6 +125,7 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         filteredData.map(d => [d.name, d.qty, d.total.toLocaleString()]),
         "PurchasesByItemReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       <div className="flex flex-col w-full">
