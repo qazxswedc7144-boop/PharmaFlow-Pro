@@ -77,7 +77,8 @@ export class SyncIdempotencyService {
     tenantId: string,
     deviceId: string,
     idempotencyKey: string,
-    currentPayload: unknown
+    currentPayload: unknown,
+    tx?: any
   ): Promise<{
     isDuplicate: boolean;
     isPayloadMismatch: boolean;
@@ -86,12 +87,14 @@ export class SyncIdempotencyService {
     const scopedKey = this.getScopedKey(tenantId, deviceId, idempotencyKey);
     
     // 1. Check in-memory first for high-speed local hits
-    let existing = this.store.get(scopedKey);
+    let existing = tx ? undefined : this.store.get(scopedKey);
 
-    // 2. Fallback to Database for cross-instance and durability
+    // Transactional checks bypass process memory and read through the same
+    // Prisma transaction that owns the return/invoice/journal writes.
     if (!existing) {
       try {
-        const dbKey = await prisma.idempotencyKey.findUnique({
+        const client = tx || prisma;
+        const dbKey = await client.idempotencyKey.findUnique({
           where: {
             tenantId_key: {
               tenantId,
@@ -112,9 +115,10 @@ export class SyncIdempotencyService {
             createdAt: dbKey.createdAt.getTime(),
             expiresAt: dbKey.expiresAt.getTime()
           };
-          this.store.set(scopedKey, existing);
+          if (!tx) this.store.set(scopedKey, existing);
         }
       } catch (err) {
+        if (tx) throw err;
         console.warn("[SyncIdempotency] Database lookup failed:", err);
       }
     }
@@ -271,30 +275,30 @@ export class SyncIdempotencyService {
       expiresAt: expiresAt
     };
 
-    // 1. Memory update
-    this.store.set(scopedKey, record);
+    const data = {
+      key: scopedKey,
+      tenantId,
+      requestHash: payloadHash,
+      endpoint: "sync_mutation",
+      requestMethod: "POST",
+      responseBody: record.result as any,
+      responseStatus: 200,
+      processing: false,
+      expiresAt: new Date(expiresAt)
+    };
 
-    // 2. Database update
-    const client = tx || prisma;
+    if (tx) {
+      // Unique-key conflicts must abort the enclosing business transaction;
+      // silently swallowing this error could commit stock or journals twice.
+      await tx.idempotencyKey.create({ data });
+      return;
+    }
+
+    this.store.set(scopedKey, record);
     try {
-      await client.idempotencyKey.upsert({
-        where: {
-          tenantId_key: {
-            tenantId,
-            key: scopedKey
-          }
-        },
-        create: {
-          key: scopedKey,
-          tenantId,
-          requestHash: payloadHash,
-          endpoint: "sync_mutation",
-          requestMethod: "POST",
-          responseBody: record.result as any,
-          responseStatus: 200,
-          processing: false,
-          expiresAt: new Date(expiresAt)
-        },
+      await prisma.idempotencyKey.upsert({
+        where: { tenantId_key: { tenantId, key: scopedKey } },
+        create: data,
         update: {
           responseBody: record.result as any,
           processing: false,
