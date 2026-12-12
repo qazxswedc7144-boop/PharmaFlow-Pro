@@ -527,14 +527,9 @@ export class ReturnPostingService {
       lines
     });
 
-    if (!isCash) {
-      if (isSales) {
-        await tx.customer.update({ where: { id: partnerId, tenantId }, data: { balance: { decrement: settlementAmount } } });
-      } else {
-        await tx.supplier.update({ where: { id: partnerId, tenantId }, data: { balance: { decrement: settlementAmount } } });
-      }
-    }
-
+    // Partner subledger balances are intentionally not mutated here: the
+    // existing server invoice-posting path does not maintain those projections.
+    // The authoritative chart-of-accounts balances are updated by postJournal().
     await tx.auditLog.create({
       data: {
         userId, action: "POST_JOURNAL", entity: "Invoice", entityId: returnId,
