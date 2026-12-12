@@ -19,7 +19,7 @@ const KNOWN_ENTITIES = new Set([
   "INVOICE", "SALE", "PURCHASE", "PRODUCT", "PAYMENT", "VOUCHER", "JOURNAL_ENTRY", 
   "INVENTORY_MOVEMENT", "STOCK_ADJUSTMENT", "INVENTORY_BATCH", 
   "BRANCH_TRANSFER", "STOCK_TRANSFER", "TRANSFER", "CUSTOMER", 
-  "SUPPLIER", "SETTINGS", "DEVICE"
+  "SUPPLIER", "SETTINGS", "DEVICE", "SALES_RETURN", "PURCHASE_RETURN"
 ]);
 
 class SyncMutationRollbackError extends Error {
@@ -55,6 +55,8 @@ export class SyncProcessorService {
       "SALE:UPDATE": "sales.invoice.update",
       "SALE:POST": "sales.invoice.approve",
       "SALE:DELETE": "sales.invoice.delete",
+      "SALES_RETURN:CREATE": "sales.refund",
+      "PURCHASE_RETURN:CREATE": "purchases.return.create",
       "PURCHASE:CREATE": "purchases.invoice.create",
       "PRODUCT:CREATE": "inventory.product.create",
       "PRODUCT:UPDATE": "inventory.product.update",
@@ -437,6 +439,28 @@ export class SyncProcessorService {
           success: false,
           errorCode,
           message: err?.message || "Voucher posting failed"
+        });
+      }
+    }
+
+    if (upperEntity === "SALES_RETURN" || upperEntity === "PURCHASE_RETURN") {
+      if (operation !== "CREATE") {
+        return {
+          id: mutationId, mutationId, status: "REJECTED", success: false,
+          errorCode: "RETURN_OPERATION_NOT_SUPPORTED",
+          message: "Return sync accepts CREATE only."
+        };
+      }
+      try {
+        const { ReturnPostingService } = await import("./return-posting.service.js");
+        return await ReturnPostingService.execute({
+          mutation, tenantId, branchId, userId: params.userId, userRole, tx, version
+        });
+      } catch (err: any) {
+        const errorCode = this.extractDomainErrorCode(err) || "RETURN_POSTING_FAILED";
+        throw new SyncMutationRollbackError({
+          id: mutationId, mutationId, status: errorCode === "RETURN_COST_OVERRIDE_FORBIDDEN" ? "UNAUTHORIZED" : "REJECTED",
+          success: false, errorCode, message: err?.message || "Return posting failed."
         });
       }
     }
