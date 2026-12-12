@@ -9,6 +9,7 @@ import { ExportService } from '@/services/data/exportService';
 import { Purchase, Sale, UnifiedInvoice } from '@/types';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
 import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection, resolveInvoiceItemProductId } from '../utils/reportCalculations';
+import { isInvoiceCancelled, isInvoicePosted } from '../utils/invoiceStatus';
 
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -17,7 +18,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     SaleID: inv.id,
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
-    InvoiceStatus: inv.documentStatus,
+    InvoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     items: inv.items,
     finalTotal: inv.finalTotal,
     date: inv.date
@@ -30,7 +31,7 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
     purchase_id: inv.id,
     supplierId: inv.partnerId,
     supplierName: inv.partnerName,
-    invoiceStatus: inv.documentStatus,
+    invoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     totalAmount: inv.finalTotal,
     status: inv.financialStatus === 'Paid' ? 'PAID' : 'UNPAID',
@@ -91,7 +92,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           };
         });
 
-        purchases.filter(p => p.invoiceStatus === 'POSTED').forEach(purchase => {
+        purchases.filter(isInvoicePosted).forEach(purchase => {
           const pDate = purchase.date || (purchase as any).timestamp;
           const matchesFrom = !dateFilter.from || pDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || pDate <= dateFilter.to;
@@ -106,7 +107,7 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           }
         });
 
-        sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
+        sales.filter(isInvoicePosted).forEach(sale => {
           const sDate = sale.date || (sale as any).timestamp;
           const matchesFrom = !dateFilter.from || sDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || sDate <= dateFilter.to;

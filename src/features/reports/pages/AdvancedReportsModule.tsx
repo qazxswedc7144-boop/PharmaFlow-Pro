@@ -15,6 +15,7 @@ import {
   buildExpiryReportRows, buildFifoCostIndex, createInvoiceItemCostResolver,
   readReportCollection, resolveInvoiceItemProductId
 } from '../utils/reportCalculations';
+import { isInvoiceCancelled, isInvoiceDraft, isInvoicePosted } from '../utils/invoiceStatus';
 
 type SectionId = 'inventory' | 'item-profits' | 'customer-profits' | 'supplier-profits' | 'account-movements' | 'purchases' | 'expiring';
 type ReportRow = Record<string, any>;
@@ -123,7 +124,7 @@ function invoiceId(invoice: any): string {
   return String(invoice?.id || invoice?.SaleID || invoice?.sale_id || '');
 }
 function isPosted(invoice: any): boolean {
-  return (invoice?.documentStatus || invoice?.InvoiceStatus || invoice?.invoiceStatus) === 'POSTED';
+  return isInvoicePosted(invoice);
 }
 function postedSales(rows: any[], scope: ReportBranchScope): any[] {
   return scopeAdvancedReportRows(rows, scope).filter(isPosted);
@@ -213,7 +214,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
           }));
       } else if (sectionId === 'purchases') {
         const purchases = scopeAdvancedReportRows((await db.getPurchases()) as any[], branchScope)
-          .filter(purchase => !['CANCELLED', 'DRAFT'].includes(purchase.documentStatus || purchase.invoiceStatus));
+          .filter(purchase => !isInvoiceCancelled(purchase) && !isInvoiceDraft(purchase));
         const totals = new Map<string, ReportRow>();
         purchases.forEach(purchase => invoiceItems(purchase).forEach(item => {
           const productId = String(item.product_id || item.productId || item.id || item.name || 'UNKNOWN');

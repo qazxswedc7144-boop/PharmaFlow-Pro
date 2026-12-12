@@ -11,6 +11,7 @@ import { Sale, Purchase, UnifiedInvoice } from '@/types';
 import { FixedSizeList as List } from 'react-window';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
 import { calculateRunningBalances, resolveInvoiceItemProductId } from '../utils/reportCalculations';
+import { isInvoiceCancelled, isInvoicePosted } from '../utils/invoiceStatus';
 
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -20,7 +21,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
     totalCost: inv.totalCost ?? 0,
-    InvoiceStatus: inv.documentStatus,
+    InvoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
     finalTotal: inv.finalTotal,
@@ -35,7 +36,7 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
     purchase_id: inv.id,
     supplierId: inv.partnerId,
     supplierName: inv.partnerName,
-    invoiceStatus: inv.documentStatus,
+    invoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     totalAmount: inv.finalTotal,
     status: inv.financialStatus === 'Paid' ? 'PAID' : 'UNPAID',
@@ -67,7 +68,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         const allMovements: any[] = [];
 
         // Map Sales
-        sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
+        sales.filter(isInvoicePosted).forEach(sale => {
           sale.items.forEach(item => {
             const pId = resolveInvoiceItemProductId(item);
             const prod = pId ? productMap.get(pId) : undefined;
@@ -85,7 +86,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         });
 
         // Map Purchases
-        purchases.filter(p => p.invoiceStatus === 'POSTED').forEach(purchase => {
+        purchases.filter(isInvoicePosted).forEach(purchase => {
           purchase.items.forEach(item => {
             const pId = resolveInvoiceItemProductId(item);
             const prod = pId ? productMap.get(pId) : undefined;

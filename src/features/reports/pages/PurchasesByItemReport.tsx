@@ -8,6 +8,7 @@ import { ShoppingBag, DollarSign, Package, TrendingUp } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Purchase, UnifiedInvoice } from '@/types';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { isInvoiceCancelled, isInvoiceDraft } from '../utils/invoiceStatus';
 
 
 function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
@@ -16,7 +17,7 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
     purchase_id: inv.id,
     supplierId: inv.partnerId,
     supplierName: inv.partnerName,
-    invoiceStatus: inv.documentStatus,
+    invoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     totalAmount: inv.finalTotal,
     status: inv.financialStatus === 'Paid' ? 'PAID' : 'UNPAID',
@@ -43,7 +44,7 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         // Aggregate by item
         const itemMap: Record<string, any> = {};
         purchases.forEach(purchase => {
-          if (purchase.invoiceStatus === 'CANCELLED' || purchase.invoiceStatus === 'DRAFT') return;
+          if (isInvoiceCancelled(purchase) || isInvoiceDraft(purchase)) return;
           
           const matchesFrom = !fromDate || purchase.date >= fromDate;
           const matchesTo = !toDate || purchase.date <= toDate;
