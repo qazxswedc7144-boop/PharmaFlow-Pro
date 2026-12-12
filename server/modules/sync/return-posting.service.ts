@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 import { FifoService } from "../../inventory/services/fifo.service.js";
-import { ReturnSyncService, NormalizedReturnItem } from "./return-sync.service.js";
+import { ReturnSyncService } from "./return-sync.service.js";
+import type { NormalizedReturnItem } from "./return-sync.service.js";
 
 type ReturnScope = {
   mutation: any;
