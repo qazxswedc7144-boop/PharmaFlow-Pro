@@ -17,6 +17,7 @@ import { BusinessRulesEngine } from '@/services/system/BusinessRulesEngine';
 import { BackupService } from '@/services/backupService';
 
 import { ReportEngine } from '@/services/reports/reportEngine';
+import { isInvoiceCancelled, isInvoiceDraft } from '@/features/reports/utils/invoiceStatus';
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
   return {
@@ -25,7 +26,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
     totalCost: inv.subtotal * 0.7, // COGS estimate
-    InvoiceStatus: inv.documentStatus,
+    InvoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
     finalTotal: inv.finalTotal,
@@ -39,7 +40,7 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
     purchase_id: inv.id,
     supplierId: inv.partnerId,
     supplierName: inv.partnerName,
-    invoiceStatus: inv.documentStatus,
+    invoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     totalAmount: inv.finalTotal,
     status: inv.financialStatus === 'Paid' ? 'PAID' : 'UNPAID',
@@ -194,7 +195,7 @@ export const accountingService = {
 
     if (type === 'CUSTOMER') {
       const customers = await db.getCustomers();
-      const unpaidSales = (await db.getSales()).map(mapInvoiceToSale).filter(s => matchesReportBranch(s.branchId, scope) && s.paymentStatus === 'Credit' && s.InvoiceStatus !== 'DRAFT' && s.InvoiceStatus !== 'CANCELLED' && (s.paidAmount || 0) < (s.finalTotal || 0));
+      const unpaidSales = (await db.getSales()).map(mapInvoiceToSale).filter(s => matchesReportBranch(s.branchId, scope) && s.paymentStatus === 'Credit' && !isInvoiceDraft(s) && !isInvoiceCancelled(s) && (s.paidAmount || 0) < (s.finalTotal || 0));
 
       customers.forEach(c => {
         const buckets: AgingBucket = { current: 0, overdue30: 0, overdue60: 0, overdue90: 0, total: 0 };
@@ -225,7 +226,7 @@ export const accountingService = {
       });
     } else {
       const suppliers = await db.getSuppliers();
-      const unpaidPurchases = (await db.getPurchases()).map(mapInvoiceToPurchase).filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, scope) && p.status === 'UNPAID' && p.invoiceStatus !== 'DRAFT' && p.invoiceStatus !== 'CANCELLED');
+      const unpaidPurchases = (await db.getPurchases()).map(mapInvoiceToPurchase).filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, scope) && p.status === 'UNPAID' && !isInvoiceDraft(p) && !isInvoiceCancelled(p));
 
       suppliers.forEach(s => {
         const buckets: AgingBucket = { current: 0, overdue30: 0, overdue60: 0, overdue90: 0, total: 0 };

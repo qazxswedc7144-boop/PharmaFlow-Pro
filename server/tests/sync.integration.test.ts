@@ -1005,6 +1005,28 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     const { prisma } = await import("../database/prisma.js");
     const deviceId = await setupDevice(ctx, "period-cancel");
     const seeded = await seedPostedInvoice(ctx, "SALE");
+    const currentPeriod = await prisma.accountingPeriod.findFirst({
+      where: { tenantId: ctx.tenantAId, clientId: "CI-DEFAULT-A" }
+    });
+    expect(currentPeriod).toBeTruthy();
+    const historicalInvoiceDate = new Date(currentPeriod!.startDate.getTime() - 86_400_000);
+    await prisma.accountingPeriod.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        clientId: `CI-CANCEL-HIST-${ctx.suffix}`,
+        startDate: new Date(historicalInvoiceDate.getTime() - 1_000),
+        endDate: new Date(historicalInvoiceDate.getTime() + 1_000),
+        isLocked: false
+      }
+    });
+    await prisma.invoice.update({
+      where: { id: seeded.invoice.id },
+      data: { date: historicalInvoiceDate }
+    });
+    await prisma.journalEntry.update({
+      where: { id: seeded.journal.id },
+      data: { date: historicalInvoiceDate }
+    });
 
     const locked = await request(ctx, "/api/accounting/periods/CI-DEFAULT-A/lock", {
       method: "PATCH",
