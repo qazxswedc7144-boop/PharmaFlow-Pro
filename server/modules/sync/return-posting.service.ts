@@ -370,17 +370,18 @@ export class ReturnPostingService {
       if (!layers.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
       let remaining = item.qty;
       if (Number(product.stockQuantity) < item.qty) fail("INSUFFICIENT_STOCK");
-      let productStock = Number(product.stockQuantity);
       const touchedBatchIds = new Set<string>();
       const batchTaken = new Map<string, number>();
       const batchInitialStock = new Map<string, number>();
+      const batchCurrentStock = new Map<string, number>();
       for (const layer of layers) {
         if (remaining <= 0) break;
         const quantity = Math.min(Number(layer.quantityRemaining), remaining);
         if (quantity <= 0) continue;
         const unitCost = new Prisma.Decimal(String(layer.unitCost));
         if (!unitCost.isFinite() || unitCost.lte(0)) fail("FIFO_INVALID_LAYER_COST");
-        if (Number(layer.batchStock) < quantity) fail("FIFO_BATCH_STOCK_MISMATCH");
+        const currentBatchStock = batchCurrentStock.get(layer.batchId) ?? Number(layer.batchStock);
+        if (currentBatchStock < quantity) fail("FIFO_BATCH_STOCK_MISMATCH");
         const nextLayerQty = Number(layer.quantityRemaining) - quantity;
         await tx.inventoryLayer.update({ where: { id: layer.id }, data: { quantityRemaining: nextLayerQty } });
         await tx.inventoryMovement.create({
@@ -388,10 +389,10 @@ export class ReturnPostingService {
             tenantId, branchId, productId: item.productId, batchId: layer.batchId,
             qty: -quantity, type: "STOCK_OUT", referenceId: returnId,
             referenceType: "RETURN_PURCHASE", reason: `مرتجع مشتريات — خصم طبقة FIFO ${layer.id}`,
-            previousStock: productStock, currentStock: productStock - quantity
+            previousStock: currentBatchStock, currentStock: currentBatchStock - quantity
           }
         });
-        productStock -= quantity;
+        batchCurrentStock.set(layer.batchId, currentBatchStock - quantity);
         touchedBatchIds.add(layer.batchId);
         batchInitialStock.set(layer.batchId, Number(layer.batchStock));
         batchTaken.set(layer.batchId, (batchTaken.get(layer.batchId) || 0) + quantity);
