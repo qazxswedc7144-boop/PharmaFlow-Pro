@@ -166,7 +166,7 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
 
  it('uses .xlsx only for the XLSX MIME type and .csv only for text/csv',async()=>{
   const env=stubReportDownload();
-  m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},blob:async()=>new Blob(['PK'],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})});
+  m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},blob:async()=>new Blob([new Uint8Array([0x50,0x4B,0x03,0x04,0x00,0x00,0x00,0x00])],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})});
   await EnterpriseReportingService.exportReport('EXCEL','trial-balance','ميزان المراجعة',[],{});
   expect(env.anchor.download).toMatch(/\.xlsx$/);
   m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'text/csv; charset=utf-8'},blob:async()=>new Blob(['a,b'],{type:'text/csv'})});
