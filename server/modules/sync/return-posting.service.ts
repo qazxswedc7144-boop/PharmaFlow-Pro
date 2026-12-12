@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 import { FifoService } from "../inventory/services/fifo.service.js";
@@ -150,12 +151,14 @@ export class ReturnPostingService {
     await FifoService.addStock(
       tx, item.productId, batchNumber, item.qty, unitCost.toNumber(), expiryDate,
       returnId, "RETURN_SALE", "Sales return — approved manual FIFO valuation",
-      tenantId, branchId, sourceLineId ? `${sourceLineId}:OVERRIDE-${index + 1}` : `OVERRIDE-${index + 1}`
+      tenantId, branchId, sourceLineId
+        ? `${randomUUID()}:${sourceLineId}:OVERRIDE-${index + 1}`
+        : `${randomUUID()}:OVERRIDE-${index + 1}`
     );
     const cost = unitCost.mul(item.qty);
     return {
       row: {
-        ...item, unitCost, totalCost: cost,
+        ...item, invoiceItemId: randomUUID(), unitCost, totalCost: cost,
         note: sourceLineId
           ? `RETURN_SALE_OVERRIDE_SOURCE:${sourceLineId}`
           : `RETURN_SALE_OVERRIDE:${returnId}:${index + 1}`
@@ -276,12 +279,12 @@ export class ReturnPostingService {
           tx, item.productId, layer.batchNumber, quantity, unitCost.toNumber(),
           layer.expiryDate, returnId, "RETURN_SALE",
           `مرتجع مبيعات — استعادة طبقة FIFO ${layer.id}`,
-          tenantId, branchId, `${sourceItem.id}:${layer.id}:${index + 1}`
+          tenantId, branchId, `${randomUUID()}:${sourceItem.id}:${layer.id}:${index + 1}`
         );
         const cost = unitCost.mul(quantity);
         totalCost = totalCost.plus(cost);
         rows.push({
-          ...item, qty: quantity, unitCost, totalCost: cost,
+          ...item, invoiceItemId: randomUUID(), qty: quantity, unitCost, totalCost: cost,
           note: marker, originalItemId: sourceItem.id, sourceLayerId: layer.id
         });
         remaining -= quantity;
@@ -396,11 +399,12 @@ export class ReturnPostingService {
         touchedBatchIds.add(layer.batchId);
         batchInitialStock.set(layer.batchId, Number(layer.batchStock));
         batchTaken.set(layer.batchId, (batchTaken.get(layer.batchId) || 0) + quantity);
+        const invoiceItemId = randomUUID();
         await tx.fifoConsumption.create({
           data: {
             tenantId, branchId, productId: item.productId, layerId: layer.id,
             referenceId: returnId, referenceType: "RETURN_PURCHASE",
-            referenceLineId: `RETURN-LINE-${index + 1}`, quantity, unitCost,
+            referenceLineId: invoiceItemId, quantity, unitCost,
             totalCost: unitCost.mul(quantity),
             idempotencyKey: `RETURN_PURCHASE:${returnId}:${index + 1}:${layer.id}`
           }
@@ -408,7 +412,7 @@ export class ReturnPostingService {
         const cost = unitCost.mul(quantity);
         totalCost = totalCost.plus(cost);
         rows.push({
-          ...item, qty: quantity, unitCost, totalCost: cost,
+          ...item, invoiceItemId, qty: quantity, unitCost, totalCost: cost,
           note: `RETURN_PURCHASE_SOURCE:${layer.id}`, sourceLayerId: layer.id
         });
         remaining -= quantity;
@@ -537,7 +541,7 @@ export class ReturnPostingService {
 
     await tx.invoiceItem.createMany({
       data: valuationRows.map((row: any) => ({
-        invoiceId: returnId, tenantId, productId: row.productId,
+        id: row.invoiceItemId, invoiceId: returnId, tenantId, productId: row.productId,
         qty: row.qty, price: row.unitPrice, cost: row.unitCost,
         total: row.unitPrice * row.qty, note: row.note || null
       }))
