@@ -39,6 +39,23 @@ export const REPORT_SEARCH_DEBOUNCE_MS = 350;
 export const isValidReportDateRange = (startDate: string, endDate: string): boolean =>
   !startDate || !endDate || startDate <= endDate;
 
+export const filterReportRows = <T>(rows: T[], searchTerm: string): T[] => {
+  const term = searchTerm.trim().toLocaleLowerCase();
+  if (!term) return rows;
+  return rows.filter(row => {
+    try {
+      return JSON.stringify(row).toLocaleLowerCase().includes(term);
+    } catch {
+      return false;
+    }
+  });
+};
+
+export const scheduleDebouncedReportSearch = (callback: () => void, delay = REPORT_SEARCH_DEBOUNCE_MS): (() => void) => {
+  const timer = setTimeout(callback, delay);
+  return () => clearTimeout(timer);
+};
+
 export type ReportingSyncTag =
   | 'CLOUD_AUTHORITATIVE'
   | 'SYNCED'
