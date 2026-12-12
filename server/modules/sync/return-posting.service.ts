@@ -604,12 +604,12 @@ export class ReturnPostingService {
       if (isSales) {
         await tx.customer.update({
           where: { id: partnerId, tenantId },
-          data: { balance: { decrement: settlementAmount.toNumber() } }
+          data: { balance: { decrement: settlementAmount } }
         });
       } else {
         await tx.supplier.update({
           where: { id: partnerId, tenantId },
-          data: { balance: { decrement: settlementAmount.toNumber() } }
+          data: { balance: { decrement: settlementAmount } }
         });
       }
     }
