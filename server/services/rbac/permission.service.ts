@@ -20,6 +20,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'purchases.invoice.delete', module: 'purchases', action: 'delete', description: 'حذف وإلغاء فواتير المشتريات' },
   { key: 'purchases.invoice.approve', module: 'purchases', action: 'approve', description: 'اعتماد فواتير الموردين' },
   { key: 'purchases.invoice.export', module: 'purchases', action: 'export', description: 'تصدير تقارير المشتريات' },
+  { key: 'purchases.return.create', module: 'purchases', action: 'create', description: 'إنشاء وترحيل مرتجعات المشتريات' },
 
   // 3. Inventory Module
   { key: 'inventory.product.view', module: 'inventory', action: 'view', description: 'عرض دليل المنتجات والأدوية' },
@@ -31,6 +32,7 @@ export const ENTERPRISE_PERMISSIONS: StandardPermission[] = [
   { key: 'inventory.batch.manage', module: 'inventory', action: 'manage', description: 'إدارة أرقام التشغيلات واللوت' },
   { key: 'inventory.audit.view', module: 'inventory', action: 'view', description: 'عرض سجلات الجرد الدوري' },
   { key: 'inventory.audit.perform', module: 'inventory', action: 'approve', description: 'تنفيذ وتأكيد عمليات الجرد' },
+  { key: 'inventory.return.cost.override', module: 'inventory', action: 'approve', description: 'اعتماد تكلفة مرتجع مبيعات دون مرجع FIFO أصلي' },
   { key: 'inventory.transfer.create', module: 'inventory', action: 'create', description: 'إنشاء طلب تحويل بين الفروع' },
   { key: 'inventory.transfer.approve', module: 'inventory', action: 'approve', description: 'اعتماد واستلام التحويلات' },
 
@@ -156,11 +158,11 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<string, string[]> = {
   // Platform Owner is a global identity, not a tenant role.
   PLATFORM_OWNER: [],
   TENANT_ADMIN: ENTERPRISE_PERMISSIONS
-    .filter(({ key, module }) => module !== 'platform' && key !== 'system.admin_reset')
+    .filter(({ key, module }) => module !== 'platform' && key !== 'system.admin_reset' && key !== 'inventory.return.cost.override')
     .map(({ key }) => key),
   ADMIN: [
     'sales.invoice.view', 'sales.invoice.create', 'sales.invoice.update', 'sales.invoice.delete', 'sales.invoice.approve', 'sales.invoice.export', 'sales.refund', 'sales.pos.access', 'sales.price.override',
-    'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export',
+    'purchases.invoice.view', 'purchases.invoice.create', 'purchases.invoice.update', 'purchases.invoice.delete', 'purchases.invoice.approve', 'purchases.invoice.export', 'purchases.return.create',
     'inventory.product.view', 'inventory.product.create', 'inventory.product.update', 'inventory.product.delete', 'inventory.adjust', 'inventory.batch.view', 'inventory.batch.manage', 'inventory.audit.view', 'inventory.audit.perform', 'inventory.transfer.create', 'inventory.transfer.approve',
     'accounting.journal.view', 'accounting.journal.create', 'accounting.periods.manage', 'accounting.account.view', 'accounting.voucher.create', 'accounting.voucher.view', 'accounting.voucher.update', 'accounting.reconcile',
     'reports.view', 'reports.export', 'reports.financial.view', 'reports.branch.view', 'reports.aging.view', 'archive.view',
