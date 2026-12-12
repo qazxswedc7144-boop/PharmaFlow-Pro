@@ -319,6 +319,28 @@ export class SyncProcessorService {
 
       try {
         const fullResult = await prisma.$transaction(async (tx) => {
+          const isReturnMutation = entity.toUpperCase() === "SALES_RETURN" || entity.toUpperCase() === "PURCHASE_RETURN";
+          if (isReturnMutation) {
+            const lockKey = `${tenantId}:${envelope.deviceId}:${idempotencyKey}`;
+            await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+            const lockedCheck = await SyncIdempotencyService.check(
+              tenantId, envelope.deviceId, idempotencyKey, payload, tx
+            );
+            if (lockedCheck.isDuplicate) {
+              if (lockedCheck.isPayloadMismatch) {
+                return {
+                  id: mutationId, mutationId, status: "REJECTED", success: false,
+                  errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                  message: "The idempotency key was already used with a different payload."
+                } as PerMutationResult;
+              }
+              return {
+                ...(lockedCheck.previousResult || {}),
+                id: mutationId, mutationId, status: "DUPLICATE", success: true
+              } as PerMutationResult;
+            }
+          }
+
           const mutationResult = await this.executeEntityMutation({
             mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, deviceId: envelope.deviceId, version: version || 1, tx
           });
@@ -346,6 +368,7 @@ export class SyncProcessorService {
 
         results.push(fullResult);
         if (fullResult.status === "SUCCESS") { summary.successful.push(mutationId); summary.applied.push(mutationId); }
+        else if (fullResult.status === "DUPLICATE") { summary.duplicates.push(mutationId); }
         else if (fullResult.status === "CONFLICT") { summary.conflicts.push(mutationId); }
         else if (fullResult.status === "UNAUTHORIZED") { summary.unauthorized.push(mutationId); }
         else { summary.rejected.push(mutationId); }
