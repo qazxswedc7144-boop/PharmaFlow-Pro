@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { InvoiceCancellationService } from "../modules/accounting/services/invoiceCancellation.service.js";
 import { randomUUID } from "node:crypto";
 import { definePostgresHttpSuite, request } from "./helpers/postgres-http.integration.helpers.js";
 
@@ -1022,6 +1024,15 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect((await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))?.quantityRemaining).toBe(5);
     expect((await prisma.product.findUnique({ where: { id: ctx.productAId } }))?.stockQuantity).toBe(beforeStock + 1);
     expect(await prisma.fifoConsumption.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE" } })).toBe(1);
+    expect(await prisma.syncEvent.findFirst({
+      where: { tenantId: ctx.tenantAId, entityType: "INVOICE", entityId: seeded.invoice.id, eventType: "CANCEL" }
+    })).toBeTruthy();
+    expect(await prisma.syncEvent.findFirst({
+      where: { tenantId: ctx.tenantAId, entityType: "JOURNAL_ENTRY", entityId: reversal!.id, eventType: "CREATE" }
+    })).toBeTruthy();
+    expect(await prisma.syncEvent.count({
+      where: { tenantId: ctx.tenantAId, entityType: "INVENTORY_MOVEMENT", eventType: "CREATE", payload: { path: ["referenceType"], equals: "INVOICE_CANCELLATION" } }
+    })).toBeGreaterThan(0);
 
     const replay = await cancel(ctx, deviceId, seeded.invoice.id, randomUUID(), randomUUID());
     expect(replay.status, JSON.stringify(replay.body)).toBe(200);
@@ -1059,6 +1070,16 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CONFIRMED");
     expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(0);
     expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(0);
+    const allocations = await prisma.invoicePaymentAllocation.findMany({
+      where: { tenantId: ctx.tenantAId, invoiceId: seeded.invoice.id },
+      select: { paymentId: true }
+    });
+    await prisma.invoicePaymentAllocation.deleteMany({
+      where: { tenantId: ctx.tenantAId, invoiceId: seeded.invoice.id }
+    });
+    await prisma.payment.deleteMany({
+      where: { tenantId: ctx.tenantAId, id: { in: allocations.map(row => row.paymentId) } }
+    });
   });
 
   it("rejects cancellation of a purchase layer already consumed by a later transaction", async () => {
@@ -1092,4 +1113,92 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
   });
 
 }, { includeSyncRoutes: true, includeAccountingRoutes: true });
+
+describe("InvoiceCancellationService — unit", () => {
+  function makeDraftInvoiceTx(overrides: Record<string, unknown> = {}) {
+    const invoice = {
+      id: "unit-invoice-1",
+      tenantId: "unit-tenant-1",
+      branchId: "unit-branch-1",
+      type: "SALE",
+      status: "DRAFT",
+      documentStatus: "ACTIVE",
+      date: new Date(),
+      invoiceNumber: "UNIT-INV-1",
+      ...overrides
+    };
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: invoice.id }]),
+      invoice: {
+        findFirst: vi.fn().mockResolvedValue(invoice),
+        update: vi.fn().mockResolvedValue({ ...invoice, status: "CANCELLED" })
+      },
+      invoicePaymentAllocation: { count: vi.fn().mockResolvedValue(0) },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "unit-audit-1" }) }
+    };
+    return { invoice, tx };
+  }
+
+  it("cancels an unposted invoice using trusted tenant and branch scope and writes audit", async () => {
+    const permission = vi.spyOn(AuthorizationService, "can").mockResolvedValue(true);
+    const { invoice, tx } = makeDraftInvoiceTx();
+    try {
+      const result = await InvoiceCancellationService.cancel(
+        { tx: tx as any, tenantId: invoice.tenantId, branchId: invoice.branchId, userId: "unit-user-1", userRole: "ADMIN" },
+        { invoiceId: invoice.id, reason: "unit test" }
+      );
+      expect(result).toMatchObject({ invoiceId: invoice.id, status: "CANCELLED", reversed: false });
+      expect(tx.invoice.update).toHaveBeenCalledWith({
+        where: { id: invoice.id, tenantId: invoice.tenantId },
+        data: { status: "CANCELLED" }
+      });
+      expect(tx.auditLog.create).toHaveBeenCalledOnce();
+      expect(result.effects).toHaveLength(1);
+      expect(permission).toHaveBeenCalledWith(
+        { userId: "unit-user-1", role: "ADMIN", tenantId: invoice.tenantId },
+        "sales.invoice.delete",
+        { tenantId: invoice.tenantId, branchId: invoice.branchId }
+      );
+    } finally {
+      permission.mockRestore();
+    }
+  });
+
+  it("fails closed when the user lacks the type-specific cancellation permission", async () => {
+    const permission = vi.spyOn(AuthorizationService, "can").mockResolvedValue(false);
+    const { invoice, tx } = makeDraftInvoiceTx({ type: "PURCHASE", partnerType: "SUPPLIER" });
+    try {
+      await expect(InvoiceCancellationService.cancel(
+        { tx: tx as any, tenantId: invoice.tenantId, branchId: invoice.branchId, userId: "unit-user-2", userRole: "CASHIER" },
+        { invoiceId: invoice.id }
+      )).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+      expect(permission).toHaveBeenCalledWith(
+        { userId: "unit-user-2", role: "CASHIER", tenantId: invoice.tenantId },
+        "purchases.invoice.delete",
+        { tenantId: invoice.tenantId, branchId: invoice.branchId }
+      );
+      expect(tx.invoice.update).not.toHaveBeenCalled();
+      expect(tx.auditLog.create).not.toHaveBeenCalled();
+    } finally {
+      permission.mockRestore();
+    }
+  });
+
+  it("rejects a branch-scoped lookup that cannot find the invoice in the trusted branch", async () => {
+    const permission = vi.spyOn(AuthorizationService, "can");
+    const { invoice, tx } = makeDraftInvoiceTx();
+    tx.$queryRaw.mockResolvedValue([]);
+    try {
+      await expect(InvoiceCancellationService.cancel(
+        { tx: tx as any, tenantId: invoice.tenantId, branchId: "other-branch", userId: "unit-user-3", userRole: "ADMIN" },
+        { invoiceId: invoice.id }
+      )).rejects.toMatchObject({ code: "INVOICE_NOT_FOUND_OR_FORBIDDEN" });
+      expect(tx.invoice.findFirst).not.toHaveBeenCalled();
+      expect(permission).not.toHaveBeenCalled();
+      expect(tx.invoice.update).not.toHaveBeenCalled();
+    } finally {
+      permission.mockRestore();
+    }
+  });
+});
 

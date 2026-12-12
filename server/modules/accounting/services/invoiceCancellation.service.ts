@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { AuthorizationService } from "../../../services/rbac/authorization.service.js";
+import { SyncEffect } from "../../sync/sync.types.js";
 
 interface InvoiceCancellationScope {
   tx: Prisma.TransactionClient;
@@ -213,7 +214,10 @@ export class InvoiceCancellationService {
           ipAddress: "SYNC", tenantId, branchId
         }
       });
-      return { invoiceId: invoice.id, status: "CANCELLED", alreadyCancelled: false, reversed: false };
+      return {
+        invoiceId: invoice.id, status: "CANCELLED", alreadyCancelled: false, reversed: false,
+        effects: [{ entity: "INVOICE", entityId: updated.id, operation: "CANCEL", payload: updated } as SyncEffect]
+      };
     }
 
     await this.assertOpenPeriod(tx, tenantId, invoice.date);
@@ -284,9 +288,27 @@ export class InvoiceCancellationService {
         ipAddress: "SYNC", tenantId, branchId
       }
     });
+    const reversalWithLines = await tx.journalEntry.findFirst({
+      where: { id: reversalJournal.id, tenantId },
+      include: { lines: true }
+    });
+    const cancellationMovements = await tx.inventoryMovement.findMany({
+      where: { tenantId, branchId, referenceId: invoice.id, referenceType: "INVOICE_CANCELLATION" },
+      orderBy: { createdAt: "asc" }
+    });
+    const effects: SyncEffect[] = [
+      { entity: "INVOICE", entityId: updated.id, operation: "CANCEL", payload: updated },
+      { entity: "JOURNAL_ENTRY", entityId: reversalJournal.id, operation: "CREATE", payload: reversalWithLines as any },
+      ...cancellationMovements.map((movement): SyncEffect => ({
+        entity: "INVENTORY_MOVEMENT",
+        entityId: movement.id,
+        operation: "CREATE",
+        payload: movement as any
+      }))
+    ];
     return {
       invoiceId: invoice.id, status: "CANCELLED", alreadyCancelled: false, reversed: true,
-      reversalJournalId: reversalJournal.id, reversedInventoryUnits
+      reversalJournalId: reversalJournal.id, reversedInventoryUnits, effects
     };
   }
 }
