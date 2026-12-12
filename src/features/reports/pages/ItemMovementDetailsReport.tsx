@@ -1,8 +1,9 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
-import { useInventory } from '@/contexts/AppContext';
+import { useInventory, useUI } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { Badge } from '@/components/shared/SharedUI';
 import { ArrowLeftRight, ArrowUpRight, ArrowDownLeft, RotateCcw, BarChart3 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
@@ -44,6 +45,7 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
 }
 
 const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
+  const { addToast } = useUI();
   const [movements, setMovements] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -158,6 +160,16 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "حركة الأصناف التفصيلية",
+    columns: ["التاريخ", "الحركة", "الصنف", "الكمية", "الرصيد", "المرجع"],
+    rows: filteredData.map(d => [d.date, d.type, d.itemName, d.qty, d.balance, d.ref]),
+    filename: "ItemMovements",
+    meta: {},
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="حركة الأصناف التفصيلية"
@@ -180,6 +192,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         filteredData.map(d => [d.date, d.type, d.itemName, d.qty, d.balance, d.ref]),
         "ItemMovements"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       <div className="flex-1 flex flex-col bg-white overflow-hidden">
