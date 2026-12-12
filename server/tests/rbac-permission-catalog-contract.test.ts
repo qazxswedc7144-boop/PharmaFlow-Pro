@@ -28,7 +28,9 @@ describe("unified RBAC permission catalog contract", () => {
       "partners.partner.create",
       "partners.partner.update",
       "partners.partner.delete",
-      "users.branch.assign"
+      "users.branch.assign",
+      "purchases.return.create",
+      "inventory.return.cost.override"
     ]) {
       expect(tenantKeys, `missing canonical permission: ${key}`).toContain(key);
     }
@@ -48,7 +50,9 @@ describe("unified RBAC permission catalog contract", () => {
         [...SYSTEM_ROLE_PERMISSIONS[serverRole]].sort()
       );
     }
-    expect([...ROLE_PERMISSIONS.tenant_admin].sort()).toEqual([...tenantKeys].sort());
+    expect([...ROLE_PERMISSIONS.tenant_admin].sort()).toEqual(
+      tenantKeys.filter((key) => key !== "inventory.return.cost.override").sort()
+    );
   });
 
   it("returns the complete tenant permission catalog without a 20-item UI cap", () => {
@@ -59,6 +63,15 @@ describe("unified RBAC permission catalog contract", () => {
   it("does not expose platform or emergency permissions in the tenant catalog", () => {
     expect(tenantKeys.some((key) => key.startsWith("platform."))).toBe(false);
     expect(tenantKeys).not.toContain("system.admin_reset");
+  });
+
+  it("keeps the FIFO cost override permission out of every default role grant", () => {
+    for (const permissions of Object.values(SYSTEM_ROLE_PERMISSIONS)) {
+      expect(permissions).not.toContain("inventory.return.cost.override");
+    }
+    for (const permissions of Object.values(ROLE_PERMISSIONS)) {
+      expect(permissions).not.toContain("inventory.return.cost.override");
+    }
   });
 
   it("keeps tenant role grants free of wildcards and platform permissions", () => {
