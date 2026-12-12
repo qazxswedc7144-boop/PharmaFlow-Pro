@@ -10,7 +10,7 @@ vi.mock('@/core/db',()=>({db:{getProducts:m.products,invoices:{where:vi.fn(()=>(
 vi.mock('@/services/auth/tokenProvider',()=>({TokenProvider:{getCurrentSession:()=>m.session,getAccessToken:()=>'token'}}));
 vi.mock('@/shared/network/transport/unifiedTransport',()=>({unifiedTransport:{get:m.get,post:m.post,request:m.request}}));
 vi.mock('@features/accounting/services/accountingService',()=>({accountingService:{getAgingReport:m.aging}}));
-import { EnterpriseReportingService } from './enterpriseReportingService';
+import { EnterpriseReportingService, isValidReportDateRange, REPORT_SEARCH_DEBOUNCE_MS } from './enterpriseReportingService';
 
 
 const stubReportDownload = () => {
@@ -164,5 +164,14 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'text/csv; charset=utf-8'},blob:async()=>new Blob(['a,b'],{type:'text/csv'})});
   await EnterpriseReportingService.exportReport('CSV','trial-balance','ميزان المراجعة',[],{});
   expect(env.anchor.download).toMatch(/\.csv$/);
+ });
+});
+
+describe('financial report filter contracts',()=>{
+ it('debounces server-side search by 350ms while keeping date range validation lexicographic for ISO dates',()=>{
+  expect(REPORT_SEARCH_DEBOUNCE_MS).toBe(350);
+  expect(isValidReportDateRange('2026-01-01','2026-01-31')).toBe(true);
+  expect(isValidReportDateRange('2026-01-31','2026-01-01')).toBe(false);
+  expect(isValidReportDateRange('','2026-01-01')).toBe(true);
  });
 });
