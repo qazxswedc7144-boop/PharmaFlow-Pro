@@ -370,7 +370,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
 
       // 4. Financial & Accounting Ledger Execution
       const custId = input.customerId;
-      if (custId && custId !== 'عميل نقدي') {
+      if (custId && custId !== 'عميل نقدي' && !input.isCash) {
         const balanceDelta = isReturn ? -input.total : input.total;
         await db.updateCustomerBalance(custId, balanceDelta, tx);
       }
