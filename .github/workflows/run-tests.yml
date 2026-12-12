@@ -298,6 +298,13 @@ jobs:
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
+      # Return posting acceptance: real PostgreSQL + production Sync HTTP router.
+      - name: Run PostgreSQL HTTP Return Sync integration tests
+        if: always()
+        run: npx vitest run server/tests/return-sync.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: "--max-old-space-size=5120"
+
       - name: Run PostgreSQL HTTP Tenant Isolation + Invoice integration tests
         if: always()
         run: npx vitest run server/tests/invoice-isolation.integration.test.ts --reporter=verbose --maxWorkers=1
