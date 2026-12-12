@@ -396,7 +396,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
   }, [activeCategory]);
 
   return (
-    <div className="flex flex-col h-full h-dvh bg-slate-50 dark:bg-slate-900 font-cairo overflow-hidden select-none" dir="rtl">
+    <div className="flex flex-col h-full h-dvh print:h-auto print:min-h-0 print:overflow-visible bg-slate-50 dark:bg-slate-900 font-cairo overflow-hidden select-none" dir="rtl">
       
       {/* 1. Top Enterprise Control Header */}
       <header className="bg-white dark:bg-slate-800 border-b border-slate-100 dark:border-slate-700 px-2 sm:px-4 py-3 shrink-0 z-40 shadow-xs print:hidden">
@@ -667,7 +667,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
       </div>
 
       {/* 4. Main Scrollable Container */}
-      <main className="flex-1 min-h-0 overflow-y-auto w-full px-1 sm:px-3 py-2 sm:py-4 custom-scrollbar">
+      <main className="flex-1 min-h-0 overflow-y-auto print:overflow-visible print:h-auto w-full px-1 sm:px-3 py-2 sm:py-4 custom-scrollbar">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           
           {/* Side Controls & Tabs Selection */}
