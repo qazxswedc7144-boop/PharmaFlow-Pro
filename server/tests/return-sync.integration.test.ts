@@ -311,12 +311,22 @@ definePostgresHttpSuite(
       const ctxB = testContext(raw, "B");
       const product = await createProduct(ctxB, `rollback-${raw.suffix}`);
       const receipt = await createPurchaseReceipt(ctxB, product.id, 2, 4);
-      await ctxB.prisma.account.create({
-        data: {
-          tenantId: ctxB.tenantId, code: "509901",
-          name: "Conflicting account fixture", type: "ASSET", isSystem: true
-        }
+      const existingVarianceCode = await ctxB.prisma.account.findFirst({
+        where: { tenantId: ctxB.tenantId, code: "509901" }
       });
+      if (existingVarianceCode) {
+        await ctxB.prisma.account.update({
+          where: { id: existingVarianceCode.id },
+          data: { name: "Conflicting account fixture", type: "ASSET" }
+        });
+      } else {
+        await ctxB.prisma.account.create({
+          data: {
+            tenantId: ctxB.tenantId, code: "509901",
+            name: "Conflicting account fixture", type: "ASSET", isSystem: true
+          }
+        });
+      }
       const deviceB = await registerDevice(ctxB, ctxB.userId, ctxB.branchId, `rollback-${raw.suffix}`);
       const returnId = randomUUID();
       const idempotencyKey = randomUUID();
