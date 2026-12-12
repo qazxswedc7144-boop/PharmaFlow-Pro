@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   filterAdvancedReportRows,
   mapAdvancedReportExport,
+  createAdvancedShareHandler,
   requireFifoData,
   resolveExportSection,
   resolveStrictHistoricalCost,
@@ -96,4 +97,30 @@ describe('AdvancedReportsModule strict reporting contract', () => {
     expect(addToast).toHaveBeenCalledWith('يرجى اختيار أحد الأقسام أولاً للطباعة أو التصدير', 'info');
     expect(resolveExportSection('inventory', addToast)).toBe('inventory');
   });
+  it('shares the mapped columns and filtered rows only after a section is selected', () => {
+    const addToast = vi.fn();
+    const share = vi.fn();
+    const mapped = mapAdvancedReportExport('inventory', [
+      { name: 'دواء', category: 'أدوية', quantity: 4, minimum: 2, status: 'جيد' }
+    ]);
+    const handler = createAdvancedShareHandler('inventory', addToast, () => share(mapped.headers, mapped.pdfRows));
+    handler();
+    expect(share).toHaveBeenCalledOnce();
+    expect(share).toHaveBeenCalledWith(
+      ['الصنف', 'الفئة', 'الكمية المتبقية', 'حد إعادة الطلب', 'الحالة'],
+      [['دواء', 'أدوية', '4', '2', 'جيد']]
+    );
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it('does not generate or share a PDF when no advanced section is selected', () => {
+    const addToast = vi.fn();
+    const share = vi.fn();
+    const handler = createAdvancedShareHandler(null, addToast, share);
+    handler();
+    expect(share).not.toHaveBeenCalled();
+    expect(addToast).toHaveBeenCalledOnce();
+    expect(addToast).toHaveBeenCalledWith('يرجى اختيار أحد الأقسام أولاً للطباعة أو التصدير', 'info');
+  });
+
 });
