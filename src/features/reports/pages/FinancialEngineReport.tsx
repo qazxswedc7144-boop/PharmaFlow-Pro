@@ -938,7 +938,7 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
 
   // Extract columns dynamically
   const sample = filtered[0];
-  const keys = Object.keys(sample).slice(0, 6);
+  const keys = Object.keys(sample as object).slice(0, 6);
 
   return (
     <div className="overflow-x-auto">
