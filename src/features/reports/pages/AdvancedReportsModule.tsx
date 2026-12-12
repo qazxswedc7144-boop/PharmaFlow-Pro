@@ -57,6 +57,17 @@ export function filterAdvancedReportRows(rows: ReportRow[], searchTerm: string):
   ));
 }
 
+export function createAdvancedShareHandler(
+  activeSection: SectionId | null,
+  addToast: (message: string, type: 'info' | 'error') => void,
+  share: () => void
+): () => void {
+  return () => {
+    if (!resolveExportSection(activeSection, addToast)) return;
+    share();
+  };
+}
+
 export function resolveExportSection(
   activeSection: SectionId | null,
   addToast: (message: string, type: 'info' | 'error') => void
@@ -387,10 +398,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
     enabled: Boolean(activeSection),
     addToast
   });
-  const handleSharePDF = () => {
-    if (!resolveExportSection(activeSection, addToast)) return;
-    shareReportPDF();
-  };
+  const handleSharePDF = createAdvancedShareHandler(activeSection, addToast, shareReportPDF);
   return (
     <ReportPageLayout
       title={activeSection ? sectionDefinitions.find(item => item.id === activeSection)?.title || 'التقارير المتقدمة' : 'مركز التقارير والتحليلات'}
