@@ -58,4 +58,15 @@ describe("ReturnSyncService contract normalization", () => {
       items: [{ productId: "product-1", qty: 0.5, unitPrice: 10, unitCost: 3 }]
     })).toThrow("RETURN_QUANTITY_INVALID");
   });
+  it("allows the server to derive unitCost from FIFO when an original invoice reference is supplied", () => {
+    const result = ReturnSyncService.normalizeSalesReturn({
+      returnId: "return-sale-linked",
+      originalSaleId: "sale-1",
+      totalAmount: 10,
+      items: [{ productId: "product-1", qty: 1, unitPrice: 10 }]
+    });
+    expect(result.originalSaleId).toBe("sale-1");
+    expect(result.items[0].unitCost).toBeUndefined();
+  });
+
 });
