@@ -65,6 +65,10 @@ export interface ClientReportFilterParams {
   tenantId?: string;
   search?: string;
   bypassCache?: boolean;
+  accountingBasis?: 'accrual' | 'cash';
+  dataVersion?: string | number;
+  branchName?: string;
+  currency?: string;
 }
 
 export interface EnterpriseReportResponse<T = any> {
@@ -78,7 +82,165 @@ export interface EnterpriseReportResponse<T = any> {
   error?: string;
 }
 
+
+interface ReportPdfTable {
+  columns: string[];
+  rows: any[][];
+  summaryRows?: Array<[string, string]>;
+}
+
+const pdfRecords = (data: any, containers: string[] = ["rows", "items", "records", "details", "entries", "transactions"]): any[] => {
+  if (Array.isArray(data)) return data;
+  if (!data || typeof data !== "object") return [];
+  for (const key of containers) if (Array.isArray(data[key])) return data[key];
+  return [];
+};
+
+const pdfValue = (row: any, field: string): string => {
+  const value = row?.[field];
+  if (value === null || value === undefined) return "";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+};
+
+const mapPdfFields = (
+  data: any,
+  fields: string[],
+  labels: string[],
+  containers?: string[],
+  summaryFields: string[] = []
+): ReportPdfTable => {
+  const records = pdfRecords(data, containers);
+  if (records.length) return { columns: labels, rows: records.map(row => fields.map(field => pdfValue(row, field))) };
+  const source = data && typeof data === "object" ? data : {};
+  const keys = summaryFields.filter(key => Object.prototype.hasOwnProperty.call(source, key));
+  return {
+    columns: ["البند", "القيمة"],
+    rows: keys.map(key => [key, pdfValue(source, key)]),
+    summaryRows: keys.slice(0, 8).map(key => [key, pdfValue(source, key)])
+  };
+};
+
+const REPORT_PDF_MAPPERS: Record<ReportType, (data: any) => ReportPdfTable> = {
+  "trial-balance": data => mapPdfFields(data,
+    ["code","name","type","openingDebit","openingCredit","periodDebit","periodCredit","endingDebit","endingCredit"],
+    ["رمز الحساب","اسم الحساب","النوع","مدين افتتاحي","دائن افتتاحي","مدين الحركة","دائن الحركة","مدين منتهي","دائن منتهي"],
+    ["accounts","rows","items"],
+    ["totalDebit","totalCredit","totalEndingDebit","totalEndingCredit"]),
+  "profit-loss": data => mapPdfFields(data,
+    ["label","amount","value"],["البند","المبلغ","القيمة"],["rows","items","lines"],
+    ["revenue","totalRevenue","cogs","costOfGoodsSold","grossProfit","expenses","operatingExpenses","netProfit"]),
+  "balance-sheet": data => mapPdfFields(data,
+    ["label","amount","value"],["البند","المبلغ","القيمة"],["rows","items","lines"],
+    ["assets","totalAssets","liabilities","totalLiabilities","equity","totalEquity"]),
+  "cash-flow": data => mapPdfFields(data,
+    ["date","category","description","amount","balance"],["التاريخ","التصنيف","البيان","القيمة","الرصيد"],
+    ["rows","items","activities","entries"],["operating","investing","financing","netCashFlow","openingBalance","closingBalance"]),
+  "general-ledger": data => mapPdfFields(data,
+    ["date","entryNumber","accountCode","accountName","description","debit","credit","balance"],
+    ["التاريخ","رقم القيد","رمز الحساب","اسم الحساب","البيان","مدين","دائن","الرصيد"],
+    ["rows","items","entries","transactions"]),
+  "account-movement": data => mapPdfFields(data,
+    ["date","entryNumber","accountCode","accountName","description","debit","credit","balance"],
+    ["التاريخ","رقم القيد","رمز الحساب","اسم الحساب","البيان","مدين","دائن","الرصيد"],
+    ["rows","items","entries","transactions"]),
+  "inventory-valuation": data => mapPdfFields(data,
+    ["productName","name","barcode","stockQuantity","unitCost","totalCostValue","unitPrice","totalSalesValue","expiryStatus"],
+    ["الصنف","الاسم","الباركود","الكمية","تكلفة الوحدة","قيمة التكلفة","سعر البيع","قيمة البيع","حالة الصلاحية"],
+    ["items","rows","products"],["totalCostValuation","totalStockUnits","totalSalesPotential","totalUnrealizedProfit"]),
+  "customer-balances": data => mapPdfFields(data,
+    ["name","customerName","balance","totalSales","paidAmount","remainingAmount"],
+    ["العميل","اسم العميل","الرصيد","إجمالي المبيعات","المسدّد","المتبقي"],["rows","items","customers","balances"]),
+  "supplier-balances": data => mapPdfFields(data,
+    ["name","supplierName","balance","totalPurchases","paidAmount","remainingAmount"],
+    ["المورد","اسم المورد","الرصيد","إجمالي المشتريات","المدفوع","المتبقي"],["rows","items","suppliers","balances"]),
+  "tax-report": data => mapPdfFields(data,
+    ["taxType","description","taxableAmount","taxRate","taxAmount","period"],
+    ["نوع الضريبة","البيان","الوعاء الضريبي","النسبة","قيمة الضريبة","الفترة"],
+    ["rows","items","details"],["taxableAmount","outputTax","inputTax","netTax","taxAmount"]),
+  "tax-reports": data => mapPdfFields(data,
+    ["taxType","description","taxableAmount","taxRate","taxAmount","period"],
+    ["نوع الضريبة","البيان","الوعاء الضريبي","النسبة","قيمة الضريبة","الفترة"],
+    ["rows","items","details"],["taxableAmount","outputTax","inputTax","netTax","taxAmount"]),
+  "aging-customer": data => mapPdfFields(data,
+    ["name","customerName","days0To30","days31To60","days61To90","days90Plus","total"],
+    ["العميل","اسم العميل","0-30","31-60","61-90","90+","الإجمالي"],
+    ["details","rows","items"],["0-30","31-60","61-90","90+","total"]),
+  "aging-supplier": data => mapPdfFields(data,
+    ["name","supplierName","days0To30","days31To60","days61To90","days90Plus","total"],
+    ["المورد","اسم المورد","0-30","31-60","61-90","90+","الإجمالي"],
+    ["details","rows","items"],["0-30","31-60","61-90","90+","total"]),
+  "aging-reports-customer": data => mapPdfFields(data,
+    ["name","customerName","days0To30","days31To60","days61To90","days90Plus","total"],
+    ["العميل","اسم العميل","0-30","31-60","61-90","90+","الإجمالي"],
+    ["details","rows","items"],["0-30","31-60","61-90","90+","total"]),
+  "aging-reports-supplier": data => mapPdfFields(data,
+    ["name","supplierName","days0To30","days31To60","days61To90","days90Plus","total"],
+    ["المورد","اسم المورد","0-30","31-60","61-90","90+","الإجمالي"],
+    ["details","rows","items"],["0-30","31-60","61-90","90+","total"]),
+  "branch-consolidation": data => mapPdfFields(data,
+    ["branchName","name","revenue","expenses","assets","liabilities","netProfit"],
+    ["الفرع","الاسم","الإيرادات","المصروفات","الأصول","الالتزامات","صافي الربح"],["rows","items","branches"]),
+  "dashboard-kpis": data => mapPdfFields(data,
+    ["label","name","value","change"],["المؤشر","الاسم","القيمة","التغير"],["rows","items","kpis"]),
+  "remaining-stock": data => mapPdfFields(data,
+    ["name","code","category","stock","minStock","costPrice","salePrice","status"],
+    ["الصنف","الرمز","الفئة","المخزون","الحد الأدنى","التكلفة","سعر البيع","الحالة"],["rows","items","products"]),
+  "expiry-items": data => mapPdfFields(data,
+    ["name","barcode","expiryDate","daysRemaining","stock","cost","status"],
+    ["الصنف","الباركود","تاريخ الانتهاء","الأيام المتبقية","الكمية","التكلفة","الحالة"],["rows","items","products"]),
+  "item-sales-movement": data => mapPdfFields(data,
+    ["name","quantitySold","totalSales","estimatedProfit","marginPct"],
+    ["الصنف","الكمية المباعة","إجمالي المبيعات","الربح التقديري","هامش الربح"],["rows","items","products"]),
+  "audit-trail": data => mapPdfFields(data,
+    ["date","timestamp","userName","action","entity","details"],
+    ["التاريخ","الوقت","المستخدم","العملية","الكيان","التفاصيل"],["rows","items","records","logs"])
+};
+
+const downloadReportBlob = (blob: Blob, filename: string): void => {
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+};
+
 export class EnterpriseReportingService {
+  private static preparedPdf: { key: string; file: File } | null = null;
+  private static pdfGenerationToken = 0;
+
+  private static getPdfCacheKey(reportType: ReportType, filters: ClientReportFilterParams): string {
+    const auth = this.getAuthContext();
+    return JSON.stringify([auth.tenantId, filters.branchId || null, reportType, filters.startDate || '', filters.endDate || '', filters.accountingBasis || 'accrual', filters.search || '', filters.dataVersion ?? '']);
+  }
+
+  public static invalidatePreparedPdf(): void {
+    this.pdfGenerationToken += 1;
+    this.preparedPdf = null;
+  }
+
+  public static async buildReportPdfFile(reportType: ReportType, title: string, data: any, filters: ClientReportFilterParams): Promise<File> {
+    const key = this.getPdfCacheKey(reportType, filters);
+    this.invalidatePreparedPdf();
+    const token = this.pdfGenerationToken;
+    const table = REPORT_PDF_MAPPERS[reportType](data);
+    const filename = 'Financial_' + reportType + '_' + (filters.startDate || 'start') + '_to_' + (filters.endDate || 'end');
+    const file = await ExportService.createPDFFile(title, table.columns, table.rows, filename, {
+      startDate: filters.startDate, endDate: filters.endDate, branchName: filters.branchName,
+      currency: filters.currency, summaryRows: table.summaryRows
+    });
+    if (token === this.pdfGenerationToken) this.preparedPdf = { key, file };
+    return file;
+  }
+
+  public static shareReportPDF(reportType: ReportType, title: string, filters: ClientReportFilterParams) {
+    const key = this.getPdfCacheKey(reportType, filters);
+    const prepared = this.preparedPdf;
+    if (!prepared || prepared.key !== key) throw new Error('PDF_NOT_PREPARED_FOR_CURRENT_REPORT_FILTERS');
+    return ExportService.sharePDFFile(prepared.file, title);
+  }
   private static getApiUrl(endpoint: string): string {
     const base = typeof window !== 'undefined' ? '' : 'http://localhost:3000';
     return `${base}/api/reports${endpoint}`;
@@ -310,7 +472,7 @@ export class EnterpriseReportingService {
   public static async clearCache(): Promise<boolean> {
     const auth = this.getAuthContext();
     try {
-      const json = await unifiedTransport.post<any>(this.getApiUrl('/cache/clear'), { tenantId: auth.tenantId });
+      const json = await unifiedTransport.post<any>(this.getApiUrl('/cache/clear'), {});
       return !!json;
     } catch (e) {
       console.error('[EnterpriseReportingService] Cache clear error:', e);
@@ -328,24 +490,20 @@ export class EnterpriseReportingService {
     data: any,
     filters: ClientReportFilterParams
   ): Promise<void> {
-    const auth = this.getAuthContext();
-    const fileName = `Financial_${reportType}_${filters.startDate || 'start'}_to_${filters.endDate || 'end'}`;
+    const fileName = 'Financial_' + reportType + '_' + (filters.startDate || 'start') + '_to_' + (filters.endDate || 'end');
+    const normalizedType = reportType === 'tax-reports' ? 'tax-report' : reportType === 'account-movement' ? 'general-ledger' : reportType;
+    const table = REPORT_PDF_MAPPERS[reportType](data);
+    const rowsAsObjects = table.rows.map(row => Object.fromEntries(table.columns.map((column,index) => [column,row[index] ?? ''])));
 
-    // Attempt server-side export first
     try {
       const response = await unifiedTransport.request<Response>({
         url: this.getApiUrl('/export'),
         method: 'POST',
         raw: true,
         body: {
-          reportType: reportType === 'tax-reports' ? 'tax-report' : reportType === 'account-movement' ? 'general-ledger' : reportType,
+          reportType: normalizedType,
           format,
-          tenantId: auth.tenantId,
-          userId: auth.userId,
-          userRole: auth.userRole,
-          branchId: filters.branchId || null,
           filters: {
-            tenantId: auth.tenantId,
             branchId: filters.branchId || null,
             startDate: filters.startDate,
             endDate: filters.endDate
@@ -353,44 +511,62 @@ export class EnterpriseReportingService {
           customTitle: reportTitle
         }
       });
+      if (!response.ok) {
+        const status = response.status;
+        const error: any = new Error(status === 403 ? 'لا توجد صلاحية لتصدير هذا التقرير.' :
+          status === 401 ? 'انتهت صلاحية الجلسة؛ يرجى تسجيل الدخول مجدداً.' :
+          'رفض الخادم تصدير التقرير (HTTP ' + status + ').');
+        error.status = status;
+        throw error;
+      }
+      const blob = await response.blob();
+      const contentType = response.headers?.get('content-type')?.toLowerCase() || blob.type.toLowerCase();
 
-      if (response.ok) {
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${fileName}.${format.toLowerCase() === 'excel' ? 'xlsx' : format.toLowerCase() === 'pdf' ? 'pdf' : 'csv'}`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(url);
+      if (format === 'PDF') {
+        const signature = new TextDecoder().decode(await blob.slice(0, 5).arrayBuffer());
+        if (contentType.includes('application/pdf') && signature === '%PDF-') {
+          downloadReportBlob(new File([blob], fileName + '.pdf', { type: 'application/pdf' }), fileName + '.pdf');
+          return;
+        }
+        // HTML/text or an invalid PDF is never downloaded with a .pdf suffix.
+        console.warn('[EnterpriseReportingService] Server did not return a valid binary PDF; using the local PDF engine.');
+      } else if (format === 'EXCEL') {
+        if (contentType.includes('spreadsheetml.sheet')) {
+          downloadReportBlob(blob, fileName + '.xlsx');
+          return;
+        }
+        if (contentType.includes('application/vnd.ms-excel')) {
+          downloadReportBlob(blob, fileName + '.xls');
+          return;
+        }
+        console.warn('[EnterpriseReportingService] Server Excel format was not identified; using the local Spreadsheet XML export.');
+      } else if (format === 'CSV') {
+        if (contentType.includes('text/csv')) {
+          downloadReportBlob(blob, fileName + '.csv');
+          return;
+        }
+        console.warn('[EnterpriseReportingService] Server CSV format was not identified; using the local CSV export.');
+      } else if (format === 'PRINT') {
+        window.print();
         return;
       }
     } catch (serverErr: any) {
-      const status=typeof serverErr?.status==='number'?serverErr.status:undefined;
-      if(status!==undefined)throw new Error(status===403?'لا توجد صلاحية لتصدير هذا التقرير.':status===401?'انتهت صلاحية الجلسة؛ يرجى تسجيل الدخول مجدداً.':`رفض الخادم تصدير التقرير (HTTP ${status}).`);
-      const offline=(typeof navigator!=='undefined'&&navigator.onLine===false)||serverErr?.code==='NETWORK_OFFLINE'||serverErr?.code==='UNKNOWN_NETWORK_ERROR'||serverErr?.code==='ECONNREFUSED'||serverErr?.name==='TypeError';
-      if(!offline)throw new Error('تعذر تصدير التقرير بسبب خطأ غير متوقع في الاتصال بالخادم.');
-      console.warn('[EnterpriseReportingService] Network unavailable; using local export fallback:',serverErr);
+      const status = typeof serverErr?.status === 'number' ? serverErr.status : undefined;
+      if (status !== undefined) throw new Error(serverErr.message || 'رفض الخادم تصدير التقرير (HTTP ' + status + ').');
+      const offline = (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        serverErr?.code === 'NETWORK_OFFLINE' || serverErr?.code === 'UNKNOWN_NETWORK_ERROR' ||
+        serverErr?.code === 'ECONNREFUSED' || serverErr?.name === 'TypeError';
+      if (!offline) throw new Error('تعذر تصدير التقرير بسبب خطأ غير متوقع في الاتصال بالخادم.');
+      console.warn('[EnterpriseReportingService] Network unavailable; using local export fallback:', serverErr);
     }
 
-    // Client fallback export
-    if (format === 'EXCEL' || format === 'CSV') {
-      let rows: any[] = [];
-      if (Array.isArray(data)) {
-        rows = data;
-      } else if (typeof data === 'object' && data !== null) {
-        rows = Object.entries(data).map(([key, val]) => ({
-          'البيان': key,
-          'القيمة': typeof val === 'object' ? JSON.stringify(val) : val
-        }));
-      }
-      ExportService.exportToExcel(rows, fileName);
+    if (format === 'EXCEL') {
+      await ExportService.exportToExcel(rowsAsObjects, fileName, table.columns);
+    } else if (format === 'CSV') {
+      await ExportService.exportToCSV(rowsAsObjects, fileName, table.columns);
     } else if (format === 'PDF') {
-      const pdfRows = Array.isArray(data)
-        ? data.map(d => [d.name || d.code || d.id || 'عنصر', String(d.total || d.balance || d.stock || d.amount || 0)])
-        : Object.entries(data || {}).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)]);
-      await ExportService.exportToPDFFile(reportTitle, ['البيان', 'القيمة'], pdfRows, fileName);
+      const file = await this.buildReportPdfFile(reportType, reportTitle, data, filters);
+      downloadReportBlob(file, file.name);
     } else if (format === 'PRINT') {
       window.print();
     }
