@@ -18,6 +18,34 @@ interface StoredIdempotencyRecord {
 }
 
 export class SyncIdempotencyService {
+  /**
+   * Resolve a persisted replay without ever accepting a reused key with a
+   * different payload. A key is scoped by tenant and device in check().
+   */
+  static resolveReplay(
+    mutationId: string,
+    check: { isDuplicate: boolean; isPayloadMismatch: boolean; previousResult?: PerMutationResult }
+  ): PerMutationResult | null {
+    if (!check.isDuplicate) return null;
+    if (check.isPayloadMismatch) {
+      return {
+        id: mutationId,
+        mutationId,
+        status: "REJECTED",
+        success: false,
+        errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH",
+        message: "The idempotency key was already used with a different payload."
+      };
+    }
+    return {
+      ...(check.previousResult || {}),
+      id: mutationId,
+      mutationId,
+      status: "DUPLICATE",
+      success: true
+    };
+  }
+
   // In-memory cache with 24-hour TTL for processed mutations
   private static store = new Map<string, StoredIdempotencyRecord>();
   private static TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
