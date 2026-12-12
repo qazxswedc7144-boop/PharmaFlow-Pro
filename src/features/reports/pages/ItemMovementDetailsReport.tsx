@@ -167,6 +167,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     filename: "ItemMovements",
     meta: {},
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading,
     addToast
   });
 
