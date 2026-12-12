@@ -201,6 +201,16 @@ const REPORT_PDF_MAPPERS: Record<ReportType, (data: any) => ReportPdfTable> = {
     ["التاريخ","الوقت","المستخدم","العملية","الكيان","التفاصيل"],["rows","items","records","logs"])
 };
 
+const filterPdfTable = (table: ReportPdfTable, search?: string): ReportPdfTable => {
+  const term = String(search || '').trim().toLocaleLowerCase();
+  if (!term) return table;
+  return {
+    ...table,
+    rows: table.rows.filter(row => row.some(value => String(value ?? '').toLocaleLowerCase().includes(term))),
+    summaryRows: []
+  };
+};
+
 const downloadReportBlob = (blob: Blob, filename: string): void => {
   const url = window.URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -230,7 +240,7 @@ export class EnterpriseReportingService {
     const key = this.getPdfCacheKey(reportType, filters);
     this.invalidatePreparedPdf();
     const token = this.pdfGenerationToken;
-    const table = REPORT_PDF_MAPPERS[reportType](data);
+    const table = filterPdfTable(REPORT_PDF_MAPPERS[reportType](data), filters.search);
     const filename = 'Financial_' + reportType + '_' + (filters.startDate || 'start') + '_to_' + (filters.endDate || 'end');
     const file = await ExportService.createPDFFile(title, table.columns, table.rows, filename, {
       startDate: filters.startDate, endDate: filters.endDate, branchName: filters.branchName,
@@ -296,6 +306,7 @@ export class EnterpriseReportingService {
     if(filters.endDate)params.set('endDate',filters.endDate);
     if(filters.asOfDate||filters.endDate)params.set('asOfDate',filters.asOfDate||filters.endDate!);
     if(filters.search)params.set('search',filters.search);
+    if(filters.accountingBasis)params.set('accountingBasis',filters.accountingBasis);
     if(filters.bypassCache!==undefined)params.set('bypassCache',String(filters.bypassCache));
     if(filters.branchId&&filters.branchId!=='all')params.set('branchId',filters.branchId);
     const query=params.toString();
