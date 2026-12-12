@@ -1159,7 +1159,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
         totalAmount: 10, paidAmount: 0, paymentStatus: "UNPAID",
         status: "CONFIRMED", documentStatus: "POSTED",
         items: { create: [{
-          tenantId: ctx.tenantAId, productId: ctx.productAId, qty: 1,
+          productId: ctx.productAId, qty: 1,
           price: 10, cost: 3, total: 10,
           note: `originalSaleId=${seeded.invoice.id}; originalSaleLineId=${seeded.item.id}`
         }] }
