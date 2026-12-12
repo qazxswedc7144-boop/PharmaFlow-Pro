@@ -507,7 +507,7 @@ export class EnterpriseReportingService {
   ): Promise<void> {
     const fileName = 'Financial_' + reportType + '_' + (filters.startDate || 'start') + '_to_' + (filters.endDate || 'end');
     const normalizedType = reportType === 'tax-reports' ? 'tax-report' : reportType === 'account-movement' ? 'general-ledger' : reportType;
-    const table = REPORT_PDF_MAPPERS[reportType](data);
+    const table = filterPdfTable(REPORT_PDF_MAPPERS[reportType](data), filters.search);
     const rowsAsObjects = table.rows.map(row => Object.fromEntries(table.columns.map((column,index) => [column,row[index] ?? ''])));
 
     try {
