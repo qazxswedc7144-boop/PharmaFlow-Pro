@@ -156,6 +156,20 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   expect(()=>EnterpriseReportingService.shareReportPDF('customer-balances','أرصدة العملاء',filters)).toThrow('PDF_NOT_PREPARED_FOR_CURRENT_REPORT_FILTERS');
  });
 
+ it.each([
+  ['report type','supplier-balances',{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'cash' as const,search:'عميل',dataVersion:'v1'}],
+  ['start date','customer-balances',{startDate:'2026-02-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'cash' as const,search:'عميل',dataVersion:'v1'}],
+  ['end date','customer-balances',{startDate:'2026-01-01',endDate:'2026-02-28',branchId:'branch-a',accountingBasis:'cash' as const,search:'عميل',dataVersion:'v1'}],
+  ['accounting basis','customer-balances',{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'accrual' as const,search:'عميل',dataVersion:'v1'}],
+  ['search term','customer-balances',{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'cash' as const,search:'مورد',dataVersion:'v1'}],
+  ['data version','customer-balances',{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'cash' as const,search:'عميل',dataVersion:'v2'}],
+  ['branch','customer-balances',{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-b',accountingBasis:'cash' as const,search:'عميل',dataVersion:'v1'}]
+ ] as const)('invalidates a prepared PDF when %s changes',async(_dimension,changedReportType,changedFilters)=>{
+  const baseFilters={startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'cash' as const,search:'عميل',dataVersion:'v1'};
+  await EnterpriseReportingService.buildReportPdfFile('customer-balances','أرصدة العملاء',[],baseFilters);
+  expect(()=>EnterpriseReportingService.shareReportPDF(changedReportType as any,'أرصدة العملاء',changedFilters)).toThrow('PDF_NOT_PREPARED_FOR_CURRENT_REPORT_FILTERS');
+ });
+
  it('matches the server Excel MIME type to the .xls extension, not .xlsx',async()=>{
   const env=stubReportDownload();
   m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'application/vnd.ms-excel'},blob:async()=>new Blob(['<?xml version="1.0"?>'],{type:'application/vnd.ms-excel'})});
