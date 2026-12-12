@@ -99,6 +99,10 @@ export function useReportPdfShare(input: ReportPdfShareInput): () => void {
   }, [stableInput]);
 
   return useCallback(() => {
+    if (stableInput.enabled === false) {
+      addToastRef.current('لا يمكن مشاركة التقرير قبل اكتمال تحميل بياناته.', 'info');
+      return;
+    }
     const controller = controllerRef.current;
     if (!controller) {
       addToastRef.current('ملف PDF قيد التجهيز؛ يرجى المحاولة بعد لحظات.', 'info');
@@ -110,5 +114,5 @@ export function useReportPdfShare(input: ReportPdfShareInput): () => void {
         'error'
       );
     });
-  }, []);
+  }, [stableInput.enabled]);
 }
