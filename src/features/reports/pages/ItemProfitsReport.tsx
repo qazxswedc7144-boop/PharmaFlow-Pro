@@ -136,6 +136,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     filename: "ItemProfitsReport",
     meta: { currency },
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading && fifoStatus !== 'error',
     addToast
   });
 
