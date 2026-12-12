@@ -103,6 +103,9 @@ export class SyncIdempotencyService {
           }
         });
         
+        if (dbKey && dbKey.expiresAt <= new Date() && tx) {
+          await tx.idempotencyKey.delete({ where: { id: dbKey.id } });
+        }
         if (dbKey && dbKey.expiresAt > new Date()) {
           existing = {
             scopedKey,
