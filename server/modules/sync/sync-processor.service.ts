@@ -290,9 +290,11 @@ export class SyncProcessorService {
       }
 
       const idempotencyCheck = await SyncIdempotencyService.check(tenantId, envelope.deviceId, idempotencyKey, payload);
-      if (idempotencyCheck.isDuplicate) {
-        results.push({ ...(idempotencyCheck.previousResult || { mutationId, status: "DUPLICATE" }), id: mutationId, mutationId, status: "DUPLICATE", success: true });
-        summary.duplicates.push(mutationId);
+      const replayResult = SyncIdempotencyService.resolveReplay(mutationId, idempotencyCheck);
+      if (replayResult) {
+        results.push(replayResult);
+        if (replayResult.status === "DUPLICATE") summary.duplicates.push(mutationId);
+        else summary.rejected.push(mutationId);
         continue;
       }
 
