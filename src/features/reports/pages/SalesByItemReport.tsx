@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { useUI, useInventory } from '@/contexts/AppContext';
 import { useReportContext } from '@/contexts/ReportContext';
 import { Package, DollarSign, BarChart3 } from 'lucide-react';
@@ -32,7 +33,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [productIdFilter, setProductIdFilter] = useState("");
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const { products } = useInventory();
   const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product] as const)), [products]);
   const branchScope = getReportBranchScope();
@@ -111,6 +112,16 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير المبيعات حسب الصنف",
+    columns: ["اسم الصنف", "الكمية المباعة", "إجمالي المبيعات", "متوسط السعر", "المساهمة"],
+    rows: filteredData.map(d => [d.name, d.qty, d.total, d.avgPrice.toFixed(2), d.contribution.toFixed(2) + "%"]),
+    filename: "SalesByItemReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="المبيعات حسب الصنف"
@@ -132,6 +143,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
         filteredData.map(d => [d.name, d.qty, d.total, d.avgPrice.toFixed(2), d.contribution.toFixed(2) + "%"]),
         "SalesByItemReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       <div className="flex flex-col w-full">
