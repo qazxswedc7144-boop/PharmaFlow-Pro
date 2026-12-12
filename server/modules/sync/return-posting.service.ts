@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { AuthorizationService } from "../../../services/rbac/authorization.service.js";
+import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 import { FifoService } from "../../inventory/services/fifo.service.js";
 import { ReturnSyncService, NormalizedReturnItem } from "./return-sync.service.js";
 
@@ -319,8 +319,11 @@ export class ReturnPostingService {
       );
       if (!layers.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
       let remaining = item.qty;
+      if (Number(product.stockQuantity) < item.qty) fail("INSUFFICIENT_STOCK");
       let productStock = Number(product.stockQuantity);
       const touchedBatchIds = new Set<string>();
+      const batchTaken = new Map<string, number>();
+      const batchInitialStock = new Map<string, number>();
       for (const layer of layers) {
         if (remaining <= 0) break;
         const quantity = Math.min(Number(layer.quantityRemaining), remaining);
@@ -329,7 +332,6 @@ export class ReturnPostingService {
         if (!unitCost.isFinite() || unitCost.lte(0)) fail("FIFO_INVALID_LAYER_COST");
         if (Number(layer.batchStock) < quantity) fail("FIFO_BATCH_STOCK_MISMATCH");
         const nextLayerQty = Number(layer.quantityRemaining) - quantity;
-        const nextBatchQty = Number(layer.batchStock) - quantity;
         await tx.inventoryLayer.update({ where: { id: layer.id }, data: { quantityRemaining: nextLayerQty } });
         await tx.inventoryMovement.create({
           data: {
@@ -341,6 +343,8 @@ export class ReturnPostingService {
         });
         productStock -= quantity;
         touchedBatchIds.add(layer.batchId);
+        batchInitialStock.set(layer.batchId, Number(layer.batchStock));
+        batchTaken.set(layer.batchId, (batchTaken.get(layer.batchId) || 0) + quantity);
         await tx.fifoConsumption.create({
           data: {
             tenantId, branchId, productId: item.productId, layerId: layer.id,
@@ -362,7 +366,7 @@ export class ReturnPostingService {
 
       for (const batchId of touchedBatchIds) {
         const remainingBatchLayers = await tx.inventoryLayer.findMany({
-          where: { tenantId, branchId, productId: item.productId, batchId, quantityRemaining: { gt: 0 } },
+          where: { tenantId, productId: item.productId, batchId, quantityRemaining: { gt: 0 } },
           select: { quantityRemaining: true, unitCost: true }
         });
         const batchQty = remainingBatchLayers.reduce((sum: number, layer: any) => sum + layer.quantityRemaining, 0);
@@ -370,6 +374,8 @@ export class ReturnPostingService {
           (sum: Prisma.Decimal, layer: any) => sum.plus(new Prisma.Decimal(layer.unitCost.toString()).mul(layer.quantityRemaining)),
           ZERO
         );
+        const expectedBatchQty = (batchInitialStock.get(batchId) || 0) - (batchTaken.get(batchId) || 0);
+        if (expectedBatchQty !== batchQty) fail("FIFO_BATCH_LAYER_QUANTITY_MISMATCH");
         await tx.inventoryBatch.update({
           where: { id: batchId },
           data: {
