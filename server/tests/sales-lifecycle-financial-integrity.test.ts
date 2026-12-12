@@ -321,7 +321,6 @@ describe('Sales Lifecycle Integrity Audit & Verification Suite', () => {
       const cust = await db.customers.get(customerId);
       expect(cust?.balance).toBe(saleTotal);
     });
-  });
 
     it('does not change registered customer receivable for a cash sale', async () => {
       const saleTotal = 300;
@@ -353,8 +352,7 @@ describe('Sales Lifecycle Integrity Audit & Verification Suite', () => {
         total: saleTotal
       }, { isCash: true });
 
-      // Establish the correct post-sale receivable state before testing the return.
-      await db.customers.update(customerId, { balance: 0, currentBalance: 0 } as any);
+      expect((await db.customers.get(customerId))?.balance).toBe(0);
 
       await UnifiedBusinessWorkflowOrchestrator.processSale({
         customerId,
