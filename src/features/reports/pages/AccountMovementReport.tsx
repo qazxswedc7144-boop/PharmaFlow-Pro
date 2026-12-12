@@ -95,6 +95,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     filename: "AccountMovementReport",
     meta: { currency },
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading,
     addToast
   });
 
