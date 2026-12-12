@@ -33,7 +33,7 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean): Normalize
     throw new Error("RETURN_ITEMS_REQUIRED");
   }
 
-  return rawItems.map((raw, index) => {
+  return rawItems.map((raw) => {
     const item = raw && typeof raw === "object" ? raw as RawReturnPayload : {};
     const productId = String(item.productId ?? item.product_id ?? "").trim();
     const qty = Number(item.qty ?? item.quantity);
