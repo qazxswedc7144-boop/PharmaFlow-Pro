@@ -359,6 +359,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
   useEffect(() => {
     EnterpriseReportingService.invalidatePreparedPdf();
     setPreparedPdfFile(null);
+    setIsPdfPreparing(false);
     if (!reportData || isLoading || loadedReportKey !== currentReportKey) return;
     let active = true;
     setIsPdfPreparing(true);
@@ -488,7 +489,7 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
                   >
                     <button type="button" onClick={() => handleExport('EXCEL')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-right text-xs font-black text-slate-700 dark:text-slate-200 hover:bg-emerald-50 transition-colors">
                       <FileSpreadsheet size={16} className="text-emerald-700" />
-                      <span>تصدير Excel (.xls / CSV)</span>
+                      <span>تصدير Excel (.xls / .xlsx)</span>
                     </button>
                     <button type="button" onClick={() => handleExport('PDF')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-right text-xs font-black text-slate-700 dark:text-slate-200 hover:bg-red-50 transition-colors">
                       <FileText size={16} className="text-red-600" />
@@ -563,11 +564,11 @@ export default function FinancialEngineReport({ onNavigate, initialTab, initialC
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="text-[10px] font-bold text-slate-500 flex flex-col gap-1">من تاريخ
-                <input type="date" value={tempStartDate} onChange={e => { setTempStartDate(e.target.value); setDateRangeError(null); setActivePreset('custom'); }}
+                <input type="date" value={tempStartDate} onChange={e => { setTempStartDate(e.target.value); setDateRangeError(null); }}
                   className="h-10 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-xl px-3 text-xs font-bold" />
               </label>
               <label className="text-[10px] font-bold text-slate-500 flex flex-col gap-1">حتى تاريخ
-                <input type="date" value={tempEndDate} onChange={e => { setTempEndDate(e.target.value); setDateRangeError(null); setActivePreset('custom'); }}
+                <input type="date" value={tempEndDate} onChange={e => { setTempEndDate(e.target.value); setDateRangeError(null); }}
                   className="h-10 bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 rounded-xl px-3 text-xs font-bold" />
               </label>
             </div>
