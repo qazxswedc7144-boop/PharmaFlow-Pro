@@ -18,18 +18,29 @@ vi.mock("@/core/db", () => ({
 import { db } from "@/core/db";
 import { ExportService, buildReportPrintHtml } from "./exportService";
 import html2canvas from "html2canvas";
+const countPdfPagesFromBytes = (bytes: Uint8Array): number => {
+  const source = new TextDecoder("latin1").decode(bytes);
+  return (source.match(/\/Type\s*\/Page\b/g) || []).length;
+};
+
 const stubPdfDomEnvironment = () => {
   const click = vi.fn();
   const documentStub: any = {
-    createElement: vi.fn(() => ({
-      style: {},
-      setAttribute: vi.fn(),
-      appendChild: vi.fn(),
-      remove: vi.fn(),
-      click,
-      scrollHeight: 0,
-      getBoundingClientRect: () => ({ height: 0 })
-    })),
+    createElement: vi.fn(() => {
+      let html = "";
+      const element: any = {
+        style: {},
+        setAttribute: vi.fn(),
+        appendChild: vi.fn(),
+        remove: vi.fn(),
+        click,
+        get innerHTML() { return html; },
+        set innerHTML(value: string) { html = value; },
+        get scrollHeight() { return Math.ceil(html.length / 4); },
+        getBoundingClientRect() { return { height: this.scrollHeight }; }
+      };
+      return element;
+    }),
     body: { appendChild: vi.fn() },
     fonts: { ready: Promise.resolve() }
   };
@@ -186,7 +197,27 @@ describe("real PDF file generation and sharing", () => {
     expect(file.name).toBe("inventory-report.pdf");
     expect(file.type).toBe("application/pdf");
     expect(new TextDecoder().decode(await file.slice(0, 5).arrayBuffer())).toBe("%PDF-");
+    const pdfBytes = new Uint8Array(await file.arrayBuffer());
+    expect(countPdfPagesFromBytes(pdfBytes)).toBe(3);
     expect(html2canvas).toHaveBeenCalledTimes(3);
+  });
+
+  it("splits a single oversized row across real PDF pages without exceeding the canvas height cap", async () => {
+    stubPdfDomEnvironment();
+    const defaultCanvasRenderer = vi.mocked(html2canvas).getMockImplementation();
+    vi.mocked(html2canvas).mockImplementation(async (element: any) => {
+      const canvas = await defaultCanvasRenderer?.(element);
+      return { ...canvas, height: Math.max(1, element.scrollHeight) } as any;
+    });
+    const longValue = "سجل طويل ".repeat(2400);
+    const file = await ExportService.createPDFFile("تقرير الصف الطويل", ["البيان"], [[longValue]], "long-row");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const pages = countPdfPagesFromBytes(bytes);
+    expect(pages).toBeGreaterThan(1);
+    expect(pages).toBe(vi.mocked(html2canvas).mock.calls.length);
+    for (const [element] of vi.mocked(html2canvas).mock.calls) {
+      expect((element as any).scrollHeight).toBeLessThanOrEqual(1750);
+    }
   });
 
   it("creates a valid PDF for an empty report", async () => {

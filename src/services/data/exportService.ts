@@ -317,11 +317,31 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
       try {
         if (document.fonts?.ready) await document.fonts.ready;
         const measuredHeight = Math.max(root.scrollHeight, root.getBoundingClientRect().height);
-        if (measuredHeight > 1750 && chunk.length > 1) {
-          const middle = Math.ceil(chunk.length / 2);
+        if (measuredHeight > 1750) {
           root.remove();
-          await renderChunk(chunk.slice(0, middle));
-          await renderChunk(chunk.slice(middle));
+          if (chunk.length > 1) {
+            const middle = Math.ceil(chunk.length / 2);
+            await renderChunk(chunk.slice(0, middle));
+            await renderChunk(chunk.slice(middle));
+            return;
+          }
+
+          // Split an oversized single record into continuation rows instead
+          // of rasterizing a canvas taller than the bounded page viewport.
+          const sourceRow = chunk[0] || [];
+          const firstHalf: any[] = [];
+          const secondHalf: any[] = [];
+          let didSplit = false;
+          sourceRow.forEach((value: any, index: number) => {
+            const characters = Array.from(String(value ?? ""));
+            if (characters.length > 1) didSplit = true;
+            const middle = Math.ceil(characters.length / 2);
+            firstHalf[index] = characters.slice(0, middle).join("");
+            secondHalf[index] = characters.slice(middle).join("");
+          });
+          if (!didSplit) throw new Error("PDF_ROW_EXCEEDS_CANVAS_LIMIT");
+          await renderChunk([firstHalf]);
+          await renderChunk([secondHalf]);
           return;
         }
         const canvas = await html2canvas(root, {

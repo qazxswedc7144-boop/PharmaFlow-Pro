@@ -18,6 +18,7 @@ import {
   ReportType, 
   ReportSyncMetadata,
   ExportFormat,
+  getFinancialReportDisplayValues,
   isValidReportDateRange,
   filterReportRows,
   scheduleDebouncedReportSearch,
@@ -842,11 +843,8 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
 
   // 2. Profit & Loss (قائمة الأرباح والخسائر)
   if (activeTab === 'profit-loss') {
-    const revenue = Number(data.revenue || data.totalRevenue || 0);
-    const cogs = Number(data.cogs || data.costOfGoodsSold || 0);
-    const grossProfit = Number(data.grossProfit ?? (revenue - cogs));
-    const expenses = Number(data.expenses || data.operatingExpenses || 0);
-    const netProfit = Number(data.netProfit ?? (grossProfit - expenses));
+    const { revenue, cogs, grossProfit, expenses, netProfit } =
+      getFinancialReportDisplayValues('profit-loss', data);
 
     return (
       <div className="space-y-6">
@@ -895,9 +893,8 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
 
   // 3. Balance Sheet (الميزانية العمومية)
   if (activeTab === 'balance-sheet') {
-    const assets = Number(data.assets || data.totalAssets || 0);
-    const liabilities = Number(data.liabilities || data.totalLiabilities || 0);
-    const equity = Number(data.equity || data.totalEquity || (assets - liabilities));
+    const { assets, liabilities, equity } =
+      getFinancialReportDisplayValues('balance-sheet', data);
 
     return (
       <div className="space-y-6">

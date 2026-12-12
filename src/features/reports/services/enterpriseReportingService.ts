@@ -153,23 +153,60 @@ const mapFinancialSummary = (data: any, definitions: Array<[string, string[], bo
   return { columns: ["البند", "القيمة"], rows };
 };
 
+/**
+ * Shared presentation model for the financial summary screen and PDF.
+ * The PDF mapper consumes these display values and does not implement a
+ * separate accounting calculation path.
+ */
+export function getFinancialReportDisplayValues(
+  reportType: 'profit-loss',
+  data: any
+): { revenue: number; cogs: number; grossProfit: number; expenses: number; netProfit: number };
+export function getFinancialReportDisplayValues(
+  reportType: 'balance-sheet',
+  data: any
+): { assets: number; liabilities: number; equity: number };
+export function getFinancialReportDisplayValues(
+  reportType: 'profit-loss' | 'balance-sheet',
+  data: any
+) {
+  if (reportType === 'profit-loss') {
+    const revenue = Number(data?.revenue || data?.totalRevenue || 0);
+    const cogs = Number(data?.cogs || data?.costOfGoodsSold || 0);
+    const grossProfit = Number(data?.grossProfit ?? (revenue - cogs));
+    const expenses = Number(data?.expenses || data?.operatingExpenses || 0);
+    const netProfit = Number(data?.netProfit ?? (grossProfit - expenses));
+    return { revenue, cogs, grossProfit, expenses, netProfit };
+  }
+  const assets = Number(data?.assets || data?.totalAssets || 0);
+  const liabilities = Number(data?.liabilities || data?.totalLiabilities || 0);
+  const equity = Number(data?.equity || data?.totalEquity || (assets - liabilities));
+  return { assets, liabilities, equity };
+}
+
 const REPORT_PDF_MAPPERS: Record<ReportType, (data: any) => ReportPdfTable> = {
   "trial-balance": data => mapPdfFields(data,
     ["code","name","type","endingDebit","endingCredit"],
     ["رمز الحساب","اسم الحساب","النوع","مدين منتهي","دائن منتهي"],
     ["accounts","rows","items"]),
-  "profit-loss": data => mapFinancialSummary(data, [
-    ["إجمالي الإيرادات",["revenue","totalRevenue"]],
-    ["تكلفة المبيعات",["cogs","costOfGoodsSold"]],
-    ["مجمل الربح",["grossProfit"],true],
-    ["المصاريف التشغيلية",["expenses","operatingExpenses"]],
-    ["صافي الربح",["netProfit"],true]
-  ]),
-  "balance-sheet": data => mapFinancialSummary(data, [
-    ["إجمالي الأصول",["assets","totalAssets"]],
-    ["إجمالي الالتزامات",["liabilities","totalLiabilities"]],
-    ["حقوق الملكية",["equity","totalEquity"]]
-  ]),
+  "profit-loss": data => {
+    const view = getFinancialReportDisplayValues("profit-loss", data);
+    return mapFinancialSummary(view, [
+      ["إجمالي الإيرادات",["revenue"]],
+      ["تكلفة المبيعات",["cogs"]],
+      ["مجمل الربح",["grossProfit"],true],
+      ["المصاريف التشغيلية",["expenses"]],
+      ["صافي الربح",["netProfit"],true]
+    ]);
+  },
+  "balance-sheet": data => {
+    const view = getFinancialReportDisplayValues("balance-sheet", data);
+    return mapFinancialSummary(view, [
+      ["إجمالي الأصول",["assets"]],
+      ["إجمالي الالتزامات",["liabilities"]],
+      ["حقوق الملكية",["equity"],true]
+    ]);
+  },
   "cash-flow": data => mapPdfFields(data,
     ["date","category","description","amount","balance"],["التاريخ","التصنيف","البيان","القيمة","الرصيد"],
     ["rows","items","records"]),

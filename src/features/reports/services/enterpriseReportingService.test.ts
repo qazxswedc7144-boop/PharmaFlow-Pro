@@ -10,7 +10,7 @@ vi.mock('@/core/db',()=>({db:{getProducts:m.products,invoices:{where:vi.fn(()=>(
 vi.mock('@/services/auth/tokenProvider',()=>({TokenProvider:{getCurrentSession:()=>m.session,getAccessToken:()=>'token'}}));
 vi.mock('@/shared/network/transport/unifiedTransport',()=>({unifiedTransport:{get:m.get,post:m.post,request:m.request}}));
 vi.mock('@features/accounting/services/accountingService',()=>({accountingService:{getAgingReport:m.aging}}));
-import { EnterpriseReportingService, isValidReportDateRange, filterReportRows, scheduleDebouncedReportSearch, REPORT_SEARCH_DEBOUNCE_MS } from './enterpriseReportingService';
+import { EnterpriseReportingService, getFinancialReportDisplayValues, isValidReportDateRange, filterReportRows, scheduleDebouncedReportSearch, REPORT_SEARCH_DEBOUNCE_MS } from './enterpriseReportingService';
 
 
 const stubReportDownload = () => {
@@ -123,11 +123,28 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   expect(args?.[2]?.[0]).toEqual(['100','النقدية','ASSET','125','0']);
  });
 
- it('maps only report-provided P&L values and never derives missing profit figures',async()=>{
-  await EnterpriseReportingService.buildReportPdfFile('profit-loss','الأرباح والخسائر',{revenue:100,cogs:40,expenses:20},{});
+ it('uses the same P&L presentation values as the screen when gross and net profit are absent',async()=>{
+  const data={revenue:100,cogs:40,expenses:20};
+  const screenValues=getFinancialReportDisplayValues('profit-loss',data);
+  await EnterpriseReportingService.buildReportPdfFile('profit-loss','الأرباح والخسائر',data,{});
   expect(m.createPdf.mock.calls[0]?.[1]).toEqual(['البند','القيمة']);
   expect(m.createPdf.mock.calls[0]?.[2]).toEqual([
-   ['إجمالي الإيرادات','100'],['تكلفة المبيعات','40'],['المصاريف التشغيلية','20']
+   ['إجمالي الإيرادات',String(screenValues.revenue)],
+   ['تكلفة المبيعات',String(screenValues.cogs)],
+   ['مجمل الربح',String(screenValues.grossProfit)],
+   ['المصاريف التشغيلية',String(screenValues.expenses)],
+   ['صافي الربح',String(screenValues.netProfit)]
+  ]);
+ });
+
+ it('uses the same balance-sheet equity presentation value as the screen when equity is absent',async()=>{
+  const data={assets:150,liabilities:55};
+  const screenValues=getFinancialReportDisplayValues('balance-sheet',data);
+  await EnterpriseReportingService.buildReportPdfFile('balance-sheet','الميزانية العمومية',data,{});
+  expect(m.createPdf.mock.calls[0]?.[2]).toEqual([
+   ['إجمالي الأصول',String(screenValues.assets)],
+   ['إجمالي الالتزامات',String(screenValues.liabilities)],
+   ['حقوق الملكية',String(screenValues.equity)]
   ]);
  });
 
