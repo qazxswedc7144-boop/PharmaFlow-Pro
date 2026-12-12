@@ -34,6 +34,11 @@ export type ReportType =
 
 export type ExportFormat = 'PDF' | 'EXCEL' | 'CSV' | 'PRINT';
 
+export const REPORT_SEARCH_DEBOUNCE_MS = 350;
+
+export const isValidReportDateRange = (startDate: string, endDate: string): boolean =>
+  !startDate || !endDate || startDate <= endDate;
+
 export type ReportingSyncTag =
   | 'CLOUD_AUTHORITATIVE'
   | 'SYNCED'
