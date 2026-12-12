@@ -267,6 +267,37 @@ export class ReturnPostingService {
         originalItemId = candidates[0].id;
       } else if (!item.inventoryLayerId) {
         fail("UNLINKED_PURCHASE_RETURN_LAYER_REQUIRED");
+      } else {
+        const selectedLayer = await tx.inventoryLayer.findFirst({
+          where: { id: item.inventoryLayerId, tenantId, branchId, productId: item.productId }
+        });
+        if (!selectedLayer || selectedLayer.sourceReferenceType !== "INVOICE") {
+          fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
+        }
+        const sourcePurchase = await tx.invoice.findFirst({
+          where: {
+            id: selectedLayer.sourceReferenceId, tenantId, branchId,
+            type: "PURCHASE", status: "CONFIRMED", documentStatus: "POSTED"
+          },
+          include: { items: true }
+        });
+        if (!sourcePurchase || !selectedLayer.sourceLineId ||
+            !sourcePurchase.items.some((line: any) => line.id === selectedLayer.sourceLineId && line.productId === item.productId)) {
+          fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
+        }
+      }
+
+      const branchInventoryBefore = await tx.branchInventory.findUnique({
+        where: { branchId_productId: { branchId, productId: item.productId } },
+        select: { stockQuantity: true }
+      });
+      if (!branchInventoryBefore) fail("BRANCH_INVENTORY_NOT_INITIALIZED");
+      const branchLayerBefore = await tx.inventoryLayer.aggregate({
+        where: { tenantId, branchId, productId: item.productId },
+        _sum: { quantityRemaining: true }
+      });
+      if (branchInventoryBefore.stockQuantity !== (branchLayerBefore._sum.quantityRemaining ?? 0)) {
+        fail("BRANCH_INVENTORY_LAYER_MISMATCH");
       }
 
       const layers = await tx.$queryRaw<any[]>(
@@ -288,6 +319,8 @@ export class ReturnPostingService {
       );
       if (!layers.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
       let remaining = item.qty;
+      let productStock = Number(product.stockQuantity);
+      const touchedBatchIds = new Set<string>();
       for (const layer of layers) {
         if (remaining <= 0) break;
         const quantity = Math.min(Number(layer.quantityRemaining), remaining);
@@ -307,9 +340,11 @@ export class ReturnPostingService {
             tenantId, branchId, productId: item.productId, batchId: layer.batchId,
             qty: -quantity, type: "STOCK_OUT", referenceId: returnId,
             referenceType: "RETURN_PURCHASE", reason: `مرتجع مشتريات — خصم طبقة FIFO ${layer.id}`,
-            previousStock: Number(product.stockQuantity), currentStock: Number(product.stockQuantity) - quantity
+            previousStock: productStock, currentStock: productStock - quantity
           }
         });
+        productStock -= quantity;
+        touchedBatchIds.add(layer.batchId);
         await tx.fifoConsumption.create({
           data: {
             tenantId, branchId, productId: item.productId, layerId: layer.id,
@@ -329,18 +364,30 @@ export class ReturnPostingService {
       }
       if (remaining > 0) fail("PURCHASE_RETURN_EXCEEDS_SPECIFIC_FIFO_LAYERS");
 
+      for (const batchId of touchedBatchIds) {
+        const remainingBatchLayers = await tx.inventoryLayer.findMany({
+          where: { tenantId, branchId, productId: item.productId, batchId, quantityRemaining: { gt: 0 } },
+          select: { quantityRemaining: true, unitCost: true }
+        });
+        const batchQty = remainingBatchLayers.reduce((sum: number, layer: any) => sum + layer.quantityRemaining, 0);
+        const batchValue = remainingBatchLayers.reduce(
+          (sum: Prisma.Decimal, layer: any) => sum.plus(new Prisma.Decimal(layer.unitCost.toString()).mul(layer.quantityRemaining)),
+          ZERO
+        );
+        await tx.inventoryBatch.update({
+          where: { id: batchId },
+          data: {
+            cost: batchQty > 0 ? batchValue.div(batchQty) : undefined,
+            stockQuantity: batchQty,
+            version: { increment: 1 }
+          }
+        });
+      }
       const branchLayers = await tx.inventoryLayer.aggregate({
         where: { tenantId, branchId, productId: item.productId }, _sum: { quantityRemaining: true }
       });
-      const branchInventory = await tx.branchInventory.findUnique({
-        where: { branchId_productId: { branchId, productId: item.productId } },
-        select: { stockQuantity: true }
-      });
-      if (!branchInventory) fail("BRANCH_INVENTORY_NOT_INITIALIZED");
-      const expectedBefore = branchInventory.stockQuantity;
-      const delta = item.qty;
-      if (expectedBefore < delta) fail("INSUFFICIENT_BRANCH_STOCK");
       const remainingQty = branchLayers._sum.quantityRemaining ?? 0;
+      if (branchInventoryBefore.stockQuantity < item.qty) fail("INSUFFICIENT_BRANCH_STOCK");
       await tx.branchInventory.update({
         where: { branchId_productId: { branchId, productId: item.productId } },
         data: { stockQuantity: remainingQty }
@@ -412,7 +459,10 @@ export class ReturnPostingService {
     const totalCost = allocation.totalCost;
 
     const settlementAmount = new Prisma.Decimal(normalized.totalAmount.toString());
-    const paymentStatus = String(data.paymentStatus || originalInvoice?.paymentStatus || "UNPAID").toUpperCase();
+    const rawPaymentStatus = data.paymentStatus ?? data.settlementStatus ?? originalInvoice?.paymentStatus;
+    if (!originalInvoice && rawPaymentStatus === undefined) fail("RETURN_SETTLEMENT_MODE_REQUIRED");
+    const paymentStatus = String(rawPaymentStatus || "UNPAID").toUpperCase();
+    if (!["PAID", "CASH", "UNPAID", "PARTIALLY_PAID"].includes(paymentStatus)) fail("RETURN_SETTLEMENT_MODE_INVALID");
     const isCash = paymentStatus === "PAID" || paymentStatus === "CASH";
     const invoiceType = isSales ? "RETURN_SALE" : "RETURN_PURCHASE";
 
@@ -494,7 +544,7 @@ export class ReturnPostingService {
         ipAddress: "SYNC", tenantId, branchId
       }
     });
-    for (const audit of allocation.overrideAudits || []) {
+    for (const audit of overrideAudits) {
       await tx.auditLog.create({ data: audit });
     }
 
