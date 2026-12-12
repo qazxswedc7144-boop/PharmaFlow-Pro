@@ -62,17 +62,11 @@ export class ReturnPostingService {
   }
 
   private static async getAccount(tx: any, tenantId: string, code: string, name: string, type: string) {
-    let account = await tx.account.findFirst({ where: { tenantId, code } });
-    if (!account) {
-      try {
-        account = await tx.account.create({
-          data: { tenantId, code, name, type, isSystem: true, balance: ZERO }
-        });
-      } catch (error: any) {
-        if (error?.code !== "P2002") throw error;
-        account = await tx.account.findFirst({ where: { tenantId, code } });
-      }
-    }
+    const account = await tx.account.upsert({
+      where: { code_tenantId: { code, tenantId } },
+      create: { tenantId, code, name, type, isSystem: true, balance: ZERO },
+      update: {}
+    });
     if (!account || account.type !== type || (code === VARIANCE_ACCOUNT.code && account.name !== VARIANCE_ACCOUNT.name)) {
       fail("SYSTEM_ACCOUNT_CODE_CONFLICT", `System account ${code} is missing or has an incompatible definition.`);
     }
