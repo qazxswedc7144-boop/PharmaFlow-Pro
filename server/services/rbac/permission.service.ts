@@ -211,7 +211,7 @@ export class PermissionService {
   /** Tenant role catalog excludes platform control-plane and emergency permissions. */
   static getTenantPermissions(): StandardPermission[] {
     return ENTERPRISE_PERMISSIONS.filter(({ key, module }) =>
-      module !== 'platform' && key !== 'system.admin_reset'
+      module !== 'platform' && key !== 'system.admin_reset' && key !== 'inventory.return.cost.override'
     );
   }
 
