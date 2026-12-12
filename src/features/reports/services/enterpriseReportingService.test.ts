@@ -119,8 +119,16 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   const data={accounts:[{code:'100',name:'النقدية',type:'ASSET',endingDebit:125,endingCredit:0}]};
   await EnterpriseReportingService.buildReportPdfFile('trial-balance','ميزان المراجعة',data,{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'accrual',search:'نقد',dataVersion:7});
   const args=m.createPdf.mock.calls[0];
-  expect(args[1]).toEqual(['رمز الحساب','اسم الحساب','النوع','مدين افتتاحي','دائن افتتاحي','مدين الحركة','دائن الحركة','مدين منتهي','دائن منتهي']);
-  expect(args[2][0]).toEqual(['100','النقدية','ASSET','','','','','125','0']);
+  expect(args[1]).toEqual(['رمز الحساب','اسم الحساب','النوع','مدين منتهي','دائن منتهي']);
+  expect(args[2][0]).toEqual(['100','النقدية','ASSET','125','0']);
+ });
+
+ it('maps only report-provided P&L values and never derives missing profit figures',async()=>{
+  await EnterpriseReportingService.buildReportPdfFile('profit-loss','الأرباح والخسائر',{revenue:100,cogs:40,expenses:20},{});
+  expect(m.createPdf.mock.calls[0]?.[1]).toEqual(['البند','القيمة']);
+  expect(m.createPdf.mock.calls[0]?.[2]).toEqual([
+   ['إجمالي الإيرادات','100'],['تكلفة المبيعات','40'],['المصاريف التشغيلية','20']
+  ]);
  });
 
  it.each([
