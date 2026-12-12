@@ -323,6 +323,70 @@ describe('Sales Lifecycle Integrity Audit & Verification Suite', () => {
     });
   });
 
+    it('does not change registered customer receivable for a cash sale', async () => {
+      const saleTotal = 300;
+      await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [{ productId, quantity: 10, unitPrice: 30, price: 30 } as any],
+        total: saleTotal
+      }, { isCash: true });
+
+      expect((await db.customers.get(customerId))?.balance).toBe(0);
+    });
+
+    it('increases registered customer receivable for a credit sale', async () => {
+      const saleTotal = 300;
+      await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [{ productId, quantity: 10, unitPrice: 30, price: 30 } as any],
+        total: saleTotal
+      }, { isCash: false });
+
+      expect((await db.customers.get(customerId))?.balance).toBe(saleTotal);
+    });
+
+    it('does not change registered customer receivable for a cash return', async () => {
+      const saleTotal = 300;
+      const original = await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [{ productId, quantity: 10, unitPrice: 30, price: 30 } as any],
+        total: saleTotal
+      }, { isCash: true });
+
+      // Establish the correct post-sale receivable state before testing the return.
+      await db.customers.update(customerId, { balance: 0, currentBalance: 0 } as any);
+
+      await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [{ productId, quantity: 10, unitPrice: 30, price: 30 } as any],
+        total: saleTotal,
+        originalSaleId: original.refId
+      } as any, { isCash: true, isReturn: true });
+
+      expect((await db.customers.get(customerId))?.balance).toBe(0);
+    });
+
+    it('decreases registered customer receivable for a credit return', async () => {
+      const saleTotal = 300;
+      const original = await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [{ productId, quantity: 10, unitPrice: 30, price: 30 } as any],
+        total: saleTotal
+      }, { isCash: false });
+
+      expect((await db.customers.get(customerId))?.balance).toBe(saleTotal);
+
+      await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [{ productId, quantity: 10, unitPrice: 30, price: 30 } as any],
+        total: saleTotal,
+        originalSaleId: original.refId
+      } as any, { isCash: false, isReturn: true });
+
+      expect((await db.customers.get(customerId))?.balance).toBe(0);
+    });
+  });
+
   // =========================================================================
   // 4. Sales + Customer Receipt Consistency
   // =========================================================================
