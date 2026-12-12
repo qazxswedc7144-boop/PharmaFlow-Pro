@@ -322,7 +322,7 @@ export class SyncProcessorService {
           const isReturnMutation = entity.toUpperCase() === "SALES_RETURN" || entity.toUpperCase() === "PURCHASE_RETURN";
           if (isReturnMutation) {
             const lockKey = `${tenantId}:${envelope.deviceId}:${idempotencyKey}`;
-            await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+            await tx.$queryRaw`SELECT length(pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text) AS lock_acquired`;
             const lockedCheck = await SyncIdempotencyService.check(
               tenantId, envelope.deviceId, idempotencyKey, payload, tx
             );
