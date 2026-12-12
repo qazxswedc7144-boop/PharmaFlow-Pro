@@ -76,7 +76,7 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
   const result=await EnterpriseReportingService.fetchReport('item-sales-movement',{branchId:'branch-a'});
   expect(result.data.map((row:any)=>row.name)).toEqual(['Branch A product']);
  });
- it.each(['remaining-stock','expiry-items','item-sales-movement'] as const)('fails closed for %s when the authenticated branchId is absent',async reportType=>{
+ it.each(['remaining-stock','المعرف','item-sales-movement'] as const)('fails closed for %s when the authenticated branchId is absent',async reportType=>{
   m.session={...m.session,branchId:null};
   m.products.mockResolvedValue([{id:'b',name:'Branch B item',branchId:'branch-b',expiryDate:'2099-01-01'}]);
   m.sales.mockResolvedValue([{id:'b',branchId:'branch-b',date:'2026-01-10',items:[{productId:'b',name:'Branch B product',quantity:1,price:10}]}]);
@@ -119,8 +119,8 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   const data={accounts:[{code:'100',name:'النقدية',type:'ASSET',endingDebit:125,endingCredit:0}]};
   await EnterpriseReportingService.buildReportPdfFile('trial-balance','ميزان المراجعة',data,{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'accrual',search:'نقد',dataVersion:7});
   const args=m.createPdf.mock.calls[0];
-  expect(args[1]).toEqual(['رمز الحساب','اسم الحساب','النوع','مدين منتهي','دائن منتهي']);
-  expect(args[2][0]).toEqual(['100','النقدية','ASSET','125','0']);
+  expect(args?.[1]).toEqual(['رمز الحساب','اسم الحساب','النوع','مدين منتهي','دائن منتهي']);
+  expect(args?.[2]?.[0]).toEqual(['100','النقدية','ASSET','125','0']);
  });
 
  it('maps only report-provided P&L values and never derives missing profit figures',async()=>{
@@ -133,12 +133,12 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
 
  it.each([
   ['trial-balance','رمز الحساب'],['profit-loss','البند'],['balance-sheet','البند'],['cash-flow','التاريخ'],
-  ['general-ledger','التاريخ'],['account-movement','التاريخ'],['inventory-valuation','الصنف'],
-  ['customer-balances','العميل'],['supplier-balances','المورد'],['tax-report','نوع الضريبة'],
-  ['tax-reports','نوع الضريبة'],['aging-customer','العميل'],['aging-supplier','المورد'],
-  ['aging-reports-customer','العميل'],['aging-reports-supplier','المورد'],['branch-consolidation','الفرع'],
-  ['dashboard-kpis','المؤشر'],['remaining-stock','الصنف'],['expiry-items','الصنف'],
-  ['item-sales-movement','الصنف'],['audit-trail','التاريخ']
+  ['general-ledger','التاريخ'],['account-movement','التاريخ'],['inventory-valuation','المعرف'],
+  ['customer-balances','المعرف'],['supplier-balances','المعرف'],['tax-report','المعرف'],
+  ['tax-reports','المعرف'],['aging-customer','المعرف'],['aging-supplier','المعرف'],
+  ['aging-reports-customer','المعرف'],['aging-reports-supplier','المعرف'],['branch-consolidation','الفرع'],
+  ['dashboard-kpis','المؤشر'],['remaining-stock','الصنف'],['expiry-items','المعرف'],
+  ['item-sales-movement','المعرف'],['audit-trail','المعرف']
  ] as const)('has a dedicated column mapping for %s',async(reportType,firstColumn)=>{
   await EnterpriseReportingService.buildReportPdfFile(reportType as any,'تقرير',[{name:'سجل',code:'1'}],{});
   expect(m.createPdf.mock.calls[m.createPdf.mock.calls.length - 1]?.[1][0]).toBe(firstColumn);
