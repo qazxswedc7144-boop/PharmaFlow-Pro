@@ -2,6 +2,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useInventory, useUI } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { SalesRepository } from '@/database/repositories/SalesRepository';
 import { Sale } from '@/types';
 import { TrendingUp, Package, DollarSign, BarChart3 } from 'lucide-react';
@@ -13,7 +14,7 @@ import { db } from '@/core/db';
 
 const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const { products } = useInventory();
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const branchScope = getReportBranchScope();
   const [sales, setSales] = useState<Sale[]>([]);
   const [loading, setLoading] = useState(true);
@@ -128,6 +129,16 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير أرباح الأصناف",
+    columns: ["اسم الصنف", "الكمية", "المبيعات", "التكلفة", "الربح"],
+    rows: filteredData.map(d => [d.name, d.qty, d.revenue.toLocaleString(), d.cost.toLocaleString(), d.profit.toLocaleString()]),
+    filename: "ItemProfitsReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="تقرير أرباح الأصناف"
@@ -150,6 +161,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
         filteredData.map(d => [d.name, d.qty, d.revenue.toLocaleString(), d.cost.toLocaleString(), d.profit.toLocaleString()]),
         "ItemProfitsReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
