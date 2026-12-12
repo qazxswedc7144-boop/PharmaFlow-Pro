@@ -20,9 +20,9 @@ async function createProduct(ctx: any, suffix: string) {
   });
 }
 
-async function createPurchaseReceipt(ctx: any, productId: string, quantity: number, unitCost: number) {
+async function createPurchaseReceipt(ctx: any, productId: string, quantity: number, unitCost: number, unitPrice = unitCost) {
   const supplier = await ctx.prisma.supplier.create({
-    data: { tenantId: ctx.tenantId, name: `Return Supplier ${randomUUID()}` }
+    data: { tenantId: ctx.tenantId, name: `Return Supplier ${randomUUID()}`, balance: quantity * unitPrice }
   });
   const invoiceId = randomUUID();
   const itemId = randomUUID();
@@ -32,7 +32,7 @@ async function createPurchaseReceipt(ctx: any, productId: string, quantity: numb
     data: {
       id: invoiceId, invoiceNumber, date, type: "PURCHASE",
       partnerId: supplier.id, partnerType: "SUPPLIER",
-      subtotalAmount: quantity * unitCost, totalAmount: quantity * unitCost,
+      subtotalAmount: quantity * unitPrice, totalAmount: quantity * unitPrice,
       status: "CONFIRMED", paymentStatus: "UNPAID", documentStatus: "POSTED",
       branchId: ctx.branchId, tenantId: ctx.tenantId
     }
@@ -40,7 +40,7 @@ async function createPurchaseReceipt(ctx: any, productId: string, quantity: numb
   await ctx.prisma.invoiceItem.create({
     data: {
       id: itemId, invoiceId, tenantId: ctx.tenantId, productId,
-      qty: quantity, price: unitCost, cost: unitCost, total: quantity * unitCost
+      qty: quantity, price: unitPrice, cost: unitCost, total: quantity * unitPrice
     }
   });
   const batchNumber = `RET-BATCH-${randomUUID().slice(0, 8)}`;
@@ -58,7 +58,7 @@ async function createPurchaseReceipt(ctx: any, productId: string, quantity: numb
 
 async function createSale(ctx: any, productId: string, qty: number, unitPrice: number) {
   const customer = await ctx.prisma.customer.create({
-    data: { tenantId: ctx.tenantId, name: `Return Customer ${randomUUID()}` }
+    data: { tenantId: ctx.tenantId, name: `Return Customer ${randomUUID()}`, balance: qty * unitPrice }
   });
   const saleId = randomUUID();
   const saleItemId = randomUUID();
@@ -167,6 +167,7 @@ definePostgresHttpSuite(
       expect(branchInventory?.stockQuantity).toBe(1);
       expect(journalCount).toBe(1);
       expect(returnLayers).toBe(1);
+      expect(await ctx.prisma.customer.findUnique({ where: { id: sale.customer.id } }).then((row: any) => row.balance)).toBe(10);
       expect(idempotencyRecord).toBeTruthy();
       expect(syncChange?.userId).toBe(ctx.userId);
 
@@ -197,7 +198,7 @@ definePostgresHttpSuite(
       const raw = getContext();
       const ctx = testContext(raw);
       const product = await createProduct(ctx, `purchase-${raw.suffix}`);
-      const receipt = await createPurchaseReceipt(ctx, product.id, 2, 4);
+      const receipt = await createPurchaseReceipt(ctx, product.id, 2, 4, 7);
       const deviceId = await registerDevice(ctx, ctx.userId, ctx.branchId, `purchase-${raw.suffix}`);
 
       const linkedReturnId = randomUUID();
@@ -222,6 +223,7 @@ definePostgresHttpSuite(
       const varianceLine = linkedJournal?.lines.find((line: any) => line.account.code === "509901");
       expect(Number(varianceLine?.credit)).toBeCloseTo(3, 4);
       expect(Number(varianceLine?.debit)).toBe(0);
+      expect(await ctx.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => row.balance)).toBe(7);
       const [linkedReturnItems, linkedFifoConsumptions] = await Promise.all([
         ctx.prisma.invoiceItem.findMany({ where: { invoiceId: linkedReturnId, tenantId: ctx.tenantId } }),
         ctx.prisma.fifoConsumption.findMany({ where: { referenceId: linkedReturnId, referenceType: "RETURN_PURCHASE", tenantId: ctx.tenantId } })
@@ -248,6 +250,7 @@ definePostgresHttpSuite(
       });
       const unlinkedVariance = unlinkedJournal?.lines.find((line: any) => line.account.code === "509901");
       expect(Number(unlinkedVariance?.credit)).toBeCloseTo(2, 4);
+      expect(await ctx.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => row.balance)).toBe(1);
       expect(await ctx.prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantId } }).then((row: any) => row.stockQuantity)).toBe(0);
 
       const exhaustedLayerReturnId = randomUUID();
@@ -328,6 +331,9 @@ definePostgresHttpSuite(
           productId: product.id, qty: 1, price: 8, cost: 3, total: 8
         }
       });
+      await ctx.prisma.customer.update({
+        where: { id: customer.id }, data: { balance: { increment: 8 } }
+      });
       const linkedOverrideId = randomUUID();
       const linkedOverride = await pushReturn(ctx, {
         token: ctx.token, branchId: ctx.branchId, deviceId, entity: "SALES_RETURN",
@@ -339,6 +345,7 @@ definePostgresHttpSuite(
         }
       });
       expect(linkedOverride.result?.status).toBe("SUCCESS");
+      expect(await ctx.prisma.customer.findUnique({ where: { id: customer.id } }).then((row: any) => row.balance)).toBe(0);
       const linkedOverrideAudit = await ctx.prisma.auditLog.findFirst({
         where: { tenantId: ctx.tenantId, entity: "ReturnCostOverride", entityId: linkedOverrideId }
       });
@@ -363,7 +370,7 @@ definePostgresHttpSuite(
       const raw = getContext();
       const ctxB = testContext(raw, "B");
       const product = await createProduct(ctxB, `rollback-${raw.suffix}`);
-      const receipt = await createPurchaseReceipt(ctxB, product.id, 2, 4);
+      const receipt = await createPurchaseReceipt(ctxB, product.id, 2, 4, 8);
       const existingVarianceCode = await ctxB.prisma.account.findFirst({
         where: { tenantId: ctxB.tenantId, code: "509901" }
       });
@@ -408,6 +415,7 @@ definePostgresHttpSuite(
       ]);
       expect(afterLayer?.quantityRemaining).toBe(beforeLayer?.quantityRemaining);
       expect(afterProduct?.stockQuantity).toBe(beforeProduct?.stockQuantity);
+      expect(await ctxB.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => row.balance)).toBe(16);
       expect(invoice).toBeNull();
       expect(movementCount).toBe(0);
       expect(consumptionCount).toBe(0);
