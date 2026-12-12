@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { ExportService, type PdfShareResult, type ReportPdfMeta } from '@/services/data/exportService';
+
+export interface ReportPdfShareInput {
+  title: string;
+  columns: string[];
+  rows: any[][];
+  filename: string;
+  meta?: ReportPdfMeta;
+  scopeKey?: string;
+  addToast: (message: string, type: 'success' | 'info' | 'error') => void;
+}
+
+export interface ReportPdfShareController {
+  prepare: () => Promise<void>;
+  share: () => Promise<PdfShareResult | null>;
+  invalidate: () => void;
+}
+
+export function createReportPdfShareController(
+  input: ReportPdfShareInput
+): ReportPdfShareController {
+  const snapshot = JSON.stringify({
+    title: input.title,
+    columns: input.columns,
+    rows: input.rows,
+    filename: input.filename,
+    meta: input.meta ?? {},
+    scopeKey: input.scopeKey ?? ''
+  });
+  let preparedFile: File | null = null;
+  let preparedSnapshot: string | null = null;
+  let generation = 0;
+
+  const invalidate = () => {
+    generation += 1;
+    preparedFile = null;
+    preparedSnapshot = null;
+  };
+
+  const prepare = async () => {
+    const currentGeneration = ++generation;
+    preparedFile = null;
+    preparedSnapshot = null;
+    const file = await ExportService.createPDFFile(
+      input.title,
+      input.columns,
+      input.rows,
+      input.filename,
+      input.meta
+    );
+    if (currentGeneration !== generation) return;
+    preparedFile = file;
+    preparedSnapshot = snapshot;
+  };
+
+  const share = async (): Promise<PdfShareResult | null> => {
+    if (!preparedFile || preparedSnapshot !== snapshot) {
+      input.addToast('ملف PDF غير جاهز أو تغيرت بيانات التقرير؛ يرجى المحاولة بعد اكتمال التجهيز.', 'error');
+      return null;
+    }
+    const result = await ExportService.sharePDFFile(preparedFile, input.title);
+    if (result.status === 'shared') input.addToast('تمت مشاركة التقرير بصيغة PDF بنجاح', 'success');
+    else if (result.status === 'downloaded') input.addToast('تم تنزيل ملف PDF للمشاركة', 'info');
+    return result;
+  };
+
+  return { prepare, share, invalidate };
+}
+
+export function useReportPdfShare(input: ReportPdfShareInput): () => void {
+  const stableInput = useMemo(() => input, [
+    input.title, input.filename, input.scopeKey,
+    JSON.stringify(input.columns), JSON.stringify(input.rows), JSON.stringify(input.meta ?? {})
+  ]);
+  const controllerRef = useRef<ReportPdfShareController | null>(null);
+  const addToastRef = useRef(input.addToast);
+  addToastRef.current = input.addToast;
+
+  useEffect(() => {
+    const controller = createReportPdfShareController({
+      ...stableInput,
+      addToast: (message, type) => addToastRef.current(message, type)
+    });
+    controllerRef.current = controller;
+    void controller.prepare().catch(error => {
+      controller.invalidate();
+      addToastRef.current(
+        error instanceof Error ? 'تعذر تجهيز ملف PDF: ' + error.message : 'تعذر تجهيز ملف PDF.',
+        'error'
+      );
+    });
+    return () => {
+      controller.invalidate();
+      if (controllerRef.current === controller) controllerRef.current = null;
+    };
+  }, [stableInput]);
+
+  return useCallback(() => {
+    const controller = controllerRef.current;
+    if (!controller) {
+      addToastRef.current('ملف PDF قيد التجهيز؛ يرجى المحاولة بعد لحظات.', 'info');
+      return;
+    }
+    void controller.share().catch(error => {
+      addToastRef.current(
+        error instanceof Error ? 'فشلت مشاركة ملف PDF: ' + error.message : 'فشلت مشاركة ملف PDF.',
+        'error'
+      );
+    });
+  }, []);
+}
