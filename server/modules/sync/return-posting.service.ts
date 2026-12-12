@@ -1,8 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { AuthorizationService } from "../../services/rbac/authorization.service.js";
-import { FifoService } from "../../inventory/services/fifo.service.js";
+import { FifoService } from "../inventory/services/fifo.service.js";
 import { ReturnSyncService } from "./return-sync.service.js";
 import type { NormalizedReturnItem } from "./return-sync.service.js";
+import type { PerMutationResult } from "./sync.types.js";
 
 type ReturnScope = {
   mutation: any;
@@ -46,7 +47,7 @@ function asDate(value: unknown): Date {
 
 export class ReturnPostingService {
   private static async assertOpenPeriod(tx: any, tenantId: string, date: Date): Promise<void> {
-    const periods = await tx.$queryRaw<Array<{ id: string; isLocked: boolean }>>(
+    const periods = await tx.$queryRaw(
       Prisma.sql`SELECT id, "isLocked"
         FROM "accounting_periods"
         WHERE "tenantId" = ${tenantId}
@@ -121,7 +122,7 @@ export class ReturnPostingService {
   }
 
   private static async lockProduct(tx: any, tenantId: string, productId: string, branchId: string) {
-    const rows = await tx.$queryRaw<Array<{ id: string; stockQuantity: number; tenantId: string }>>(
+    const rows = await tx.$queryRaw(
       Prisma.sql`SELECT id, "stockQuantity", "tenantId" FROM products
         WHERE id = ${productId} AND "tenantId" = ${tenantId} FOR UPDATE`
     );
@@ -355,7 +356,7 @@ export class ReturnPostingService {
         fail("BRANCH_INVENTORY_LAYER_MISMATCH");
       }
 
-      const layers = await tx.$queryRaw<any[]>(
+      const layers = await tx.$queryRaw(
         Prisma.sql`SELECT l.id, l."batchId", l."batchNumber", l."quantityRemaining",
             l."unitCost", l."expiryDate", l."sourceReferenceId", l."sourceReferenceType",
             l."sourceLineId", b."stockQuantity" AS "batchStock"
@@ -371,7 +372,7 @@ export class ReturnPostingService {
                  AND l."sourceLineId" = ${originalItemId}))
          ORDER BY l."expiryDate" ASC NULLS LAST, l."createdAt" ASC, l.id ASC
          FOR UPDATE OF l, b`
-      );
+      ) as any[];
       if (!layers.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
       let remaining = item.qty;
       if (Number(product.stockQuantity) < item.qty) fail("INSUFFICIENT_STOCK");
@@ -458,7 +459,7 @@ export class ReturnPostingService {
     return { rows, totalCost };
   }
 
-  static async execute(params: ReturnScope) {
+  static async execute(params: ReturnScope): Promise<PerMutationResult> {
     const { mutation, tenantId, branchId, userId, userRole, tx, version } = params;
     if (!branchId) fail("RETURN_BRANCH_REQUIRED");
     const entity = String(mutation.entity || "").toUpperCase();
@@ -514,7 +515,7 @@ export class ReturnPostingService {
       : await this.depletePurchaseLayers({ tx, tenantId, branchId, returnId, originalPurchaseId: originalId, items });
     const valuationRows = allocation.rows;
     const totalCost = allocation.totalCost;
-    const overrideAudits = "overrideAudits" in allocation ? allocation.overrideAudits : [];
+    const overrideAudits: any[] = (allocation as { overrideAudits?: any[] }).overrideAudits || [];
 
     const settlementAmount = new Prisma.Decimal(normalized.totalAmount.toString());
     // A linked return inherits the settlement state from the trusted server invoice;
