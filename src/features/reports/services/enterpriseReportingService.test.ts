@@ -10,7 +10,7 @@ vi.mock('@/core/db',()=>({db:{getProducts:m.products,invoices:{where:vi.fn(()=>(
 vi.mock('@/services/auth/tokenProvider',()=>({TokenProvider:{getCurrentSession:()=>m.session,getAccessToken:()=>'token'}}));
 vi.mock('@/shared/network/transport/unifiedTransport',()=>({unifiedTransport:{get:m.get,post:m.post,request:m.request}}));
 vi.mock('@features/accounting/services/accountingService',()=>({accountingService:{getAgingReport:m.aging}}));
-import { EnterpriseReportingService, isValidReportDateRange, REPORT_SEARCH_DEBOUNCE_MS } from './enterpriseReportingService';
+import { EnterpriseReportingService, isValidReportDateRange, filterReportRows, scheduleDebouncedReportSearch, REPORT_SEARCH_DEBOUNCE_MS } from './enterpriseReportingService';
 
 
 const stubReportDownload = () => {
@@ -168,8 +168,29 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
 });
 
 describe('financial report filter contracts',()=>{
- it('debounces server-side search by 350ms while keeping date range validation lexicographic for ISO dates',()=>{
-  expect(REPORT_SEARCH_DEBOUNCE_MS).toBe(350);
+ it('filters local rows immediately without waiting for the server debounce',()=>{
+  const rows=[{name:'نقدية الصندوق'},{name:'حساب الموردين'},{name:'نقدية البنك'}];
+  expect(filterReportRows(rows,'نقدية')).toEqual([rows[0],rows[2]]);
+  expect(filterReportRows(rows,'')).toBe(rows);
+ });
+ it('debounces server-side search by 350ms and cancels superseded refreshes',()=>{
+  vi.useFakeTimers();
+  try {
+   expect(REPORT_SEARCH_DEBOUNCE_MS).toBe(350);
+   const callback=vi.fn();
+   const cancelFirst=scheduleDebouncedReportSearch(callback);
+   vi.advanceTimersByTime(200);
+   cancelFirst();
+   scheduleDebouncedReportSearch(callback);
+   vi.advanceTimersByTime(349);
+   expect(callback).not.toHaveBeenCalled();
+   vi.advanceTimersByTime(1);
+   expect(callback).toHaveBeenCalledOnce();
+  } finally {
+   vi.useRealTimers();
+  }
+ });
+ it('rejects reversed date ranges and accepts valid ISO date ranges',()=>{
   expect(isValidReportDateRange('2026-01-01','2026-01-31')).toBe(true);
   expect(isValidReportDateRange('2026-01-31','2026-01-01')).toBe(false);
   expect(isValidReportDateRange('','2026-01-01')).toBe(true);
