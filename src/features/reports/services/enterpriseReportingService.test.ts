@@ -112,7 +112,7 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   await EnterpriseReportingService.exportReport('PDF','trial-balance','ميزان المراجعة',[{name:'حساب'}],{});
   expect(m.createPdf).toHaveBeenCalledOnce();
   expect(env.createObjectURL).toHaveBeenCalledWith(localPdf);
-  expect(env.anchor.download).toMatch(/\\.pdf$/);
+  expect(env.anchor.download).toMatch(/\.pdf$/);
  });
 
  it('uses the dedicated mapper and preserves report-provided values without recalculating them', async () => {
@@ -133,7 +133,7 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   ['item-sales-movement','الصنف'],['audit-trail','التاريخ']
  ] as const)('has a dedicated column mapping for %s',async(reportType,firstColumn)=>{
   await EnterpriseReportingService.buildReportPdfFile(reportType as any,'تقرير',[{name:'سجل',code:'1'}],{});
-  expect(m.createPdf.mock.calls.at(-1)?.[1][0]).toBe(firstColumn);
+  expect(m.createPdf.mock.calls[m.createPdf.mock.calls.length - 1]?.[1][0]).toBe(firstColumn);
  });
 
  it('shares only the cached PDF whose complete report/filter cache key still matches',async()=>{
@@ -152,17 +152,17 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   const env=stubReportDownload();
   m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'application/vnd.ms-excel'},blob:async()=>new Blob(['<?xml version="1.0"?>'],{type:'application/vnd.ms-excel'})});
   await EnterpriseReportingService.exportReport('EXCEL','trial-balance','ميزان المراجعة',[],{});
-  expect(env.anchor.download).toMatch(/\\.xls$/);
-  expect(env.anchor.download).not.toMatch(/\\.xlsx$/);
+  expect(env.anchor.download).toMatch(/\.xls$/);
+  expect(env.anchor.download).not.toMatch(/\.xlsx$/);
  });
 
  it('uses .xlsx only for the XLSX MIME type and .csv only for text/csv',async()=>{
   const env=stubReportDownload();
   m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},blob:async()=>new Blob(['PK'],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})});
   await EnterpriseReportingService.exportReport('EXCEL','trial-balance','ميزان المراجعة',[],{});
-  expect(env.anchor.download).toMatch(/\\.xlsx$/);
+  expect(env.anchor.download).toMatch(/\.xlsx$/);
   m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'text/csv; charset=utf-8'},blob:async()=>new Blob(['a,b'],{type:'text/csv'})});
   await EnterpriseReportingService.exportReport('CSV','trial-balance','ميزان المراجعة',[],{});
-  expect(env.anchor.download).toMatch(/\\.csv$/);
+  expect(env.anchor.download).toMatch(/\.csv$/);
  });
 });
