@@ -331,10 +331,6 @@ export class ReturnPostingService {
         const nextLayerQty = Number(layer.quantityRemaining) - quantity;
         const nextBatchQty = Number(layer.batchStock) - quantity;
         await tx.inventoryLayer.update({ where: { id: layer.id }, data: { quantityRemaining: nextLayerQty } });
-        await tx.inventoryBatch.update({
-          where: { id: layer.batchId },
-          data: { stockQuantity: nextBatchQty, version: { increment: 1 } }
-        });
         await tx.inventoryMovement.create({
           data: {
             tenantId, branchId, productId: item.productId, batchId: layer.batchId,
@@ -377,7 +373,7 @@ export class ReturnPostingService {
         await tx.inventoryBatch.update({
           where: { id: batchId },
           data: {
-            cost: batchQty > 0 ? batchValue.div(batchQty) : undefined,
+            ...(batchQty > 0 ? { cost: batchValue.div(batchQty) } : {}),
             stockQuantity: batchQty,
             version: { increment: 1 }
           }
@@ -457,12 +453,13 @@ export class ReturnPostingService {
       : await this.depletePurchaseLayers({ tx, tenantId, branchId, returnId, originalPurchaseId: originalId, items });
     const valuationRows = allocation.rows;
     const totalCost = allocation.totalCost;
+    const overrideAudits = "overrideAudits" in allocation ? allocation.overrideAudits : [];
 
     const settlementAmount = new Prisma.Decimal(normalized.totalAmount.toString());
     const rawPaymentStatus = data.paymentStatus ?? data.settlementStatus ?? originalInvoice?.paymentStatus;
     if (!originalInvoice && rawPaymentStatus === undefined) fail("RETURN_SETTLEMENT_MODE_REQUIRED");
     const paymentStatus = String(rawPaymentStatus || "UNPAID").toUpperCase();
-    if (!["PAID", "CASH", "UNPAID", "PARTIALLY_PAID"].includes(paymentStatus)) fail("RETURN_SETTLEMENT_MODE_INVALID");
+    if (!["PAID", "CASH", "UNPAID"].includes(paymentStatus)) fail("RETURN_SETTLEMENT_MODE_INVALID");
     const isCash = paymentStatus === "PAID" || paymentStatus === "CASH";
     const invoiceType = isSales ? "RETURN_SALE" : "RETURN_PURCHASE";
 
