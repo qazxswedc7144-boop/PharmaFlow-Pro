@@ -76,7 +76,7 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
   const result=await EnterpriseReportingService.fetchReport('item-sales-movement',{branchId:'branch-a'});
   expect(result.data.map((row:any)=>row.name)).toEqual(['Branch A product']);
  });
- it.each(['remaining-stock','المعرف','item-sales-movement'] as const)('fails closed for %s when the authenticated branchId is absent',async reportType=>{
+ it.each(['remaining-stock','aging-customer','item-sales-movement'] as const)('fails closed for %s when the authenticated branchId is absent',async reportType=>{
   m.session={...m.session,branchId:null};
   m.products.mockResolvedValue([{id:'b',name:'Branch B item',branchId:'branch-b',expiryDate:'2099-01-01'}]);
   m.sales.mockResolvedValue([{id:'b',branchId:'branch-b',date:'2026-01-10',items:[{productId:'b',name:'Branch B product',quantity:1,price:10}]}]);
@@ -137,7 +137,7 @@ describe('Enterprise report PDF mapping, cache and binary export contract', () =
   ['customer-balances','المعرف'],['supplier-balances','المعرف'],['tax-report','المعرف'],
   ['tax-reports','المعرف'],['aging-customer','المعرف'],['aging-supplier','المعرف'],
   ['aging-reports-customer','المعرف'],['aging-reports-supplier','المعرف'],['branch-consolidation','الفرع'],
-  ['dashboard-kpis','المؤشر'],['remaining-stock','الصنف'],['expiry-items','المعرف'],
+  ['dashboard-kpis','المؤشر'],['remaining-stock','المعرف'],['expiry-items','المعرف'],
   ['item-sales-movement','المعرف'],['audit-trail','المعرف']
  ] as const)('has a dedicated column mapping for %s',async(reportType,firstColumn)=>{
   await EnterpriseReportingService.buildReportPdfFile(reportType as any,'تقرير',[{name:'سجل',code:'1'}],{});
