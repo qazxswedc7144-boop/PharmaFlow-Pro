@@ -137,8 +137,9 @@ export class ReturnPostingService {
   private static async addOverrideSalesReturnLayer(params: {
     tx: any; tenantId: string; branchId: string; returnId: string; userId: string;
     userRole?: string; item: NormalizedReturnItem; payload: Record<string, any>; index: number;
+    sourceLineId?: string;
   }): Promise<{ row: any; cost: Prisma.Decimal; audit: any }> {
-    const { tx, tenantId, branchId, returnId, userId, userRole, item, payload, index } = params;
+    const { tx, tenantId, branchId, returnId, userId, userRole, item, payload, index, sourceLineId } = params;
     const permitted = await AuthorizationService.can(
       { userId, role: userRole, tenantId },
       "inventory.return.cost.override",
@@ -154,18 +155,24 @@ export class ReturnPostingService {
     await FifoService.addStock(
       tx, item.productId, batchNumber, item.qty, unitCost.toNumber(), expiryDate,
       returnId, "RETURN_SALE", "Sales return — approved manual FIFO valuation",
-      tenantId, branchId, `OVERRIDE-${index + 1}`
+      tenantId, branchId, sourceLineId ? `${sourceLineId}:OVERRIDE-${index + 1}` : `OVERRIDE-${index + 1}`
     );
     const cost = unitCost.mul(item.qty);
     return {
-      row: { ...item, unitCost, totalCost: cost, note: `RETURN_SALE_OVERRIDE:${returnId}:${index + 1}` },
+      row: {
+        ...item, unitCost, totalCost: cost,
+        note: sourceLineId
+          ? `RETURN_SALE_OVERRIDE_SOURCE:${sourceLineId}`
+          : `RETURN_SALE_OVERRIDE:${returnId}:${index + 1}`
+      },
       cost,
       audit: {
         action: "CREATE", entity: "ReturnCostOverride", entityId: returnId,
         tenantId, branchId, userId, before: null,
         after: JSON.stringify({
           approverUserId: userId, permission: "inventory.return.cost.override",
-          productId: item.productId, unitCost: unitCost.toString(), quantity: item.qty, reason
+          productId: item.productId, originalSaleItemId: sourceLineId || null,
+          unitCost: unitCost.toString(), quantity: item.qty, reason
         }),
         ipAddress: "SYNC"
       }
@@ -218,8 +225,20 @@ export class ReturnPostingService {
         orderBy: [{ createdAt: "asc" }, { id: "asc" }]
       });
       if (!consumptions.length) {
+        const overrideMarker = `RETURN_SALE_OVERRIDE_SOURCE:${sourceItem.id}`;
+        const priorOverride = await tx.invoiceItem.aggregate({
+          where: {
+            tenantId, note: overrideMarker,
+            invoice: { tenantId, type: "RETURN_SALE", documentStatus: "POSTED" }
+          },
+          _sum: { qty: true }
+        });
+        if ((priorOverride._sum.qty || 0) + item.qty > sourceItem.qty) {
+          fail("SALES_RETURN_EXCEEDS_ORIGINAL_SALE_QUANTITY");
+        }
         const override = await this.addOverrideSalesReturnLayer({
-          tx, tenantId, branchId, returnId, userId, userRole, item, payload, index
+          tx, tenantId, branchId, returnId, userId, userRole, item, payload, index,
+          sourceLineId: sourceItem.id
         });
         totalCost = totalCost.plus(override.cost);
         rows.push(override.row);
@@ -227,6 +246,17 @@ export class ReturnPostingService {
         continue;
       }
 
+      const priorOverride = await tx.invoiceItem.aggregate({
+        where: {
+          tenantId, note: `RETURN_SALE_OVERRIDE_SOURCE:${sourceItem.id}`,
+          invoice: { tenantId, type: "RETURN_SALE", documentStatus: "POSTED" }
+        },
+        _sum: { qty: true }
+      });
+      let remainingCapacity = Math.max(
+        0,
+        consumptions.reduce((sum: number, consumption: any) => sum + consumption.quantity, 0) - (priorOverride._sum.qty || 0)
+      );
       let remaining = item.qty;
       for (const consumption of consumptions) {
         if (remaining <= 0) break;
@@ -239,7 +269,7 @@ export class ReturnPostingService {
           _sum: { qty: true }
         });
         const alreadyReturned = prior._sum.qty || 0;
-        const capacity = Math.max(0, consumption.quantity - alreadyReturned);
+        const capacity = Math.max(0, Math.min(consumption.quantity - alreadyReturned, remainingCapacity));
         const quantity = Math.min(capacity, remaining);
         if (!quantity) continue;
         const layer = consumption.layer;
@@ -260,6 +290,7 @@ export class ReturnPostingService {
           note: marker, originalItemId: sourceItem.id, sourceLayerId: layer.id
         });
         remaining -= quantity;
+        remainingCapacity -= quantity;
       }
       if (remaining > 0) fail("SALES_RETURN_EXCEEDS_UNRETURNED_FIFO_QUANTITY");
     }
