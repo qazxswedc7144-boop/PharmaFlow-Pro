@@ -348,7 +348,11 @@ export class SyncProcessorService {
           const result: PerMutationResult = { ...mutationResult, id: mutationId, mutationId };
 
           if (result.status === "SUCCESS") {
-            await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx, isReturnMutation);
+            if (isReturnMutation) {
+              await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx, true);
+            } else {
+              await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx);
+            }
             await SyncChangelogService.recordChange({
               tenantId, branchId: targetBranchId, entity, entityId: entityId || mutationId, operation,
               version: result.serverVersion || (version || 1) + 1, mutationId, actorId: authenticatedUserId, deviceId: envelope.deviceId, payload: payload || {}
