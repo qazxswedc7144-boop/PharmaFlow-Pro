@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExportService } from '@/services/data/exportService';
-import { createReportPdfShareController } from './reportPdfShare';
+import {
+  createReportPdfShareController,
+  scheduleDebouncedReportPdfPreparation
+} from './reportPdfShare';
 
 vi.mock('@/services/data/exportService', () => ({
   ExportService: {
@@ -86,5 +89,54 @@ describe('report PDF share controller', () => {
     controller.invalidate();
     await expect(controller.share()).resolves.toBeNull();
     expect(ExportService.sharePDFFile).not.toHaveBeenCalled();
+  });
+
+  it('debounces rapid report input changes and prepares only the latest PDF once', async () => {
+    vi.useFakeTimers();
+    try {
+      const file = new File(['%PDF-1.7'], 'sample-report.pdf', { type: 'application/pdf' });
+      vi.mocked(ExportService.createPDFFile).mockResolvedValue(file);
+
+      const first = createReportPdfShareController(makeInput());
+      const cancelFirst = scheduleDebouncedReportPdfPreparation(() => first.prepare());
+      cancelFirst();
+
+      const second = createReportPdfShareController(makeInput({
+        scopeKey: JSON.stringify({ tenantId: 'tenant-A', branchId: 'branch-A', search: 'مورد' })
+      }));
+      const cancelSecond = scheduleDebouncedReportPdfPreparation(() => second.prepare());
+      cancelSecond();
+
+      const latestInput = makeInput({
+        scopeKey: JSON.stringify({ tenantId: 'tenant-A', branchId: 'branch-A', search: 'دواء جديد' }),
+        rows: [['دواء جديد', 8]]
+      });
+      const latest = createReportPdfShareController(latestInput);
+      scheduleDebouncedReportPdfPreparation(() => latest.prepare());
+
+      await vi.advanceTimersByTimeAsync(599);
+      expect(ExportService.createPDFFile).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(ExportService.createPDFFile).toHaveBeenCalledTimes(1);
+      expect(ExportService.createPDFFile).toHaveBeenCalledWith(
+        latestInput.title, latestInput.columns, latestInput.rows, latestInput.filename, latestInput.meta
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps automatic preparation errors silent until the user presses share', async () => {
+    vi.mocked(ExportService.createPDFFile).mockRejectedValueOnce(new Error('render failed'));
+    const input = makeInput();
+    const controller = createReportPdfShareController(input);
+
+    await expect(controller.prepare()).rejects.toThrow('render failed');
+    expect(input.addToast).not.toHaveBeenCalled();
+
+    await expect(controller.share()).resolves.toBeNull();
+    expect(input.addToast).toHaveBeenCalledTimes(1);
+    expect(input.addToast).toHaveBeenCalledWith('تعذر تجهيز ملف PDF: render failed', 'error');
   });
 });
