@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import posthog from 'posthog-js';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { configurationService } from '@/services/config/configurationService';
 import { useAuthStore } from '@/store/authStore';
@@ -274,6 +275,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     accessToken,
     authenticationEnabled,
   ]);
+
+  // PostHog identity: identify when a real authenticated user is known, reset when they go away.
+  const identifiedUserIdRef = useRef<string | null>(null);
+  const identityUserId = user?.id || (user as any)?.user_id || null;
+  useEffect(() => {
+    if (!posthog.__loaded) return;
+    const isRealUser =
+      Boolean(identityUserId) &&
+      authenticationEnabled &&
+      accessToken !== 'local-admin-token' &&
+      identityUserId !== BYPASS_USER.id;
+
+    if (isRealUser && user) {
+      const distinctId = String(identityUserId);
+      if (identifiedUserIdRef.current === distinctId) return;
+      if (identifiedUserIdRef.current) posthog.reset();
+      posthog.identify(distinctId, {
+        email: user.User_Email || user.email || undefined,
+        name: user.User_Name || user.fullName || user.username || undefined,
+        role: user.Role || user.role || undefined,
+        tenant_id: user.tenant_id || user.tenantId || undefined,
+      });
+      identifiedUserIdRef.current = distinctId;
+    } else if (identifiedUserIdRef.current) {
+      posthog.reset();
+      identifiedUserIdRef.current = null;
+    }
+  }, [identityUserId, authenticationEnabled, accessToken]);
+
   const logout = useCallback(async () => {
     appLockService.clearPasswordCredential();
     setLoading(true);

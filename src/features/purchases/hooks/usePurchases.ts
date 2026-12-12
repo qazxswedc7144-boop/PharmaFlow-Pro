@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import posthog from 'posthog-js';
 import { configurationService } from '@/services/config/configurationService';
 import { db } from '@/core/db';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
@@ -586,6 +587,13 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
         } else if (postCommitWarnings.length > 0) {
           showNotification('تم حفظ الفاتورة، لكن بعض تحديثات ما بعد الحفظ لم تكتمل.', 'warning');
         }
+        posthog.capture('purchase_invoice_posted', {
+          invoice_total: currentTotal,
+          item_count: itemsForSave.length,
+          is_return: !!currentHeader.isReturn,
+          is_edit: !!editingInvoiceId,
+          sync_status: res.syncStatus ?? null
+        });
         setSaveSuccessData({ invoiceNumber: savedInvoiceNumber, totalAmount: currentTotal, type: 'PURCHASE', date: currentHeader.date, partnerName: supplierName, accountingStatus: 'قيد ذمم دائنة مرحل وتلقائي', inventoryStatus: 'قيد المخزون المتاح والوجبات المدخلة', balanceStatus: 'معدل ومرحل لحساب المورد' });
         resetInvoiceState();
         setTimeout(() => { try { onNavigate?.('dashboard'); } catch (error) { window.location.hash = '#/dashboard'; } }, 1000);

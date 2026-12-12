@@ -1,5 +1,6 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
+import posthog from 'posthog-js';
 import { useAccounting, useUI } from '@/contexts/AppContext';
 import { Purchase } from '@/types';
 import { PurchaseRepository } from '@/database/repositories/PurchaseRepository';
@@ -154,6 +155,11 @@ const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> =
         allocations
       });
 
+      posthog.capture('supplier_payment_recorded', {
+        amount: totalPaidAmount,
+        invoices_allocated: Object.keys(allocations).length,
+        currency
+      });
       addToast("تمت معالجة السداد بنجاح ✅", "success");
       refreshGlobal();
       onNavigate?.('dashboard');

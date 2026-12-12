@@ -1,4 +1,5 @@
 import { Component, ErrorInfo, ReactNode } from 'react';
+import posthog from 'posthog-js';
 import { useAuthStore } from '../../store/authStore';
 import { db } from '../../core/db';
 import { configurationService } from '../../services/config/configurationService';
@@ -33,6 +34,11 @@ export class AppFaultBoundary extends Component<Props, State> {
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.warn("💥 [CRITICAL RENDER EXCEPTION]:", error);
     console.warn("📍 Stack trace location:", errorInfo.componentStack);
+
+    // React render errors are caught by boundaries, so they never reach window.onerror; report them to PostHog here
+    try {
+      posthog.captureException(error, { componentStack: errorInfo.componentStack });
+    } catch (e) {}
     
     // Attempt configuration log for subsequent diagnosis calls
     try {

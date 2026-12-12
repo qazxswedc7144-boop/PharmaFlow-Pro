@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import posthog from 'posthog-js';
 import { SettingsCard } from '../../settings/components/shared/SettingsUI';
 import { 
   Database, 
@@ -159,6 +160,7 @@ export const BackupCenter = () => {
         URL.revokeObjectURL(url);
       }
 
+      posthog.capture('backup_created', { backup_type: 'full', location: 'local' });
       setSuccessMessage(`تم إنشاء وتشفير النسخة الاحتياطية بنجاح: ${result.metadata.name}`);
       await loadBackupData();
     } catch (err: any) {
@@ -185,6 +187,7 @@ export const BackupCenter = () => {
     setIsRestoring(true);
     try {
       const result = await backupService.restoreBackup(file, backupPassword);
+      posthog.capture('backup_restored', { tables_restored: result.restoredTables.length });
       setSuccessMessage(`تمت استعادة البيانات بنجاح (${result.restoredTables.length} جداول مستعادة).`);
       await loadBackupData();
     } catch (err: any) {

@@ -25,6 +25,7 @@ import { FinancialStatementCalculator } from "./calculators/financial-statement.
 import { CashFlowCalculator } from "./calculators/cash-flow.calculator.js";
 import { TrialBalanceCalculator } from "./calculators/trial-balance.calculator.js";
 
+import { createGeminiClient, buildPostHogAiParams } from "../../services/ai/posthogGemini.js";
 import { ConsolidationLogger } from "./consolidation.logger.js";
 import { ConsolidationMetrics } from "./consolidation.metrics.js";
 import { ConsolidationAuditService } from "./consolidation.audit.js";
@@ -44,9 +45,7 @@ export class ConsolidationService {
       return null;
     }
     try {
-      const mod = await Function("return import('@google/genai')")();
-      const GoogleGenAIClass = mod.GoogleGenAI;
-      return new GoogleGenAIClass({
+      return await createGeminiClient({
         apiKey: key,
         httpOptions: {
           headers: {
@@ -837,6 +836,17 @@ export class ConsolidationService {
         `;
 
         const modelsList = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-flash-latest"];
+        // One trace per insights turn, shared by every model fallback attempt
+        let aiTenantId: string | undefined;
+        try {
+          aiTenantId = getCurrentTenantId();
+        } catch {
+          aiTenantId = undefined;
+        }
+        const posthogAiParams = buildPostHogAiParams({
+          feature: "consolidation-insights",
+          tenantId: aiTenantId,
+        });
         let response: any = null;
         let lastErr: any = null;
 
@@ -848,6 +858,7 @@ export class ConsolidationService {
               config: {
                 responseMimeType: "application/json",
               },
+              ...posthogAiParams,
             });
             break;
           } catch (modelErr) {

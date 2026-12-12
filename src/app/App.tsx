@@ -42,6 +42,7 @@ import {
   shouldShowSubscriptionOnboarding 
 } from '@/services/saas/subscriptionEntitlementService';
 import { CopilotWidget } from '@features/ai/copilot';
+import posthog from 'posthog-js';
 
 // Error Boundary Component
 class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean, error: any }> {
@@ -56,6 +57,9 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
 
   componentDidCatch(error: any, errorInfo: any) {
     console.error("CRITICAL RUNTIME ERROR:", error, errorInfo);
+    try {
+      posthog.captureException(error, { componentStack: errorInfo?.componentStack });
+    } catch (e) {}
   }
 
   render() {

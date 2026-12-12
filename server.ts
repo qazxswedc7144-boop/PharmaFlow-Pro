@@ -8,6 +8,8 @@ import { ReplicationGateway } from "./server/modules/replication/replication.gat
 import { ReplicationSubscriber } from "./server/modules/replication/replication.subscriber.js";
 import { registerIdempotencyCleanupCron } from "./server/jobs/cleanup-idempotency.job.js";
 import { assertProductionJwtSecrets } from "./server/security/productionJwtStartup.js";
+import { shutdownPostHogAi } from "./server/services/ai/posthogGemini.js";
+import { phLog, shutdownPostHogLogs } from "./server/services/observability/posthogLogs.js";
 
 // Production must never start with missing, weak, or shared JWT secrets.
 assertProductionJwtSecrets();
@@ -152,6 +154,7 @@ async function startServer() {
 
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+    phLog("info", "server_started", { port: PORT, environment: process.env.NODE_ENV || "development" });
     registerIdempotencyCleanupCron();
     
     try {
@@ -169,9 +172,11 @@ async function startServer() {
 
   const gracefulShutdown = (signal: string) => {
     console.log(`[SERVER] Received ${signal} signal. Shutting down server gracefully...`);
+    phLog("info", "server_shutdown_started", { signal });
     server.close(() => {
       console.log("[SERVER] HTTP server closed cleanly.");
-      process.exit(0);
+      // Flush queued PostHog AI events and logs (bounded wait); exit regardless of outcome
+      Promise.allSettled([shutdownPostHogAi(), shutdownPostHogLogs()]).finally(() => process.exit(0));
     });
     setTimeout(() => {
       console.warn("[SERVER] Forcefully exiting after 5s graceful shutdown timeout.");

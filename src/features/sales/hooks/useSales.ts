@@ -1,5 +1,6 @@
 
 import { useState, useMemo, useEffect, useRef, useCallback, KeyboardEvent } from 'react';
+import posthog from 'posthog-js';
 import { db } from '@/core/db';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { Product, InvoiceStatus, InvoiceItem, PaymentStatus, Supplier } from '@/types';
@@ -806,6 +807,16 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
         } else if (postCommitWarnings.length > 0) {
           showNotification('تم حفظ الفاتورة، لكن بعض تحديثات ما بعد الحفظ لم تكتمل.', 'warning');
         }
+
+        posthog.capture('sales_invoice_posted', {
+          invoice_total: vTotalSum,
+          item_count: items.length,
+          payment_method: header.payment_method === 'Cash' ? 'cash' : 'credit',
+          is_return: !!header.isReturn,
+          is_edit: !!editingInvoiceId,
+          currency,
+          sync_status: res.syncStatus ?? null
+        });
 
         setSaveSuccessData({
           invoiceNumber: header.invoice_number,
