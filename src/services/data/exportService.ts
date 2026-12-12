@@ -331,14 +331,14 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
         if (!canvas.width || !canvas.height || canvas.width > maxCanvasWidth || canvas.height > maxCanvasHeight) {
           throw new Error("PDF_CANVAS_DIMENSIONS_EXCEEDED");
         }
-        const image = canvas.toDataURL("image/jpeg", 0.92);
+        const image = canvas.toDataURL("image/png");
         const availableWidth = pageWidth - margin * 2;
         const availableHeight = pageHeight - margin * 2;
         const ratio = Math.min(availableWidth / canvas.width, availableHeight / canvas.height);
         const width = canvas.width * ratio;
         const height = canvas.height * ratio;
         if (pageCount > 0) pdf.addPage();
-        pdf.addImage(image, "JPEG", (pageWidth - width) / 2, margin, width, height, undefined, "FAST");
+        pdf.addImage(image, "PNG", (pageWidth - width) / 2, margin, width, height, undefined, "FAST");
         pageCount += 1;
       } finally {
         root.remove();
