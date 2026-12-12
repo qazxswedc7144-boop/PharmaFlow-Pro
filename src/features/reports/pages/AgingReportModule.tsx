@@ -5,17 +5,18 @@ import { accountingService, PartnerAging } from '@features/accounting/services/a
 import { Card, Button } from '@/components/shared/SharedUI';
 import { useSafeNavigation } from '@/utils/navigation';
 import { 
-  ArrowRight, Search, 
+  ArrowRight, Search, Share2,
   BarChart3, Clock,
   Download, Printer, AlertCircle, CheckCircle2,
   TrendingDown, TrendingUp
 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { motion } from 'motion/react';
 import { getReportBranchScope } from '../utils/reportBranchScope';
 
 const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavigate }) => {
-  const { currency, version } = useUI();
+  const { currency, version, addToast } = useUI();
   const { goDashboard } = useSafeNavigation();
   const [activeTab, setActiveTab] = useState<'CUSTOMER' | 'SUPPLIER'>('CUSTOMER');
   const [loading, setLoading] = useState(true);
@@ -107,6 +108,16 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
     );
   };
 
+  const shareReportPDF = useReportPdfShare({
+    title: `تقرير تعمير الذمم - ${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`,
+    columns: exportHeaders,
+    rows: getExportRows().map(row => exportHeaders.map(header => row[header])),
+    filename: getReportFileName(),
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId, activeTab, searchTerm, version }),
+    addToast
+  });
+
   const getRiskStatus = (buckets: any) => {
     if (buckets.overdue90 > 0) return { label: 'حرج جداً', color: 'text-red-600', bg: 'bg-red-50', dot: 'bg-red-600' };
     if (buckets.overdue60 > 0 || buckets.overdue30 > 0) return { label: 'تحذير', color: 'text-amber-600', bg: 'bg-amber-50', dot: 'bg-amber-600' };
@@ -145,6 +156,15 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
             icon={<Printer size={14}/>}
           >
             طباعة التقرير
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={shareReportPDF}
+            className="!py-1.5 !px-3 !text-[10px] print:hidden"
+            icon={<Share2 size={14}/>}
+          >
+            مشاركة PDF
           </Button>
           <Button 
             variant="secondary" 
