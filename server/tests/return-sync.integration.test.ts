@@ -123,8 +123,8 @@ async function pushReturn(ctx: any, options: {
 
 function testContext(ctx: any, tenant: "A" | "B" = "A") {
   return tenant === "A"
-    ? { prisma, tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, token: ctx.tokenA }
-    : { prisma, tenantId: ctx.tenantBId, branchId: ctx.branchBId, userId: ctx.userBId, token: ctx.tokenB };
+    ? { prisma, tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, token: ctx.tokenA, baseUrl: ctx.baseUrl }
+    : { prisma, tenantId: ctx.tenantBId, branchId: ctx.branchBId, userId: ctx.userBId, token: ctx.tokenB, baseUrl: ctx.baseUrl };
 }
 
 definePostgresHttpSuite(
