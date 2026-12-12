@@ -308,6 +308,20 @@ definePostgresHttpSuite(
         where: { tenantId: ctx.tenantId, entity: "ReturnCostOverride", entityId: linkedOverrideId }
       });
       expect(linkedOverrideAudit?.after).toContain("Legacy FIFO provenance missing");
+
+      const overReturnId = randomUUID();
+      const overReturn = await pushReturn(ctx, {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "SALES_RETURN",
+        returnId: overReturnId,
+        payload: {
+          returnId: overReturnId, originalSaleId: legacySaleId, customerId: customer.id,
+          totalAmount: 8, paymentStatus: "CASH", costApprovalReason: "Attempted repeated legacy return",
+          items: [{ productId: product.id, originalItemId: legacySaleItemId, qty: 1, unitPrice: 8, unitCost: 3 }]
+        }
+      });
+      expect(overReturn.result?.status).toBe("REJECTED");
+      expect(overReturn.result?.errorCode).toBe("SALES_RETURN_EXCEEDS_ORIGINAL_SALE_QUANTITY");
+      expect(await ctx.prisma.invoice.findFirst({ where: { id: overReturnId, tenantId: ctx.tenantId } })).toBeNull();
     });
 
     it("rolls back FIFO depletion, invoice, journal and idempotency on variance-account conflict; rejects cross-tenant source references", async () => {
