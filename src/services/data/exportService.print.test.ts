@@ -18,6 +18,26 @@ vi.mock("@/core/db", () => ({
 import { db } from "@/core/db";
 import { ExportService, buildReportPrintHtml } from "./exportService";
 import html2canvas from "html2canvas";
+const stubPdfDomEnvironment = () => {
+  const click = vi.fn();
+  const documentStub: any = {
+    createElement: vi.fn(() => ({
+      style: {},
+      setAttribute: vi.fn(),
+      appendChild: vi.fn(),
+      remove: vi.fn(),
+      click,
+      scrollHeight: 0,
+      getBoundingClientRect: () => ({ height: 0 })
+    })),
+    body: { appendChild: vi.fn() },
+    fonts: { ready: Promise.resolve() }
+  };
+  vi.stubGlobal("document", documentStub);
+  vi.stubGlobal("window", { setTimeout: vi.fn() });
+  return { click, documentStub };
+};
+
 
 describe("report print document", () => {
   it("does not retain the global selector that hides the report root", async () => {
@@ -153,6 +173,7 @@ describe("CSV and Excel empty-data exports", () => {
 
 describe("real PDF file generation and sharing", () => {
   it("creates a genuine multi-page Arabic RTL PDF with a valid binary signature", async () => {
+    const dom = stubPdfDomEnvironment();
     vi.mocked(html2canvas).mockClear();
     const rows = Array.from({ length: 29 }, (_, index) => [`صنف عربي ${index + 1}`, index + 1]);
     const file = await ExportService.createPDFFile(
@@ -169,6 +190,7 @@ describe("real PDF file generation and sharing", () => {
   });
 
   it("creates a valid PDF for an empty report", async () => {
+    stubPdfDomEnvironment();
     const file = await ExportService.createPDFFile("تقرير فارغ", ["البيان"], [], "empty");
     expect(file.type).toBe("application/pdf");
     expect(new TextDecoder().decode(await file.slice(0, 5).arrayBuffer())).toBe("%PDF-");
@@ -176,17 +198,20 @@ describe("real PDF file generation and sharing", () => {
   });
 
   it("shares a prebuilt PDF file and treats AbortError as cancellation without downloading", async () => {
+    const dom = stubPdfDomEnvironment();
     const file = await ExportService.createPDFFile("تقرير", ["البيان"], [["قيمة"]], "share-ready");
     const share = vi.fn().mockRejectedValue(Object.assign(new Error("cancelled"), { name: "AbortError" }));
     vi.stubGlobal("navigator", { share, canShare: vi.fn(() => true) });
     const result = await ExportService.sharePDFFile(file, "تقرير");
     expect(result).toEqual({ status: "cancelled" });
     expect(share).toHaveBeenCalledWith({ files: [file], title: "تقرير" });
+    expect(dom.click).not.toHaveBeenCalled();
   });
 
   it("downloads the genuine PDF when file sharing is unsupported or user activation expires", async () => {
+    const dom = stubPdfDomEnvironment();
     const file = await ExportService.createPDFFile("تقرير", ["البيان"], [["قيمة"]], "fallback");
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const click = dom.click;
     vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:pdf"), revokeObjectURL: vi.fn() });
     vi.stubGlobal("navigator", {});
     const unsupported = await ExportService.sharePDFFile(file, "تقرير");
