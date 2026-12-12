@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { db } from '@/core/db';
-import { useInventory } from '@/contexts/AppContext';
+import { useInventory, useUI } from '@/contexts/AppContext';
 import { Badge } from '@/components/shared/SharedUI';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { AlertCircle, Calendar, CheckCircle2, Clock } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { getReportBranchScope } from '../utils/reportBranchScope';
@@ -14,6 +15,7 @@ import {
 } from '../utils/reportCalculations';
 
 const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
+  const { addToast } = useUI();
   const { products } = useInventory();
   const branchScope = getReportBranchScope();
   const [searchTerm, setSearchTerm] = useState('');
@@ -74,6 +76,16 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     }, { expired: 0, expiringSoon: 0, valid: 0 });
   }, [filteredData]);
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير صلاحية الأصناف",
+    columns: ["الصنف", "رقم التشغيلة", "الكمية المتبقية", "تاريخ الانتهاء", "الحالة"],
+    rows: filteredData.map(d => [d.name, d.batchNumber || '', d.qty, d.expiryDate, d.status === 'expired' ? 'منتهي' : d.status === 'expiring_soon' ? 'قريب' : 'ساري']),
+    filename: "ExpiryReport",
+    meta: {},
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="تقرير صلاحية الأصناف"
@@ -96,6 +108,7 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
         filteredData.map(d => [d.name, d.batchNumber || '', d.qty, d.expiryDate, d.status === 'expired' ? 'منتهي' : d.status === 'expiring_soon' ? 'قريب' : 'ساري']),
         "ExpiryReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       {sourceStatus === 'loading' && <div className="p-8 text-center text-slate-500">جارٍ تحميل بيانات التشغيلات ورصيد الفرع...</div>}
