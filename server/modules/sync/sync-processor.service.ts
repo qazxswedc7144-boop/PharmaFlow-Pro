@@ -290,7 +290,24 @@ export class SyncProcessorService {
       }
 
       const idempotencyCheck = await SyncIdempotencyService.check(tenantId, envelope.deviceId, idempotencyKey, payload);
-      const replayResult = SyncIdempotencyService.resolveReplay(mutationId, idempotencyCheck);
+      const replayResult: PerMutationResult | null = !idempotencyCheck.isDuplicate
+        ? null
+        : idempotencyCheck.isPayloadMismatch
+          ? {
+              id: mutationId,
+              mutationId,
+              status: "REJECTED",
+              success: false,
+              errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH",
+              message: "The idempotency key was already used with a different payload."
+            }
+          : {
+              ...(idempotencyCheck.previousResult || {}),
+              id: mutationId,
+              mutationId,
+              status: "DUPLICATE",
+              success: true
+            };
       if (replayResult) {
         results.push(replayResult);
         if (replayResult.status === "DUPLICATE") summary.duplicates.push(mutationId);
