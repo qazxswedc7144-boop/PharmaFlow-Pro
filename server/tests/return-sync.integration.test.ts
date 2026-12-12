@@ -167,7 +167,7 @@ definePostgresHttpSuite(
       expect(branchInventory?.stockQuantity).toBe(1);
       expect(journalCount).toBe(1);
       expect(returnLayers).toBe(1);
-      expect(await ctx.prisma.customer.findUnique({ where: { id: sale.customer.id } }).then((row: any) => row.balance)).toBe(10);
+      expect(await ctx.prisma.customer.findUnique({ where: { id: sale.customer.id } }).then((row: any) => Number(row.balance))).toBe(10);
       expect(idempotencyRecord).toBeTruthy();
       expect(syncChange?.userId).toBe(ctx.userId);
 
@@ -223,7 +223,7 @@ definePostgresHttpSuite(
       const varianceLine = linkedJournal?.lines.find((line: any) => line.account.code === "509901");
       expect(Number(varianceLine?.credit)).toBeCloseTo(3, 4);
       expect(Number(varianceLine?.debit)).toBe(0);
-      expect(await ctx.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => row.balance)).toBe(7);
+      expect(await ctx.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => Number(row.balance))).toBe(7);
       const [linkedReturnItems, linkedFifoConsumptions] = await Promise.all([
         ctx.prisma.invoiceItem.findMany({ where: { invoiceId: linkedReturnId, tenantId: ctx.tenantId } }),
         ctx.prisma.fifoConsumption.findMany({ where: { referenceId: linkedReturnId, referenceType: "RETURN_PURCHASE", tenantId: ctx.tenantId } })
@@ -250,7 +250,7 @@ definePostgresHttpSuite(
       });
       const unlinkedVariance = unlinkedJournal?.lines.find((line: any) => line.account.code === "509901");
       expect(Number(unlinkedVariance?.credit)).toBeCloseTo(2, 4);
-      expect(await ctx.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => row.balance)).toBe(1);
+      expect(await ctx.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => Number(row.balance))).toBe(1);
       expect(await ctx.prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantId } }).then((row: any) => row.stockQuantity)).toBe(0);
 
       const exhaustedLayerReturnId = randomUUID();
@@ -305,7 +305,7 @@ definePostgresHttpSuite(
         returnId: allowedId, payload: { ...basePayload, returnId: allowedId }
       });
       expect(allowed.result?.status).toBe("SUCCESS");
-      expect(await ctx.prisma.customer.findUnique({ where: { id: customer.id } }).then((row: any) => row.balance)).toBe(0);
+      expect(await ctx.prisma.customer.findUnique({ where: { id: customer.id } }).then((row: any) => Number(row.balance))).toBe(0);
       const audit = await ctx.prisma.auditLog.findFirst({
         where: { tenantId: ctx.tenantId, entity: "ReturnCostOverride", entityId: allowedId }
       });
@@ -346,7 +346,7 @@ definePostgresHttpSuite(
         }
       });
       expect(linkedOverride.result?.status).toBe("SUCCESS");
-      expect(await ctx.prisma.customer.findUnique({ where: { id: customer.id } }).then((row: any) => row.balance)).toBe(0);
+      expect(await ctx.prisma.customer.findUnique({ where: { id: customer.id } }).then((row: any) => Number(row.balance))).toBe(0);
       const linkedOverrideAudit = await ctx.prisma.auditLog.findFirst({
         where: { tenantId: ctx.tenantId, entity: "ReturnCostOverride", entityId: linkedOverrideId }
       });
@@ -416,7 +416,7 @@ definePostgresHttpSuite(
       ]);
       expect(afterLayer?.quantityRemaining).toBe(beforeLayer?.quantityRemaining);
       expect(afterProduct?.stockQuantity).toBe(beforeProduct?.stockQuantity);
-      expect(await ctxB.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => row.balance)).toBe(16);
+      expect(await ctxB.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => Number(row.balance))).toBe(16);
       expect(invoice).toBeNull();
       expect(movementCount).toBe(0);
       expect(consumptionCount).toBe(0);
