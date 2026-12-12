@@ -305,6 +305,7 @@ definePostgresHttpSuite(
         returnId: allowedId, payload: { ...basePayload, returnId: allowedId }
       });
       expect(allowed.result?.status).toBe("SUCCESS");
+      expect(await ctx.prisma.customer.findUnique({ where: { id: customer.id } }).then((row: any) => row.balance)).toBe(0);
       const audit = await ctx.prisma.auditLog.findFirst({
         where: { tenantId: ctx.tenantId, entity: "ReturnCostOverride", entityId: allowedId }
       });
