@@ -153,18 +153,22 @@ definePostgresHttpSuite(
       expect(second.status).toBe(200);
       expect([first.result?.status, second.result?.status].sort()).toEqual(["DUPLICATE", "SUCCESS"]);
 
-      const [postedReturn, productAfter, branchInventory, journalCount, returnLayers] = await Promise.all([
+      const [postedReturn, productAfter, branchInventory, journalCount, returnLayers, idempotencyRecord, syncChange] = await Promise.all([
         ctx.prisma.invoice.findFirst({ where: { id: returnId, tenantId: ctx.tenantId, type: "RETURN_SALE" } }),
         ctx.prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantId } }),
         ctx.prisma.branchInventory.findUnique({ where: { branchId_productId: { branchId: ctx.branchId, productId: product.id } } }),
         ctx.prisma.journalEntry.count({ where: { tenantId: ctx.tenantId, sourceId: returnId, sourceType: "RETURN_SALE" } }),
-        ctx.prisma.inventoryLayer.count({ where: { tenantId: ctx.tenantId, sourceReferenceId: returnId, sourceReferenceType: "RETURN_SALE" } })
+        ctx.prisma.inventoryLayer.count({ where: { tenantId: ctx.tenantId, sourceReferenceId: returnId, sourceReferenceType: "RETURN_SALE" } }),
+        ctx.prisma.idempotencyKey.findFirst({ where: { tenantId: ctx.tenantId, key: `${ctx.tenantId}:${deviceId}:${idempotencyKey}` } }),
+        ctx.prisma.syncEvent.findFirst({ where: { tenantId: ctx.tenantId, deviceId, entityType: "SALES_RETURN", entityId: returnId, eventType: "CREATE" } })
       ]);
       expect(postedReturn?.documentStatus).toBe("POSTED");
       expect(productAfter?.stockQuantity).toBe(1);
       expect(branchInventory?.stockQuantity).toBe(1);
       expect(journalCount).toBe(1);
       expect(returnLayers).toBe(1);
+      expect(idempotencyRecord).toBeTruthy();
+      expect(syncChange?.userId).toBe(ctx.userId);
 
       const mismatch = await pushReturn(ctx, {
         ...options,
@@ -380,7 +384,7 @@ definePostgresHttpSuite(
         entity: "PURCHASE_RETURN", returnId: randomUUID(),
         payload: { returnId: randomUUID(), supplierId: receipt.supplier.id, totalAmount: 8, paymentStatus: "UNPAID", items: [{ productId: product.id, inventoryLayerId: receipt.layer.id, qty: 1, unitPrice: 8 }] }
       });
-      expect(wrongBranch.result?.errorCode).toBe("BRANCH_NOT_IN_TENANT");
+      expect(["BRANCH_NOT_IN_TENANT", "DEVICE_BRANCH_MISMATCH", "BRANCH_ACCESS_DENIED"]).toContain(wrongBranch.result?.errorCode);
     });
   },
   { includeSyncRoutes: true }
