@@ -17,7 +17,8 @@ function lifecycleValues(invoice: unknown): string[] {
  * fields are also checked so older local records fail closed when marked cancelled.
  */
 export function isInvoiceCancelled(invoice: unknown): boolean {
-  return lifecycleValues(invoice).includes('CANCELLED');
+  const values = lifecycleValues(invoice);
+  return values.includes('CANCELLED') || values.includes('VOID');
 }
 
 export function isInvoiceDraft(invoice: unknown): boolean {

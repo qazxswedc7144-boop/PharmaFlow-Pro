@@ -174,6 +174,70 @@ export class InvoiceCancellationService {
     return reversedUnits;
   }
 
+  private static async assertNoLinkedSalesReturns(
+    tx: Prisma.TransactionClient,
+    invoice: { id: string; invoiceNumber: string; tenantId: string; branchId: string | null; items: Array<{ id: string; note: string | null }> }
+  ): Promise<void> {
+    const sourceIdentifiers = [invoice.id, invoice.invoiceNumber, ...invoice.items.map(item => item.id)];
+    const postedReturns = await tx.invoice.findMany({
+      where: {
+        tenantId: invoice.tenantId,
+        branchId: invoice.branchId,
+        type: "RETURN_SALE",
+        status: { not: "CANCELLED" },
+        documentStatus: "POSTED"
+      },
+      select: { id: true, items: { select: { note: true } } }
+    });
+    const linkedByInvoiceItemNote = postedReturns.some(returnInvoice =>
+      returnInvoice.items.some(item =>
+        typeof item.note === "string" && sourceIdentifiers.some(identifier => item.note!.includes(identifier))
+      )
+    );
+
+    const [returnMovements, returnConsumptions, returnLayers] = await Promise.all([
+      tx.inventoryMovement.findMany({
+        where: {
+          tenantId: invoice.tenantId,
+          branchId: invoice.branchId,
+          type: "RETURN",
+          OR: [
+            { referenceId: invoice.id },
+            { reason: { contains: invoice.id } },
+            { reason: { contains: invoice.invoiceNumber } }
+          ]
+        },
+        select: { id: true },
+        take: 1
+      }),
+      tx.fifoConsumption.findMany({
+        where: {
+          tenantId: invoice.tenantId,
+          branchId: invoice.branchId,
+          referenceId: invoice.id,
+          referenceType: { in: ["RETURN_SALE", "SALE_RETURN"] }
+        },
+        select: { id: true },
+        take: 1
+      }),
+      tx.inventoryLayer.findMany({
+        where: {
+          tenantId: invoice.tenantId,
+          branchId: invoice.branchId,
+          sourceReferenceId: invoice.id,
+          sourceReferenceType: { in: ["RETURN_SALE", "SALE_RETURN"] }
+        },
+        select: { id: true },
+        take: 1
+      })
+    ]);
+
+    if (linkedByInvoiceItemNote || returnMovements.length > 0 ||
+        returnConsumptions.length > 0 || returnLayers.length > 0) {
+      fail("INVOICE_HAS_LINKED_RETURNS", "لا يمكن إلغاء فاتورة البيع لوجود مرتجع مبيعات مرحّل مرتبط بها.");
+    }
+  }
+
   static async cancel(scope: InvoiceCancellationScope, input: InvoiceCancellationInput) {
     const { tx, tenantId, branchId, userId, userRole } = scope;
     if (!tenantId?.trim() || !branchId?.trim() || !userId?.trim()) fail("INVOICE_CANCELLATION_CONTEXT_REQUIRED");
@@ -203,6 +267,7 @@ export class InvoiceCancellationService {
     });
     if (activeAllocations > 0) fail("INVOICE_HAS_ACTIVE_PAYMENT_ALLOCATIONS");
 
+    let partnerReversalAmount = ZERO;
     const isPosted = invoice.documentStatus === "POSTED" || invoice.status === "CONFIRMED";
     if (!isPosted) {
       const updated = await tx.invoice.update({ where: { id: invoice.id, tenantId }, data: { status: "CANCELLED" } });
@@ -210,7 +275,11 @@ export class InvoiceCancellationService {
         data: {
           userId, action: "UPDATE", entity: "Invoice", entityId: invoice.id,
           before: JSON.stringify({ status: invoice.status, documentStatus: invoice.documentStatus }),
-          after: JSON.stringify({ status: updated.status, documentStatus: updated.documentStatus, cancellationReason: input.reason || null }),
+          after: JSON.stringify({
+            status: updated.status, documentStatus: updated.documentStatus,
+            partnerReversalAmount: partnerReversalAmount.toString(),
+            cancellationReason: input.reason || null
+          }),
           ipAddress: "SYNC", tenantId, branchId
         }
       });
@@ -218,6 +287,59 @@ export class InvoiceCancellationService {
         invoiceId: invoice.id, status: "CANCELLED", alreadyCancelled: false, reversed: false,
         effects: [{ entity: "INVOICE", entityId: updated.id, operation: "CANCEL", payload: updated } as SyncEffect]
       };
+    }
+
+    if (invoice.type === "SALE") {
+      await this.assertNoLinkedSalesReturns(tx, invoice);
+    }
+
+    if (invoice.partnerId) {
+      const paymentStatus = String(invoice.paymentStatus);
+      const totalAmount = new Prisma.Decimal(invoice.totalAmount.toString());
+      if (!totalAmount.isFinite() || totalAmount.isNegative()) fail("INVOICE_TOTAL_AMOUNT_INVALID");
+
+      if (paymentStatus === "UNPAID") {
+        partnerReversalAmount = totalAmount;
+      } else if (paymentStatus === "PARTIALLY_PAID" || paymentStatus === "PARTIAL") {
+        if (invoice.paidAmount === null || invoice.paidAmount === undefined) {
+          fail("INVOICE_PARTIAL_PAID_AMOUNT_REQUIRED");
+        }
+        const paidAmount = new Prisma.Decimal(invoice.paidAmount.toString());
+        if (!paidAmount.isFinite() || paidAmount.isNegative() || paidAmount.greaterThan(totalAmount)) {
+          fail("INVOICE_PARTIAL_PAID_AMOUNT_INVALID");
+        }
+        partnerReversalAmount = totalAmount.minus(paidAmount);
+      } else if (paymentStatus !== "PAID" && paymentStatus !== "CASH") {
+        fail("INVOICE_PAYMENT_STATUS_UNSUPPORTED");
+      }
+
+      if (partnerReversalAmount.greaterThan(ZERO)) {
+        if (invoice.type === "SALE") {
+          if (invoice.partnerType && invoice.partnerType !== "CUSTOMER") fail("INVOICE_PARTNER_TYPE_MISMATCH");
+          const lockedCustomers = await tx.$queryRaw<Array<{ id: string }>>(
+            Prisma.sql`SELECT id FROM "customers"
+              WHERE id = ${invoice.partnerId} AND "tenantId" = ${tenantId}
+              FOR UPDATE`
+          );
+          if (lockedCustomers.length !== 1) fail("INVOICE_PARTNER_NOT_FOUND_OR_FORBIDDEN");
+          await tx.customer.update({
+            where: { id: invoice.partnerId, tenantId },
+            data: { balance: { decrement: partnerReversalAmount } }
+          });
+        } else {
+          if (invoice.partnerType && invoice.partnerType !== "SUPPLIER") fail("INVOICE_PARTNER_TYPE_MISMATCH");
+          const lockedSuppliers = await tx.$queryRaw<Array<{ id: string }>>(
+            Prisma.sql`SELECT id FROM "suppliers"
+              WHERE id = ${invoice.partnerId} AND "tenantId" = ${tenantId}
+              FOR UPDATE`
+          );
+          if (lockedSuppliers.length !== 1) fail("INVOICE_PARTNER_NOT_FOUND_OR_FORBIDDEN");
+          await tx.supplier.update({
+            where: { id: invoice.partnerId, tenantId },
+            data: { balance: { decrement: partnerReversalAmount } }
+          });
+        }
+      }
     }
 
     // The reversal is a new accounting event: validate and persist it on the same server timestamp.
@@ -285,6 +407,7 @@ export class InvoiceCancellationService {
         after: JSON.stringify({
           status: updated.status, documentStatus: updated.documentStatus,
           reversalJournalId: reversalJournal.id, reversedInventoryUnits,
+          partnerReversalAmount: partnerReversalAmount.toString(),
           cancellationReason: input.reason || null
         }),
         ipAddress: "SYNC", tenantId, branchId
