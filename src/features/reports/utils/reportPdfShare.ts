@@ -31,31 +31,48 @@ export function createReportPdfShareController(
   });
   let preparedFile: File | null = null;
   let preparedSnapshot: string | null = null;
+  let lastPrepareError: unknown = null;
   let generation = 0;
 
   const invalidate = () => {
     generation += 1;
     preparedFile = null;
     preparedSnapshot = null;
+    lastPrepareError = null;
   };
 
   const prepare = async () => {
     const currentGeneration = ++generation;
     preparedFile = null;
     preparedSnapshot = null;
-    const file = await ExportService.createPDFFile(
-      input.title,
-      input.columns,
-      input.rows,
-      input.filename,
-      input.meta
-    );
-    if (currentGeneration !== generation) return;
-    preparedFile = file;
-    preparedSnapshot = snapshot;
+    lastPrepareError = null;
+    try {
+      const file = await ExportService.createPDFFile(
+        input.title,
+        input.columns,
+        input.rows,
+        input.filename,
+        input.meta
+      );
+      if (currentGeneration !== generation) return;
+      preparedFile = file;
+      preparedSnapshot = snapshot;
+    } catch (error) {
+      if (currentGeneration === generation) lastPrepareError = error;
+      throw error;
+    }
   };
 
   const share = async (): Promise<PdfShareResult | null> => {
+    if (lastPrepareError) {
+      input.addToast(
+        lastPrepareError instanceof Error
+          ? 'تعذر تجهيز ملف PDF: ' + lastPrepareError.message
+          : 'تعذر تجهيز ملف PDF.',
+        'error'
+      );
+      return null;
+    }
     if (!preparedFile || preparedSnapshot !== snapshot) {
       input.addToast('ملف PDF غير جاهز أو تغيرت بيانات التقرير؛ يرجى المحاولة بعد اكتمال التجهيز.', 'error');
       return null;
@@ -67,6 +84,16 @@ export function createReportPdfShareController(
   };
 
   return { prepare, share, invalidate };
+}
+
+export const REPORT_PDF_PREPARE_DEBOUNCE_MS = 600;
+
+export function scheduleDebouncedReportPdfPreparation(
+  prepare: () => Promise<void>,
+  delay = REPORT_PDF_PREPARE_DEBOUNCE_MS
+): () => void {
+  const timeout = setTimeout(() => { void prepare().catch(() => undefined); }, delay);
+  return () => clearTimeout(timeout);
 }
 
 export function useReportPdfShare(input: ReportPdfShareInput): () => void {
@@ -85,14 +112,9 @@ export function useReportPdfShare(input: ReportPdfShareInput): () => void {
     });
     controllerRef.current = controller;
     if (stableInput.enabled === false) return () => { controller.invalidate(); if (controllerRef.current === controller) controllerRef.current = null; };
-    void controller.prepare().catch(error => {
-      controller.invalidate();
-      addToastRef.current(
-        error instanceof Error ? 'تعذر تجهيز ملف PDF: ' + error.message : 'تعذر تجهيز ملف PDF.',
-        'error'
-      );
-    });
+    const cancelScheduledPrepare = scheduleDebouncedReportPdfPreparation(() => controller.prepare());
     return () => {
+      cancelScheduledPrepare();
       controller.invalidate();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
