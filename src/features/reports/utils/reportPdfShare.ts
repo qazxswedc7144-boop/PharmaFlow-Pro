@@ -71,7 +71,7 @@ export function createReportPdfShareController(
 
 export function useReportPdfShare(input: ReportPdfShareInput): () => void {
   const stableInput = useMemo(() => input, [
-    input.title, input.filename, input.scopeKey,
+    input.title, input.filename, input.scopeKey, input.enabled,
     JSON.stringify(input.columns), JSON.stringify(input.rows), JSON.stringify(input.meta ?? {})
   ]);
   const controllerRef = useRef<ReportPdfShareController | null>(null);
