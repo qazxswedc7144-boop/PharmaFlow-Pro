@@ -395,7 +395,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
     rows: shareMapping.pdfRows,
     filename: activeSection ? 'Advanced-' + activeSection : 'Advanced-report',
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId, section: activeSection, searchTerm }),
-    enabled: Boolean(activeSection),
+    enabled: Boolean(activeSection) && !loading && !loadError,
     addToast
   });
   const handleSharePDF = createAdvancedShareHandler(activeSection, addToast, shareReportPDF);
