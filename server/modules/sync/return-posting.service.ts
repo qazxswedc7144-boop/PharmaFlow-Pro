@@ -485,7 +485,11 @@ export class ReturnPostingService {
     const overrideAudits = "overrideAudits" in allocation ? allocation.overrideAudits : [];
 
     const settlementAmount = new Prisma.Decimal(normalized.totalAmount.toString());
-    const rawPaymentStatus = data.paymentStatus ?? data.settlementStatus ?? originalInvoice?.paymentStatus;
+    // A linked return inherits the settlement state from the trusted server invoice;
+    // client paymentStatus is accepted only when no original invoice exists.
+    const rawPaymentStatus = originalInvoice
+      ? originalInvoice.paymentStatus
+      : (data.paymentStatus ?? data.settlementStatus);
     if (!originalInvoice && rawPaymentStatus === undefined) fail("RETURN_SETTLEMENT_MODE_REQUIRED");
     const paymentStatus = String(rawPaymentStatus || "UNPAID").toUpperCase();
     if (!["PAID", "CASH", "UNPAID"].includes(paymentStatus)) fail("RETURN_SETTLEMENT_MODE_INVALID");
