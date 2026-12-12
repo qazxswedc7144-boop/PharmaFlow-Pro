@@ -1,16 +1,26 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 const m=vi.hoisted(()=>({
- get:vi.fn(),post:vi.fn(),request:vi.fn(),trial:vi.fn(),excel:vi.fn(),pdf:vi.fn(),
+ get:vi.fn(),post:vi.fn(),request:vi.fn(),trial:vi.fn(),excel:vi.fn(),pdf:vi.fn(),csv:vi.fn(),createPdf:vi.fn(),sharePdf:vi.fn(),
  products:vi.fn(),sales:vi.fn(),aging:vi.fn(),
  session:{tenantId:'TENANT-A',branchId:'branch-a' as string|null,roles:[] as string[],permissions:[] as string[],user:{id:'user-1',role:'ACCOUNTANT'}}
 }));
 vi.mock('@/services/reports/reportEngine',()=>({ReportEngine:{getTrialBalance:m.trial,getProfitLoss:vi.fn(),getBalanceSheet:vi.fn(),getCashFlow:vi.fn(),getAccountMovement:vi.fn()}}));
-vi.mock('@/services/data/exportService',()=>({ExportService:{exportToExcel:m.excel,exportToPDFFile:m.pdf}}));
+vi.mock('@/services/data/exportService',()=>({ExportService:{exportToExcel:m.excel,exportToCSV:m.csv,exportToPDFFile:m.pdf,createPDFFile:m.createPdf,sharePDFFile:m.sharePdf}}));
 vi.mock('@/core/db',()=>({db:{getProducts:m.products,invoices:{where:vi.fn(()=>({equals:vi.fn(()=>({toArray:m.sales}))}))}}}));
 vi.mock('@/services/auth/tokenProvider',()=>({TokenProvider:{getCurrentSession:()=>m.session,getAccessToken:()=>'token'}}));
 vi.mock('@/shared/network/transport/unifiedTransport',()=>({unifiedTransport:{get:m.get,post:m.post,request:m.request}}));
 vi.mock('@features/accounting/services/accountingService',()=>({accountingService:{getAgingReport:m.aging}}));
 import { EnterpriseReportingService } from './enterpriseReportingService';
+
+
+const stubReportDownload = () => {
+ const anchor:any={click:vi.fn(),href:'',download:'',style:{}};
+ const createObjectURL=vi.fn(()=>'blob:report');
+ const revokeObjectURL=vi.fn();
+ vi.stubGlobal('window',{URL:{createObjectURL,revokeObjectURL},setTimeout:vi.fn()});
+ vi.stubGlobal('document',{createElement:vi.fn(()=>anchor),body:{appendChild:vi.fn(),removeChild:vi.fn()}});
+ return {anchor,createObjectURL,revokeObjectURL};
+};
 
 describe('EnterpriseReportingService API contract and fail-closed behavior',()=>{
  beforeEach(()=>{
@@ -31,7 +41,7 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
   await EnterpriseReportingService.fetchBranches();await EnterpriseReportingService.clearCache();
   expect(m.get.mock.calls[0]?.[0]).toContain('/api/reports/trial-balance?');
   expect(m.get.mock.calls.some(([url])=>String(url).endsWith('/api/reports/branches'))).toBe(true);
-  expect(m.post).toHaveBeenCalledWith('http://localhost:3000/api/reports/cache/clear',{tenantId:'TENANT-A'});
+  expect(m.post).toHaveBeenCalledWith('http://localhost:3000/api/reports/cache/clear',{});
   const urls=m.get.mock.calls.map(([url])=>url).concat(m.post.mock.calls.map(([url])=>url)).join(' ');
   expect(urls).not.toContain('/api/v1/reports');expect(urls).toContain('branchId=branch-a');
  });
@@ -79,5 +89,80 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
   await EnterpriseReportingService.fetchReport('aging-supplier',{branchId:'branch-b'});
   expect(m.aging).toHaveBeenNthCalledWith(1,'CUSTOMER','branch-a');
   expect(m.aging).toHaveBeenNthCalledWith(2,'SUPPLIER','branch-a');
+ });
+});
+
+
+describe('Enterprise report PDF mapping, cache and binary export contract', () => {
+ beforeEach(() => {
+  m.createPdf.mockReset().mockResolvedValue({name:'report.pdf',type:'application/pdf'});
+  m.sharePdf.mockReset().mockResolvedValue({status:'shared'});
+  m.excel.mockReset();m.csv.mockReset();
+ });
+
+ it('never saves a server HTML response as PDF and uses the local binary PDF builder', async () => {
+  const env=stubReportDownload();
+  const localPdf={name:'Financial_trial-balance_start_to_end.pdf',type:'application/pdf'};
+  m.createPdf.mockResolvedValue(localPdf);
+  m.request.mockResolvedValue({
+   ok:true,status:200,
+   headers:{get:()=> 'text/html; charset=utf-8'},
+   blob:async()=>new Blob(['<html>not a PDF</html>'],{type:'text/html'})
+  });
+  await EnterpriseReportingService.exportReport('PDF','trial-balance','ميزان المراجعة',[{name:'حساب'}],{});
+  expect(m.createPdf).toHaveBeenCalledOnce();
+  expect(env.createObjectURL).toHaveBeenCalledWith(localPdf);
+  expect(env.anchor.download).toMatch(/\\.pdf$/);
+ });
+
+ it('uses the dedicated mapper and preserves report-provided values without recalculating them', async () => {
+  const data={accounts:[{code:'100',name:'النقدية',type:'ASSET',endingDebit:125,endingCredit:0}]};
+  await EnterpriseReportingService.buildReportPdfFile('trial-balance','ميزان المراجعة',data,{startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'accrual',search:'نقد',dataVersion:7});
+  const args=m.createPdf.mock.calls[0];
+  expect(args[1]).toEqual(['رمز الحساب','اسم الحساب','النوع','مدين افتتاحي','دائن افتتاحي','مدين الحركة','دائن الحركة','مدين منتهي','دائن منتهي']);
+  expect(args[2][0]).toEqual(['100','النقدية','ASSET','','','','','125','0']);
+ });
+
+ it.each([
+  ['trial-balance','رمز الحساب'],['profit-loss','البند'],['balance-sheet','البند'],['cash-flow','التاريخ'],
+  ['general-ledger','التاريخ'],['account-movement','التاريخ'],['inventory-valuation','الصنف'],
+  ['customer-balances','العميل'],['supplier-balances','المورد'],['tax-report','نوع الضريبة'],
+  ['tax-reports','نوع الضريبة'],['aging-customer','العميل'],['aging-supplier','المورد'],
+  ['aging-reports-customer','العميل'],['aging-reports-supplier','المورد'],['branch-consolidation','الفرع'],
+  ['dashboard-kpis','المؤشر'],['remaining-stock','الصنف'],['expiry-items','الصنف'],
+  ['item-sales-movement','الصنف'],['audit-trail','التاريخ']
+ ] as const)('has a dedicated column mapping for %s',async(reportType,firstColumn)=>{
+  await EnterpriseReportingService.buildReportPdfFile(reportType as any,'تقرير',[{name:'سجل',code:'1'}],{});
+  expect(m.createPdf.mock.calls.at(-1)?.[1][0]).toBe(firstColumn);
+ });
+
+ it('shares only the cached PDF whose complete report/filter cache key still matches',async()=>{
+  const prepared={name:'ready.pdf',type:'application/pdf'};
+  m.createPdf.mockResolvedValue(prepared);
+  const filters={startDate:'2026-01-01',endDate:'2026-01-31',branchId:'branch-a',accountingBasis:'cash' as const,search:'عميل',dataVersion:'v1'};
+  await EnterpriseReportingService.buildReportPdfFile('customer-balances','أرصدة العملاء',[],filters);
+  await EnterpriseReportingService.shareReportPDF('customer-balances','أرصدة العملاء',filters);
+  expect(m.sharePdf).toHaveBeenCalledWith(prepared,'أرصدة العملاء');
+  expect(()=>EnterpriseReportingService.shareReportPDF('customer-balances','أرصدة العملاء',{...filters,branchId:'branch-b'})).toThrow('PDF_NOT_PREPARED_FOR_CURRENT_REPORT_FILTERS');
+  EnterpriseReportingService.invalidatePreparedPdf();
+  expect(()=>EnterpriseReportingService.shareReportPDF('customer-balances','أرصدة العملاء',filters)).toThrow('PDF_NOT_PREPARED_FOR_CURRENT_REPORT_FILTERS');
+ });
+
+ it('matches the server Excel MIME type to the .xls extension, not .xlsx',async()=>{
+  const env=stubReportDownload();
+  m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'application/vnd.ms-excel'},blob:async()=>new Blob(['<?xml version="1.0"?>'],{type:'application/vnd.ms-excel'})});
+  await EnterpriseReportingService.exportReport('EXCEL','trial-balance','ميزان المراجعة',[],{});
+  expect(env.anchor.download).toMatch(/\\.xls$/);
+  expect(env.anchor.download).not.toMatch(/\\.xlsx$/);
+ });
+
+ it('uses .xlsx only for the XLSX MIME type and .csv only for text/csv',async()=>{
+  const env=stubReportDownload();
+  m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},blob:async()=>new Blob(['PK'],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})});
+  await EnterpriseReportingService.exportReport('EXCEL','trial-balance','ميزان المراجعة',[],{});
+  expect(env.anchor.download).toMatch(/\\.xlsx$/);
+  m.request.mockResolvedValue({ok:true,status:200,headers:{get:()=> 'text/csv; charset=utf-8'},blob:async()=>new Blob(['a,b'],{type:'text/csv'})});
+  await EnterpriseReportingService.exportReport('CSV','trial-balance','ميزان المراجعة',[],{});
+  expect(env.anchor.download).toMatch(/\\.csv$/);
  });
 });
