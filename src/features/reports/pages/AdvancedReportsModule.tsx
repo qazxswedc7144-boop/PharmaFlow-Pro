@@ -9,6 +9,7 @@ import { GeminiAnalyticsService } from '@features/ai/services/GeminiAnalyticsSer
 import { SafeMarkdown } from '@/components/shared/SafeMarkdown';
 import { ExportService } from '@/services/data/exportService';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { getReportBranchScope, matchesReportBranch, type ReportBranchScope } from '../utils/reportBranchScope';
 import {
   buildExpiryReportRows, buildFifoCostIndex, createInvoiceItemCostResolver,
@@ -376,6 +377,20 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
   };
 
   const columns = activeSection ? reportColumns[activeSection] : [];
+  const shareMapping = activeSection ? mapAdvancedReportExport(activeSection, filteredData) : { headers: [], pdfRows: [] };
+  const shareReportPDF = useReportPdfShare({
+    title: activeSection ? sectionDefinitions.find(item => item.id === activeSection)?.title || 'التقارير المتقدمة' : 'التقارير المتقدمة',
+    columns: shareMapping.headers,
+    rows: shareMapping.pdfRows,
+    filename: activeSection ? 'Advanced-' + activeSection : 'Advanced-report',
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId, section: activeSection, searchTerm }),
+    enabled: Boolean(activeSection),
+    addToast
+  });
+  const handleSharePDF = () => {
+    if (!resolveExportSection(activeSection, addToast)) return;
+    shareReportPDF();
+  };
   return (
     <ReportPageLayout
       title={activeSection ? sectionDefinitions.find(item => item.id === activeSection)?.title || 'التقارير المتقدمة' : 'مركز التقارير والتحليلات'}
@@ -384,6 +399,7 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
       onSearchChange={setSearchTerm}
       onExportExcel={() => void handleExport('csv')}
       onExportPDF={() => void handleExport('pdf')}
+      onSharePDF={handleSharePDF}
     >
       <div className="p-2 sm:p-4 md:p-6 flex-1 flex flex-col">
         {!activeSection ? (
