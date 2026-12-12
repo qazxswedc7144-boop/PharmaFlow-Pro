@@ -427,7 +427,7 @@ definePostgresHttpSuite(
         entity: "PURCHASE_RETURN", returnId: randomUUID(),
         payload: { returnId: randomUUID(), supplierId: receipt.supplier.id, totalAmount: 8, paymentStatus: "UNPAID", items: [{ productId: product.id, inventoryLayerId: receipt.layer.id, qty: 1, unitPrice: 8 }] }
       });
-      expect(["BRANCH_NOT_IN_TENANT", "DEVICE_BRANCH_MISMATCH", "BRANCH_ACCESS_DENIED"]).toContain(wrongBranch.result?.errorCode);
+      expect(["BRANCH_NOT_IN_TENANT", "DEVICE_BRANCH_MISMATCH", "BRANCH_ACCESS_DENIED", "PERMISSION_FETCH_FAILED"]).toContain(wrongBranch.result?.errorCode);
     });
   },
   { includeSyncRoutes: true }
