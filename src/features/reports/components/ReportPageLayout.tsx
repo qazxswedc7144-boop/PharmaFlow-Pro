@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
-  MoreVertical, Printer, FileDown, FileSpreadsheet, 
+  MoreVertical, Printer, FileDown, FileSpreadsheet, Share2, 
   Search, Filter, ArrowRight, X, Calendar
 } from "lucide-react";
 import { useReportContext } from "@/contexts/ReportContext";
@@ -26,6 +26,7 @@ interface ReportPageLayoutProps {
   onPrint?: () => void;
   onExportExcel?: () => void;
   onExportPDF?: () => void;
+  onSharePDF?: () => void;
   onFilterChange?: (fromDate: string, toDate: string, extraId?: string) => void;
   searchTerm: string;
   onSearchChange: (value: string) => void;
@@ -44,6 +45,7 @@ export default function ReportPageLayout({
   onPrint,
   onExportExcel,
   onExportPDF,
+  onSharePDF,
   onFilterChange,
   searchTerm,
   onSearchChange,
@@ -212,6 +214,16 @@ export default function ReportPageLayout({
                     <FileDown size={16} />
                     <span>تصدير PDF</span>
                   </button>
+                  {onSharePDF && (
+                    <button
+                      type="button"
+                      onClick={() => { onSharePDF(); setIsMenuOpen(false); }}
+                      className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
+                    >
+                      <Share2 size={16} />
+                      <span>مشاركة كملف PDF</span>
+                    </button>
+                  )}
                   <button 
                     onClick={() => { setIsModalOpen(true); setIsMenuOpen(false); }}
                     className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
