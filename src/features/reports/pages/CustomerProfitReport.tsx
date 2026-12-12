@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
 import { useAccounting, useUI, useInventory } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { User, TrendingUp, DollarSign, Wallet, Users } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
@@ -35,7 +36,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", customerId: "" });
   const { customers } = useAccounting();
   const { products } = useInventory();
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const branchScope = getReportBranchScope();
 
   useEffect(() => {
@@ -135,6 +136,16 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير أرباح العملاء",
+    columns: ["العميل", "المبيعات", "التكلفة", "الربح", "المساهمة"],
+    rows: filteredData.map(d => [d.name, d.totalSales, d.totalCost, d.netProfit, d.contribution.toFixed(2) + "%"]),
+    filename: "CustomerProfitReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="تقرير أرباح العملاء"
@@ -157,6 +168,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
         filteredData.map(d => [d.name, d.totalSales, d.totalCost, d.netProfit, d.contribution.toFixed(2) + "%"]),
         "CustomerProfitReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
