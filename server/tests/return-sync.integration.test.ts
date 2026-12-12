@@ -4,6 +4,7 @@ import { definePostgresHttpSuite, request } from "./helpers/postgres-http.integr
 import { FifoService } from "../modules/inventory/services/fifo.service.js";
 import { DeviceService } from "../modules/sync/device.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
+import { prisma } from "../database/prisma.js";
 
 async function createProduct(ctx: any, suffix: string) {
   return ctx.prisma.product.create({
@@ -122,8 +123,8 @@ async function pushReturn(ctx: any, options: {
 
 function testContext(ctx: any, tenant: "A" | "B" = "A") {
   return tenant === "A"
-    ? { prisma: ctx.prisma, tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, token: ctx.tokenA }
-    : { prisma: ctx.prisma, tenantId: ctx.tenantBId, branchId: ctx.branchBId, userId: ctx.userBId, token: ctx.tokenB };
+    ? { prisma, tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, token: ctx.tokenA }
+    : { prisma, tenantId: ctx.tenantBId, branchId: ctx.branchBId, userId: ctx.userBId, token: ctx.tokenB };
 }
 
 definePostgresHttpSuite(
