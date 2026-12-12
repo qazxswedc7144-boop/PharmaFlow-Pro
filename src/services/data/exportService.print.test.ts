@@ -1,16 +1,8 @@
-vi.mock("jspdf", () => ({
-  jsPDF: vi.fn().mockImplementation(() => ({
-    internal: { pageSize: { getWidth: () => 210, getHeight: () => 297 } },
-    addPage: vi.fn(),
-    addImage: vi.fn(),
-    output: () => new TextEncoder().encode("%PDF-1.7\\n").buffer
-  }))
-}));
 vi.mock("html2canvas", () => ({
   default: vi.fn(async () => ({
     width: 900,
     height: 900,
-    toDataURL: () => "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD"
+    toDataURL: () => "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII="
   }))
 }));
 import { readFile } from "node:fs/promises";
