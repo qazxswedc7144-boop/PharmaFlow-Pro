@@ -148,17 +148,18 @@ export class ReturnPostingService {
     const batchNumber = String(item.batchNumber || `RETURN-SALE-${returnId}-${index + 1}`).trim();
     const expiryDate = item.expiryDate ? new Date(item.expiryDate) : null;
     if (expiryDate && !Number.isFinite(expiryDate.getTime())) fail("RETURN_EXPIRY_INVALID");
+    const invoiceItemId = randomUUID();
     await FifoService.addStock(
       tx, item.productId, batchNumber, item.qty, unitCost.toNumber(), expiryDate,
       returnId, "RETURN_SALE", "Sales return — approved manual FIFO valuation",
       tenantId, branchId, sourceLineId
-        ? `${randomUUID()}:${sourceLineId}:OVERRIDE-${index + 1}`
-        : `${randomUUID()}:OVERRIDE-${index + 1}`
+        ? `${invoiceItemId}:${sourceLineId}:OVERRIDE-${index + 1}`
+        : `${invoiceItemId}:OVERRIDE-${index + 1}`
     );
     const cost = unitCost.mul(item.qty);
     return {
       row: {
-        ...item, invoiceItemId: randomUUID(), unitCost, totalCost: cost,
+        ...item, invoiceItemId, unitCost, totalCost: cost,
         note: sourceLineId
           ? `RETURN_SALE_OVERRIDE_SOURCE:${sourceLineId}`
           : `RETURN_SALE_OVERRIDE:${returnId}:${index + 1}`
@@ -275,16 +276,17 @@ export class ReturnPostingService {
           fail("ORIGINAL_SALE_FIFO_PROVENANCE_SCOPE_MISMATCH");
         }
         const unitCost = new Prisma.Decimal(consumption.unitCost.toString());
+        const invoiceItemId = randomUUID();
         await FifoService.addStock(
           tx, item.productId, layer.batchNumber, quantity, unitCost.toNumber(),
           layer.expiryDate, returnId, "RETURN_SALE",
           `مرتجع مبيعات — استعادة طبقة FIFO ${layer.id}`,
-          tenantId, branchId, `${randomUUID()}:${sourceItem.id}:${layer.id}:${index + 1}`
+          tenantId, branchId, `${invoiceItemId}:${sourceItem.id}:${layer.id}:${index + 1}`
         );
         const cost = unitCost.mul(quantity);
         totalCost = totalCost.plus(cost);
         rows.push({
-          ...item, invoiceItemId: randomUUID(), qty: quantity, unitCost, totalCost: cost,
+          ...item, invoiceItemId, qty: quantity, unitCost, totalCost: cost,
           note: marker, originalItemId: sourceItem.id, sourceLayerId: layer.id
         });
         remaining -= quantity;
