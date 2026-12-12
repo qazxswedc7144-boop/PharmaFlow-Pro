@@ -365,7 +365,12 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
     title: string
   ): Promise<PdfShareResult> => {
     const file = typeof fileOrBuilder === "function" ? await fileOrBuilder() : fileOrBuilder;
-    await validatePdfFile(file);
+    if (!(file instanceof File) || file.type !== "application/pdf" || !/\.pdf$/i.test(file.name)) {
+      throw new Error("INVALID_PDF_FILE");
+    }
+    // Files returned by createPDFFile are signature-validated and marked before
+    // the click handler runs; skip an async read so navigator.share retains activation.
+    if (!validatedPdfFiles.has(file)) await validatePdfFile(file);
     const shareNavigator = typeof navigator !== "undefined" ? navigator : undefined;
     if (shareNavigator && typeof shareNavigator.share === "function" &&
         typeof shareNavigator.canShare === "function" &&
