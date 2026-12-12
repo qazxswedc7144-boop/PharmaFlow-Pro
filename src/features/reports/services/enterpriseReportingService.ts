@@ -581,21 +581,29 @@ export class EnterpriseReportingService {
         // HTML/text or an invalid PDF is never downloaded with a .pdf suffix.
         console.warn('[EnterpriseReportingService] Server did not return a valid binary PDF; using the local PDF engine.');
       } else if (format === 'EXCEL') {
-        if (contentType.includes('spreadsheetml.sheet')) {
+        const signature = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+        const isZipContainer = signature[0] === 0x50 && signature[1] === 0x4B &&
+          ((signature[2] === 0x03 && signature[3] === 0x04) || (signature[2] === 0x05 && signature[3] === 0x06));
+        if (contentType.includes('spreadsheetml.sheet') && isZipContainer) {
           downloadReportBlob(blob, fileName + '.xlsx');
           return;
         }
-        if (contentType.includes('application/vnd.ms-excel')) {
+        const excelText = (await blob.slice(0, 256).text()).trimStart();
+        const isBiffWorkbook = signature[0] === 0xD0 && signature[1] === 0xCF && signature[2] === 0x11 && signature[3] === 0xE0;
+        const isSpreadsheetXml = excelText.startsWith('<?xml') || excelText.startsWith('<Workbook');
+        if (contentType.includes('application/vnd.ms-excel') && (isBiffWorkbook || isSpreadsheetXml)) {
           downloadReportBlob(blob, fileName + '.xls');
           return;
         }
-        console.warn('[EnterpriseReportingService] Server Excel format was not identified; using the local Spreadsheet XML export.');
+        console.warn('[EnterpriseReportingService] Server Excel bytes did not match a supported XLS/XLSX format; using the local Spreadsheet XML export.');
       } else if (format === 'CSV') {
-        if (contentType.includes('text/csv')) {
+        const csvPreview = (await blob.slice(0, 256).text()).trimStart().toLowerCase();
+        const isHtml = csvPreview.startsWith('<!doctype html') || csvPreview.startsWith('<html');
+        if (contentType.includes('text/csv') && !isHtml) {
           downloadReportBlob(blob, fileName + '.csv');
           return;
         }
-        console.warn('[EnterpriseReportingService] Server CSV format was not identified; using the local CSV export.');
+        console.warn('[EnterpriseReportingService] Server CSV bytes were not valid CSV content; using the local CSV export.');
       } else if (format === 'PRINT') {
         window.print();
         return;
