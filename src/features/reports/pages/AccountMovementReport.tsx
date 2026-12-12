@@ -3,23 +3,27 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
 import { useUI, useAccounting } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { Badge } from '@/components/shared/SharedUI';
 import { Hash, ArrowUpRight, ArrowDownLeft, Wallet, CreditCard } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { FixedSizeList as List } from 'react-window';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", accountId: "" });
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const { accounts } = useAccounting();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const entries = await db.getJournalEntries();
+        const entries = (await db.getJournalEntries()).filter((entry: any) => matchesReportBranch(entry.branchId || entry.BranchID, branchScope));
         const movements: any[] = [];
         
         // Sort entries by date first
@@ -58,7 +62,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     };
 
     fetchData();
-  }, []);
+  }, [branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(m => {
@@ -84,6 +88,17 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير حركة الحسابات",
+    columns: ["التاريخ", "المرجع", "النوع", "الحساب", "المبلغ", "الرصيد"],
+    rows: filteredData.map(d => [d.date, d.ref, d.type, d.accountName, d.amount, d.balanceAfter]),
+    filename: "AccountMovementReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading,
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="حركة الحسابات"
@@ -106,20 +121,37 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         filteredData.map(d => [d.date, d.ref, d.type, d.accountName, d.amount, d.balanceAfter]),
         "AccountMovementReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden shadow-sm">
-        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-6 py-4">
-          <div className="w-2/12 text-right">التاريخ</div>
-          <div className="w-2/12 text-right">رقم العملية</div>
-          <div className="w-2/12 text-right">نوع العملية</div>
-          <div className="w-3/12 text-right">الحساب</div>
-          <div className="w-1/12 text-center">المبلغ</div>
-          <div className="w-2/12 text-center">الرصيد بعد العملية</div>
+      <div className="flex-1 flex flex-col bg-white overflow-hidden">
+        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs print:hidden">
+          <div className="w-2/12 min-w-0 text-right">التاريخ</div>
+          <div className="w-2/12 min-w-0 text-right">رقم العملية</div>
+          <div className="w-2/12 min-w-0 text-right">نوع العملية</div>
+          <div className="w-3/12 min-w-0 text-right">الحساب</div>
+          <div className="w-1/12 min-w-0 text-center">المبلغ</div>
+          <div className="w-2/12 min-w-0 text-center">الرصيد بعد العملية</div>
         </div>
 
-        {filteredData.length === 0 ? (
-          <div className="px-6 py-20 text-center text-slate-300 font-black italic">
+      <table className="hidden print:table w-full border-collapse text-[9px]" dir="rtl">
+        <thead><tr>
+          {["التاريخ", "رقم العملية", "نوع العملية", "الحساب", "المبلغ", "الرصيد بعد العملية"].map(header => <th key={header} className="border border-slate-400 bg-slate-100 p-1 text-right">{header}</th>)}
+        </tr></thead>
+        <tbody>{filteredData.map((m, index) => (
+          <tr key={m.id || `${m.ref}-${index}`} className="break-inside-avoid">
+            <td className="border border-slate-300 p-1">{new Date(m.date).toLocaleDateString("ar-EG")}</td>
+            <td className="border border-slate-300 p-1">{m.ref}</td>
+            <td className="border border-slate-300 p-1">{m.type}</td>
+            <td className="border border-slate-300 p-1">{m.accountName}</td>
+            <td className="border border-slate-300 p-1">{m.amount}</td>
+            <td className="border border-slate-300 p-1">{m.balanceAfter}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+
+                {filteredData.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center px-4 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
             لا توجد نتائج تطابق البحث أو الفلترة المختارة
           </div>
         ) : (
@@ -128,7 +160,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
             itemCount={filteredData.length}
             itemSize={60}
             width="100%"
-            className="custom-scrollbar divide-y divide-slate-50"
+            className="custom-scrollbar divide-y divide-slate-50 print:hidden"
           >
             {({ index, style }) => {
               const m = filteredData[index];
@@ -138,27 +170,27 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
                 <div
                   style={style}
                   key={index}
-                  className="flex items-center text-right text-xs px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
+                  className="flex items-center text-right text-[11px] sm:text-xs px-2 sm:px-4 md:px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
                 >
-                  <div className="w-2/12 font-bold text-slate-500">
+                  <div className="w-2/12 min-w-0 font-bold text-slate-500">
                     {new Date(m.date).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' })}
                   </div>
-                  <div className="w-2/12 text-slate-700 font-bold truncate">
+                  <div className="w-2/12 min-w-0 text-slate-700 font-bold truncate">
                     <div className="flex items-center gap-2">
                       <Hash size={12} className="text-slate-300 shrink-0" />
                       <span className="truncate">{m.ref}</span>
                     </div>
                   </div>
-                  <div className="w-2/12">
+                  <div className="w-2/12 min-w-0">
                     <Badge variant="info">{m.type}</Badge>
                   </div>
-                  <div className="w-3/12 font-bold text-slate-700 truncate">
+                  <div className="w-3/12 min-w-0 font-bold text-slate-700 truncate">
                     {m.accountName}
                   </div>
-                  <div className={`w-1/12 text-center font-black ${m.amount >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                  <div className={`w-1/12 min-w-0 text-center font-black ${m.amount >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                     {m.amount.toLocaleString()} {currency}
                   </div>
-                  <div className="w-2/12 text-center font-black text-[#1E4D4D]">
+                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D]">
                     {m.balanceAfter.toLocaleString()} {currency}
                   </div>
                 </div>

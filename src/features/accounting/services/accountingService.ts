@@ -12,6 +12,7 @@ import { periodService } from '@/services/integrity/periodService';
 import { authService } from '@features/auth/services/authService';
 import { FinancialIntegrityValidator } from '@/services/integrity/FinancialIntegrityValidator';
 import { ReconciliationEngine } from './ReconciliationEngine';
+import { getReportBranchScope, matchesReportBranch, ReportBranchScope } from '@features/reports/utils/reportBranchScope';
 import { BusinessRulesEngine } from '@/services/system/BusinessRulesEngine';
 import { BackupService } from '@/services/backupService';
 
@@ -22,7 +23,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     ...inv,
     SaleID: inv.id,
     customerId: inv.partnerId,
-    branchId: 'main',
+    branchId: inv.branchId || (inv as any).BranchID || undefined,
     totalCost: inv.subtotal * 0.7, // COGS estimate
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
@@ -89,6 +90,10 @@ export interface PartnerAging {
   partnerName: string;
   buckets: AgingBucket;
   oldestInvoiceDate?: string;
+}
+
+export function buildAgingReportCacheKey(type: 'CUSTOMER' | 'SUPPLIER', scope: ReportBranchScope): string {
+  return `aging_report_${scope.tenantId || 'no-tenant'}_${scope.branchId || 'all'}_${type}`;
 }
 
 export const accountingService = {
@@ -175,11 +180,12 @@ export const accountingService = {
       .slice(0, limit);
   },
 
-  getAgingReport: async (type: 'CUSTOMER' | 'SUPPLIER'): Promise<PartnerAging[]> => {
+  getAgingReport: async (type: 'CUSTOMER' | 'SUPPLIER', selectedBranchId?: string | null): Promise<PartnerAging[]> => {
     // Keep existing aging logic as it's quite specific to unpaid invoices, 
     // but we could potentially use journal entries if we track sub-ledgers.
     // For now, let's keep it as is but ensure it's accurate.
-    const cacheKey = `aging_report_${type}`;
+    const scope = getReportBranchScope(selectedBranchId);
+    const cacheKey = buildAgingReportCacheKey(type, scope);
     const cached = reportCache.get<PartnerAging[]>(cacheKey);
     if (cached) return cached;
 
@@ -188,7 +194,7 @@ export const accountingService = {
 
     if (type === 'CUSTOMER') {
       const customers = await db.getCustomers();
-      const unpaidSales = (await db.getSales()).map(mapInvoiceToSale).filter(s => s.paymentStatus === 'Credit' && s.InvoiceStatus !== 'DRAFT' && s.InvoiceStatus !== 'CANCELLED' && (s.paidAmount || 0) < (s.finalTotal || 0));
+      const unpaidSales = (await db.getSales()).map(mapInvoiceToSale).filter(s => matchesReportBranch(s.branchId, scope) && s.paymentStatus === 'Credit' && s.InvoiceStatus !== 'DRAFT' && s.InvoiceStatus !== 'CANCELLED' && (s.paidAmount || 0) < (s.finalTotal || 0));
 
       customers.forEach(c => {
         const buckets: AgingBucket = { current: 0, overdue30: 0, overdue60: 0, overdue90: 0, total: 0 };
@@ -219,7 +225,7 @@ export const accountingService = {
       });
     } else {
       const suppliers = await db.getSuppliers();
-      const unpaidPurchases = (await db.getPurchases()).map(mapInvoiceToPurchase).filter(p => p.status === 'UNPAID' && p.invoiceStatus !== 'DRAFT' && p.invoiceStatus !== 'CANCELLED');
+      const unpaidPurchases = (await db.getPurchases()).map(mapInvoiceToPurchase).filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, scope) && p.status === 'UNPAID' && p.invoiceStatus !== 'DRAFT' && p.invoiceStatus !== 'CANCELLED');
 
       suppliers.forEach(s => {
         const buckets: AgingBucket = { current: 0, overdue30: 0, overdue60: 0, overdue90: 0, total: 0 };

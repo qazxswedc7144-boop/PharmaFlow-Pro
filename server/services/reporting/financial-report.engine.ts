@@ -528,89 +528,78 @@ export class FinancialReportEngine {
   /**
    * 5. INVENTORY VALUATION (تقييم المخزون والركود والصلاحية)
    */
-  public static async generateInventoryValuation(
-    filters: ReportFilterParams,
-    userId: string
-  ): Promise<InventoryValuationReport> {
-    const products = await ReportQueryService.getProducts(filters);
-    const syncMetadata = ReportQueryService.evaluateSyncState(products);
-
-    const today = new Date();
-    let totalStockUnits = 0;
-    let totalCostValuation = 0;
-    let totalSalesPotential = 0;
-    let nearExpiryValue = 0;
-    let expiredValue = 0;
-
-    const items: InventoryValuationItem[] = products.map(p => {
-      const qty = p.stockQuantity;
-      const cost = p.cost;
-      const price = p.price;
-      const totalCostValue = qty * cost;
-      const totalSalesValue = qty * price;
-      const unrealizedProfit = totalSalesValue - totalCostValue;
-      const profitMarginPercent = totalSalesValue > 0 ? (unrealizedProfit / totalSalesValue) * 100 : 0;
-
-      let expiryStatus: "VALID" | "NEAR_EXPIRY" | "EXPIRED" = "VALID";
-      if (p.expiryDate) {
-        const exp = new Date(p.expiryDate);
-        const diffDays = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-        if (diffDays <= 0) {
-          expiryStatus = "EXPIRED";
-          expiredValue += totalCostValue;
-        } else if (diffDays <= 90) {
-          expiryStatus = "NEAR_EXPIRY";
-          nearExpiryValue += totalCostValue;
-        }
-      }
-
-      totalStockUnits += qty;
-      totalCostValuation += totalCostValue;
-      totalSalesPotential += totalSalesValue;
-
-      return {
-        id: p.id,
-        productId: p.id,
-        productName: p.name,
-        barcode: p.barcode,
-        sku: p.sku,
-        category: p.category,
-        stockQuantity: qty,
-        unitCost: cost,
-        unitPrice: price,
-        totalCostValue,
-        totalSalesValue,
-        unrealizedProfit,
-        profitMarginPercent,
-        expiryStatus,
-        nearestExpiryDate: p.expiryDate,
-        branchId: p.branchId
-      };
-    });
-
-    const header = this.createHeader(
-      "inventory-valuation",
-      "تقرير تقييم المخزون وصلاحية الأصناف",
-      "Inventory Valuation & Stock Status",
-      filters,
-      userId,
-      syncMetadata
-    );
-
-    return {
-      header,
-      valuationMethod: "FIFO",
-      summary: {
-        totalItemsCount: items.length,
-        totalStockUnits,
-        totalCostValuation,
-        totalSalesPotential,
-        totalUnrealizedProfit: totalSalesPotential - totalCostValuation,
-        nearExpiryValue,
-        expiredValue
-      },
-      items
+  public static async generateInventoryValuation(filters: ReportFilterParams, userId: string): Promise<InventoryValuationReport> {
+    const [products,layers]=await Promise.all([ReportQueryService.getProducts(filters),ReportQueryService.getInventoryLayers(filters)]);
+    const syncMetadata=ReportQueryService.evaluateSyncState(products),today=new Date().toISOString().slice(0,10);
+    const dateOnly=(v:Date|string|null|undefined):string|null=>{
+      if(v==null)return null;const d=v instanceof Date?v:new Date(v);
+      if(!Number.isFinite(d.getTime()))throw new Error(`Invalid expiryDate: ${String(v)}`);
+      return d.toISOString().slice(0,10);
     };
+    const dayNo=(v:string)=>{const [y,m,d]=v.split("-").map(Number);return Date.UTC(y!,m!-1,d!)/86400000;};
+    const expiry=(v:Date|string|null):"VALID"|"NEAR_EXPIRY"|"EXPIRED"=>{
+      const d=dateOnly(v);if(!d)return "VALID";const days=dayNo(d)-dayNo(today);
+      return days<=0?"EXPIRED":days<=90?"NEAR_EXPIRY":"VALID";
+    };
+    for(const p of products){
+      if(p.tenantId!==filters.tenantId)throw new Error(`Inventory valuation scope violation: product ${p.id} belongs to another tenant.`);
+      if(!Number.isFinite(p.stockQuantity)||p.stockQuantity<0)throw new Error(`Invalid stockQuantity for product ${p.id}.`);
+    }
+    const productMap=new Map(products.map(p=>[p.id,p])),byProduct=new Map<string,typeof layers>();
+    for(const layer of layers){
+      if(layer.tenantId!==filters.tenantId)throw new Error(`Inventory layer ${layer.id} violates tenant scope.`);
+      if(filters.branchId&&layer.branchId!==filters.branchId)throw new Error(`Inventory layer ${layer.id} violates branch scope.`);
+      const p=productMap.get(layer.productId);
+      if(!p||p.tenantId!==filters.tenantId)throw new Error(`Orphan inventory layer ${layer.id}: product ${layer.productId} is not present in the scoped product set.`);
+      const q=Number(layer.quantityRemaining),c=Number(layer.unitCost);
+      if(!Number.isFinite(q)||q<=0)throw new Error(`Invalid quantityRemaining in inventory layer ${layer.id}.`);
+      if(!Number.isFinite(c)||c<0)throw new Error(`Invalid unitCost in inventory layer ${layer.id}.`);
+      const list=byProduct.get(layer.productId)??[];list.push(layer);byProduct.set(layer.productId,list);
+    }
+    const fifo=layers.length>0;
+    if(fifo)for(const p of products){
+      const list=byProduct.get(p.id)??[];
+      if(p.stockQuantity>0&&!list.length)throw new Error(`Incomplete FIFO coverage: product ${p.id} has positive stock but no inventory layers.`);
+      const q=list.reduce((sum,l)=>sum+Number(l.quantityRemaining),0);
+      if(Math.abs(q-p.stockQuantity)>1e-6)throw new Error(`FIFO quantity mismatch for product ${p.id}: layers=${q}, stock=${p.stockQuantity}.`);
+    }
+    let totalStockUnits=0,totalCostValuation=0,totalSalesPotential=0,nearExpiryValue=0,expiredValue=0;
+    const items:InventoryValuationItem[]=products.map(p=>{
+      const qty=p.stockQuantity,price=p.price,list=byProduct.get(p.id)??[];
+      let totalCostValue:number,unitCost:number,nearestExpiryDate:string|undefined;
+      let expiryStatus:"VALID"|"NEAR_EXPIRY"|"EXPIRED"="VALID";
+      if(fifo){
+        const layerQty=list.reduce((sum,l)=>sum+Number(l.quantityRemaining),0);
+        totalCostValue=list.reduce((sum,l)=>sum+Number(l.quantityRemaining)*Number(l.unitCost),0);
+        unitCost=layerQty>0?totalCostValue/layerQty:0;
+        nearestExpiryDate=list.map(l=>dateOnly(l.expiryDate)).filter((v):v is string=>v!==null).sort()[0];
+        let severity=0;
+        for(const l of list){
+          const value=Number(l.quantityRemaining)*Number(l.unitCost),status=expiry(l.expiryDate);
+          if(status==="EXPIRED"){expiredValue+=value;severity=Math.max(severity,2);}
+          else if(status==="NEAR_EXPIRY"){nearExpiryValue+=value;severity=Math.max(severity,1);}
+        }
+        expiryStatus=severity===2?"EXPIRED":severity===1?"NEAR_EXPIRY":"VALID";
+      }else{totalCostValue=qty*p.cost;unitCost=p.cost;}
+      const totalSalesValue=qty*price,unrealizedProfit=totalSalesValue-totalCostValue;
+      const profitMarginPercent=totalSalesValue>0?unrealizedProfit/totalSalesValue*100:0;
+      totalStockUnits+=qty;totalCostValuation+=totalCostValue;totalSalesPotential+=totalSalesValue;
+      return {id:p.id,productId:p.id,productName:p.name,barcode:p.barcode,sku:p.sku,category:p.category,
+        stockQuantity:qty,unitCost,unitPrice:price,totalCostValue,totalSalesValue,unrealizedProfit,
+        profitMarginPercent,expiryStatus,nearestExpiryDate,branchId:p.branchId};
+    });
+    if(!fifo){
+      syncMetadata.syncWarningArabic=[syncMetadata.syncWarningArabic,
+        "تنبيه: تقييم الصلاحية التفصيلي غير متاح في وضع المتوسط المرجح لعدم توفر طبقات FIFO؛ القيم الصفرية للمنتهي وقريب الانتهاء لا تثبت خلو المخزون منهما."].filter(Boolean).join(" ");
+      syncMetadata.syncWarningEnglish=[syncMetadata.syncWarningEnglish,
+        "Warning: Detailed expiry valuation is unavailable in WEIGHTED_AVERAGE mode because FIFO layers are unavailable; zero expired and near-expiry values do not confirm that no such stock exists."].filter(Boolean).join(" ");
+    }
+    const header=this.createHeader("inventory-valuation","تقرير تقييم المخزون وصلاحية الأصناف",
+      "Inventory Valuation & Stock Status",filters,userId,syncMetadata);
+    return {header,valuationMethod:fifo?"FIFO":"WEIGHTED_AVERAGE",summary:{
+      totalItemsCount:items.length,totalStockUnits,totalCostValuation,totalSalesPotential,
+      totalUnrealizedProfit:totalSalesPotential-totalCostValuation,nearExpiryValue,expiredValue
+    },items};
   }
 
   /**

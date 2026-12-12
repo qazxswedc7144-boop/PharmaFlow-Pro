@@ -1,21 +1,25 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
-import { useInventory } from '@/contexts/AppContext';
+import { useInventory, useUI } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { Badge } from '@/components/shared/SharedUI';
 import { ArrowLeftRight, ArrowUpRight, ArrowDownLeft, RotateCcw, BarChart3 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Sale, Purchase, UnifiedInvoice } from '@/types';
 import { FixedSizeList as List } from 'react-window';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { calculateRunningBalances, resolveInvoiceItemProductId } from '../utils/reportCalculations';
+
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
   return {
     ...inv,
     SaleID: inv.id,
     customerId: inv.partnerId,
-    branchId: 'main',
-    totalCost: inv.subtotal * 0.7, // COGS estimate
+    branchId: inv.branchId || (inv as any).BranchID || undefined,
+    totalCost: inv.totalCost ?? 0,
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
@@ -41,11 +45,14 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
 }
 
 const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
+  const { addToast } = useUI();
   const [movements, setMovements] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
   const { products } = useInventory();
+  const productMap = useMemo(() => new Map(products.map(product => [String(product.id), product] as const)), [products]);
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
@@ -54,16 +61,16 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
           db.getSales(),
           db.getPurchases()
         ]);
-        const sales = rawSales.map(mapInvoiceToSale);
-        const purchases = rawPurchases.map(mapInvoiceToPurchase);
+        const sales = rawSales.map(mapInvoiceToSale).filter(sale => matchesReportBranch(sale.branchId, branchScope));
+        const purchases = rawPurchases.map(mapInvoiceToPurchase).filter(purchase => matchesReportBranch((purchase as any).branchId || (purchase as any).BranchID, branchScope));
 
         const allMovements: any[] = [];
 
         // Map Sales
         sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
           sale.items.forEach(item => {
-            const pId = item.product_id || item.id;
-            const prod = products.find(p => p.id === pId);
+            const pId = resolveInvoiceItemProductId(item);
+            const prod = pId ? productMap.get(pId) : undefined;
             allMovements.push({
               productId: pId,
               date: sale.date || (sale as any).timestamp,
@@ -80,8 +87,8 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         // Map Purchases
         purchases.filter(p => p.invoiceStatus === 'POSTED').forEach(purchase => {
           purchase.items.forEach(item => {
-            const pId = item.product_id || item.id;
-            const prod = products.find(p => p.id === pId);
+            const pId = resolveInvoiceItemProductId(item);
+            const prod = pId ? productMap.get(pId) : undefined;
             const isReturn = (purchase as any).isReturn || (purchase as any).invoiceType === 'مرتجع';
             allMovements.push({
               productId: pId,
@@ -100,12 +107,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         allMovements.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
         // Calculate running balance per item
-        const balances: Record<string, number> = {};
-        const finalMovements = allMovements.map(m => {
-          if (!balances[m.itemName]) balances[m.itemName] = 0;
-          balances[m.itemName] += m.qty;
-          return { ...m, balance: balances[m.itemName] };
-        });
+        const finalMovements = calculateRunningBalances(allMovements);
 
         setMovements(finalMovements.reverse());
       } catch (error) {
@@ -116,7 +118,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     };
 
     fetchData();
-  }, [products]);
+  }, [products, productMap, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return movements.filter(m => {
@@ -158,6 +160,17 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
 
+  const shareReportPDF = useReportPdfShare({
+    title: "حركة الأصناف التفصيلية",
+    columns: ["التاريخ", "الحركة", "الصنف", "الكمية", "الرصيد", "المرجع"],
+    rows: filteredData.map(d => [d.date, d.type, d.itemName, d.qty, d.balance, d.ref]),
+    filename: "ItemMovements",
+    meta: {},
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading,
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="حركة الأصناف التفصيلية"
@@ -180,20 +193,37 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         filteredData.map(d => [d.date, d.type, d.itemName, d.qty, d.balance, d.ref]),
         "ItemMovements"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden shadow-sm">
-        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-6 py-4">
-          <div className="w-2/12 text-right">التاريخ</div>
-          <div className="w-2/12 text-right">نوع الحركة</div>
-          <div className="w-3/12 text-right">الصنف</div>
-          <div className="w-2/12 text-center">الكمية</div>
-          <div className="w-2/12 text-center">الرصيد بعد الحركة</div>
-          <div className="w-1/12 text-right">المرجع</div>
+      <div className="flex-1 flex flex-col bg-white overflow-hidden">
+        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs print:hidden">
+          <div className="w-2/12 min-w-0 text-right">التاريخ</div>
+          <div className="w-2/12 min-w-0 text-right">نوع الحركة</div>
+          <div className="w-3/12 min-w-0 text-right">الصنف</div>
+          <div className="w-2/12 min-w-0 text-center">الكمية</div>
+          <div className="w-2/12 min-w-0 text-center">الرصيد بعد الحركة</div>
+          <div className="w-1/12 min-w-0 text-right">المرجع</div>
         </div>
 
-        {filteredData.length === 0 ? (
-          <div className="px-6 py-20 text-center text-slate-300 font-black italic">
+      <table className="hidden print:table w-full border-collapse text-[9px]" dir="rtl">
+        <thead><tr>
+          {["التاريخ", "الحركة", "الصنف", "الكمية", "الرصيد", "المرجع"].map(header => <th key={header} className="border border-slate-400 bg-slate-100 p-1 text-right">{header}</th>)}
+        </tr></thead>
+        <tbody>{filteredData.map((m, index) => (
+          <tr key={m.id || `${m.ref}-${index}`} className="break-inside-avoid">
+            <td className="border border-slate-300 p-1">{new Date(m.date).toLocaleDateString("ar-EG")}</td>
+            <td className="border border-slate-300 p-1">{m.type}</td>
+            <td className="border border-slate-300 p-1">{m.itemName}</td>
+            <td className="border border-slate-300 p-1">{m.qty} {m.unit}</td>
+            <td className="border border-slate-300 p-1">{m.balance} {m.unit}</td>
+            <td className="border border-slate-300 p-1">{m.ref}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+
+                {filteredData.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center px-4 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
             لا توجد نتائج تطابق البحث أو الفلترة المختارة
           </div>
         ) : (
@@ -202,7 +232,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
             itemCount={filteredData.length}
             itemSize={60}
             width="100%"
-            className="custom-scrollbar divide-y divide-slate-50"
+            className="custom-scrollbar divide-y divide-slate-50 print:hidden"
           >
             {({ index, style }) => {
               const m = filteredData[index];
@@ -212,27 +242,27 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
                 <div
                   style={style}
                   key={index}
-                  className="flex items-center text-right text-xs px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
+                  className="flex items-center text-right text-[11px] sm:text-xs px-2 sm:px-4 md:px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
                 >
-                  <div className="w-2/12 font-bold text-slate-500">
+                  <div className="w-2/12 min-w-0 font-bold text-slate-500">
                     {new Date(m.date).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' })}
                   </div>
-                  <div className="w-2/12">
+                  <div className="w-2/12 min-w-0">
                     <div className="flex items-center gap-2">
                       {getTypeIcon(m.typeName)}
                       {getTypeBadge(m)}
                     </div>
                   </div>
-                  <div className="w-3/12 font-bold text-slate-700 truncate">
+                  <div className="w-3/12 min-w-0 font-bold text-slate-700 truncate">
                     {m.itemName}
                   </div>
-                  <div className={`w-2/12 text-center font-black ${m.qty > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                  <div className={`w-2/12 min-w-0 text-center font-black ${m.qty > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                     {m.qty > 0 ? `+${m.qty}` : m.qty} {m.unit}
                   </div>
-                  <div className="w-2/12 text-center font-black text-[#1E4D4D]">
+                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D]">
                     {m.balance} {m.unit}
                   </div>
-                  <div className="w-1/12 text-slate-400 font-mono text-[10px] truncate">
+                  <div className="w-1/12 min-w-0 text-slate-400 font-mono text-[10px] truncate">
                     {m.ref}
                   </div>
                 </div>

@@ -18,6 +18,135 @@ const sanitizeHTML = (str: any): string => {
     .replace(/'/g, '&' + '#039;');
 };
 
+export interface ReportPrintInvoiceConfig {
+  pharmacyName?: string;
+  address?: string;
+  phone?: string;
+  taxNumber?: string;
+  footerNote?: string;
+}
+
+/** Build the complete, escaped RTL HTML document used by the report print iframe. */
+export async function buildReportPrintHtml(
+  title: string,
+  columns: string[],
+  rows: any[][],
+  filename = "report_document"
+): Promise<string> {
+  const configured = await db.getSetting("invoice_config", {
+    pharmacyName: "PharmaFlow",
+    address: "",
+    phone: "",
+    taxNumber: "",
+    footerNote: ""
+  }) as ReportPrintInvoiceConfig | null;
+  const invoice = {
+    pharmacyName: configured?.pharmacyName || "PharmaFlow",
+    address: configured?.address || "",
+    phone: configured?.phone || "",
+    taxNumber: configured?.taxNumber || "",
+    footerNote: configured?.footerNote || ""
+  };
+  const headerCells = columns.map(column => `<th scope="col">${sanitizeHTML(column)}</th>`).join("");
+  const bodyRows = rows.length
+    ? rows.map((row, rowIndex) => `<tr class="${rowIndex % 2 ? "even" : "odd"}">${columns.map((_, columnIndex) =>
+        `<td>${sanitizeHTML(row?.[columnIndex] ?? "")}</td>`
+      ).join("")}</tr>`).join("")
+    : `<tr class="empty-row"><td colspan="${Math.max(columns.length, 1)}">لا توجد بيانات مسجلة</td></tr>`;
+  const printedAt = sanitizeHTML(new Date().toLocaleString("ar-EG"));
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${sanitizeHTML(filename)}</title>
+<style>
+@page { margin: 10mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+html, body { direction: rtl; text-align: right; font-family: Tahoma, Arial, sans-serif; color: #17212b; background: #fff; margin: 0; padding: 0; }
+body { font-size: 11px; }
+.pharmacy-header { text-align: center; border-bottom: 2px solid #1e4d4d; padding-bottom: 8px; margin-bottom: 12px; }
+.pharmacy-header h1 { margin: 0 0 4px; font-size: 18px; }
+.pharmacy-header p { margin: 2px 0; }
+.report-title { margin: 10px 0 12px; text-align: center; font-size: 16px; }
+.print-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 10px; }
+table { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; page-break-inside: avoid; }
+.empty-row td { text-align: center; padding: 18px 8px; color: #64748b; }
+@media print {
+  html, body { width: 100% !important; max-width: 100% !important; overflow: visible !important; }
+  table { width: 100% !important; }
+  th, td { overflow-wrap: anywhere; word-break: normal; }
+}
+@media print and (max-width: 148mm) {
+  body { font-size: 9px; }
+  .pharmacy-header h1 { font-size: 15px; }
+  .report-title { font-size: 13px; }
+  th, td { padding: 3px 2px; font-size: 8px; }
+}
+th, td { border: 1px solid #cbd5e1; padding: 6px 5px; text-align: right; vertical-align: top; overflow-wrap: anywhere; }
+th { background: #e8eeee; font-weight: 700; }
+tr.even { background: #f8fafc; }
+.report-footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; }
+@media print { body { overflow: visible !important; } }
+@media screen { body { padding: 14px; } }
+@media (max-width: 600px) { body { font-size: 10px; } th, td { padding: 4px 3px; } }
+</style>
+</head>
+<body>
+<header class="pharmacy-header">
+<h1>${sanitizeHTML(invoice.pharmacyName)}</h1>
+${invoice.address ? `<p>${sanitizeHTML(invoice.address)}</p>` : ""}
+${invoice.phone ? `<p>الهاتف: ${sanitizeHTML(invoice.phone)}</p>` : ""}
+${invoice.taxNumber ? `<p>الرقم الضريبي: ${sanitizeHTML(invoice.taxNumber)}</p>` : ""}
+</header>
+<h2 class="report-title">${sanitizeHTML(title)}</h2>
+<div class="print-meta"><span>تاريخ الطباعة: ${printedAt}</span></div>
+<table dir="rtl"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>
+${invoice.footerNote ? `<footer class="report-footer">${sanitizeHTML(invoice.footerNote)}</footer>` : ""}
+</body></html>`;
+}
+
+
+export interface ReportPdfMeta {
+  startDate?: string;
+  endDate?: string;
+  branchName?: string;
+  currency?: string;
+  summaryRows?: Array<[string, string]>;
+}
+
+export type PdfShareResult =
+  | { status: "shared" }
+  | { status: "cancelled" }
+  | { status: "downloaded"; reason: string };
+
+const validatedPdfFiles = new WeakSet<File>();
+
+const downloadPdfFile = (file: File): void => {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const validatePdfFile = async (file: File): Promise<void> => {
+  if (!(file instanceof File) || file.type !== "application/pdf" || !/\.pdf$/i.test(file.name)) {
+    throw new Error("INVALID_PDF_FILE");
+  }
+  if (!validatedPdfFiles.has(file)) {
+    const signature = new TextDecoder().decode(await file.slice(0, 5).arrayBuffer());
+    if (signature !== "%PDF-") throw new Error("INVALID_PDF_SIGNATURE");
+    validatedPdfFiles.add(file);
+  }
+};
+
 /**
  * Export Service - محرك الطباعة والتصدير الموحد المطور (Unified Template Engine)
  */
@@ -25,49 +154,60 @@ export const ExportService = {
   /**
    * تصدير البيانات إلى ملف CSV
    */
-  exportToCSV: async (data: any[], filename: string) => {
-    if (!data || data.length === 0) return;
-    
-    const headers = Object.keys(data[0]);
-    const BOM = '\uFEFF';
+  exportToCSV: async (data: any[], filename: string, headers?: string[]) => {
+    const resolvedHeaders = headers?.length
+      ? headers
+      : data?.length
+        ? Object.keys(data[0] ?? {})
+        : [];
+    if (resolvedHeaders.length === 0) {
+      if (typeof window !== "undefined") window.alert("لا توجد بيانات متاحة للتصدير حالياً");
+      return;
+    }
+
+    const escapeCsv = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
     const csvContent = [
-      headers.join(','),
-      ...data.map(row => headers.map(header => {
-        const val = row[header] !== undefined ? row[header] : '';
-        return `"${String(val).replace(/"/g, '""')}"`;
-      }).join(','))
-    ].join('\n');
-    
-    const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
+      resolvedHeaders.map(escapeCsv).join(","),
+      ...(data || []).map(row => resolvedHeaders.map(header => escapeCsv(row?.[header])).join(","))
+    ].join("\r\n");
+    const blob = new Blob([String.fromCharCode(0xFEFF), csvContent], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `${filename}.csv`);
-    link.style.visibility = 'hidden';
+    link.setAttribute("href", url);
+    link.setAttribute("download", `${filename.replace(/\.csv$/i, "")}.csv`);
+    link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    
-    await db.addAuditLog('SYSTEM', 'OTHER', filename, "تم تصدير البيانات بصيغة جدولية (CSV)");
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    await db.addAuditLog("SYSTEM", "OTHER", filename, "تم تصدير البيانات بصيغة جدولية (CSV)");
   },
 
   /**
    * تصدير جداول البيانات بصيغة Excel XML Spreadsheet الرسمية المتوافقة مع Microsoft Excel و Google Sheets
    */
   exportToExcel: async function(items: any[], fileName: string, customHeaders?: string[]) {
-    if (!items || items.length === 0) return;
-    
-    const headers = customHeaders || Object.keys(items[0]);
+    const headers = customHeaders?.length
+      ? customHeaders
+      : items?.length
+        ? Object.keys(items[0] ?? {})
+        : [];
+    if (headers.length === 0) {
+      if (typeof window !== "undefined") window.alert("لا توجد بيانات متاحة للتصدير حالياً");
+      return;
+    }
+
     const escapeXml = (unsafe: any) => {
-      if (unsafe === null || unsafe === undefined) return '';
+      if (unsafe === null || unsafe === undefined) return "";
       return String(unsafe)
-        .replace(/&/g, '&' + 'amp;')
-        .replace(/</g, '&' + 'lt;')
-        .replace(/>/g, '&' + 'gt;')
-        .replace(/"/g, '&' + 'quot;')
-        .replace(/'/g, '&' + 'apos;');
+        .replace(/&/g, "&" + "amp;")
+        .replace(/</g, "&" + "lt;")
+        .replace(/>/g, "&" + "gt;")
+        .replace(/"/g, "&" + "quot;")
+        .replace(/'/g, "&" + "apos;");
     };
-    
+
     let xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
@@ -82,108 +222,288 @@ xmlns:html="http://www.w3.org/TR/REC-html40">
 </Style>
 <Style ss:ID="Header">
  <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
- <Borders>
- <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#0F766E"/>
- </Borders>
+ <Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#0F766E"/></Borders>
  <Font ss:FontName="Segoe UI" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/>
  <Interior ss:Color="#1E4D4D" ss:Pattern="Solid"/>
 </Style>
-<Style ss:ID="RowEven">
- <Alignment ss:Vertical="Center"/>
- <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
-</Style>
-<Style ss:ID="RowOdd">
- <Alignment ss:Vertical="Center"/>
- <Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/>
-</Style>
-<Style ss:ID="NumberCell">
- <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
- <NumberFormat ss:Format="#,##0.00"/>
-</Style>
+<Style ss:ID="RowEven"><Alignment ss:Vertical="Center"/><Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/></Style>
+<Style ss:ID="RowOdd"><Alignment ss:Vertical="Center"/><Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/></Style>
 </Styles>
- <Worksheet ss:Name="${escapeXml(fileName.substring(0, 31))}">
- <Table ss:DefaultRowHeight="22" ss:DefaultColumnWidth="120">
- <Row ss:Height="26">
-${headers.map(h => `    <Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`).join('\n')}
- </Row>
+<Worksheet ss:Name="${escapeXml(fileName.substring(0, 31))}">
+<Table ss:DefaultRowHeight="22" ss:DefaultColumnWidth="120">
+<Row ss:Height="26">
+${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`).join("\n")}
+</Row>
 `;
-    
-    items.forEach((item, index) => {
-      const styleId = index % 2 === 0 ? 'RowOdd' : 'RowEven';
-      xml += `   <Row ss:Height="20">\n`;
-      headers.forEach(h => {
-        const val = item[h] !== undefined ? item[h] : '';
-        const isNum = typeof val === 'number';
-        xml += `    <Cell ss:StyleID="${styleId}"><Data ss:Type="${isNum ? 'Number' : 'String'}">${escapeXml(val)}</Data></Cell>\n`;
+    (items || []).forEach((item, index) => {
+      const styleId = index % 2 === 0 ? "RowOdd" : "RowEven";
+      xml += `<Row ss:Height="20">\n`;
+      headers.forEach(header => {
+        const value = item?.[header] ?? "";
+        const isNumber = typeof value === "number";
+        xml += `<Cell ss:StyleID="${styleId}"><Data ss:Type="${isNumber ? "Number" : "String"}">${escapeXml(value)}</Data></Cell>\n`;
       });
-      xml += `   </Row>\n`;
+      xml += "</Row>\n";
     });
-    
-    xml += `  </Table>
-</Worksheet>
-</Workbook>`;
-    
-    const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-    const link = document.createElement('a');
+    xml += "</Table></Worksheet></Workbook>";
+
+    const blob = new Blob([xml], { type: "application/vnd.ms-excel;charset=utf-8;" });
+    const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `${fileName}.xls`);
-    link.style.visibility = 'hidden';
+    link.setAttribute("href", url);
+    link.setAttribute("download", `${fileName.replace(/\.xls$/i, "")}.xls`);
+    link.style.visibility = "hidden";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    
-    await db.addAuditLog('SYSTEM', 'OTHER', fileName, "تم تصدير تقرير بصيغة Excel (XLS/Spreadsheet)");
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    await db.addAuditLog("SYSTEM", "OTHER", fileName, "تم تصدير تقرير بصيغة Excel (XLS/Spreadsheet)");
+  },
+
+  /**
+   * Create a real, multi-page A4 PDF file. Each bounded HTML page is rasterized
+   * independently so a long report never becomes one oversized canvas.
+   */
+  createPDFFile: async (
+    title: string,
+    columns: string[],
+    rows: any[][],
+    filename: string,
+    meta: ReportPdfMeta = {}
+  ): Promise<File> => {
+    if (typeof document === "undefined" || typeof window === "undefined") {
+      throw new Error("PDF_DOM_UNAVAILABLE");
+    }
+    const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const margin = 10;
+    const maxCanvasWidth = 1600;
+    const maxCanvasHeight = 2400;
+    const sourceRows = Array.isArray(rows) ? rows : [];
+    const chunks: any[][] = [];
+    const initialChunkSize = 14;
+    if (sourceRows.length === 0) chunks.push([]);
+    else for (let i = 0; i < sourceRows.length; i += initialChunkSize) chunks.push(sourceRows.slice(i, i + initialChunkSize));
+    let pageCount = 0;
+
+    const renderChunk = async (chunk: any[][]): Promise<void> => {
+      const root = document.createElement("section");
+      root.setAttribute("dir", "rtl");
+      root.lang = "ar";
+      root.style.cssText = "position:fixed;left:-10000px;top:0;width:900px;max-width:900px;background:#fff;color:#17212b;padding:34px;box-sizing:border-box;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;";
+      const header = '<header style="border-bottom:3px solid #1e4d4d;padding-bottom:16px;margin-bottom:18px;text-align:center">' +
+        '<h1 style="font-size:30px;margin:0 0 12px;font-weight:700">' + sanitizeHTML(title) + '</h1>' +
+        '<div style="font-size:16px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px 24px">' +
+        ((meta.startDate || meta.endDate) ? '<span>الفترة: ' + sanitizeHTML(meta.startDate || "—") + ' إلى ' + sanitizeHTML(meta.endDate || "—") + '</span>' : '') +
+        (meta.branchName ? '<span>الفرع: ' + sanitizeHTML(meta.branchName) + '</span>' : '') +
+        (meta.currency ? '<span>العملة: ' + sanitizeHTML(meta.currency) + '</span>' : '') +
+        '</div></header>';
+      const summary = meta.summaryRows?.length
+        ? '<section style="margin:0 0 18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">' +
+          meta.summaryRows.map(([label,value]) => '<div style="border:1px solid #cbd5e1;padding:9px;border-radius:6px"><strong>' + sanitizeHTML(label) + '</strong><div>' + sanitizeHTML(value) + '</div></div>').join('') +
+          '</section>'
+        : '';
+      const head = '<thead><tr>' + columns.map(column => '<th>' + sanitizeHTML(column) + '</th>').join('') + '</tr></thead>';
+      const body = chunk.length
+        ? '<tbody>' + chunk.map(row => '<tr>' + columns.map((_, index) => '<td>' + sanitizeHTML(row?.[index] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody>'
+        : '<tbody><tr><td colspan="' + Math.max(columns.length,1) + '" style="text-align:center;padding:30px">لا توجد بيانات مسجلة</td></tr></tbody>';
+      root.innerHTML = header + summary + '<table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + '</table>';
+      const style = document.createElement("style");
+      style.textContent = '*{box-sizing:border-box}th,td{border:1px solid #cbd5e1;padding:9px 7px;text-align:right;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}th{background:#e8eeee;font-weight:700}tbody tr:nth-child(even){background:#f8fafc}';
+      root.appendChild(style);
+      document.body.appendChild(root);
+      try {
+        if (document.fonts?.ready) await document.fonts.ready;
+        const measuredHeight = Math.max(root.scrollHeight, root.getBoundingClientRect().height);
+        if (measuredHeight > 1750) {
+          root.remove();
+          if (chunk.length > 1) {
+            const middle = Math.ceil(chunk.length / 2);
+            await renderChunk(chunk.slice(0, middle));
+            await renderChunk(chunk.slice(middle));
+            return;
+          }
+
+          // Split an oversized single record into continuation rows instead
+          // of rasterizing a canvas taller than the bounded page viewport.
+          const sourceRow = chunk[0] || [];
+          const firstHalf: any[] = [];
+          const secondHalf: any[] = [];
+          let didSplit = false;
+          sourceRow.forEach((value: any, index: number) => {
+            const characters = Array.from(String(value ?? ""));
+            if (characters.length > 1) didSplit = true;
+            const middle = Math.ceil(characters.length / 2);
+            firstHalf[index] = characters.slice(0, middle).join("");
+            secondHalf[index] = characters.slice(middle).join("");
+          });
+          if (!didSplit) throw new Error("PDF_ROW_EXCEEDS_CANVAS_LIMIT");
+          await renderChunk([firstHalf]);
+          await renderChunk([secondHalf]);
+          return;
+        }
+        const canvas = await html2canvas(root, {
+          scale: 1.25, useCORS: true, logging: false, backgroundColor: "#ffffff",
+          width: 900, windowWidth: 900, windowHeight: Math.min(Math.max(measuredHeight, 900), 1750)
+        });
+        if (!canvas.width || !canvas.height || canvas.width > maxCanvasWidth || canvas.height > maxCanvasHeight) {
+          throw new Error("PDF_CANVAS_DIMENSIONS_EXCEEDED");
+        }
+        const image = canvas.toDataURL("image/jpeg", 0.92);
+        const availableWidth = pageWidth - margin * 2;
+        const availableHeight = pageHeight - margin * 2;
+        const ratio = Math.min(availableWidth / canvas.width, availableHeight / canvas.height);
+        const width = canvas.width * ratio;
+        const height = canvas.height * ratio;
+        if (pageCount > 0) pdf.addPage();
+        pdf.addImage(image, "JPEG", (pageWidth - width) / 2, margin, width, height, undefined, "FAST");
+        pageCount += 1;
+      } finally {
+        root.remove();
+      }
+    };
+
+    for (const chunk of chunks) await renderChunk(chunk);
+    const output = pdf.output("arraybuffer");
+    const fileName = (filename.replace(/\.pdf$/i, "") || "report") + ".pdf";
+    const file = new File([new Uint8Array(output)], fileName, { type: "application/pdf" });
+    const signature = new TextDecoder().decode(await file.slice(0, 5).arrayBuffer());
+    if (signature !== "%PDF-") throw new Error("PDF_GENERATION_INVALID_SIGNATURE");
+    validatedPdfFiles.add(file);
+    await db.addAuditLog("SYSTEM", "OTHER", fileName, "تم إنشاء ملف PDF ثنائي متعدد الصفحات");
+    return file;
+  },
+
+  /**
+   * UI callers should pass a ready File so the native share call remains in
+   * the original user-activation path.
+   */
+  sharePDFFile: async (
+    fileOrBuilder: File | (() => Promise<File>),
+    title: string
+  ): Promise<PdfShareResult> => {
+    const file = typeof fileOrBuilder === "function" ? await fileOrBuilder() : fileOrBuilder;
+    if (!(file instanceof File) || file.type !== "application/pdf" || !/\.pdf$/i.test(file.name)) {
+      throw new Error("INVALID_PDF_FILE");
+    }
+    // Files returned by createPDFFile are signature-validated and marked before
+    // the click handler runs; skip an async read so navigator.share retains activation.
+    if (!validatedPdfFiles.has(file)) await validatePdfFile(file);
+    const shareNavigator = typeof navigator !== "undefined" ? navigator : undefined;
+    if (shareNavigator && typeof shareNavigator.share === "function" &&
+        typeof shareNavigator.canShare === "function" &&
+        shareNavigator.canShare({ files: [file] })) {
+      try {
+        await shareNavigator.share({ files: [file], title });
+        return { status: "shared" };
+      } catch (error) {
+        const name = (error as any)?.name;
+        if (name === "AbortError") return { status: "cancelled" };
+        if (name === "NotAllowedError") {
+          downloadPdfFile(file);
+          return { status: "downloaded", reason: "USER_ACTIVATION_EXPIRED" };
+        }
+        throw error;
+      }
+    }
+    downloadPdfFile(file);
+    return { status: "downloaded", reason: "FILE_SHARING_UNAVAILABLE" };
   },
 
   /**
    * تصدير PDF للعناصر الرسومية
    */
-  exportToPDFFile: async (titleOrElement: string | HTMLElement, columnsOrFilename: string[] | string, _rowsOrUndefined?: any[][], _maybeFilename?: string) => {
+  exportToPDFFile: async (titleOrElement: string | HTMLElement, columnsOrFilename: string[] | string, rows?: any[][], filename?: string) => {
     try {
-      // استخدام html2canvas للحصول على دعم كامل للغة العربية بدلاً من autoTable
+      if (typeof titleOrElement === "string" && Array.isArray(columnsOrFilename)) {
+        const html = await buildReportPrintHtml(
+          titleOrElement,
+          columnsOrFilename,
+          Array.isArray(rows) ? rows : [],
+          filename || "report_document"
+        );
+        const frame = document.createElement("iframe");
+        frame.setAttribute("title", "Report print document");
+        frame.setAttribute("aria-hidden", "true");
+        frame.style.position = "fixed";
+        frame.style.right = "0";
+        frame.style.bottom = "0";
+        frame.style.width = "1px";
+        frame.style.height = "1px";
+        frame.style.border = "0";
+        frame.style.opacity = "0";
+        frame.style.pointerEvents = "none";
+        document.body.appendChild(frame);
+
+        let cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          frame.remove();
+        };
+        try {
+          const printDocument = frame.contentDocument;
+          const printWindow = frame.contentWindow;
+          if (!printDocument || !printWindow) throw new Error("PRINT_FRAME_UNAVAILABLE");
+          printDocument.open();
+          printDocument.write(html);
+          printDocument.close();
+          const printAfterReady = async () => {
+            try {
+              if (printDocument.fonts?.ready) await printDocument.fonts.ready;
+            } catch { /* Continue with system Arabic fonts when web fonts are unavailable. */ }
+            printWindow.addEventListener("afterprint", cleanup, { once: true });
+            printWindow.focus();
+            printWindow.print();
+            window.setTimeout(cleanup, 60000);
+          };
+          if (printDocument.readyState === "complete") {
+            void printAfterReady();
+          } else {
+            printWindow.addEventListener("load", () => { void printAfterReady(); }, { once: true });
+          }
+        } catch (error) {
+          cleanup();
+          throw error;
+        }
+        await db.addAuditLog("SYSTEM", "OTHER", filename || "report_document", "تم تجهيز تقرير للطباعة بصيغة PDF");
+        return;
+      }
+
       if (
-        (typeof titleOrElement === 'string' && (titleOrElement.startsWith('#') || titleOrElement.startsWith('.') || document.getElementById(titleOrElement))) ||
+        (typeof titleOrElement === "string" &&
+          (titleOrElement.startsWith("#") || titleOrElement.startsWith(".") || document.getElementById(titleOrElement))) ||
         titleOrElement instanceof HTMLElement
       ) {
         const element = titleOrElement instanceof HTMLElement
           ? titleOrElement
-          : (document.getElementById(titleOrElement) || document.querySelector(titleOrElement));
-        const filename = typeof columnsOrFilename === 'string' ? columnsOrFilename : 'report_document';
-        
+          : (document.getElementById(titleOrElement as string) || document.querySelector(titleOrElement as string));
+        const elementFilename = typeof columnsOrFilename === "string" ? columnsOrFilename : "report_document";
         if (element) {
           const canvas = await html2canvas(element as HTMLElement, {
-            scale: 2,
-            useCORS: true,
-            logging: false,
-            backgroundColor: '#ffffff'
+            scale: 2, useCORS: true, logging: false, backgroundColor: "#ffffff"
           });
-          
-          const imgData = canvas.toDataURL('image/png');
+          const imgData = canvas.toDataURL("image/png");
           const pdf = new jsPDF({
-            orientation: canvas.width > canvas.height ? 'landscape' : 'portrait',
-            unit: 'mm',
-            format: 'a4'
+            orientation: canvas.width > canvas.height ? "landscape" : "portrait",
+            unit: "mm", format: "a4"
           });
-          
           const pdfWidth = pdf.internal.pageSize.getWidth();
           const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-          pdf.addImage(imgData, 'PNG', 0, 10, pdfWidth, pdfHeight);
-          pdf.save(`${filename}.pdf`);
-          
-          await db.addAuditLog('SYSTEM', 'OTHER', filename, "تم تصدير التقرير بصيغة PDF بنجاح");
+          pdf.addImage(imgData, "PNG", 0, 10, pdfWidth, pdfHeight);
+          pdf.save(`${elementFilename}.pdf`);
+          await db.addAuditLog("SYSTEM", "OTHER", elementFilename, "تم تصدير التقرير بصيغة PDF بنجاح");
           return;
         }
       }
-      
-      // تم تعطيل الخيار البديل (autoTable) لأنه لا يدعم اللغة العربية ويسبب ظهور مربعات فارغة
-      alert("تعذر إنشاء ملف PDF بالطريقة الرسومية. يرجى استخدام زر الطباعة بدلاً من ذلك.");
+      throw new Error("UNSUPPORTED_PDF_EXPORT_ARGUMENTS");
     } catch (error) {
       console.error("[ExportService] PDF export error:", error);
-      alert("حدث خطأ أثناء تصدير ملف الـ PDF. يرجى المحاولة مرة أخرى.");
+      alert("حدث خطأ أثناء تجهيز التقرير للطباعة. يرجى المحاولة مرة أخرى.");
     }
   },
-
   /**
    * محرك الطباعة الموحد عبر نافذة منبثقة (Popup Print)
    */

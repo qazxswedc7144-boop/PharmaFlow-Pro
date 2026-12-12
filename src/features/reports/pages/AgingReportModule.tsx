@@ -1,47 +1,58 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useUI } from '@/contexts/AppContext';
 import { accountingService, PartnerAging } from '@features/accounting/services/accountingService';
 import { Card, Button } from '@/components/shared/SharedUI';
 import { useSafeNavigation } from '@/utils/navigation';
 import { 
-  ArrowRight, Search, 
+  ArrowRight, Search, Share2,
   BarChart3, Clock,
   Download, Printer, AlertCircle, CheckCircle2,
   TrendingDown, TrendingUp
 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { motion } from 'motion/react';
+import { getReportBranchScope } from '../utils/reportBranchScope';
 
-const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavigate: _onNavigate }) => {
-  const { currency, version } = useUI();
+const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavigate }) => {
+  const { currency, version, addToast } = useUI();
   const { goDashboard } = useSafeNavigation();
   const [activeTab, setActiveTab] = useState<'CUSTOMER' | 'SUPPLIER'>('CUSTOMER');
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<PartnerAging[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const branchScope = getReportBranchScope();
+
+  const handleBack = useCallback(() => {
+    if (onNavigate) {
+      onNavigate('reports');
+    } else {
+      goDashboard();
+    }
+  }, [onNavigate, goDashboard]);
 
   useEffect(() => {
     const handlePopState = (e: PopStateEvent) => {
       e.preventDefault();
-      goDashboard();
+      handleBack();
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [goDashboard]);
+  }, [handleBack]);
 
   useEffect(() => {
     const loadAging = async () => {
       setLoading(true);
       try {
-        const report = await accountingService.getAgingReport(activeTab);
+        const report = await accountingService.getAgingReport(activeTab, branchScope.branchId);
         setData(report);
       } finally {
         setLoading(false);
       }
     };
     loadAging();
-  }, [activeTab, version]);
+  }, [activeTab, version, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     if (!searchTerm.trim()) return data;
@@ -61,18 +72,52 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
     return t;
   }, [data]);
 
+  const exportHeaders = [
+    'الاسم',
+    '0-30 يوم',
+    '31-60 يوم',
+    '61-90 يوم',
+    '+90 يوم',
+    'الإجمالي',
+    'تاريخ أقدم فاتورة'
+  ];
+
+  const getExportRows = () => filteredData.map(d => ({
+    'الاسم': d.partnerName,
+    '0-30 يوم': d.buckets.current,
+    '31-60 يوم': d.buckets.overdue30,
+    '61-90 يوم': d.buckets.overdue60,
+    '+90 يوم': d.buckets.overdue90,
+    'الإجمالي': d.buckets.total,
+    'تاريخ أقدم فاتورة': d.oldestInvoiceDate ? new Date(d.oldestInvoiceDate).toLocaleDateString('ar-EG') : '-'
+  }));
+
+  const getReportFileName = () => `تقرير_تعمير_${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`;
+
   const handleExport = () => {
-    const exportData = filteredData.map(d => ({
-      'الاسم': d.partnerName,
-      '0-30 يوم': d.buckets.current,
-      '31-60 يوم': d.buckets.overdue30,
-      '61-90 يوم': d.buckets.overdue60,
-      '+90 يوم': d.buckets.overdue90,
-      'الإجمالي': d.buckets.total,
-      'تاريخ أقدم فاتورة': d.oldestInvoiceDate ? new Date(d.oldestInvoiceDate).toLocaleDateString('ar-EG') : '-'
-    }));
-    ExportService.exportToExcel(exportData, `تقرير_تعمير_${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`, Object.keys(exportData[0] || {}));
+    void ExportService.exportToCSV(getExportRows(), getReportFileName(), exportHeaders);
   };
+
+  const handlePrint = () => {
+    const rows = getExportRows().map(row => exportHeaders.map(header => row[header]));
+    void ExportService.exportToPDFFile(
+      `تقرير تعمير الذمم - ${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`,
+      exportHeaders,
+      rows,
+      getReportFileName()
+    );
+  };
+
+  const shareReportPDF = useReportPdfShare({
+    title: `تقرير تعمير الذمم - ${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`,
+    columns: exportHeaders,
+    rows: getExportRows().map(row => exportHeaders.map(header => row[header])),
+    filename: getReportFileName(),
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId, activeTab, searchTerm, version }),
+    enabled: !loading,
+    addToast
+  });
 
   const getRiskStatus = (buckets: any) => {
     if (buckets.overdue90 > 0) return { label: 'حرج جداً', color: 'text-red-600', bg: 'bg-red-50', dot: 'bg-red-600' };
@@ -87,16 +132,19 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
   return (
     <div className="flex flex-col min-h-full bg-[#F8FAFA] font-sans" dir="rtl">
       {/* Top Toolbar */}
-      <div className="bg-white border-b border-slate-100 px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-sm">
-        <div className="flex items-center gap-3">
-          <button 
-            onClick={goDashboard} 
-            className="p-2 hover:bg-slate-50 rounded-lg transition-colors text-slate-500"
+      <div className="bg-white border-b border-slate-100 px-2 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between sticky top-0 z-30 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            aria-label="رجوع"
+            title="العودة لمركز التقارير"
+            onClick={handleBack}
+            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-xl shrink-0 transition-colors active:scale-95"
           >
-            <ArrowRight size={20} />
+            <ArrowRight className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-sm font-black text-[#1E4D4D]">تقرير تعمير الذمم (Aging)</h1>
+            <h1 className="text-xs sm:text-sm font-black text-[#1E4D4D]">تقرير تعمير الذمم (Aging)</h1>
             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">تحليل المديونيات المتأخرة</p>
           </div>
         </div>
@@ -104,11 +152,20 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
           <Button 
             variant="print" 
             size="sm"
-            onClick={() => window.print()} 
+            onClick={handlePrint} 
             className="!py-1.5 !px-4 !text-[10px] bg-[#1E4D4D] text-white hover:bg-[#153737] border-transparent shadow-sm print:hidden"
             icon={<Printer size={14}/>}
           >
             طباعة التقرير
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={shareReportPDF}
+            className="!py-1.5 !px-3 !text-[10px] print:hidden"
+            icon={<Share2 size={14}/>}
+          >
+            مشاركة PDF
           </Button>
           <Button 
             variant="secondary" 
@@ -122,7 +179,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
         </div>
       </div>
 
-      <div className="flex-1 p-4 md:p-6 space-y-6 max-w-[1600px] mx-auto w-full">
+      <div className="flex-1 px-1 sm:px-4 py-3 sm:py-5 space-y-4 sm:space-y-6 w-full">
         {/* Tabs */}
         <div className="flex bg-white p-1 rounded-xl w-fit border border-slate-100 shadow-sm mx-auto">
            <button 

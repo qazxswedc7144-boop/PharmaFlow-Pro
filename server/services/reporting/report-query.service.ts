@@ -223,140 +223,97 @@ export class ReportQueryService {
    * Fetch Products and Inventory details
    */
   public static async getProducts(filters: ReportFilterParams): Promise<QueriedProduct[]> {
-    if (this.mockProducts.length > 0) {
-      return this.mockProducts.filter(p => {
-        if (p.tenantId && p.tenantId !== filters.tenantId) return false;
-        if (filters.productId && p.id !== filters.productId) return false;
-        if (filters.category && p.category !== filters.category) return false;
-        return true;
+    if (this.mockProducts.length > 0) return this.mockProducts.filter(p =>
+      (!p.tenantId || p.tenantId === filters.tenantId) && (!filters.productId || p.id === filters.productId) &&
+      (!filters.category || p.category === filters.category));
+    if (prisma && prisma.product) {
+      const rows = await prisma.product.findMany({
+        where: { tenantId: filters.tenantId, isActive: true, deletedAt: null },
+        include: {
+          inventoryBatches: { where: { quantity: { gt: 0 }, ...(filters.branchId ? { inventoryMovements: {
+            some: { branchId: filters.branchId }, every: { branchId: filters.branchId }
+          } } : {}) }, orderBy: { expiryDate: "asc" } },
+          ...(filters.branchId ? { branchInventories: {
+            where: { tenantId: filters.tenantId, branchId: filters.branchId }, select: { stockQuantity: true }
+          } } : {})
+        }
       });
-    }
-
-    try {
-      if (prisma && prisma.product) {
-        const rows = await prisma.product.findMany({
-          where: {
-            tenantId: filters.tenantId,
-            isActive: true,
-            deletedAt: null
-          },
-          include: {
-            inventoryBatches: {
-              where: { quantity: { gt: 0 } },
-              orderBy: { expiryDate: "asc" }
-            }
-          }
-        });
-
-        return rows.map(r => {
-          const nearestBatch = r.inventoryBatches?.[0];
-          return {
-            id: r.id,
-            name: r.name,
-            barcode: r.barcode || "N/A",
-            sku: r.sku || "N/A",
-            category: "عام",
-            cost: Number(r.cost || 0),
-            price: Number(r.price || 0),
-            stockQuantity: Number(r.stockQuantity || 0),
-            expiryDate: nearestBatch?.expiryDate ? nearestBatch.expiryDate.toISOString().split("T")[0] : undefined,
-            tenantId: r.tenantId,
-            isSynced: true
-          };
-        });
-      }
-    } catch {
-      // Fallback
-    }
-
-    return [];
-  }
-
-  /**
-   * Fetch Invoices (Sales, Purchases, Returns)
-   */
-  public static async getInvoices(filters: ReportFilterParams): Promise<QueriedInvoice[]> {
-    if (this.mockInvoices.length > 0) {
-      return this.mockInvoices.filter(inv => {
-        if (inv.tenantId && inv.tenantId !== filters.tenantId) return false;
-        if (filters.branchId && inv.branchId && inv.branchId !== filters.branchId) return false;
-        if (filters.startDate && inv.date < filters.startDate) return false;
-        if (filters.endDate && inv.date > filters.endDate) return false;
-        if (filters.asOfDate && inv.date > filters.asOfDate) return false;
-        if (filters.customerId && inv.partnerId !== filters.customerId) return false;
-        if (filters.supplierId && inv.partnerId !== filters.supplierId) return false;
-        return true;
-      });
-    }
-
-    try {
-      if (prisma && prisma.invoice) {
-        const where: any = {
-          tenantId: filters.tenantId,
-          documentStatus: "ACTIVE"
+      return rows.map(r => {
+        const nearestBatch = r.inventoryBatches?.[0];
+        return {
+          id: r.id, name: r.name, barcode: r.barcode || "N/A", sku: r.sku || "N/A", category: "عام",
+          cost: Number(r.cost ?? 0), price: Number(r.price ?? 0),
+          stockQuantity: filters.branchId ? Number((r as any).branchInventories?.[0]?.stockQuantity ?? 0) : Number(r.stockQuantity ?? 0),
+          expiryDate: nearestBatch?.expiryDate ? nearestBatch.expiryDate.toISOString().split("T")[0] : undefined,
+          tenantId: r.tenantId, branchId: filters.branchId ?? null, isSynced: true
         };
-
-        if (filters.branchId) where.branchId = filters.branchId;
-        if (filters.customerId) {
-          where.partnerId = filters.customerId;
-          where.partnerType = "CUSTOMER";
-        }
-        if (filters.supplierId) {
-          where.partnerId = filters.supplierId;
-          where.partnerType = "SUPPLIER";
-        }
-
-        if (filters.startDate || filters.endDate || filters.asOfDate) {
-          where.date = {};
-          if (filters.startDate) where.date.gte = new Date(filters.startDate);
-          if (filters.endDate) where.date.lte = new Date(filters.endDate);
-          if (filters.asOfDate) where.date.lte = new Date(filters.asOfDate);
-        }
-
-        const rows = await prisma.invoice.findMany({
-          where,
-          include: { items: true },
-          orderBy: { date: "asc" }
-        });
-
-        return rows.map(r => {
-          const total = Number(r.totalAmount || 0);
-          const tax = total * 0.15 / 1.15; // default 15% VAT calculation if not broken down
-          const subtotal = total - tax;
-          return {
-            id: r.id,
-            invoiceNumber: r.invoiceNumber,
-            date: r.date.toISOString().split("T")[0]!,
-            type: r.type as any,
-            partnerId: r.partnerId,
-            partnerType: r.partnerType,
-            subtotal,
-            taxAmount: tax,
-            totalAmount: total,
-            paidAmount: r.paidAmount !== null && r.paidAmount !== undefined
-              ? Number(r.paidAmount)
-              : r.paymentStatus === "PAID" || r.paymentStatus === "CASH" ? total : 0,
-            paidAmountKnown: r.paidAmount !== null && r.paidAmount !== undefined
-              || r.paymentStatus !== "PARTIALLY_PAID",
-            costAmount: subtotal * 0.7, // baseline estimate if not tracked individually
-            status: r.status,
-            paymentStatus: r.paymentStatus,
-            branchId: r.branchId,
-            tenantId: r.tenantId,
-            isSynced: r.isSynced
-          };
-        });
-      }
-    } catch {
-      // Fallback
+      });
     }
-
     return [];
   }
 
-  /**
-   * Fetch Customers and Suppliers
-   */
+  /** Fetch positive inventory layers within the trusted tenant and optional branch scope. */
+  public static async getInventoryLayers(filters: ReportFilterParams): Promise<Array<{
+    id: string; productId: string; quantityRemaining: number; unitCost: number;
+    expiryDate: Date | string | null; branchId: string | null; tenantId: string; isLegacyBaseline: boolean;
+  }>> {
+    if (prisma && prisma.inventoryLayer) {
+      return prisma.inventoryLayer.findMany({
+        where: { tenantId: filters.tenantId, quantityRemaining: { gt: 0 }, ...(filters.branchId ? { branchId: filters.branchId } : {}) },
+        select: { id: true, productId: true, quantityRemaining: true, unitCost: true, expiryDate: true,
+          branchId: true, tenantId: true, isLegacyBaseline: true }
+      });
+    }
+    return [];
+  }
+
+  public static async getInvoices(filters: ReportFilterParams): Promise<QueriedInvoice[]> {
+    const dayStart = (v: string) => new Date(`${v.slice(0,10)}T00:00:00.000Z`);
+    const start = filters.startDate ? dayStart(filters.startDate) : undefined;
+    const upper = [filters.endDate, filters.asOfDate].filter((v): v is string => Boolean(v));
+    const upperExclusive = upper.length ? new Date(Math.min(...upper.map(v => dayStart(v).getTime())) + 86400000) : undefined;
+    if (this.mockInvoices.length > 0) return this.mockInvoices.filter(inv => {
+      if (inv.tenantId && inv.tenantId !== filters.tenantId) return false;
+      if (filters.branchId && inv.branchId && inv.branchId !== filters.branchId) return false;
+      const time = new Date(inv.date).getTime();
+      if (start && time < start.getTime()) return false;
+      if (upperExclusive && time >= upperExclusive.getTime()) return false;
+      if (filters.customerId && inv.partnerId !== filters.customerId) return false;
+      if (filters.supplierId && inv.partnerId !== filters.supplierId) return false;
+      return true;
+    });
+    if (prisma && prisma.invoice) {
+      const where: any = { tenantId: filters.tenantId, documentStatus: "ACTIVE" };
+      if (filters.branchId) where.branchId = filters.branchId;
+      if (filters.customerId) { where.partnerId = filters.customerId; where.partnerType = "CUSTOMER"; }
+      if (filters.supplierId) { where.partnerId = filters.supplierId; where.partnerType = "SUPPLIER"; }
+      if (start || upperExclusive) {
+        where.date = {};
+        if (start) where.date.gte = start;
+        if (upperExclusive) where.date.lt = upperExclusive;
+      }
+      const rows = await prisma.invoice.findMany({ where, include: { items: true }, orderBy: { date: "asc" } });
+      return rows.map(r => {
+        const total = Number(r.totalAmount ?? 0), taxAmount = Number(r.taxAmount ?? 0);
+        const subtotal = r.subtotalAmount !== null && r.subtotalAmount !== undefined
+          ? Number(r.subtotalAmount) : Math.max(0, total - taxAmount);
+        const costAmount = (r.items || []).reduce((sum: number, item: any) =>
+          sum + Number(item.qty || 0) * Number(item.cost || 0), 0);
+        return {
+          id: r.id, invoiceNumber: r.invoiceNumber, date: r.date.toISOString().split("T")[0]!,
+          type: r.type as any, partnerId: r.partnerId, partnerType: r.partnerType, subtotal, taxAmount,
+          totalAmount: total,
+          paidAmount: r.paidAmount !== null && r.paidAmount !== undefined ? Number(r.paidAmount)
+            : r.paymentStatus === "PAID" || r.paymentStatus === "CASH" ? total : 0,
+          paidAmountKnown: r.paidAmount !== null && r.paidAmount !== undefined || r.paymentStatus !== "PARTIALLY_PAID",
+          costAmount, status: r.status, paymentStatus: r.paymentStatus, branchId: r.branchId,
+          tenantId: r.tenantId, isSynced: r.isSynced
+        };
+      });
+    }
+    return [];
+  }
+
   public static async getPartners(
     type: "CUSTOMER" | "SUPPLIER",
     filters: ReportFilterParams

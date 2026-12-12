@@ -107,11 +107,14 @@ vi.mock("../database/prisma.js", () => {
       branch: {
         count: async () => 2,
         findFirst: async ({ where }: any) => {
-          if (where?.tenantId === state.actor.tenantId && (where?.id === "branch-a" || where?.id === "branch-b")) {
-            return { id: where.id };
-          }
+          if (where?.tenantId === state.actor.tenantId && (where?.id === "branch-a" || where?.id === "branch-b")) return { id: where.id };
           return null;
-        }
+        },
+        findMany: async ({ where }: any) => [
+          {id:"branch-a",name:"Branch A",code:"A",tenantId:"TENANT-A",isActive:true,deletedAt:null},
+          {id:"branch-b",name:"Branch B",code:"B",tenantId:"TENANT-A",isActive:true,deletedAt:null},
+          {id:"branch-x",name:"Tenant B Branch",code:"X",tenantId:"TENANT-B",isActive:true,deletedAt:null}
+        ].filter(row=>row.tenantId===where.tenantId&&(!where.id||row.id===where.id)&&row.isActive===where.isActive&&row.deletedAt===where.deletedAt).map(({id,name,code})=>({id,name,code}))
       },
       branchUser: {
         findFirst: async ({ where }: any) => {
@@ -259,6 +262,49 @@ describe("reporting.routes.ts real-RBAC integration (DENY precedence, OR semanti
     expect(res.status).toBe(200);
     expect(state.builtRequests).toHaveLength(1);
     expect(state.builtRequests[0].filters.branchId).toBe("branch-a");
+  });
+
+  it("7) returns only the authenticated user's branch for a non-admin actor", async () => {
+    const res=await fetch(`${baseUrl}/api/reports/branches`);
+    const body=await res.json() as any;
+    expect(res.status).toBe(200);
+    expect(body.data).toEqual([{id:"branch-a",name:"Branch A",code:"A"}]);
+  });
+
+  it("8) lists only active non-deleted branches in the authenticated tenant for an owner", async () => {
+    state.actor.role="OWNER";
+    const res=await fetch(`${baseUrl}/api/reports/branches`);
+    const body=await res.json() as any;
+    expect(res.status).toBe(200);
+    expect(body.data.map((branch:any)=>branch.id)).toEqual(["branch-a","branch-b"]);
+    expect(body.data.some((branch:any)=>branch.id==="branch-x")).toBe(false);
+  });
+
+  it("9) DENY on cross-branch permissions overrides TENANT_ADMIN role grants and pins branch listing", async () => {
+    state.actor.role="TENANT_ADMIN";
+    state.actor.rolePermissions=[
+      "reports.view",
+      "reports.financial.view",
+      "reports.branch.view",
+      "branches.report"
+    ];
+    state.actor.overrides=[
+      {key:"reports.branch.view",effect:"DENY"},
+      {key:"branches.report",effect:"DENY"}
+    ];
+    PermissionService.invalidateUserCache("TENANT-A","user-1");
+
+    const scopedRes=await fetch(`${baseUrl}/api/reports/branches`);
+    const scopedBody=await scopedRes.json() as any;
+    expect(scopedRes.status).toBe(200);
+    expect(scopedBody.data).toEqual([{id:"branch-a",name:"Branch A",code:"A"}]);
+
+    state.actor.branchId="";
+    PermissionService.invalidateUserCache("TENANT-A","user-1");
+    const missingBranchRes=await fetch(`${baseUrl}/api/reports/branches`);
+    const missingBranchBody=await missingBranchRes.json() as any;
+    expect(missingBranchRes.status).toBe(403);
+    expect(missingBranchBody.error).toBe("AUTHENTICATED_BRANCH_REQUIRED");
   });
 
   it("6) enforces read-only view vs export/cache-clear permissions separately", async () => {

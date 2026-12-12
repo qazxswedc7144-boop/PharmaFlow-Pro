@@ -2,17 +2,21 @@ import React, { useState, useMemo } from 'react';
 import { useInventory, useUI } from '@/contexts/AppContext';
 import { Badge } from '@/components/shared/SharedUI';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { Package, DollarSign, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const { products } = useInventory();
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
+  const branchScope = getReportBranchScope();
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
 
   const rawData = useMemo(() => {
-    return products.map(p => ({
+    return products.filter(p => matchesReportBranch((p as any).branchId || (p as any).BranchID, branchScope)).map(p => ({
       id: p.id,
       name: p.Name || p.name || 'بدون اسم',
       date: (p as any).LastPurchaseDate || p.Created_At || new Date().toISOString().split('T')[0],
@@ -22,7 +26,7 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       minLevel: p.MinLevel || 5,
       unit: p.DefaultUnit || 'قطعة'
     }));
-  }, [products]);
+  }, [products, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return rawData.filter(item => {
@@ -48,6 +52,16 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     return Math.round(avg);
   };
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير جرد المخزون",
+    columns: ["الصنف", "الرصيد", "التكلفة", "القيمة", "الحالة"],
+    rows: filteredData.map(d => [d.name, d.qty + " " + d.unit, d.cost.toLocaleString(), d.stockValue.toLocaleString(), d.qty <= 0 ? 'منتهي' : d.qty <= d.minLevel ? 'منخفض' : 'سليم']),
+    filename: "InventoryStatusReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="تقرير جرد المخزون"
@@ -70,32 +84,35 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
         filteredData.map(d => [d.name, d.qty + " " + d.unit, d.cost.toLocaleString(), d.stockValue.toLocaleString(), d.qty <= 0 ? 'منتهي' : d.qty <= d.minLevel ? 'منخفض' : 'سليم']),
         "InventoryStatusReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="overflow-x-auto">
-        <table className="w-full text-right zebra-table border-collapse">
+      <div className="flex-1 flex flex-col">
+        <div className="overflow-x-auto">
+        <table className="w-full text-right zebra-table border-collapse text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
-              <th className="px-6 py-5 text-right">الصنف</th>
-              <th className="px-6 py-5 text-right">الرصيد</th>
-              <th className="px-6 py-5 text-right">التكلفة</th>
-              <th className="px-6 py-5 text-right">القيمة</th>
-              <th className="px-6 py-5 text-right">تنبؤ الطلب</th>
-              <th className="px-6 py-5 text-right">الحالة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الصنف</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الرصيد</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">التكلفة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">القيمة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">تنبؤ الطلب</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الحالة</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-50">
+          {filteredData.length > 0 && (
+            <tbody className="divide-y divide-slate-50">
             {filteredData.map((item, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                <td className="px-6 py-5 font-bold text-slate-700">{item.name}</td>
-                <td className="px-6 py-5 font-black text-[#1E4D4D]">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">{item.name}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">
                   <span className={item.qty <= item.minLevel ? 'text-red-500' : ''}>
                     {item.qty} {item.unit}
                   </span>
                 </td>
-                <td className="px-6 py-5 text-slate-500 text-xs">{item.cost.toLocaleString()} {currency}</td>
-                <td className="px-6 py-5 font-black text-[#1E4D4D]">{item.stockValue.toLocaleString()} {currency}</td>
-                <td className="px-6 py-5">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500 text-xs">{item.cost.toLocaleString()} {currency}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">{item.stockValue.toLocaleString()} {currency}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
                   <div className="flex flex-col">
                     <span className="text-emerald-600 font-black text-sm">
                       {predict([item, item])}
@@ -103,22 +120,22 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                     <span className="text-[8px] text-slate-300 font-bold uppercase tracking-widest">متوقع</span>
                   </div>
                 </td>
-                <td className="px-6 py-5">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
                   <Badge variant={item.qty <= 0 ? 'danger' : item.qty <= item.minLevel ? 'warning' : 'success'}>
                     {item.qty <= 0 ? 'منتهي' : item.qty <= item.minLevel ? 'منخفض' : 'متوفر'}
                   </Badge>
                 </td>
               </tr>
             ))}
-            {filteredData.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-6 py-20 text-center text-slate-300 font-black italic">
-                  لا توجد نتائج تطابق البحث أو الفلترة
-                </td>
-              </tr>
-            )}
           </tbody>
+          )}
         </table>
+      </div>
+        {filteredData.length === 0 && (
+          <div className="flex-1 flex items-center justify-center px-4 py-12 text-center text-slate-300 font-black italic text-[11px] sm:text-xs">
+            لا توجد نتائج تطابق البحث أو الفلترة
+          </div>
+        )}
       </div>
     </ReportPageLayout>
   );

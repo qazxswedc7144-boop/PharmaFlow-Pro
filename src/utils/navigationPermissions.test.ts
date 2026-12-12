@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveNavigationTarget } from './navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveNavigationTarget, VIEW_PERMISSION_REQUIREMENTS } from './navigationPermissions';
+import { REPORT_CARDS } from '../features/reports/pages/ReportsModule';
 
 describe('navigation authorization', () => {
   const deny = () => false;
@@ -113,5 +114,25 @@ describe('subscription upgrade action routing', () => {
     expect(handleNav).toHaveBeenCalledOnce();
     expect(handleNav).toHaveBeenCalledWith(expectedView, expectedParams, { allowSubscriptionRecovery: true });
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('reports center navigation authorization', () => {
+  const reportRoutes = [...REPORT_CARDS.map((card) => card.route), 'advanced-reports'];
+
+  it.each(reportRoutes)('recognizes %s and enforces reports permissions with fail-closed denial', (route) => {
+    expect(VIEW_PERMISSION_REQUIREMENTS[route]).toBeDefined();
+
+    const hasReportsPermission = (permission: string) =>
+      permission === 'reports.view' || permission === 'reports.financial.view' || permission === 'reports.aging.view';
+
+    expect(hasNavigationPermission(route, hasReportsPermission, (keys) => keys.some(hasReportsPermission))).toBe(true);
+
+    const toast = vi.fn();
+    expect(hasNavigationPermission(route, () => false, () => false)).toBe(false);
+    expect(attemptNavigation(route, () => false, () => false, () => toast('لا توجد صلاحية'))).toBe(false);
+    expect(toast).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledWith('لا توجد صلاحية');
   });
 });

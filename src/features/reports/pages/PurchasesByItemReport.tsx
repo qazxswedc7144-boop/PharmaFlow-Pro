@@ -3,9 +3,12 @@ import { db } from '@/core/db';
 import { useUI, useInventory } from '@/contexts/AppContext';
 import { useReportContext } from '@/contexts/ReportContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { ShoppingBag, DollarSign, Package, TrendingUp } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Purchase, UnifiedInvoice } from '@/types';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+
 
 function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
   return {
@@ -28,13 +31,14 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [productIdFilter, setProductIdFilter] = useState("");
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const { products } = useInventory();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const purchases = (await db.getPurchases()).map(mapInvoiceToPurchase);
+        const purchases = (await db.getPurchases()).map(mapInvoiceToPurchase).filter(purchase => matchesReportBranch((purchase as any).branchId || (purchase as any).BranchID, branchScope));
         
         // Aggregate by item
         const itemMap: Record<string, any> = {};
@@ -72,7 +76,7 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     };
 
     fetchData();
-  }, [fromDate, toDate, productIdFilter]);
+  }, [fromDate, toDate, productIdFilter, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(d => d.name.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -88,6 +92,17 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
   if (loading) {
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
+
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير المبيعات حسب الصنف",
+    columns: ["اسم الصنف", "الكمية المشتراة", "إجمالي التكلفة"],
+    rows: filteredData.map(d => [d.name, d.qty, d.total.toLocaleString()]),
+    filename: "PurchasesByItemReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading,
+    addToast
+  });
 
   return (
     <ReportPageLayout
@@ -111,6 +126,7 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         filteredData.map(d => [d.name, d.qty, d.total.toLocaleString()]),
         "PurchasesByItemReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       <div className="flex flex-col w-full">
@@ -128,29 +144,29 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full text-right zebra-table min-w-[600px]">
+          <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
             <thead className="bg-[#F8FAFA] text-slate-400 font-bold text-[10px] uppercase tracking-widest border-b border-slate-100">
               <tr>
-                <th className="px-6 py-5 text-right font-bold">اسم الصنف</th>
-                <th className="px-6 py-5 text-center font-bold">الكمية المشتراة</th>
-                <th className="px-6 py-5 text-center font-bold">إجمالي التكلفة</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right font-bold">اسم الصنف</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold">الكمية المشتراة</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold">إجمالي التكلفة</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50 text-slate-700">
               {filteredData.map((item, idx) => (
                 <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="px-6 py-5 font-bold">{item.name}</td>
-                  <td className="px-6 py-5 text-center font-bold text-[#1E4D4D]">
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold">{item.name}</td>
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-[#1E4D4D]">
                     {item.qty.toLocaleString()}
                   </td>
-                  <td className="px-6 py-5 text-center font-bold text-emerald-600">
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-emerald-600">
                     {item.total.toLocaleString()} {currency}
                   </td>
                 </tr>
               ))}
               {filteredData.length === 0 && (
                 <tr>
-                  <td colSpan={3} className="px-6 py-20 text-center text-slate-300 font-black italic">
+                  <td colSpan={3} className="px-3 py-12 sm:py-16 text-center text-slate-300 font-black italic">
                     لا توجد حركات مشتريات مسجلة في هذه الفترة
                   </td>
                 </tr>

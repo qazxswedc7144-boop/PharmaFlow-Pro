@@ -3,17 +3,21 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
 import { useAccounting, useUI, useInventory } from '@/contexts/AppContext';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { User, TrendingUp, DollarSign, Wallet, Users } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
+import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection, resolveInvoiceItemProductId } from '../utils/reportCalculations';
+
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
   return {
     ...inv,
     SaleID: inv.id,
     customerId: inv.partnerId,
-    branchId: 'main',
-    totalCost: inv.subtotal * 0.7, // COGS estimate
+    branchId: inv.branchId || (inv as any).BranchID || undefined,
+    totalCost: inv.totalCost ?? 0,
     InvoiceStatus: inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
@@ -26,47 +30,68 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
 const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fifoStatus, setFifoStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [fifoError, setFifoError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", customerId: "" });
   const { customers } = useAccounting();
   const { products } = useInventory();
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
+  const branchScope = getReportBranchScope();
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const sales = (await db.getSales()).map(mapInvoiceToSale);
+        if (!branchScope.tenantId) throw new Error('تعذر تحديد المؤسسة الحالية؛ تم إيقاف حساب تكلفة التقرير.');
+        const [rawSales, fifoRead] = await Promise.all([
+          db.getSales(),
+          readReportCollection(() => db.fifo_consumption_log.toArray())
+        ]);
+        if (fifoRead.status === 'error') {
+          setFifoStatus('error');
+          setFifoError('تعذر تحميل سجل التكلفة التاريخية FIFO. لم يتم استخدام تكلفة المنتج الحالية كبديل.');
+          return;
+        }
+
+        const fifoIndex = buildFifoCostIndex(fifoRead.data, branchScope.tenantId);
+        const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
+        const productMap = new Map(products.map(product => [String(product.id), product] as const));
+        const customerMap = new Map<string, any>();
+        customers.forEach(customer => {
+          if (customer.id) customerMap.set(String(customer.id), customer);
+          if (customer.Supplier_ID) customerMap.set(String(customer.Supplier_ID), customer);
+        });
+        const sales = rawSales.map(mapInvoiceToSale);
         const stats: Record<string, any> = {};
         let totalSystemProfit = 0;
 
-        sales.filter(s => s.InvoiceStatus === 'POSTED').forEach(sale => {
+        sales.filter(s => matchesReportBranch(s.branchId, branchScope) && s.InvoiceStatus === 'POSTED').forEach(sale => {
           const saleDate = sale.date;
           const matchesFrom = !dateFilter.from || saleDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || saleDate <= dateFilter.to;
 
           if (matchesFrom && matchesTo) {
-            const cId = sale.customerId;
-            
-            // Filter by customer if selected
+            const cId = String(sale.customerId || 'UNKNOWN');
             if (dateFilter.customerId && cId !== dateFilter.customerId) return;
 
             if (!stats[cId]) {
-              const customer = customers.find(c => c.id === cId || c.Supplier_ID === cId);
+              const customer = customerMap.get(cId);
               stats[cId] = {
                 id: cId,
-                name: customer?.Supplier_Name || 'عميل غير معروف',
+                name: customer?.Supplier_Name || customer?.name || 'عميل غير معروف',
                 totalSales: 0,
                 totalCost: 0,
                 netProfit: 0,
               };
             }
 
-            stats[cId].totalSales += (sale.finalTotal || 0);
-            
+            stats[cId].totalSales += Number(sale.finalTotal || 0);
+            const saleId = (sale as any).SaleID || (sale as any).id || (sale as any).sale_id;
             let saleCost = 0;
             sale.items.forEach((item: any) => {
-              const prod = products.find(p => p.id === (item.product_id || item.id));
-              saleCost += (item.qty || 0) * (prod?.CostPrice || 0);
+              const productId = resolveInvoiceItemProductId(item);
+              const product = productId ? productMap.get(productId) : undefined;
+              saleCost += resolveItemCost(saleId, item, product).cost;
             });
             stats[cId].totalCost += saleCost;
           }
@@ -77,22 +102,24 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
           totalSystemProfit += netProfit;
           return { ...s, netProfit };
         });
-
         const final = processed.map(s => ({
           ...s,
           contribution: totalSystemProfit > 0 ? (s.netProfit / totalSystemProfit) * 100 : 0
         })).sort((a, b) => b.netProfit - a.netProfit);
 
         setData(final);
+        setFifoStatus('ready');
       } catch (error) {
         console.error("Failed to fetch customer profit report:", error);
+        setFifoStatus('error');
+        setFifoError(error instanceof Error ? error.message : 'تعذر تحميل بيانات التكلفة التاريخية.');
       } finally {
         setLoading(false);
       }
     };
 
     fetchData();
-  }, [customers, products, dateFilter]);
+  }, [customers, products, dateFilter, branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const filteredData = useMemo(() => {
     return data.filter(c => c.name.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -105,9 +132,20 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     }), { sales: 0, profit: 0 });
   }, [filteredData]);
 
-  if (loading) {
+  if (loading || fifoStatus === 'loading') {
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
   }
+
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير أرباح العملاء",
+    columns: ["العميل", "المبيعات", "التكلفة", "الربح", "المساهمة"],
+    rows: filteredData.map(d => [d.name, d.totalSales, d.totalCost, d.netProfit, d.contribution.toFixed(2) + "%"]),
+    filename: "CustomerProfitReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading && fifoStatus !== 'error',
+    addToast
+  });
 
   return (
     <ReportPageLayout
@@ -131,23 +169,27 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
         filteredData.map(d => [d.name, d.totalSales, d.totalCost, d.netProfit, d.contribution.toFixed(2) + "%"]),
         "CustomerProfitReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="overflow-x-auto">
-        <table className="w-full text-right zebra-table min-w-[900px]">
+      {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
+      <div className="flex-1 flex flex-col">
+        <div className="overflow-x-auto">
+        <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
-              <th className="px-6 py-5 text-right font-black">اسم العميل</th>
-              <th className="px-6 py-5 text-center font-black">إجمالي المبيعات</th>
-              <th className="px-6 py-5 text-center font-black">إجمالي التكلفة</th>
-              <th className="px-6 py-5 text-center font-black">صافي الربح</th>
-              <th className="px-6 py-5 text-center font-black">المساهمة (%)</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right font-black">اسم العميل</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">إجمالي المبيعات</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">إجمالي التكلفة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">صافي الربح</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black">المساهمة (%)</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-50">
+          {filteredData.length > 0 && (
+            <tbody className="divide-y divide-slate-50">
             {filteredData.map((c, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                <td className="px-6 py-5 font-bold text-slate-700">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 bg-slate-50 rounded-lg flex items-center justify-center text-[#1E4D4D]">
                       <User size={14} />
@@ -155,16 +197,16 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                     <span>{c.name}</span>
                   </div>
                 </td>
-                <td className="px-6 py-5 text-center font-black text-slate-700">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black text-slate-700">
                   {c.totalSales.toLocaleString()} {currency}
                 </td>
-                <td className="px-6 py-5 text-center font-bold text-slate-400 text-xs">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-slate-400 text-xs">
                   {c.totalCost.toLocaleString()} {currency}
                 </td>
-                <td className={`px-6 py-5 text-center font-black ${c.netProfit >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                <td className={`px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-black ${c.netProfit >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                   {c.netProfit.toLocaleString()} {currency}
                 </td>
-                <td className="px-6 py-5 text-center">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center">
                   <div className="flex items-center justify-center gap-2">
                     <div className="w-16 h-1.5 bg-slate-100 rounded-full overflow-hidden hidden sm:block">
                       <div 
@@ -177,15 +219,15 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                 </td>
               </tr>
             ))}
-            {filteredData.length === 0 && (
-              <tr>
-                <td colSpan={5} className="px-6 py-20 text-center text-slate-300 font-black italic">
-                  لا توجد نتائج تطابق البحث أو الفلترة المختارة
-                </td>
-              </tr>
-            )}
           </tbody>
+          )}
         </table>
+      </div>
+        {filteredData.length === 0 && (
+          <div className="flex-1 flex items-center justify-center px-4 py-12 text-center text-slate-300 font-black italic text-[11px] sm:text-xs">
+            لا توجد نتائج تطابق البحث أو الفلترة المختارة
+          </div>
+        )}
       </div>
     </ReportPageLayout>
   );

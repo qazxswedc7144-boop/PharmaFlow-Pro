@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
-  MoreVertical, Printer, FileDown, FileSpreadsheet, 
+  MoreVertical, Printer, FileDown, FileSpreadsheet, Share2, 
   Search, Filter, ArrowRight, X, Calendar
 } from "lucide-react";
 import { useReportContext } from "@/contexts/ReportContext";
+import { db } from "@/core/db";
+import { getReportBranchScope } from "../utils/reportBranchScope";
 
 interface SummaryCard {
   label: string;
@@ -24,6 +26,7 @@ interface ReportPageLayoutProps {
   onPrint?: () => void;
   onExportExcel?: () => void;
   onExportPDF?: () => void;
+  onSharePDF?: () => void;
   onFilterChange?: (fromDate: string, toDate: string, extraId?: string) => void;
   searchTerm: string;
   onSearchChange: (value: string) => void;
@@ -42,6 +45,7 @@ export default function ReportPageLayout({
   onPrint,
   onExportExcel,
   onExportPDF,
+  onSharePDF,
   onFilterChange,
   searchTerm,
   onSearchChange,
@@ -71,6 +75,38 @@ export default function ReportPageLayout({
   const [isFilterBarVisible, setIsFilterBarVisible] = useState(true);
   
   const menuRef = useRef<HTMLDivElement>(null);
+  const [invoiceConfig, setInvoiceConfig] = useState<any>({
+    pharmacyName: "PharmaFlow", address: "", phone: "", taxNumber: "", footerNote: ""
+  });
+  const [printBranchName, setPrintBranchName] = useState("");
+  const branchScope = React.useMemo(() => getReportBranchScope(), []);
+
+  useEffect(() => {
+    let active = true;
+    const loadPrintSettings = async () => {
+      try {
+        const [settings, branch] = await Promise.all([
+          db.getSetting("invoice_config", {
+            pharmacyName: "PharmaFlow", address: "", phone: "", taxNumber: "", footerNote: ""
+          }),
+          branchScope.branchId ? db.branches.get(branchScope.branchId).catch(() => null) : Promise.resolve(null)
+        ]);
+        if (!active) return;
+        setInvoiceConfig({
+          pharmacyName: settings?.pharmacyName || "PharmaFlow",
+          address: settings?.address || "",
+          phone: settings?.phone || "",
+          taxNumber: settings?.taxNumber || "",
+          footerNote: settings?.footerNote || ""
+        });
+        setPrintBranchName(branch?.name || branch?.Name || branch?.branchName || "");
+      } catch (error) {
+        console.warn("[ReportPageLayout] Print settings unavailable:", error);
+      }
+    };
+    void loadPrintSettings();
+    return () => { active = false; };
+  }, [branchScope.branchId]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -100,25 +136,29 @@ export default function ReportPageLayout({
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#F8FAFA] font-cairo text-slate-900" dir="rtl">
+    <div className="flex flex-col min-h-screen print:min-h-0 bg-[#F8FAFA] font-cairo text-slate-900" dir="rtl">
       {/* HEADER */}
-      <header className="sticky top-0 z-[100] bg-white/90 backdrop-blur-xl border-b border-slate-100 px-6 h-20 flex items-center justify-between shadow-sm print:hidden">
-        <div className="flex items-center gap-4">
-          <motion.button 
-            whileTap={{ scale: 0.9 }}
+      <header className="sticky top-0 z-[100] bg-white/90 backdrop-blur-xl border-b border-slate-100 px-2 sm:px-4 h-16 sm:h-20 flex items-center justify-between shadow-sm print:hidden">
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+          <button
+            type="button"
+            aria-label="رجوع"
+            title="العودة لمركز التقارير"
             onClick={onBack}
-            className="w-10 h-10 bg-slate-50 border border-slate-100 flex items-center justify-center rounded-xl text-slate-500 hover:bg-white hover:text-[#1E4D4D] transition-all"
+            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-xl shrink-0 transition-colors active:scale-95"
           >
-            <ArrowRight size={20} />
-          </motion.button>
-          <h1 className="text-lg font-black text-[#1E4D4D] truncate">{title}</h1>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+          <h1 className="text-sm sm:text-lg font-black text-[#1E4D4D] truncate">{title}</h1>
         </div>
 
         <div className="flex items-center gap-3">
           <motion.button
             whileTap={{ scale: 0.95 }}
             onClick={() => {
-              if (onPrint) {
+              if (onExportPDF) {
+                onExportPDF();
+              } else if (onPrint) {
                 onPrint();
               } else {
                 window.print();
@@ -161,16 +201,6 @@ export default function ReportPageLayout({
                   className="absolute left-0 mt-2 w-56 bg-white rounded-3xl shadow-2xl border border-slate-100 p-2 z-[200]"
                 >
                   <button 
-                    onClick={() => { 
-                      if (onPrint) { onPrint(); } else { window.print(); } 
-                      setIsMenuOpen(false); 
-                    }}
-                    className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
-                  >
-                    <Printer size={16} />
-                    <span>طباعة التقرير</span>
-                  </button>
-                  <button 
                     onClick={() => { onExportExcel?.(); setIsMenuOpen(false); }}
                     className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-emerald-600 transition-all"
                   >
@@ -184,6 +214,16 @@ export default function ReportPageLayout({
                     <FileDown size={16} />
                     <span>تصدير PDF</span>
                   </button>
+                  {onSharePDF && (
+                    <button
+                      type="button"
+                      onClick={() => { onSharePDF(); setIsMenuOpen(false); }}
+                      className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
+                    >
+                      <Share2 size={16} />
+                      <span>مشاركة كملف PDF</span>
+                    </button>
+                  )}
                   <button 
                     onClick={() => { setIsModalOpen(true); setIsMenuOpen(false); }}
                     className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
@@ -200,7 +240,7 @@ export default function ReportPageLayout({
       </header>
 
       {/* FILTER BAR & SEARCH */}
-      <div className="sticky top-20 z-40 bg-[#F8FAFA] px-6 py-4 space-y-4 print:hidden">
+      <div className="sticky top-16 sm:top-20 z-40 bg-[#F8FAFA] px-1.5 sm:px-4 py-2 sm:py-3 space-y-4 print:hidden">
         <AnimatePresence>
           {isFilterBarVisible && filterOptions.length > 0 && (
             <motion.div 
@@ -245,14 +285,14 @@ export default function ReportPageLayout({
 
       {/* SUMMARY CARDS */}
       {summaryCards.length > 0 && (
-        <div className="px-6 mb-6 grid grid-cols-2 md:grid-cols-4 gap-4 print:hidden">
+        <div className="px-1.5 sm:px-4 mb-4 grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4 print:hidden">
           {summaryCards.map((card, idx) => (
             <motion.div 
               key={idx}
               initial={{ opacity: 0, scale: 0.9 }}
               whileInView={{ opacity: 1, scale: 1 }}
               viewport={{ once: true }}
-              className="bg-white p-5 rounded-[28px] border border-slate-50 shadow-sm flex flex-col justify-between"
+              className="bg-white p-3 sm:p-5 rounded-2xl sm:rounded-[28px] border border-slate-50 shadow-sm flex flex-col justify-between"
             >
               <div className="flex items-center justify-between mb-2">
                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${card.color || 'bg-slate-50 text-slate-500'}`}>
@@ -260,22 +300,55 @@ export default function ReportPageLayout({
                  </div>
                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-tight">{card.label}</span>
               </div>
-              <div className="text-lg font-black text-[#1E4D4D]">{card.value}</div>
+              <div className="text-base sm:text-lg font-black text-[#1E4D4D]">{card.value}</div>
             </motion.div>
           ))}
         </div>
       )}
 
+      {/* PRINT-ONLY PHARMACY AND REPORT HEADER */}
+      <section className="print-header hidden print:block px-4 pb-3 text-right" dir="rtl">
+        <div className="border-b-2 border-slate-700 pb-2 mb-3">
+          <h2 className="text-xl font-black">{invoiceConfig.pharmacyName}</h2>
+          {invoiceConfig.address && <p className="text-xs">{invoiceConfig.address}</p>}
+          <div className="flex flex-wrap gap-x-4 text-xs">
+            {invoiceConfig.phone && <span>الهاتف: {invoiceConfig.phone}</span>}
+            {invoiceConfig.taxNumber && <span>الرقم الضريبي: {invoiceConfig.taxNumber}</span>}
+          </div>
+        </div>
+        <h3 className="text-base font-bold">{title}</h3>
+        <div className="flex flex-wrap justify-between gap-2 text-xs mt-1">
+          <span>الفترة: {fromDate || "—"} إلى {toDate || "—"}</span>
+          <span>الفرع: {printBranchName || branchScope.branchId || "—"}</span>
+          <span>وقت الطباعة: {new Date().toLocaleString("ar-EG")}</span>
+        </div>
+        {summaryCards.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
+            {summaryCards.map((card, index) => (
+              <div key={index} className="border border-slate-300 rounded px-2 py-1">
+                <div className="text-[9px] text-slate-600">{card.label}</div>
+                <div className="text-xs font-bold">{card.value}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* MAIN CONTENT AREA */}
-      <main className="flex-1 px-6 pb-12">
+      <main className="flex-1 flex flex-col px-0 pb-0 print:block print:overflow-visible">
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-white rounded-[32px] border border-slate-100 shadow-xl overflow-hidden print:shadow-none print:border-none"
+          className="flex-1 flex flex-col bg-white border-t border-slate-100 overflow-hidden print:border-none print:block print:overflow-visible"
         >
           {children}
         </motion.div>
       </main>
+      {invoiceConfig.footerNote && (
+        <footer className="print-footer hidden print:block text-center text-xs pt-3 mt-4 border-t border-slate-300">
+          {invoiceConfig.footerNote}
+        </footer>
+      )}
 
       {/* Advanced Search Popover Modal */}
       <AnimatePresence>
