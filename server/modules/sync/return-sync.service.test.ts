@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ReturnSyncService } from "../modules/sync/return-sync.service.js";
+import { ReturnSyncService } from "./return-sync.service.js";
 
 describe("ReturnSyncService contract normalization", () => {
   it("accepts a sales return without originalSaleId and keeps custom unitPrice separate from unitCost", () => {
