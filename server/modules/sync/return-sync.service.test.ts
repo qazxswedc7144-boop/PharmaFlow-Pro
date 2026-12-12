@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { ReturnSyncService } from "../modules/sync/return-sync.service.js";
+
+describe("ReturnSyncService contract normalization", () => {
+  it("accepts a sales return without originalSaleId and keeps custom unitPrice separate from unitCost", () => {
+    const result = ReturnSyncService.normalizeSalesReturn({
+      returnId: "return-sale-1",
+      customerId: "customer-1",
+      totalAmount: 14,
+      items: [{ productId: "product-1", qty: 2, unitPrice: 7, unitCost: 3 }]
+    });
+
+    expect(result.originalSaleId).toBeUndefined();
+    expect(result.items[0]).toMatchObject({
+      productId: "product-1",
+      qty: 2,
+      unitPrice: 7,
+      unitCost: 3
+    });
+    expect(result.items[0].unitPrice).not.toBe(result.items[0].unitCost);
+  });
+
+  it("accepts a purchase return without originalPurchaseId and preserves its valuation cost independently", () => {
+    const result = ReturnSyncService.normalizePurchaseReturn({
+      returnId: "return-purchase-1",
+      supplierId: "supplier-1",
+      totalAmount: 18,
+      items: [{ productId: "product-1", qty: 2, unitPrice: 9, unitCost: 4 }]
+    });
+
+    expect(result.originalPurchaseId).toBeUndefined();
+    expect(result.items[0]).toMatchObject({
+      productId: "product-1",
+      qty: 2,
+      unitPrice: 9,
+      unitCost: 4
+    });
+  });
+
+  it("rejects a missing or non-positive unitCost instead of deriving inventory valuation from unitPrice", () => {
+    expect(() => ReturnSyncService.normalizeSalesReturn({
+      returnId: "return-sale-invalid",
+      totalAmount: 10,
+      items: [{ productId: "product-1", qty: 1, unitPrice: 10 }]
+    })).toThrow("RETURN_COST_BASIS_REQUIRED");
+
+    expect(() => ReturnSyncService.normalizePurchaseReturn({
+      returnId: "return-purchase-invalid",
+      totalAmount: 10,
+      items: [{ productId: "product-1", qty: 1, unitPrice: 10, unitCost: 0 }]
+    })).toThrow("RETURN_COST_BASIS_REQUIRED");
+  });
+
+  it("rejects fractional and non-positive return quantities", () => {
+    expect(() => ReturnSyncService.normalizeSalesReturn({
+      returnId: "return-sale-qty",
+      totalAmount: 10,
+      items: [{ productId: "product-1", qty: 0.5, unitPrice: 10, unitCost: 3 }]
+    })).toThrow("RETURN_QUANTITY_INVALID");
+  });
+});
