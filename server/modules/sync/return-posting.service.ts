@@ -487,7 +487,7 @@ export class ReturnPostingService {
 
     await this.assertOpenPeriod(tx, tenantId, date);
 
-    let partnerId = isSales ? (normalized as any).customerId : (normalized as any).supplierId;
+    const requestedPartnerId = isSales ? (normalized as any).customerId : (normalized as any).supplierId;
     let originalInvoice: any = null;
     if (originalId) {
       originalInvoice = await tx.invoice.findFirst({
@@ -498,14 +498,33 @@ export class ReturnPostingService {
         }
       });
       if (!originalInvoice) fail(isSales ? "ORIGINAL_SALE_NOT_FOUND_OR_NOT_POSTED" : "ORIGINAL_PURCHASE_NOT_FOUND_OR_NOT_POSTED");
-      if (partnerId && originalInvoice.partnerId && partnerId !== originalInvoice.partnerId) fail("RETURN_PARTNER_MISMATCH");
-      partnerId = originalInvoice.partnerId || partnerId;
     }
-    if (!partnerId) fail(isSales ? "RETURN_CUSTOMER_REQUIRED" : "RETURN_SUPPLIER_REQUIRED");
-    const partner = isSales
-      ? await tx.customer.findFirst({ where: { id: partnerId, tenantId }, select: { id: true } })
-      : await tx.supplier.findFirst({ where: { id: partnerId, tenantId }, select: { id: true } });
-    if (!partner) fail(isSales ? "RETURN_CUSTOMER_NOT_FOUND" : "RETURN_SUPPLIER_NOT_FOUND");
+
+    const rawPaymentStatus = originalInvoice
+      ? originalInvoice.paymentStatus
+      : (data.paymentStatus ?? data.settlementStatus);
+    if (!originalInvoice && rawPaymentStatus === undefined) fail("RETURN_SETTLEMENT_MODE_REQUIRED");
+    const paymentStatus = String(rawPaymentStatus || "UNPAID").toUpperCase();
+    if (!["PAID", "CASH", "UNPAID"].includes(paymentStatus)) fail("RETURN_SETTLEMENT_MODE_INVALID");
+    const isCash = paymentStatus === "PAID" || paymentStatus === "CASH";
+
+    // A linked return must use the original invoice's trusted partner identity.
+    // Unlinked cash returns may legitimately have no customer/supplier record.
+    let partnerId: string | null = originalInvoice
+      ? (originalInvoice.partnerId || null)
+      : (requestedPartnerId || null);
+    const cashPartnerLabel = isSales ? "عميل نقدي" : "مورد نقدي";
+    if (partnerId === cashPartnerLabel) partnerId = null;
+    if (originalInvoice?.partnerId && requestedPartnerId && requestedPartnerId !== originalInvoice.partnerId) {
+      fail("RETURN_PARTNER_MISMATCH");
+    }
+    if (!partnerId && !isCash) fail(isSales ? "RETURN_CUSTOMER_REQUIRED" : "RETURN_SUPPLIER_REQUIRED");
+    if (partnerId) {
+      const partner = isSales
+        ? await tx.customer.findFirst({ where: { id: partnerId, tenantId }, select: { id: true } })
+        : await tx.supplier.findFirst({ where: { id: partnerId, tenantId }, select: { id: true } });
+      if (!partner) fail(isSales ? "RETURN_CUSTOMER_NOT_FOUND" : "RETURN_SUPPLIER_NOT_FOUND");
+    }
 
     const items = normalized.items;
     const expectedTotal = items.reduce((sum, item) => sum.plus(decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty)), ZERO);
@@ -519,15 +538,6 @@ export class ReturnPostingService {
     const overrideAudits: any[] = (allocation as { overrideAudits?: any[] }).overrideAudits || [];
 
     const settlementAmount = new Prisma.Decimal(normalized.totalAmount.toString());
-    // A linked return inherits the settlement state from the trusted server invoice;
-    // client paymentStatus is accepted only when no original invoice exists.
-    const rawPaymentStatus = originalInvoice
-      ? originalInvoice.paymentStatus
-      : (data.paymentStatus ?? data.settlementStatus);
-    if (!originalInvoice && rawPaymentStatus === undefined) fail("RETURN_SETTLEMENT_MODE_REQUIRED");
-    const paymentStatus = String(rawPaymentStatus || "UNPAID").toUpperCase();
-    if (!["PAID", "CASH", "UNPAID"].includes(paymentStatus)) fail("RETURN_SETTLEMENT_MODE_INVALID");
-    const isCash = paymentStatus === "PAID" || paymentStatus === "CASH";
     const invoiceType = isSales ? "RETURN_SALE" : "RETURN_PURCHASE";
 
     const invoice = await tx.invoice.create({
@@ -588,9 +598,21 @@ export class ReturnPostingService {
       lines
     });
 
-    // Partner subledger balances are intentionally not mutated here: the
-    // existing server invoice-posting path does not maintain those projections.
-    // The authoritative chart-of-accounts balances are updated by postJournal().
+    // Mirror the established sales/purchase workflows: credit returns reduce
+    // the partner balance, while cash returns do not affect the partner subledger.
+    if (!isCash && partnerId) {
+      if (isSales) {
+        await tx.customer.update({
+          where: { id: partnerId, tenantId },
+          data: { balance: { decrement: settlementAmount.toNumber() } }
+        });
+      } else {
+        await tx.supplier.update({
+          where: { id: partnerId, tenantId },
+          data: { balance: { decrement: settlementAmount.toNumber() } }
+        });
+      }
+    }
     await tx.auditLog.create({
       data: {
         userId, action: "POST_JOURNAL", entity: "Invoice", entityId: returnId,
