@@ -470,7 +470,6 @@ export class EnterpriseReportingService {
    * Clear cache on the enterprise reporting engine
    */
   public static async clearCache(): Promise<boolean> {
-    const auth = this.getAuthContext();
     try {
       const json = await unifiedTransport.post<any>(this.getApiUrl('/cache/clear'), {});
       return !!json;
