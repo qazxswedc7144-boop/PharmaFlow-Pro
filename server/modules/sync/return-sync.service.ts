@@ -3,6 +3,11 @@ export interface NormalizedReturnItem {
   qty: number;
   unitPrice: number;
   unitCost?: number;
+  originalItemId?: string;
+  inventoryLayerId?: string;
+  costApprovalReason?: string;
+  batchNumber?: string;
+  expiryDate?: string | Date | null;
 }
 
 export interface NormalizedSalesReturn {
@@ -45,13 +50,27 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean): Normalize
     // Inventory valuation must never be inferred from the commercial return price.
     if (unitCost === undefined || Number.isNaN(unitCost)) {
       if (!allowMissingCost) throw new Error("RETURN_COST_BASIS_REQUIRED");
-      return { productId, qty, unitPrice, unitCost: undefined };
+      return {
+        productId, qty, unitPrice, unitCost: undefined,
+        originalItemId: String(item.originalItemId ?? item.originalItemID ?? "").trim() || undefined,
+        inventoryLayerId: String(item.inventoryLayerId ?? item.layerId ?? "").trim() || undefined,
+        costApprovalReason: String(item.costApprovalReason ?? item.cost_approval_reason ?? "").trim() || undefined,
+        batchNumber: String(item.batchNumber ?? item.batch_number ?? "").trim() || undefined,
+        expiryDate: item.expiryDate ?? item.expiry_date ?? null
+      };
     }
     if (!Number.isFinite(unitCost) || unitCost <= 0) {
       throw new Error("RETURN_COST_BASIS_REQUIRED");
     }
 
-    return { productId, qty, unitPrice, unitCost };
+    return {
+      productId, qty, unitPrice, unitCost,
+      originalItemId: String(item.originalItemId ?? item.originalItemID ?? "").trim() || undefined,
+      inventoryLayerId: String(item.inventoryLayerId ?? item.layerId ?? "").trim() || undefined,
+      costApprovalReason: String(item.costApprovalReason ?? item.cost_approval_reason ?? "").trim() || undefined,
+      batchNumber: String(item.batchNumber ?? item.batch_number ?? "").trim() || undefined,
+      expiryDate: item.expiryDate ?? item.expiry_date ?? null
+    };
   });
 }
 
@@ -91,7 +110,9 @@ export class ReturnSyncService {
   static normalizePurchaseReturn(payload: unknown): NormalizedPurchaseReturn {
     const raw = payload && typeof payload === "object" ? payload as RawReturnPayload : {};
     const originalPurchaseId = String(raw.originalPurchaseId ?? "").trim();
-    const { data, returnId, totalAmount, items } = normalizeCommon(payload, Boolean(originalPurchaseId));
+    // Purchase return valuation always comes from the server-owned FIFO layer,
+    // including unlinked returns. Client unitCost is never authoritative here.
+    const { data, returnId, totalAmount, items } = normalizeCommon(payload, true);
     const supplierId = String(data.supplierId ?? data.partnerId ?? "").trim();
     return {
       returnId,
