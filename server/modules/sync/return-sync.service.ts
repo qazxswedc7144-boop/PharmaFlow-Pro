@@ -39,6 +39,13 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean): Normalize
     const qty = Number(item.qty ?? item.quantity);
     const unitPrice = Number(item.unitPrice ?? item.unit_price ?? item.price);
     const unitCost = Number(item.unitCost ?? item.unit_cost ?? item.cost);
+    const rawExpiry = item.expiryDate ?? item.expiry_date ?? null;
+    let expiryDate: string | null = null;
+    if (rawExpiry !== null && rawExpiry !== undefined && rawExpiry !== "") {
+      const parsedExpiry = new Date(String(rawExpiry));
+      if (!Number.isFinite(parsedExpiry.getTime())) throw new Error("RETURN_EXPIRY_INVALID");
+      expiryDate = parsedExpiry.toISOString();
+    }
 
     if (!productId) throw new Error("RETURN_PRODUCT_REQUIRED");
     if (!Number.isSafeInteger(qty) || qty <= 0) {
@@ -56,7 +63,7 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean): Normalize
         inventoryLayerId: String(item.inventoryLayerId ?? item.layerId ?? "").trim() || undefined,
         costApprovalReason: String(item.costApprovalReason ?? item.cost_approval_reason ?? "").trim() || undefined,
         batchNumber: String(item.batchNumber ?? item.batch_number ?? "").trim() || undefined,
-        expiryDate: item.expiryDate ?? item.expiry_date ?? null
+        expiryDate
       };
     }
     if (!Number.isFinite(unitCost) || unitCost <= 0) {
@@ -69,7 +76,7 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean): Normalize
       inventoryLayerId: String(item.inventoryLayerId ?? item.layerId ?? "").trim() || undefined,
       costApprovalReason: String(item.costApprovalReason ?? item.cost_approval_reason ?? "").trim() || undefined,
       batchNumber: String(item.batchNumber ?? item.batch_number ?? "").trim() || undefined,
-      expiryDate: item.expiryDate ?? item.expiry_date ?? null
+      expiryDate
     };
   });
 }
