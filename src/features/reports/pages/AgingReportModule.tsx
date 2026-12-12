@@ -115,6 +115,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
     filename: getReportFileName(),
     meta: { currency },
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId, activeTab, searchTerm, version }),
+    enabled: !loading,
     addToast
   });
 
