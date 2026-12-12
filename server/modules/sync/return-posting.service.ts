@@ -133,6 +133,44 @@ export class ReturnPostingService {
     return product;
   }
 
+  private static async addOverrideSalesReturnLayer(params: {
+    tx: any; tenantId: string; branchId: string; returnId: string; userId: string;
+    userRole?: string; item: NormalizedReturnItem; payload: Record<string, any>; index: number;
+  }): Promise<{ row: any; cost: Prisma.Decimal; audit: any }> {
+    const { tx, tenantId, branchId, returnId, userId, userRole, item, payload, index } = params;
+    const permitted = await AuthorizationService.can(
+      { userId, role: userRole, tenantId },
+      "inventory.return.cost.override",
+      { tenantId, branchId }
+    );
+    if (!permitted) fail("RETURN_COST_OVERRIDE_FORBIDDEN");
+    const unitCost = decimal(item.unitCost, "RETURN_COST_BASIS_REQUIRED");
+    const reason = String(item.costApprovalReason || payload.costApprovalReason || "").trim();
+    if (!reason) fail("RETURN_COST_APPROVAL_REASON_REQUIRED");
+    const batchNumber = String(item.batchNumber || `RETURN-SALE-${returnId}-${index + 1}`).trim();
+    const expiryDate = item.expiryDate ? new Date(item.expiryDate) : null;
+    if (expiryDate && !Number.isFinite(expiryDate.getTime())) fail("RETURN_EXPIRY_INVALID");
+    await FifoService.addStock(
+      tx, item.productId, batchNumber, item.qty, unitCost.toNumber(), expiryDate,
+      returnId, "RETURN_SALE", "Sales return — approved manual FIFO valuation",
+      tenantId, branchId, `OVERRIDE-${index + 1}`
+    );
+    const cost = unitCost.mul(item.qty);
+    return {
+      row: { ...item, unitCost, totalCost: cost, note: `RETURN_SALE_OVERRIDE:${returnId}:${index + 1}` },
+      cost,
+      audit: {
+        action: "CREATE", entity: "ReturnCostOverride", entityId: returnId,
+        tenantId, branchId, userId, before: null,
+        after: JSON.stringify({
+          approverUserId: userId, permission: "inventory.return.cost.override",
+          productId: item.productId, unitCost: unitCost.toString(), quantity: item.qty, reason
+        }),
+        ipAddress: "SYNC"
+      }
+    };
+  }
+
   private static async allocateSalesReturn(params: {
     tx: any; tenantId: string; branchId: string; returnId: string; userId: string;
     userRole?: string; originalSaleId?: string; items: NormalizedReturnItem[];
@@ -144,42 +182,16 @@ export class ReturnPostingService {
     const processedOriginalLines = new Set<string>();
     let totalCost = ZERO;
 
-    if (!originalSaleId) {
-      const permitted = await AuthorizationService.can(
-        { userId, role: userRole, tenantId },
-        "inventory.return.cost.override",
-        { tenantId, branchId }
-      );
-      if (!permitted) fail("RETURN_COST_OVERRIDE_FORBIDDEN");
-    }
-
     for (let index = 0; index < items.length; index++) {
       const item = items[index]!;
       await this.lockProduct(tx, tenantId, item.productId, branchId);
       if (!originalSaleId) {
-        const unitCost = decimal(item.unitCost, "RETURN_COST_BASIS_REQUIRED");
-        const reason = String(item.costApprovalReason || payload.costApprovalReason || "").trim();
-        if (!reason) fail("RETURN_COST_APPROVAL_REASON_REQUIRED");
-        const batchNumber = String(item.batchNumber || `RETURN-SALE-${returnId}-${index + 1}`).trim();
-        await FifoService.addStock(
-          tx, item.productId, batchNumber, item.qty, unitCost.toNumber(),
-          item.expiryDate ? new Date(item.expiryDate) : null,
-          returnId, "RETURN_SALE", "Unlinked sales return — approved cost override",
-          tenantId, branchId, `OVERRIDE-${index + 1}`
-        );
-        const cost = unitCost.mul(item.qty);
-        totalCost = totalCost.plus(cost);
-        rows.push({ ...item, unitCost, totalCost: cost, note: `RETURN_SALE_OVERRIDE:${returnId}:${index + 1}` });
-        overrideAudits.push({
-          action: "CREATE", entity: "ReturnCostOverride", entityId: returnId,
-          tenantId, branchId, userId,
-          before: null,
-          after: JSON.stringify({
-            approverUserId: userId, permission: "inventory.return.cost.override",
-            productId: item.productId, unitCost: unitCost.toString(), quantity: item.qty, reason
-          }),
-          ipAddress: "SYNC"
+        const override = await this.addOverrideSalesReturnLayer({
+          tx, tenantId, branchId, returnId, userId, userRole, item, payload, index
         });
+        totalCost = totalCost.plus(override.cost);
+        rows.push(override.row);
+        overrideAudits.push(override.audit);
         continue;
       }
 
@@ -204,7 +216,15 @@ export class ReturnPostingService {
         include: { layer: true },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }]
       });
-      if (!consumptions.length) fail("ORIGINAL_SALE_FIFO_PROVENANCE_MISSING");
+      if (!consumptions.length) {
+        const override = await this.addOverrideSalesReturnLayer({
+          tx, tenantId, branchId, returnId, userId, userRole, item, payload, index
+        });
+        totalCost = totalCost.plus(override.cost);
+        rows.push(override.row);
+        overrideAudits.push(override.audit);
+        continue;
+      }
 
       let remaining = item.qty;
       for (const consumption of consumptions) {
