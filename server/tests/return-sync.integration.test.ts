@@ -222,6 +222,12 @@ definePostgresHttpSuite(
       const varianceLine = linkedJournal?.lines.find((line: any) => line.account.code === "509901");
       expect(Number(varianceLine?.credit)).toBeCloseTo(3, 4);
       expect(Number(varianceLine?.debit)).toBe(0);
+      const [linkedReturnItems, linkedFifoConsumptions] = await Promise.all([
+        ctx.prisma.invoiceItem.findMany({ where: { invoiceId: linkedReturnId, tenantId: ctx.tenantId } }),
+        ctx.prisma.fifoConsumption.findMany({ where: { referenceId: linkedReturnId, referenceType: "RETURN_PURCHASE", tenantId: ctx.tenantId } })
+      ]);
+      expect(linkedFifoConsumptions).toHaveLength(1);
+      expect(linkedFifoConsumptions[0].referenceLineId).toBe(linkedReturnItems[0].id);
       const cogsLine = linkedJournal?.lines.find((line: any) => line.account.code === "501001");
       expect(cogsLine).toBeUndefined();
 
