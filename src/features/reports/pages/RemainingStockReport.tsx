@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useInventory, useUI } from '@/contexts/AppContext';
 import { Badge } from '@/components/shared/SharedUI';
 import ReportPageLayout from '../components/ReportPageLayout';
+import { useReportPdfShare } from '../utils/reportPdfShare';
 import { Package, DollarSign, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
@@ -9,7 +10,7 @@ import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranch
 
 const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
   const { products } = useInventory();
-  const { currency } = useUI();
+  const { currency, addToast } = useUI();
   const branchScope = getReportBranchScope();
   const [searchTerm, setSearchTerm] = useState("");
   const [dateFilter, setDateFilter] = useState({ from: "", to: "", productId: "" });
@@ -51,6 +52,16 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     return Math.round(avg);
   };
 
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير جرد المخزون",
+    columns: ["الصنف", "الرصيد", "التكلفة", "القيمة", "الحالة"],
+    rows: filteredData.map(d => [d.name, d.qty + " " + d.unit, d.cost.toLocaleString(), d.stockValue.toLocaleString(), d.qty <= 0 ? 'منتهي' : d.qty <= d.minLevel ? 'منخفض' : 'سليم']),
+    filename: "InventoryStatusReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    addToast
+  });
+
   return (
     <ReportPageLayout
       title="تقرير جرد المخزون"
@@ -73,6 +84,7 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
         filteredData.map(d => [d.name, d.qty + " " + d.unit, d.cost.toLocaleString(), d.stockValue.toLocaleString(), d.qty <= 0 ? 'منتهي' : d.qty <= d.minLevel ? 'منخفض' : 'سليم']),
         "InventoryStatusReport"
       )}
+      onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
       <div className="flex-1 flex flex-col">
