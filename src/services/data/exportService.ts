@@ -108,6 +108,45 @@ ${invoice.footerNote ? `<footer class="report-footer">${sanitizeHTML(invoice.foo
 </body></html>`;
 }
 
+
+export interface ReportPdfMeta {
+  startDate?: string;
+  endDate?: string;
+  branchName?: string;
+  currency?: string;
+  summaryRows?: Array<[string, string]>;
+}
+
+export type PdfShareResult =
+  | { status: "shared" }
+  | { status: "cancelled" }
+  | { status: "downloaded"; reason: string };
+
+const validatedPdfFiles = new WeakSet<File>();
+
+const downloadPdfFile = (file: File): void => {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const validatePdfFile = async (file: File): Promise<void> => {
+  if (!(file instanceof File) || file.type !== "application/pdf" || !/\.pdf$/i.test(file.name)) {
+    throw new Error("INVALID_PDF_FILE");
+  }
+  if (!validatedPdfFiles.has(file)) {
+    const signature = new TextDecoder().decode(await file.slice(0, 5).arrayBuffer());
+    if (signature !== "%PDF-") throw new Error("INVALID_PDF_SIGNATURE");
+    validatedPdfFiles.add(file);
+  }
+};
+
 /**
  * Export Service - محرك الطباعة والتصدير الموحد المطور (Unified Template Engine)
  */
@@ -220,6 +259,132 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     await db.addAuditLog("SYSTEM", "OTHER", fileName, "تم تصدير تقرير بصيغة Excel (XLS/Spreadsheet)");
+  },
+
+  /**
+   * Create a real, multi-page A4 PDF file. Each bounded HTML page is rasterized
+   * independently so a long report never becomes one oversized canvas.
+   */
+  createPDFFile: async (
+    title: string,
+    columns: string[],
+    rows: any[][],
+    filename: string,
+    meta: ReportPdfMeta = {}
+  ): Promise<File> => {
+    if (typeof document === "undefined" || typeof window === "undefined") {
+      throw new Error("PDF_DOM_UNAVAILABLE");
+    }
+    const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const margin = 10;
+    const maxCanvasWidth = 1600;
+    const maxCanvasHeight = 2400;
+    const sourceRows = Array.isArray(rows) ? rows : [];
+    const chunks: any[][] = [];
+    const initialChunkSize = 14;
+    if (sourceRows.length === 0) chunks.push([]);
+    else for (let i = 0; i < sourceRows.length; i += initialChunkSize) chunks.push(sourceRows.slice(i, i + initialChunkSize));
+    let pageCount = 0;
+
+    const renderChunk = async (chunk: any[][]): Promise<void> => {
+      const root = document.createElement("section");
+      root.setAttribute("dir", "rtl");
+      root.lang = "ar";
+      root.style.cssText = "position:fixed;left:-10000px;top:0;width:900px;max-width:900px;background:#fff;color:#17212b;padding:34px;box-sizing:border-box;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;";
+      const header = '<header style="border-bottom:3px solid #1e4d4d;padding-bottom:16px;margin-bottom:18px;text-align:center">' +
+        '<h1 style="font-size:30px;margin:0 0 12px;font-weight:700">' + sanitizeHTML(title) + '</h1>' +
+        '<div style="font-size:16px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px 24px">' +
+        ((meta.startDate || meta.endDate) ? '<span>الفترة: ' + sanitizeHTML(meta.startDate || "—") + ' إلى ' + sanitizeHTML(meta.endDate || "—") + '</span>' : '') +
+        (meta.branchName ? '<span>الفرع: ' + sanitizeHTML(meta.branchName) + '</span>' : '') +
+        (meta.currency ? '<span>العملة: ' + sanitizeHTML(meta.currency) + '</span>' : '') +
+        '</div></header>';
+      const summary = meta.summaryRows?.length
+        ? '<section style="margin:0 0 18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">' +
+          meta.summaryRows.map(([label,value]) => '<div style="border:1px solid #cbd5e1;padding:9px;border-radius:6px"><strong>' + sanitizeHTML(label) + '</strong><div>' + sanitizeHTML(value) + '</div></div>').join('') +
+          '</section>'
+        : '';
+      const head = '<thead><tr>' + columns.map(column => '<th>' + sanitizeHTML(column) + '</th>').join('') + '</tr></thead>';
+      const body = chunk.length
+        ? '<tbody>' + chunk.map(row => '<tr>' + columns.map((_, index) => '<td>' + sanitizeHTML(row?.[index] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody>'
+        : '<tbody><tr><td colspan="' + Math.max(columns.length,1) + '" style="text-align:center;padding:30px">لا توجد بيانات مسجلة</td></tr></tbody>';
+      root.innerHTML = header + summary + '<table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + '</table>';
+      const style = document.createElement("style");
+      style.textContent = '*{box-sizing:border-box}th,td{border:1px solid #cbd5e1;padding:9px 7px;text-align:right;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}th{background:#e8eeee;font-weight:700}tbody tr:nth-child(even){background:#f8fafc}';
+      root.appendChild(style);
+      document.body.appendChild(root);
+      try {
+        if (document.fonts?.ready) await document.fonts.ready;
+        const measuredHeight = Math.max(root.scrollHeight, root.getBoundingClientRect().height);
+        if (measuredHeight > 1750 && chunk.length > 1) {
+          const middle = Math.ceil(chunk.length / 2);
+          root.remove();
+          await renderChunk(chunk.slice(0, middle));
+          await renderChunk(chunk.slice(middle));
+          return;
+        }
+        const canvas = await html2canvas(root, {
+          scale: 1.25, useCORS: true, logging: false, backgroundColor: "#ffffff",
+          width: 900, windowWidth: 900, windowHeight: Math.min(Math.max(measuredHeight, 900), 1750)
+        });
+        if (!canvas.width || !canvas.height || canvas.width > maxCanvasWidth || canvas.height > maxCanvasHeight) {
+          throw new Error("PDF_CANVAS_DIMENSIONS_EXCEEDED");
+        }
+        const image = canvas.toDataURL("image/jpeg", 0.92);
+        const availableWidth = pageWidth - margin * 2;
+        const availableHeight = pageHeight - margin * 2;
+        const ratio = Math.min(availableWidth / canvas.width, availableHeight / canvas.height);
+        const width = canvas.width * ratio;
+        const height = canvas.height * ratio;
+        if (pageCount > 0) pdf.addPage();
+        pdf.addImage(image, "JPEG", (pageWidth - width) / 2, margin, width, height, undefined, "FAST");
+        pageCount += 1;
+      } finally {
+        root.remove();
+      }
+    };
+
+    for (const chunk of chunks) await renderChunk(chunk);
+    const output = pdf.output("arraybuffer");
+    const fileName = (filename.replace(/\.pdf$/i, "") || "report") + ".pdf";
+    const file = new File([new Uint8Array(output)], fileName, { type: "application/pdf" });
+    const signature = new TextDecoder().decode(await file.slice(0, 5).arrayBuffer());
+    if (signature !== "%PDF-") throw new Error("PDF_GENERATION_INVALID_SIGNATURE");
+    validatedPdfFiles.add(file);
+    await db.addAuditLog("SYSTEM", "OTHER", fileName, "تم إنشاء ملف PDF ثنائي متعدد الصفحات");
+    return file;
+  },
+
+  /**
+   * UI callers should pass a ready File so the native share call remains in
+   * the original user-activation path.
+   */
+  sharePDFFile: async (
+    fileOrBuilder: File | (() => Promise<File>),
+    title: string
+  ): Promise<PdfShareResult> => {
+    const file = typeof fileOrBuilder === "function" ? await fileOrBuilder() : fileOrBuilder;
+    await validatePdfFile(file);
+    const shareNavigator = typeof navigator !== "undefined" ? navigator : undefined;
+    if (shareNavigator && typeof shareNavigator.share === "function" &&
+        typeof shareNavigator.canShare === "function" &&
+        shareNavigator.canShare({ files: [file] })) {
+      try {
+        await shareNavigator.share({ files: [file], title });
+        return { status: "shared" };
+      } catch (error) {
+        const name = (error as any)?.name;
+        if (name === "AbortError") return { status: "cancelled" };
+        if (name === "NotAllowedError") {
+          downloadPdfFile(file);
+          return { status: "downloaded", reason: "USER_ACTIVATION_EXPIRED" };
+        }
+        throw error;
+      }
+    }
+    downloadPdfFile(file);
+    return { status: "downloaded", reason: "FILE_SHARING_UNAVAILABLE" };
   },
 
   /**
