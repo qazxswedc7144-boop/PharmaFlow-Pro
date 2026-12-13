@@ -8,7 +8,7 @@ import { AdjustmentRepository } from './AdjustmentRepository';
 
 const tenantA = 'pr03-tenant-a';
 const branchA = 'pr03-branch-a';
-const invoiceId = 'PR03-SALE-DRAFT';
+let invoiceId = '';
 
 function setSession(tenantId = tenantA, branchId = branchA, permissions: string[] = [
   'sales.invoice.update', 'sales.invoice.delete',
@@ -43,6 +43,7 @@ async function seedDraft(targetInvoice = invoiceId, store: 'invoices' | 'sales' 
 
 describe('PR-03 invoice adjustment tenant/branch isolation and atomicity', () => {
   beforeEach(async () => {
+    invoiceId = `PR03-SALE-DRAFT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     await db.open();
     setSession();
   });
@@ -120,12 +121,13 @@ describe('PR-03 invoice adjustment tenant/branch isolation and atomicity', () =>
   it.each(['POSTED', 'PAID', 'CANCELLED', 'VOID', undefined])(
     'rejects adjustment mutations when invoice status is %s',
     async (status) => {
+      const finalizedInvoiceId = `PR03-FINAL-SALE-${String(status)}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       await (db.sales as any).add({
-        id: 'PR03-FINAL-SALE', SaleID: 'PR03-FINAL-SALE',
+        id: finalizedInvoiceId, SaleID: finalizedInvoiceId,
         status, InvoiceStatus: status, tenantId: tenantA, branchId: branchA
       });
       await expect(AdjustmentRepository.save(
-        adjustment('PR03-FINAL-ADJ', tenantA, branchA, 'PR03-FINAL-SALE') as any
+        adjustment(`PR03-FINAL-ADJ-${String(status)}`, tenantA, branchA, finalizedInvoiceId) as any
       )).rejects.toThrow(/ADJUSTMENT_MUTATION_FORBIDDEN_ON_FINALIZED_INVOICE/);
     }
   );
