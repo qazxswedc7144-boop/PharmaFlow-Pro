@@ -1,6 +1,7 @@
 import { db } from '@/core/db';
 import { ProfitHealth, Sale, Purchase, UnifiedInvoice } from '@/types';
 import { AlertCenter } from '@/services/notifications/AlertCenter';
+import { isInvoiceCancelled } from '@/features/reports/utils/invoiceStatus';
 
 // Adapter to safely map UnifiedInvoice to Sale
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -10,7 +11,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     customerId: inv.partnerId,
     branchId: 'main',
     totalCost: inv.subtotal * 0.7, // COGS estimate
-    InvoiceStatus: inv.documentStatus,
+    InvoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
     finalTotal: inv.finalTotal,
@@ -27,7 +28,7 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
     purchase_id: inv.id,
     supplierId: inv.partnerId,
     supplierName: inv.partnerName,
-    invoiceStatus: inv.documentStatus,
+    invoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     totalAmount: inv.finalTotal,
     status: inv.financialStatus === 'Paid' ? 'PAID' : 'UNPAID',
@@ -45,15 +46,17 @@ export class ProfitHealthAnalyzer {
     const rawPurchases = await db.getPurchases();
     const sales = rawSales.map(mapInvoiceToSale);
     const purchases = rawPurchases.map(mapInvoiceToPurchase);
+    const activeSales = sales.filter(sale => !isInvoiceCancelled(sale));
+    const activePurchases = purchases.filter(purchase => !isInvoiceCancelled(purchase));
     const products = await db.getProducts();
     
     // 1. Gross Profit %
-    const totalSales = sales.reduce((sum, s) => sum + s.finalTotal, 0);
-    const totalCost = sales.reduce((sum, s) => sum + (s.totalCost || 0), 0);
+    const totalSales = activeSales.reduce((sum, s) => sum + s.finalTotal, 0);
+    const totalCost = activeSales.reduce((sum, s) => sum + (s.totalCost || 0), 0);
     const gpPercent = totalSales > 0 ? ((totalSales - totalCost) / totalSales) * 100 : 0;
     
     // 2. Net Movement
-    const totalPurchases = purchases.reduce((sum, p) => sum + p.totalAmount, 0);
+    const totalPurchases = activePurchases.reduce((sum, p) => sum + p.totalAmount, 0);
     const netMovement = totalSales - totalPurchases;
     
     // 3. Inventory Turnover (Simplified)
@@ -72,7 +75,7 @@ export class ProfitHealthAnalyzer {
       
     // 5. Slow Moving Items (No sales in 30 days)
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const recentSales = sales.filter(s => s.date > thirtyDaysAgo);
+    const recentSales = activeSales.filter(s => s.date > thirtyDaysAgo);
     const soldProductIds = new Set(recentSales.flatMap(s => (s.items || []).map(it => it.product_id)));
     const slowMovingItems = products
       .filter(p => (p.stock || p.StockQuantity || 0) > 0 && !soldProductIds.has(p.id))
@@ -80,7 +83,7 @@ export class ProfitHealthAnalyzer {
       .slice(0, 5);
       
     // 6. High Risk Entities
-    const highRiskEntities = sales
+    const highRiskEntities = activeSales
       .filter(s => (s as { riskLevel?: string }).riskLevel === 'HIGH')
       .map(s => ({ id: s.customerId || 'UNKNOWN', name: s.customerId || 'غير معروف', riskScore: (s as { auditScore?: number }).auditScore || 0 }))
       .slice(0, 5);

@@ -160,6 +160,7 @@ jobs:
           src/features/settings/components/tabs/SubscriptionTab.subscription.test.ts
           src/services/saas/subscriptionEntitlementService.test.ts
           src/features/reports/utils/reportBranchScope.test.ts
+          src/features/reports/utils/invoiceStatus.test.ts
           src/features/reports/pages/AdvancedReportsModule.test.tsx
           src/features/reports/utils/reportPdfShare.test.ts
           src/features/reports/utils/reportCalculations.test.ts

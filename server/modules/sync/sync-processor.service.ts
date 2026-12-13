@@ -51,10 +51,13 @@ export class SyncProcessorService {
       "INVOICE:UPDATE": "sales.invoice.update",
       "INVOICE:POST": "sales.invoice.approve",
       "INVOICE:DELETE": "sales.invoice.delete",
+      "INVOICE:CANCEL": "sales.invoice.delete",
       "SALE:CREATE": "sales.invoice.create",
       "SALE:UPDATE": "sales.invoice.update",
       "SALE:POST": "sales.invoice.approve",
       "SALE:DELETE": "sales.invoice.delete",
+      "SALE:CANCEL": "sales.invoice.delete",
+      "PURCHASE:CANCEL": "purchases.invoice.delete",
       "SALES_RETURN:CREATE": "sales.refund",
       "PURCHASE_RETURN:CREATE": "purchases.return.create",
       "PURCHASE:CREATE": "purchases.invoice.create",
@@ -281,7 +284,11 @@ export class SyncProcessorService {
 
       // Per-mutation authorization requires the exact effective permission.
       // Wildcards are never authorization evidence, including for platform identities.
-      if (!effectivePermissions.has(requiredPermission)) {
+      const hasRequiredPermission =
+        entity.toUpperCase() === "INVOICE" && operation.toUpperCase() === "CANCEL"
+          ? effectivePermissions.has("sales.invoice.delete") || effectivePermissions.has("purchases.invoice.delete")
+          : effectivePermissions.has(requiredPermission);
+      if (!hasRequiredPermission) {
         results.push({
           id: mutationId, mutationId, status: "UNAUTHORIZED", success: false,
           errorCode: "PERMISSION_DENIED",
@@ -435,6 +442,39 @@ export class SyncProcessorService {
     const entityId = mutation.entityId || data.id || mutationId;
     const operation = (mutation.operation || "CREATE").toUpperCase();
     const upperEntity = entity.toUpperCase();
+
+    if (["INVOICE", "SALE", "PURCHASE"].includes(upperEntity) && operation === "CANCEL") {
+      const reject = (errorCode: string, message: string): PerMutationResult => ({
+        id: mutationId, mutationId, status: "REJECTED", success: false, errorCode, message
+      });
+      if (!branchId) return reject("INVOICE_BRANCH_REQUIRED", "A trusted branch context is required for invoice cancellation.");
+      if (data.tenantId && data.tenantId !== tenantId) return reject("TENANT_MISMATCH", "Invoice payload tenant does not match the authenticated tenant.");
+      if (data.branchId && data.branchId !== branchId) return reject("BRANCH_MISMATCH", "Invoice payload branch does not match the authenticated branch.");
+      if (data.id && entityId !== data.id) return reject("INVOICE_ENTITY_ID_MISMATCH", "Mutation entityId does not match the invoice identifier.");
+
+      try {
+        const { InvoiceCancellationService } = await import("../accounting/services/invoiceCancellation.service.js");
+        const details = await InvoiceCancellationService.cancel(
+          { tx, tenantId, branchId, userId: params.userId, userRole },
+          { invoiceId: entityId, reason: data.reason || null }
+        );
+        return {
+          id: mutationId, mutationId, status: "SUCCESS", success: true,
+          serverVersion: version + 1, processedAt: new Date().toISOString(),
+          details, effects: details.effects || []
+        };
+      } catch (err: any) {
+        const errorCode = this.extractDomainErrorCode(err) || err?.message || "INVOICE_CANCELLATION_FAILED";
+        throw new SyncMutationRollbackError({
+          id: mutationId,
+          mutationId,
+          status: errorCode === "PERMISSION_DENIED" ? "UNAUTHORIZED" : "REJECTED",
+          success: false,
+          errorCode,
+          message: err?.message || "Invoice cancellation failed"
+        });
+      }
+    }
 
     if (upperEntity === "VOUCHER") {
       const reject = (errorCode: string, message: string): PerMutationResult => ({

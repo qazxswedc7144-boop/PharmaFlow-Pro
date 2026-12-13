@@ -9,6 +9,7 @@ import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
 import { resolveInvoiceItemProductId } from '../utils/reportCalculations';
+import { isInvoiceCancelled, isInvoiceDraft } from '../utils/invoiceStatus';
 
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -18,7 +19,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
     totalCost: inv.totalCost ?? 0,
-    InvoiceStatus: inv.documentStatus,
+    InvoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
     finalTotal: inv.finalTotal,
@@ -47,7 +48,7 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
         let grandTotalSales = 0;
 
         sales.forEach(sale => {
-          if (sale.InvoiceStatus === 'CANCELLED' || sale.InvoiceStatus === 'DRAFT') return;
+          if (isInvoiceCancelled(sale) || isInvoiceDraft(sale)) return;
           
           const saleDate = sale.date || (sale as any).timestamp;
           const matchesFrom = !fromDate || saleDate >= fromDate;

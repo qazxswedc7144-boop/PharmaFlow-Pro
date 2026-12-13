@@ -9,6 +9,7 @@ import {
   scopeAdvancedReportRows
 } from './AdvancedReportsModule';
 import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection } from '../utils/reportCalculations';
+import { isInvoiceCancelled, isInvoiceDraft, isInvoicePosted } from '../utils/invoiceStatus';
 
 const branchScope = { tenantId: 'tenant-A', branchId: 'branch-A', canViewCrossBranch: false };
 
@@ -121,6 +122,20 @@ describe('AdvancedReportsModule strict reporting contract', () => {
     expect(share).not.toHaveBeenCalled();
     expect(addToast).toHaveBeenCalledOnce();
     expect(addToast).toHaveBeenCalledWith('يرجى اختيار أحد الأقسام أولاً للطباعة أو التصدير', 'info');
+  });
+
+  it('treats Invoice.status=CANCELLED as authoritative over a retained POSTED documentStatus', () => {
+    const cancelledSale = { status: 'CANCELLED', documentStatus: 'POSTED', InvoiceStatus: 'POSTED' };
+    const cancelledPurchase = { status: 'CANCELLED', documentStatus: 'POSTED', invoiceStatus: 'POSTED' };
+    const postedSale = { status: 'CONFIRMED', documentStatus: 'POSTED' };
+    const draftInvoice = { status: 'DRAFT', documentStatus: 'ACTIVE' };
+
+    expect(isInvoiceCancelled(cancelledSale)).toBe(true);
+    expect(isInvoiceCancelled(cancelledPurchase)).toBe(true);
+    expect(isInvoicePosted(cancelledSale)).toBe(false);
+    expect(isInvoicePosted(cancelledPurchase)).toBe(false);
+    expect(isInvoicePosted(postedSale)).toBe(true);
+    expect(isInvoiceDraft(draftInvoice)).toBe(true);
   });
 
 });

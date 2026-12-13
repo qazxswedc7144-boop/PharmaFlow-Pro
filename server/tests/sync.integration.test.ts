@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { InvoiceCancellationService } from "../modules/accounting/services/invoiceCancellation.service.js";
 import { randomUUID } from "node:crypto";
 import { definePostgresHttpSuite, request } from "./helpers/postgres-http.integration.helpers.js";
 
@@ -376,7 +378,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     });
 
     const unsupportedOperations = [
-      ["INVOICE", "CANCEL"],
+      ["INVOICE", "ADJUST"],
       ["PURCHASE", "POST"],
       ["JOURNAL_ENTRY", "POST"],
       ["VOUCHER", "POST"],
@@ -838,5 +840,514 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect(await prisma.inventoryBatch.count({ where: { id: tenantBBatch.id, tenantId: ctx.tenantBId } })).toBe(1);
   });
 
+
+
+  async function setupDevice(ctx: any, suffix: string) {
+    const { DeviceService } = await import("../modules/sync/device.service.js");
+    const deviceId = `ci-invoice-cancel-${suffix}-${ctx.suffix}`;
+    await DeviceService.registerDevice({
+      deviceId, deviceName: "CI Invoice Cancellation", tenantId: ctx.tenantAId,
+      branchId: ctx.branchAId, userId: ctx.userAId, appVersion: "ci", schemaVersion: 1
+    });
+    return deviceId;
+  }
+
+  async function createLedgerAccounts(prisma: any, tenantId: string, suffix: string) {
+    const debit = await prisma.account.create({
+      data: { tenantId, code: `CANCEL-D-${suffix}`, name: "Cancellation debit", type: "ASSET", balance: 0 }
+    });
+    const credit = await prisma.account.create({
+      data: { tenantId, code: `CANCEL-C-${suffix}`, name: "Cancellation credit", type: "REVENUE", balance: 0 }
+    });
+    return { debit, credit };
+  }
+
+  async function seedPostedInvoice(ctx: any, kind: "SALE" | "PURCHASE", options: { cash?: boolean; allocation?: boolean } = {}) {
+    const { prisma } = await import("../database/prisma.js");
+    const id = randomUUID();
+    const suffix = id.replace(/-/g, "").slice(0, 10);
+    const amount = kind === "SALE" ? 10 : 6;
+    const qty = kind === "SALE" ? 1 : 2;
+    const unitCost = 3;
+    const customer = kind === "SALE"
+      ? await prisma.customer.create({ data: { tenantId: ctx.tenantAId, name: `Cancel customer ${suffix}`, balance: options.cash ? 0 : amount } })
+      : null;
+    const supplier = kind === "PURCHASE"
+      ? await prisma.supplier.create({ data: { tenantId: ctx.tenantAId, name: `Cancel supplier ${suffix}`, balance: options.cash ? 0 : amount } })
+      : null;
+    const invoice = await prisma.invoice.create({
+      data: {
+        id, tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+        invoiceNumber: `CANCEL-${kind}-${suffix}`, date: new Date(), type: kind,
+        partnerId: customer?.id || supplier?.id || null,
+        partnerType: kind === "SALE" ? "CUSTOMER" : "SUPPLIER",
+        subtotalAmount: amount, totalAmount: amount,
+        paidAmount: options.cash ? amount : 0,
+        paymentStatus: options.cash ? "PAID" : "UNPAID",
+        status: "CONFIRMED", documentStatus: "POSTED"
+      }
+    });
+    const item = await prisma.invoiceItem.create({
+      data: {
+        tenantId: ctx.tenantAId, invoiceId: id, productId: ctx.productAId,
+        qty, price: amount / qty, cost: unitCost, total: amount
+      }
+    });
+    const batch = await prisma.inventoryBatch.create({
+      data: {
+        tenantId: ctx.tenantAId, productId: ctx.productAId,
+        batchNumber: `CANCEL-BATCH-${suffix}`,
+        initialQty: kind === "SALE" ? 5 : qty,
+        stockQuantity: kind === "SALE" ? 4 : qty,
+        cost: unitCost
+      }
+    });
+    const layer = await prisma.inventoryLayer.create({
+      data: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId,
+        batchId: batch.id, batchNumber: batch.batchNumber,
+        sourceReferenceId: kind === "PURCHASE" ? id : `SEED-${suffix}`,
+        sourceReferenceType: "INVOICE", sourceLineId: kind === "PURCHASE" ? item.id : null,
+        sourceKey: `cancel-layer-${suffix}`,
+        quantityInitial: kind === "SALE" ? 5 : qty,
+        quantityRemaining: kind === "SALE" ? 4 : qty,
+        unitCost, expiryDate: new Date(Date.now() + 365 * 86400000)
+      }
+    });
+    const branchStock = await prisma.branchInventory.findUnique({
+      where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } }
+    });
+    if (!branchStock) throw new Error("Test branch inventory fixture is missing");
+    if (kind === "SALE") {
+      await prisma.product.update({ where: { id: ctx.productAId }, data: { stockQuantity: { decrement: 1 } } });
+      await prisma.branchInventory.update({
+        where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } },
+        data: { stockQuantity: { decrement: 1 } }
+      });
+      await prisma.fifoConsumption.create({
+        data: {
+          tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId,
+          layerId: layer.id, referenceId: id, referenceType: "INVOICE", referenceLineId: item.id,
+          quantity: qty, unitCost, totalCost: qty * unitCost,
+          idempotencyKey: `cancel-consumption-${suffix}`
+        }
+      });
+      await prisma.inventoryMovement.create({
+        data: {
+          tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId,
+          batchId: batch.id, qty: -qty, type: "STOCK_OUT", referenceId: id,
+          referenceType: "INVOICE", previousStock: 5, currentStock: 4
+        }
+      });
+    } else {
+      await prisma.product.update({ where: { id: ctx.productAId }, data: { stockQuantity: { increment: qty } } });
+      await prisma.branchInventory.update({
+        where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } },
+        data: { stockQuantity: { increment: qty } }
+      });
+      await prisma.inventoryMovement.create({
+        data: {
+          tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId,
+          batchId: batch.id, qty, type: "STOCK_IN", referenceId: id,
+          referenceType: "INVOICE", previousStock: batch.stockQuantity - qty, currentStock: batch.stockQuantity
+        }
+      });
+    }
+    const accounts = await createLedgerAccounts(prisma, ctx.tenantAId, suffix);
+    const journal = await prisma.journalEntry.create({
+      data: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, date: new Date(),
+        sourceId: id, sourceType: "INVOICE", referenceId: invoice.invoiceNumber,
+        status: "POSTED", debitTotal: amount, creditTotal: amount,
+        description: `Posted ${kind} fixture`
+      }
+    });
+    await prisma.journalLine.createMany({
+      data: [
+        { tenantId: ctx.tenantAId, entryId: journal.id, accountId: accounts.debit.id, debit: amount, credit: 0 },
+        { tenantId: ctx.tenantAId, entryId: journal.id, accountId: accounts.credit.id, debit: 0, credit: amount }
+      ]
+    });
+    await prisma.account.update({ where: { id: accounts.debit.id }, data: { balance: amount } });
+    await prisma.account.update({ where: { id: accounts.credit.id }, data: { balance: -amount } });
+
+    if (options.allocation && customer) {
+      const payment = await prisma.payment.create({
+        data: {
+          tenantId: ctx.tenantAId, branchId: ctx.branchAId, paymentNumber: `ALLOC-${suffix}`,
+          amount: 1, partnerId: customer.id, partnerType: "CUSTOMER",
+          paymentMethod: "CASH", status: "POSTED"
+        }
+      });
+      await prisma.invoicePaymentAllocation.create({
+        data: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, paymentId: payment.id, invoiceId: id, amount: 1, status: "ACTIVE" }
+      });
+    }
+    return { invoice, journal, layer, batch, customer, supplier, item };
+  }
+
+  async function cancel(ctx: any, deviceId: string, invoiceId: string, mutationId = randomUUID(), idempotencyKey = randomUUID()) {
+    return request(ctx, "/api/v1/sync/push", {
+      method: "POST", token: ctx.tokenA,
+      body: {
+        deviceId, branchId: ctx.branchAId, schemaVersion: 1,
+        mutations: [{
+          id: mutationId, entity: "INVOICE", entityId: invoiceId, operation: "CANCEL",
+          payload: { id: invoiceId, tenantId: ctx.tenantAId, branchId: ctx.branchAId, reason: "TDD cancellation" },
+          idempotencyKey, timestamp: Date.now(), version: 1
+        }]
+      }
+    });
+  }
+
+  it("rejects cancellation in a locked cancellation-date period and succeeds after it is reopened", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "period-cancel");
+    const seeded = await seedPostedInvoice(ctx, "SALE");
+    const currentPeriod = await prisma.accountingPeriod.findFirst({
+      where: { tenantId: ctx.tenantAId, clientId: "CI-DEFAULT-A" }
+    });
+    expect(currentPeriod).toBeTruthy();
+    const historicalInvoiceDate = new Date(currentPeriod!.startDate.getTime() - 86_400_000);
+    await prisma.accountingPeriod.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        clientId: `CI-CANCEL-HIST-${ctx.suffix}`,
+        startDate: new Date(historicalInvoiceDate.getTime() - 1_000),
+        endDate: new Date(historicalInvoiceDate.getTime() + 1_000),
+        isLocked: false
+      }
+    });
+    await prisma.invoice.update({
+      where: { id: seeded.invoice.id },
+      data: { date: historicalInvoiceDate }
+    });
+    await prisma.journalEntry.update({
+      where: { id: seeded.journal.id },
+      data: { date: historicalInvoiceDate }
+    });
+
+    const locked = await request(ctx, "/api/accounting/periods/CI-DEFAULT-A/lock", {
+      method: "PATCH",
+      token: ctx.tokenA
+    });
+    expect(locked.status, JSON.stringify(locked.body)).toBe(200);
+
+    try {
+      const rejected = await cancel(ctx, deviceId, seeded.invoice.id);
+      expect(rejected.status).toBe(400);
+      expect(rejected.body.results?.[0]?.errorCode).toBe("ACCOUNTING_PERIOD_LOCKED");
+      expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CONFIRMED");
+      expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(0);
+      expect(await prisma.inventoryMovement.count({
+        where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" }
+      })).toBe(0);
+    } finally {
+      const unlocked = await request(ctx, "/api/accounting/periods/CI-DEFAULT-A/unlock", {
+        method: "PATCH",
+        token: ctx.tokenA
+      });
+      expect(unlocked.status, JSON.stringify(unlocked.body)).toBe(200);
+    }
+
+    const cancellationStartedAt = Date.now();
+    const accepted = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    expect(accepted.body.results?.[0]?.status).toBe("SUCCESS");
+    const reversal = await prisma.journalEntry.findFirst({
+      where: { reversalOfId: seeded.journal.id }
+    });
+    expect(reversal).toBeTruthy();
+    expect(reversal!.date.getTime()).toBeGreaterThanOrEqual(cancellationStartedAt);
+    expect(reversal!.date.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("cancels a POSTED SALE once, reverses FIFO and journal, and preserves original records", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "sale");
+    const seeded = await seedPostedInvoice(ctx, "SALE");
+    const beforeStock = (await prisma.product.findUnique({ where: { id: ctx.productAId } }))!.stockQuantity;
+
+    const response = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.results?.[0]?.status).toBe("SUCCESS");
+
+    const updated = await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } });
+    expect(updated?.status).toBe("CANCELLED");
+    expect(updated?.documentStatus).toBe("POSTED");
+    expect(await prisma.journalEntry.count({ where: { id: seeded.journal.id, status: "REVERSED" } })).toBe(1);
+    const reversal = await prisma.journalEntry.findFirst({ where: { reversalOfId: seeded.journal.id }, include: { lines: true } });
+    expect(reversal).toBeTruthy();
+    expect(Number(reversal?.debitTotal)).toBe(Number(reversal?.creditTotal));
+    expect(reversal?.lines.length).toBe(2);
+    expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE" } })).toBe(1);
+    expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(1);
+    expect((await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))?.quantityRemaining).toBe(5);
+    expect((await prisma.product.findUnique({ where: { id: ctx.productAId } }))?.stockQuantity).toBe(beforeStock + 1);
+    const customerAfterCancellation = await prisma.customer.findUnique({ where: { id: seeded.customer!.id } });
+    expect(Number(customerAfterCancellation?.balance)).toBe(0);
+    const saleAudit = await prisma.auditLog.findFirst({ where: { tenantId: ctx.tenantAId, entity: "Invoice", entityId: seeded.invoice.id }, orderBy: { createdAt: "desc" } });
+    expect(JSON.parse(saleAudit!.after!).partnerReversalAmount).toBe("10");
+    expect(await prisma.fifoConsumption.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE" } })).toBe(1);
+    expect(await prisma.syncEvent.findFirst({
+      where: { tenantId: ctx.tenantAId, entityType: "INVOICE", entityId: seeded.invoice.id, eventType: "CANCEL" }
+    })).toBeTruthy();
+    expect(await prisma.syncEvent.findFirst({
+      where: { tenantId: ctx.tenantAId, entityType: "JOURNAL_ENTRY", entityId: reversal!.id, eventType: "CREATE" }
+    })).toBeTruthy();
+    expect(await prisma.syncEvent.count({
+      where: { tenantId: ctx.tenantAId, entityType: "INVENTORY_MOVEMENT", eventType: "CREATE", payload: { path: ["referenceType"], equals: "INVOICE_CANCELLATION" } }
+    })).toBeGreaterThan(0);
+
+    const replay = await cancel(ctx, deviceId, seeded.invoice.id, randomUUID(), randomUUID());
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    expect(replay.body.results?.[0]?.status).toBe("SUCCESS");
+    expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(1);
+    expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(1);
+  });
+
+  it("cancels a cash SALE for a registered customer without changing customer.balance", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "cash-sale");
+    const seeded = await seedPostedInvoice(ctx, "SALE", { cash: true });
+    expect(Number(seeded.customer?.balance)).toBe(0);
+    const response = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.results?.[0]?.status).toBe("SUCCESS");
+    expect(Number((await prisma.customer.findUnique({ where: { id: seeded.customer!.id } }))?.balance)).toBe(0);
+    expect((await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))?.quantityRemaining).toBe(5);
+    expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(1);
+  });
+
+  it("cancels a POSTED PURCHASE only when its received FIFO layer is still fully available", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "purchase");
+    const seeded = await seedPostedInvoice(ctx, "PURCHASE");
+    const beforeStock = (await prisma.product.findUnique({ where: { id: ctx.productAId } }))!.stockQuantity;
+
+    const response = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.results?.[0]?.status).toBe("SUCCESS");
+    expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CANCELLED");
+    expect((await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))?.quantityRemaining).toBe(0);
+    expect((await prisma.product.findUnique({ where: { id: ctx.productAId } }))?.stockQuantity).toBe(beforeStock - 2);
+    const supplierAfterCancellation = await prisma.supplier.findUnique({ where: { id: seeded.supplier!.id } });
+    expect(Number(supplierAfterCancellation?.balance)).toBe(0);
+    const purchaseAudit = await prisma.auditLog.findFirst({ where: { tenantId: ctx.tenantAId, entity: "Invoice", entityId: seeded.invoice.id }, orderBy: { createdAt: "desc" } });
+    expect(JSON.parse(purchaseAudit!.after!).partnerReversalAmount).toBe("6");
+    expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE" } })).toBe(1);
+    expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(1);
+    expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(1);
+  });
+
+  it("rejects cancellation of a SALE with a posted linked RETURN_SALE without partial writes", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "linked-return");
+    const seeded = await seedPostedInvoice(ctx, "SALE");
+    const returnInvoiceId = randomUUID();
+    const returnSuffix = returnInvoiceId.replace(/-/g, "").slice(0, 10);
+    const returnInvoice = await prisma.invoice.create({
+      data: {
+        id: returnInvoiceId, tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+        invoiceNumber: `RETURN-CANCEL-${returnSuffix}`, type: "RETURN_SALE",
+        partnerId: seeded.customer!.id, partnerType: "CUSTOMER",
+        totalAmount: 10, paidAmount: 0, paymentStatus: "UNPAID",
+        status: "CONFIRMED", documentStatus: "POSTED",
+        items: { create: [{
+          productId: ctx.productAId, qty: 1,
+          price: 10, cost: 3, total: 10,
+          note: `originalSaleId=${seeded.invoice.id}; originalSaleLineId=${seeded.item.id}`
+        }] }
+      },
+      include: { items: true }
+    });
+    const batch = await prisma.inventoryBatch.findUnique({ where: { id: seeded.batch.id } });
+    await prisma.inventoryBatch.update({ where: { id: seeded.batch.id }, data: { stockQuantity: { increment: 1 } } });
+    await prisma.inventoryLayer.update({ where: { id: seeded.layer.id }, data: { quantityRemaining: { increment: 1 } } });
+    await prisma.product.update({ where: { id: ctx.productAId }, data: { stockQuantity: { increment: 1 } } });
+    await prisma.branchInventory.update({
+      where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } },
+      data: { stockQuantity: { increment: 1 } }
+    });
+    await prisma.inventoryLayer.create({
+      data: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId,
+        batchId: seeded.batch.id, batchNumber: seeded.batch.batchNumber,
+        sourceReferenceId: seeded.invoice.id, sourceReferenceType: "RETURN_SALE",
+        sourceLineId: seeded.item.id, sourceKey: `return-layer-${returnSuffix}`,
+        quantityInitial: 1, quantityRemaining: 1, unitCost: 3
+      }
+    });
+    await prisma.inventoryMovement.create({
+      data: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId,
+        batchId: seeded.batch.id, qty: 1, type: "RETURN",
+        referenceId: returnInvoice.id, referenceType: "RETURN_SALE",
+        reason: `مرتجع مبيعات مرتبط بالفاتورة ${seeded.invoice.invoiceNumber}`,
+        previousStock: batch!.stockQuantity, currentStock: batch!.stockQuantity + 1
+      }
+    });
+    const beforeCancelProduct = (await prisma.product.findUnique({ where: { id: ctx.productAId } }))!.stockQuantity;
+    const beforeCancelLayer = (await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))!.quantityRemaining;
+    const beforeCancelBalance = Number((await prisma.customer.findUnique({ where: { id: seeded.customer!.id } }))!.balance);
+    const response = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(response.status).toBe(400);
+    expect(response.body.results?.[0]?.errorCode).toBe("INVOICE_HAS_LINKED_RETURNS");
+    expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CONFIRMED");
+    expect((await prisma.journalEntry.findUnique({ where: { id: seeded.journal.id } }))?.status).toBe("POSTED");
+    expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(0);
+    expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(0);
+    expect((await prisma.product.findUnique({ where: { id: ctx.productAId } }))?.stockQuantity).toBe(beforeCancelProduct);
+    expect((await prisma.inventoryLayer.findUnique({ where: { id: seeded.layer.id } }))?.quantityRemaining).toBe(beforeCancelLayer);
+    expect(Number((await prisma.customer.findUnique({ where: { id: seeded.customer!.id } }))?.balance)).toBe(beforeCancelBalance);
+    expect((await prisma.invoice.findUnique({ where: { id: returnInvoice.id } }))?.status).toBe("CONFIRMED");
+  });
+
+  it("rejects cancellation with an active payment allocation without partial writes", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "allocation");
+    const seeded = await seedPostedInvoice(ctx, "SALE", { allocation: true });
+    const response = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(response.status).toBe(400);
+    expect(response.body.results?.[0]?.errorCode).toBe("INVOICE_HAS_ACTIVE_PAYMENT_ALLOCATIONS");
+    expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CONFIRMED");
+    expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(0);
+    expect(await prisma.inventoryMovement.count({ where: { referenceId: seeded.invoice.id, referenceType: "INVOICE_CANCELLATION" } })).toBe(0);
+    const allocations = await prisma.invoicePaymentAllocation.findMany({
+      where: { tenantId: ctx.tenantAId, invoiceId: seeded.invoice.id },
+      select: { paymentId: true }
+    });
+    await prisma.invoicePaymentAllocation.deleteMany({
+      where: { tenantId: ctx.tenantAId, invoiceId: seeded.invoice.id }
+    });
+    await prisma.payment.deleteMany({
+      where: { tenantId: ctx.tenantAId, id: { in: allocations.map(row => row.paymentId) } }
+    });
+  });
+
+  it("rejects cancellation of a purchase layer already consumed by a later transaction", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "consumed-purchase");
+    const seeded = await seedPostedInvoice(ctx, "PURCHASE");
+    await prisma.inventoryLayer.update({ where: { id: seeded.layer.id }, data: { quantityRemaining: 1 } });
+    const response = await cancel(ctx, deviceId, seeded.invoice.id);
+    expect(response.status).toBe(400);
+    expect(response.body.results?.[0]?.errorCode).toBe("INVOICE_CANCELLATION_INVENTORY_DEPENDENCY");
+    expect((await prisma.invoice.findUnique({ where: { id: seeded.invoice.id } }))?.status).toBe("CONFIRMED");
+    expect(await prisma.journalEntry.count({ where: { reversalOfId: seeded.journal.id } })).toBe(0);
+  });
+
+  it("rejects a cross-tenant invoice cancellation and keeps the invoice unchanged", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await setupDevice(ctx, "cross-tenant");
+    const foreign = await prisma.invoice.create({
+      data: {
+        tenantId: ctx.tenantBId, invoiceNumber: `FOREIGN-CANCEL-${ctx.suffix}`,
+        type: "SALE", status: "CONFIRMED", documentStatus: "POSTED",
+        totalAmount: 10, branchId: ctx.branchBId
+      }
+    });
+    const response = await cancel(ctx, deviceId, foreign.id);
+    expect(response.status).toBe(400);
+    expect(response.body.results?.[0]?.errorCode).toBe("INVOICE_NOT_FOUND_OR_FORBIDDEN");
+    expect((await prisma.invoice.findUnique({ where: { id: foreign.id } }))?.status).toBe("CONFIRMED");
+  });
+
 }, { includeSyncRoutes: true, includeAccountingRoutes: true });
+
+describe("InvoiceCancellationService — unit", () => {
+  function makeDraftInvoiceTx(overrides: Record<string, unknown> = {}) {
+    const invoice = {
+      id: "unit-invoice-1",
+      tenantId: "unit-tenant-1",
+      branchId: "unit-branch-1",
+      type: "SALE",
+      status: "DRAFT",
+      documentStatus: "ACTIVE",
+      date: new Date(),
+      invoiceNumber: "UNIT-INV-1",
+      ...overrides
+    };
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: invoice.id }]),
+      invoice: {
+        findFirst: vi.fn().mockResolvedValue(invoice),
+        update: vi.fn().mockResolvedValue({ ...invoice, status: "CANCELLED" })
+      },
+      invoicePaymentAllocation: { count: vi.fn().mockResolvedValue(0) },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "unit-audit-1" }) }
+    };
+    return { invoice, tx };
+  }
+
+  it("cancels an unposted invoice using trusted tenant and branch scope and writes audit", async () => {
+    const permission = vi.spyOn(AuthorizationService, "can").mockResolvedValue(true);
+    const { invoice, tx } = makeDraftInvoiceTx();
+    try {
+      const result = await InvoiceCancellationService.cancel(
+        { tx: tx as any, tenantId: invoice.tenantId, branchId: invoice.branchId, userId: "unit-user-1", userRole: "ADMIN" },
+        { invoiceId: invoice.id, reason: "unit test" }
+      );
+      expect(result).toMatchObject({ invoiceId: invoice.id, status: "CANCELLED", reversed: false });
+      expect(tx.invoice.update).toHaveBeenCalledWith({
+        where: { id: invoice.id, tenantId: invoice.tenantId },
+        data: { status: "CANCELLED" }
+      });
+      expect(tx.auditLog.create).toHaveBeenCalledOnce();
+      expect(result.effects).toHaveLength(1);
+      expect(permission).toHaveBeenCalledWith(
+        { userId: "unit-user-1", role: "ADMIN", tenantId: invoice.tenantId },
+        "sales.invoice.delete",
+        { tenantId: invoice.tenantId, branchId: invoice.branchId }
+      );
+    } finally {
+      permission.mockRestore();
+    }
+  });
+
+  it("fails closed when the user lacks the type-specific cancellation permission", async () => {
+    const permission = vi.spyOn(AuthorizationService, "can").mockResolvedValue(false);
+    const { invoice, tx } = makeDraftInvoiceTx({ type: "PURCHASE", partnerType: "SUPPLIER" });
+    try {
+      await expect(InvoiceCancellationService.cancel(
+        { tx: tx as any, tenantId: invoice.tenantId, branchId: invoice.branchId, userId: "unit-user-2", userRole: "CASHIER" },
+        { invoiceId: invoice.id }
+      )).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+      expect(permission).toHaveBeenCalledWith(
+        { userId: "unit-user-2", role: "CASHIER", tenantId: invoice.tenantId },
+        "purchases.invoice.delete",
+        { tenantId: invoice.tenantId, branchId: invoice.branchId }
+      );
+      expect(tx.invoice.update).not.toHaveBeenCalled();
+      expect(tx.auditLog.create).not.toHaveBeenCalled();
+    } finally {
+      permission.mockRestore();
+    }
+  });
+
+  it("rejects a branch-scoped lookup that cannot find the invoice in the trusted branch", async () => {
+    const permission = vi.spyOn(AuthorizationService, "can");
+    const { invoice, tx } = makeDraftInvoiceTx();
+    tx.$queryRaw.mockResolvedValue([]);
+    try {
+      await expect(InvoiceCancellationService.cancel(
+        { tx: tx as any, tenantId: invoice.tenantId, branchId: "other-branch", userId: "unit-user-3", userRole: "ADMIN" },
+        { invoiceId: invoice.id }
+      )).rejects.toMatchObject({ code: "INVOICE_NOT_FOUND_OR_FORBIDDEN" });
+      expect(tx.invoice.findFirst).not.toHaveBeenCalled();
+      expect(permission).not.toHaveBeenCalled();
+      expect(tx.invoice.update).not.toHaveBeenCalled();
+    } finally {
+      permission.mockRestore();
+    }
+  });
+});
 
