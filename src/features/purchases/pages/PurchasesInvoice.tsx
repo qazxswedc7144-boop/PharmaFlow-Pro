@@ -770,6 +770,7 @@ const existingItemIndex = items.findIndex(i =>
         }}
         onAdd={(item: any) => handleAddItem(item)}
         mode="purchase"
+        isReturnMode={Boolean(header.isReturn)}
         invoiceItems={items}
         initialData={editingItem ? {
           id: editingItem.id,
