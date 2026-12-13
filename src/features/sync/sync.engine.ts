@@ -8,7 +8,7 @@ import { LocalSyncQueueItem, SYNC_PROTOCOL_VERSION, CLIENT_VERSION } from './syn
 import { SYNC_CONFIG } from './sync.constants';
 import { PharmaFlowDexieExtension } from './sync.queue';
 import { getSyncActions } from './sync.events';
-import { getCurrentUserSession, db as defaultDb } from '@/core/db';
+import { getCurrentUserSession, getTrustedSyncOwner, db as defaultDb } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { SyncLockManager } from './sync.lock';
 import { DeviceManager } from './device.manager';
@@ -81,6 +81,9 @@ export class DistributedSyncEngine {
   private timerId: any = null;
   private recoveryDebounceTimer: any = null;
   private activeSyncPromise: Promise<void> | null = null;
+  private handleSyncWakeup = (): void => {
+    if (this.timerId) this.requestSync().catch(() => {});
+  };
   
   private lastPulledCursor: number = 0;
   private lastSyncTimestamp: number = 0;
@@ -156,6 +159,7 @@ export class DistributedSyncEngine {
       window.addEventListener('online', this.handleNetworkChange);
       window.addEventListener('offline', this.handleNetworkChange);
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
+      window.addEventListener('SYNC_WAKEUP', this.handleSyncWakeup);
     }
 
     this.timerId = setInterval(() => {
@@ -183,6 +187,7 @@ export class DistributedSyncEngine {
       window.removeEventListener('online', this.handleNetworkChange);
       window.removeEventListener('offline', this.handleNetworkChange);
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+      window.removeEventListener('SYNC_WAKEUP', this.handleSyncWakeup);
     }
 
     this.updateState('STOPPED');
@@ -281,6 +286,82 @@ export class DistributedSyncEngine {
   /**
    * Generates a deterministic Idempotency Key based on entity context
    */
+  /**
+   * Atomically purges permanently failed mutations owned by the current trusted session.
+   * Only FAILED outbox + FAILED/REJECTED queue pairs are eligible; all other states fail closed.
+   */
+  public async purgePermanentlyFailedMutations(): Promise<{ deletedOutboxCount: number; deletedQueueCount: number }> {
+    const initialOwner = getTrustedSyncOwner();
+    if (!initialOwner?.tenantId || !initialOwner?.userId) throw new Error('FAIL_CLOSED: Trusted sync owner is required.');
+    const owner = { tenantId: initialOwner.tenantId, userId: initialOwner.userId, branchId: initialOwner.branchId || null };
+    const assertOwner = (): void => {
+      const current = getTrustedSyncOwner();
+      const session = getCurrentUserSession();
+      if (!current || current.tenantId !== owner.tenantId || current.userId !== owner.userId ||
+          (current.branchId || null) !== owner.branchId || session.tenantId !== owner.tenantId ||
+          session.userId !== owner.userId || (session.branchId || null) !== owner.branchId) {
+        throw new Error('FAIL_CLOSED: Trusted sync owner or branch context changed during purge.');
+      }
+    };
+    const outbox = (this.db as any).outbox;
+    const queue = (this.db as any).syncQueue;
+    const audit = (this.db as any).integrity_audit_logs;
+    if (!outbox?.schema || !queue?.schema || !audit?.schema) throw new Error('FAIL_CLOSED: Required sync/audit tables unavailable.');
+
+    return (this.db as any).transaction('rw', outbox, queue, audit, async () => {
+      assertOwner();
+      const failedOutbox = await outbox.where('status').anyOf('FAILED', 'failed')
+        .and((row: any) => row.tenantId === owner.tenantId && row.userId === owner.userId &&
+          (row.branchId || null) === owner.branchId).toArray();
+      const pairs: Array<{ outboxRow: any; queueRow: any }> = [];
+      const seen = new Set<string>();
+      for (const outboxRow of failedOutbox) {
+        assertOwner();
+        if (!outboxRow.mutationId || outboxRow.tenantId !== owner.tenantId ||
+            outboxRow.userId !== owner.userId || (outboxRow.branchId || null) !== owner.branchId) {
+          throw new Error('FAIL_CLOSED: Failed outbox row has incomplete ownership.');
+        }
+        const related = await queue.where('mutationId').equals(outboxRow.mutationId).toArray();
+        if (related.length !== 1) throw new Error('FAIL_CLOSED: Missing or ambiguous queue pair.');
+        const queueRow = related[0];
+        const status = String(queueRow.syncStatus || '').toUpperCase();
+        if (queueRow.tenantId !== owner.tenantId || queueRow.userId !== owner.userId ||
+            (queueRow.branchId || null) !== owner.branchId || queueRow.mutationId !== outboxRow.mutationId ||
+            !['FAILED', 'REJECTED'].includes(status)) {
+          throw new Error('FAIL_CLOSED: Queue pair is unowned, mismatched, active, or has unknown status.');
+        }
+        if (seen.has(outboxRow.mutationId)) throw new Error('FAIL_CLOSED: Duplicate mutation pair.');
+        seen.add(outboxRow.mutationId);
+        pairs.push({ outboxRow, queueRow });
+      }
+      if (!pairs.length) {
+        assertOwner();
+        return { deletedOutboxCount: 0, deletedQueueCount: 0 };
+      }
+      let deletedOutboxCount = 0;
+      let deletedQueueCount = 0;
+      for (const pair of pairs) {
+        assertOwner();
+        await queue.delete(pair.queueRow.id);
+        assertOwner();
+        deletedQueueCount++;
+        await outbox.delete(pair.outboxRow.id);
+        assertOwner();
+        deletedOutboxCount++;
+      }
+      assertOwner();
+      const operationId = createMutationId();
+      await audit.add({
+        id: operationId, operationId, idempotencyKey: operationId,
+        fingerprint: `sync-purge:${owner.tenantId}:${owner.userId}:${pairs.length}`,
+        tenantId: owner.tenantId, branchId: owner.branchId,
+        status: 'COMPLETED', startedAt: new Date().toISOString(),
+      });
+      assertOwner();
+      return { deletedOutboxCount, deletedQueueCount };
+    });
+  }
+
   public generateIdempotencyKey(entityType: string, entityId: string, mutationType: string, version: number, branchId: string): string {
     return `${entityType}:${entityId}:${mutationType}:${version}:${branchId}`;
   }
