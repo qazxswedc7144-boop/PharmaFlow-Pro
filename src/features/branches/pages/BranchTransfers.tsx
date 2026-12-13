@@ -1,6 +1,6 @@
 // src/features/branches/pages/BranchTransfers.tsx
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeftRight,
   Clock3,
@@ -23,6 +23,7 @@ import { Branch, TransferStatus } from '@/types';
 import { useUI } from '@/contexts/AppContext';
 import { authService } from '@features/auth/services/authService';
 import { BackButton } from '@/components/shared/BackButton';
+import { Modal, Button } from '@/components/shared/SharedUI';
 
 interface TransferItemDraft {
   productId: string;
@@ -60,6 +61,9 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
   const [transfers, setTransfers] = useState<any[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedTransferDetails, setSelectedTransferDetails] = useState<{ transfer: any; items: any[] } | null>(null);
+  const [pendingCancellation, setPendingCancellation] = useState<{ id: string; status: TransferStatus } | null>(null);
+  const [updatingTransferId, setUpdatingTransferId] = useState<string | null>(null);
+  const cancellationLockRef = useRef<string | null>(null);
 
   // 1. Initial Data Fetch
   const loadInitialData = async () => {
@@ -242,21 +246,33 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
   };
 
   // Status transitions
-  const handleUpdateStatus = async (transferId: string, newStatus: TransferStatus) => {
+  const handleUpdateStatus = async (transferId: string, newStatus: TransferStatus): Promise<boolean> => {
     try {
       const user = authService.getCurrentUser();
       const username = user?.User_Name || user?.User_Email || 'المسؤول';
       await BranchService.updateTransferStatus(transferId, newStatus, username);
       addToast(`تم تحديث حالة التحويل إلى [${getStatusLabel(newStatus)}] بنجاح`, 'success');
       await loadTransfersList();
-      if (sourceBranch) {
-        await loadSourceBranchInventory(sourceBranch);
-      }
-      if (selectedTransferDetails?.transfer?.id === transferId) {
-        handleViewDetails(transferId);
-      }
+      if (sourceBranch) await loadSourceBranchInventory(sourceBranch);
+      if (selectedTransferDetails?.transfer?.id === transferId) await handleViewDetails(transferId);
+      return true;
     } catch (err: any) {
       addToast(err.message || 'فشل تحديث حالة التحويل', 'error');
+      return false;
+    }
+  };
+
+  const confirmCancellation = async () => {
+    const pending = pendingCancellation;
+    if (!pending || cancellationLockRef.current === pending.id) return;
+    cancellationLockRef.current = pending.id;
+    setUpdatingTransferId(pending.id);
+    try {
+      const succeeded = await handleUpdateStatus(pending.id, 'CANCELLED');
+      if (succeeded) setPendingCancellation(null);
+    } finally {
+      cancellationLockRef.current = null;
+      setUpdatingTransferId(null);
     }
   };
 
@@ -663,6 +679,7 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                   <div className="flex flex-wrap items-center gap-2 w-full md:w-auto pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
                     <button
                       onClick={() => handleViewDetails(transfer.id)}
+                      disabled={updatingTransferId === transfer.id}
                       className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
                     >
                       <Eye size={14} />
@@ -679,7 +696,8 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                           <span>اعتماد</span>
                         </button>
                         <button
-                          onClick={() => handleUpdateStatus(transfer.id, 'CANCELLED')}
+                          onClick={() => setPendingCancellation({ id: transfer.id, status: transfer.status })}
+                          disabled={updatingTransferId === transfer.id}
                           className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs rounded-xl transition-all cursor-pointer"
                         >
                           إلغاء
@@ -697,7 +715,8 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                           <span>شحن الأصناف</span>
                         </button>
                         <button
-                          onClick={() => handleUpdateStatus(transfer.id, 'CANCELLED')}
+                          onClick={() => setPendingCancellation({ id: transfer.id, status: transfer.status })}
+                          disabled={updatingTransferId === transfer.id}
                           className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs rounded-xl transition-all cursor-pointer"
                         >
                           إلغاء
@@ -715,7 +734,8 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                           <span>استلام وتسوية</span>
                         </button>
                         <button
-                          onClick={() => handleUpdateStatus(transfer.id, 'CANCELLED')}
+                          onClick={() => setPendingCancellation({ id: transfer.id, status: transfer.status })}
+                          disabled={updatingTransferId === transfer.id}
                           className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs rounded-xl transition-all cursor-pointer"
                         >
                           إلغاء وإرجاع
@@ -729,6 +749,29 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
           )}
         </div>
       )}
+
+      <Modal
+        isOpen={!!pendingCancellation}
+        onClose={() => { if (!updatingTransferId) setPendingCancellation(null); }}
+        title="تأكيد إلغاء التحويل"
+        maxWidth="sm:max-w-md"
+      >
+        {pendingCancellation && (
+          <div dir="rtl" className="space-y-4 text-sm">
+            <p>هل تريد إلغاء التحويل رقم <b>{pendingCancellation.id}</b>؟</p>
+            <p>الحالة الحالية: <b>{getStatusLabel(pendingCancellation.status)}</b></p>
+            {pendingCancellation.status === 'IN_TRANSIT' && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-800 font-bold">
+                تنبيه: إلغاء الشحنة وإرجاع الكميات المشحونة إلى مخزون الفرع المصدر سيتم عبر مسار التحويل المعتمد.
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="neutral" size="sm" onClick={() => setPendingCancellation(null)} disabled={!!updatingTransferId}>تراجع</Button>
+              <Button variant="danger" size="sm" onClick={confirmCancellation} isLoading={updatingTransferId === pendingCancellation.id} disabled={!!updatingTransferId}>تأكيد الإلغاء</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Details Modal */}
       <AnimatePresence>
