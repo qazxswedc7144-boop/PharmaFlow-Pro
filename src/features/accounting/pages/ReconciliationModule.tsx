@@ -51,9 +51,7 @@ export const ReconciliationModule: React.FC<ReconciliationModuleProps> = ({ onNa
   const navigateToSource = () => {
     if (!selectedItem || !['inventory-audit', 'branch-transfers'].includes(selectedItem.route)) return;
     setSelectedItem(null);
-    onNavigate?.(selectedItem.route, selectedItem.type === 'INVENTORY'
-      ? { id: selectedItem.sourceId, from: 'reconciliation' }
-      : { id: selectedItem.sourceId, from: 'reconciliation' });
+    onNavigate?.(selectedItem.route);
   };
 
   const statusLabel = (status: ReconciliationItem['status']) =>

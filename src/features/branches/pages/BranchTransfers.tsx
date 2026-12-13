@@ -690,6 +690,7 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                       <>
                         <button
                           onClick={() => handleUpdateStatus(transfer.id, 'APPROVED')}
+                          disabled={updatingTransferId === transfer.id}
                           className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
                         >
                           <CheckCircle2 size={14} />
@@ -709,6 +710,7 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                       <>
                         <button
                           onClick={() => handleUpdateStatus(transfer.id, 'IN_TRANSIT')}
+                          disabled={updatingTransferId === transfer.id}
                           className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
                         >
                           <Truck size={14} />
@@ -728,6 +730,7 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                       <>
                         <button
                           onClick={() => handleUpdateStatus(transfer.id, 'RECEIVED')}
+                          disabled={updatingTransferId === transfer.id}
                           className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
                         >
                           <CheckCircle2 size={14} />
