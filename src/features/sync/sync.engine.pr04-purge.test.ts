@@ -49,6 +49,7 @@ describe('PR-04 permanently failed outbox purge', () => {
   afterEach(async () => {
     engine?.stop();
     if (database?.isOpen()) database.close();
+    vi.unstubAllGlobals();
     auth.getOwner.mockReset().mockImplementation(() => ({ ...auth.owner }));
     auth.getSession.mockReset().mockImplementation(() => ({ ...auth.owner }));
   });
@@ -87,7 +88,7 @@ describe('PR-04 permanently failed outbox purge', () => {
     await openDb();
     await database.table('outbox').add(outboxRow('m-audit', 'FAILED'));
     await database.table('syncQueue').add(queueRow('m-audit', 'FAILED'));
-    const add = vi.spyOn(database.table('integrity_audit_logs'), 'add').mockRejectedValueOnce(new Error('AUDIT_WRITE_FAILED'));
+    const add = vi.spyOn((database as any).integrity_audit_logs, 'add').mockRejectedValueOnce(new Error('AUDIT_WRITE_FAILED'));
     await expect((engine as any).purgePermanentlyFailedMutations()).rejects.toThrow('AUDIT_WRITE_FAILED');
     expect(await database.table('outbox').count()).toBe(1);
     expect(await database.table('syncQueue').count()).toBe(1);
@@ -106,11 +107,13 @@ describe('PR-04 permanently failed outbox purge', () => {
   });
 
   it('wakes the sync engine on SYNC_WAKEUP and removes the listener on stop', () => {
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('document', new EventTarget());
     engine = new DistributedSyncEngine();
     const request = vi.spyOn(engine, 'requestSync').mockResolvedValue(undefined);
     engine.start();
     request.mockClear();
-    window.dispatchEvent(new CustomEvent('SYNC_WAKEUP'));
+    window.dispatchEvent(new Event('SYNC_WAKEUP'));
     expect(request).toHaveBeenCalledTimes(1);
     engine.stop();
     request.mockClear();
