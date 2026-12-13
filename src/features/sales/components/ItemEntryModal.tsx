@@ -11,6 +11,7 @@ import { priceIntelligenceService } from '@/features/inventory/services/priceInt
 import { useToast } from '@/hooks/useToast';
 import { getItemEntryModalSessionKey, shouldInitializeItemEntryModal } from './itemEntryModalLifecycle';
 import { getProjectedAutocompleteStock } from '@features/inventory/utils/projectedAutocompleteStock';
+import { resolveLiveStockForProducts } from '@features/inventory/utils/resolveLiveStockForProducts';
 import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPurchaseProduct';
 import { formatProductRegistrationError } from './productRegistrationError';
 import { findExistingProductByName } from './productLookup';
@@ -49,7 +50,7 @@ interface ItemEntryModalProps {
   mode: 'purchase' | 'sale';
   isReturnMode?: boolean;
   customerId?: string;
-  invoiceItems?: Array<{ productId?: string; product_id?: string; qty?: number | string; quantity?: number | string }>;
+  invoiceItems?: Array<{ id?: string; productId?: string; product_id?: string; qty?: number | string; quantity?: number | string }>;
   initialData?: {
     id?: string;
     name?: string;
@@ -74,6 +75,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const [categoryName, setCategoryName] = useState<string>('');
   const [showSearchDropdown, setShowSearchDropdown] = useState<boolean>(false);
   const [filteredProducts, setFilteredProducts] = useState<ProductItem[]>([]);
+  const [liveStockByProduct, setLiveStockByProduct] = useState<Record<string, number>>({});
   const [isConfirmNewProductOpen, setIsConfirmNewProductOpen] = useState<boolean>(false);
   const [isConfirmedNewProduct, setIsConfirmedNewProduct] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -97,6 +99,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const noteInputRef = useRef<HTMLInputElement>(null);
   const categoryInputRef = useRef<HTMLSelectElement>(null);
   const requestIdRef = useRef<number>(0); // منع تسابق طلبات بيانات الصنف
+  const searchRequestIdRef = useRef<number>(0);
   const manualPriceEditedRef = useRef<boolean>(false); // حماية السعر الذي أدخله المستخدم من التحميلات المتأخرة
   const modalWasOpenRef = useRef(false);
   const initializedSessionKeyRef = useRef<string | null>(null);
@@ -205,111 +208,65 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     return savedProductId;
   }, []);
 
-  // Load live stock, expiry, and price intelligence for the selected product
+  // Load one branch-scoped live stock snapshot, plus expiry and price intelligence.
   const loadProductIntelligence = useCallback(async (prodId: string, currentProd?: ProductItem) => {
     if (!prodId) return;
     const currentRequestId = ++requestIdRef.current;
     try {
-      // 1. Read FIFO layers through their declared Dexie indexes.
-      // FIFOEngine writes item_id + quantity_remaining; legacy rows may use productId.
       const prod = currentProd || (await db.products.get(prodId)) as ProductItem;
-      const [itemIdLayers, productIdLayers, batchRecords] = await Promise.all([
+      const liveStock = await resolveLiveStockForProducts(
+        [{ ...(prod || { id: prodId }), id: prodId }],
+        mode
+      );
+      if (currentRequestId !== requestIdRef.current) return;
+      setAvailableStock(liveStock[prodId] ?? 0);
+
+      // Keep the existing earliest-expiry behavior without deriving stock a second time.
+      const [itemIdLayers, productIdLayers] = await Promise.all([
         db.inventory_layers.where('item_id').equals(prodId).toArray(),
-        db.inventory_layers.where('productId').equals(prodId).toArray(),
-        mode === 'sale' ? db.medicineBatches.where('productId').equals(prodId).toArray() : Promise.resolve([])
+        db.inventory_layers.where('productId').equals(prodId).toArray()
       ]);
-      const layersById = new Map<string, any>();
+      const { tenantId, branchId } = getCurrentUserSession();
+      const seenLayers = new Map<string, any>();
       [...itemIdLayers, ...productIdLayers].forEach((layer: any) => {
-        layersById.set(String(layer.id || JSON.stringify(layer)), layer);
+        if ((layer.tenantId || layer.tenant_id) !== tenantId) return;
+        if ((layer.branchId || layer.branch_id) !== branchId) return;
+        const key = String(layer.id || JSON.stringify(layer));
+        seenLayers.set(key, layer);
       });
-      const layers = Array.from(layersById.values());
-      const currentScope = getCurrentUserSession();
-      const tenantId = currentScope.tenantId;
-      const branchId = currentScope.branchId;
-      const tenantLayers = layers.filter((layer: any) => (
-        tenantId && (layer.tenantId || layer.tenant_id) === tenantId
-      ));
-      const tenantBatches = batchRecords.filter((batch: any) => (
-        tenantId && (batch.tenantId || batch.tenant_id) === tenantId
-      ));
-      const ownedBatches = tenantBatches.filter((batch: any) => {
-        const batchBranchId = batch.branchId || batch.branch_id;
-        return !branchId || !batchBranchId || batchBranchId === branchId;
+      const activeLayers = Array.from(seenLayers.values()).filter((layer: any) => {
+        const quantity = Number(layer.quantity_remaining ?? layer.quantityRemaining ?? layer.remaining_qty ?? layer.remainingQty ?? 0);
+        if (!Number.isFinite(quantity) || quantity <= 0) return false;
+        const expiry = layer.expiry_date || layer.expiryDate;
+        return mode !== 'sale' || !getExpiryStatus(expiry).isExpired;
       });
-      const positiveLayers = tenantLayers.filter((layer: any) => {
-        const quantity = Number(
-          layer.quantity_remaining ?? layer.quantityRemaining ??
-          layer.remaining_qty ?? layer.remainingQty ?? 0
-        );
-        return Number.isFinite(quantity) && quantity > 0;
-      });
-      let activeLayers = mode === 'sale'
-        ? positiveLayers.filter((layer: any) => {
-            const expiry = layer.expiry_date || layer.expiryDate;
-            return !getExpiryStatus(expiry).isExpired;
-          })
-        : positiveLayers;
-
-      // FIFO layers cap the balance; medicineBatches supplies batch expiry and
-      // sellable batch quantity. Never fall back to product master stock in sales.
-      let stock = mode === 'sale'
-        ? getSellableLayerQuantity(tenantLayers, ownedBatches, tenantBatches.length > 0, prod?.ExpiryDate || prod?.Expiry_Date || prod?.expiryDate)
-        : (prod?.StockQuantity ?? prod?.stock ?? 0);
-
-      if (mode !== 'sale' && activeLayers.length > 0) {
-        const layerStock = activeLayers.reduce((sum: number, layer: any) => (
-          sum + Number(
-            layer.quantity_remaining ?? layer.quantityRemaining ??
-            layer.remaining_qty ?? layer.remainingQty ?? 0
-          )
-        ), 0);
-        if (layerStock > 0) stock = layerStock;
-      }
 
       if (activeLayers.length > 0) {
-        // Find earliest expiry date among active valid batches
-        const sortedBatches = [...activeLayers].sort((a: any, b: any) => {
-          const d1 = new Date(a.expiry_date || a.expiryDate || '9999-12-31').getTime();
-          const d2 = new Date(b.expiry_date || b.expiryDate || '9999-12-31').getTime();
-          return d1 - d2;
-        });
-        const earliestBatch = sortedBatches[0];
-        if (earliestBatch && (earliestBatch.expiry_date || earliestBatch.expiryDate)) {
-          setTempExpiry(normalizeToISODate(earliestBatch.expiry_date || earliestBatch.expiryDate));
+        const earliest = [...activeLayers].sort((a: any, b: any) => {
+          const left = new Date(a.expiry_date || a.expiryDate || '9999-12-31').getTime();
+          const right = new Date(b.expiry_date || b.expiryDate || '9999-12-31').getTime();
+          return left - right;
+        })[0];
+        if (earliest?.expiry_date || earliest?.expiryDate) {
+          setTempExpiry(normalizeToISODate(earliest.expiry_date || earliest.expiryDate));
         }
-      } else if (prod?.ExpiryDate || prod?.expiryDate) {
-        const pExp = prod.ExpiryDate || prod.expiryDate;
-        if (mode === 'sale' && getExpiryStatus(pExp).isExpired) {
-          stock = 0;
-          setTempExpiry(normalizeToISODate(pExp));
-        } else {
-          setTempExpiry(normalizeToISODate(pExp));
-        }
+      } else if (prod?.ExpiryDate || prod?.Expiry_Date || prod?.expiryDate) {
+        const expiry = prod.ExpiryDate || prod.Expiry_Date || prod.expiryDate;
+        setTempExpiry(normalizeToISODate(expiry));
       }
 
-      // ✅ التحقق من أن هذا الطلب هو الأحدث قبل تحديث الشاشة
-if (currentRequestId !== requestIdRef.current) return;
-
-setAvailableStock(stock);
-
-// 2. Fetch last actual selling price / price intelligence
-if (mode === 'sale') {
-  const suggested = await priceIntelligenceService.getSuggestedPrice(prodId, 'SALE');
-  
-  // ✅ التحقق مرة أخرى بعد الانتظار (لأن جلب السعر قد يستغرق وقتاً)
-  if (currentRequestId !== requestIdRef.current) return;
-
-  if (suggested?.suggestedPrice && suggested.suggestedPrice > 0) {
-    setLastSellingPriceSuggestion(suggested.suggestedPrice);
-    setPriceInsight(suggested.insight || `آخر سعر بيع: ${suggested.suggestedPrice} ${currency}`);
-  }
-  // The posting workflow uses products.price as the authoritative amount.
-  // Keep the preview aligned; intelligence suggestions remain informational only.
-  const authoritativePrice = (prod as any)?.price;
-  if (authoritativePrice !== undefined && authoritativePrice !== null && !manualPriceEditedRef.current) {
-    setTempPrice(authoritativePrice);
-  }
-}
+      if (mode === 'sale') {
+        const suggested = await priceIntelligenceService.getSuggestedPrice(prodId, 'SALE');
+        if (currentRequestId !== requestIdRef.current) return;
+        if (suggested?.suggestedPrice && suggested.suggestedPrice > 0) {
+          setLastSellingPriceSuggestion(suggested.suggestedPrice);
+          setPriceInsight(suggested.insight || `آخر سعر بيع: ${suggested.suggestedPrice} ${currency}`);
+        }
+        const authoritativePrice = (prod as any)?.price;
+        if (authoritativePrice !== undefined && authoritativePrice !== null && !manualPriceEditedRef.current) {
+          setTempPrice(authoritativePrice);
+        }
+      }
     } catch (err) {
       console.warn('[ItemEntryModal] Failed to fetch product intelligence:', err);
     }
@@ -414,108 +371,65 @@ if (mode === 'sale') {
     setPriceInsight('');
       setSelectedProductId(null);
   setFilteredProducts([]);
+  setLiveStockByProduct({});
   setShowSearchDropdown(false);
 };
   resetFormRef.current = resetForm;
 
   useEffect(() => {
+    const currentSearchRequestId = ++searchRequestIdRef.current;
     const timer = setTimeout(async () => {
-      if (manualItemName.length > 1) {
-        const nameResults = await db.products
-          .where('Name')
-          .startsWithIgnoreCase(manualItemName)
-          .limit(20)
-          .toArray();
+      if (manualItemName.length <= 1) {
+        setFilteredProducts([]);
+        setLiveStockByProduct({});
+        return;
+      }
 
-        const barcodeResults = await db.products
-          .where('barcode')
-          .equals(manualItemName)
-          .limit(20)
-          .toArray();
-
-        const nameLowerResults = await db.products
-          .where('name')
-          .startsWithIgnoreCase(manualItemName)
-          .limit(20)
-          .toArray();
+      try {
+        const [nameResults, barcodeResults, nameLowerResults] = await Promise.all([
+          db.products.where('Name').startsWithIgnoreCase(manualItemName).limit(20).toArray(),
+          db.products.where('barcode').equals(manualItemName).limit(20).toArray(),
+          db.products.where('name').startsWithIgnoreCase(manualItemName).limit(20).toArray()
+        ]);
+        if (currentSearchRequestId !== searchRequestIdRef.current) return;
 
         const combinedMap = new Map<string, any>();
-        [...nameResults, ...barcodeResults, ...nameLowerResults].forEach(p => {
-          if (p && (p.id || p.ProductID)) {
-            combinedMap.set(p.id || p.ProductID, p);
+        [...nameResults, ...barcodeResults, ...nameLowerResults].forEach(product => {
+          if (product && (product.id || product.ProductID)) {
+            combinedMap.set(String(product.id || product.ProductID), {
+              ...product,
+              id: String(product.id || product.ProductID),
+              Name: product.Name || product.name || ''
+            });
           }
         });
-        let results = Array.from(combinedMap.values());
 
-        if (mode === 'sale' && !isReturnMode && results.length > 0) {
-          const productIds = results.map((product: any) => product.id || product.ProductID).filter(Boolean);
-          const [itemIdLayers, productIdLayers, allBatchRecords] = await Promise.all([
-            db.inventory_layers.where('item_id').anyOf(productIds).toArray(),
-            db.inventory_layers.where('productId').anyOf(productIds).toArray(),
-            db.medicineBatches.where('productId').anyOf(productIds).toArray()
-          ]);
-          const currentScope = getCurrentUserSession();
-          const tenantId = currentScope.tenantId;
-          const branchId = currentScope.branchId;
-          const tenantLayers = new Map<string, any[]>();
-          const tenantLayerIds = new Map<string, any>();
-          [...itemIdLayers, ...productIdLayers].forEach((layer: any) => {
-            if (!tenantId || (layer.tenantId || layer.tenant_id) !== tenantId) return;
-            tenantLayerIds.set(String(layer.id || JSON.stringify(layer)), layer);
-          });
-          Array.from(tenantLayerIds.values()).forEach((layer: any) => {
-            const productId = String(layer.item_id || layer.product_id || layer.productId || '');
-            if (!productIds.includes(productId)) return;
-            const current = tenantLayers.get(productId) || [];
-            current.push(layer);
-            tenantLayers.set(productId, current);
-          });
+        const uniqueResults = Array.from(combinedMap.values())
+          .slice(0, 20)
+          .filter((product, index, all) =>
+            index === all.findIndex(candidate =>
+              (candidate.Name || '').trim() === (product.Name || '').trim()
+            )
+          ) as ProductItem[];
+        const stockMap = await resolveLiveStockForProducts(uniqueResults, mode);
+        if (currentSearchRequestId !== searchRequestIdRef.current) return;
 
-          const batchRecordsByProduct = new Map<string, any[]>();
-          const ownedBatchesByProduct = new Map<string, any[]>();
-          allBatchRecords.forEach((batch: any) => {
-            const productId = String(batch.productId || batch.product_id || '');
-            if (!productIds.includes(productId) || !tenantId) return;
-            if ((batch.tenantId || batch.tenant_id) !== tenantId) return;
-
-            const allForProduct = batchRecordsByProduct.get(productId) || [];
-            allForProduct.push(batch);
-            batchRecordsByProduct.set(productId, allForProduct);
-
-            const batchBranchId = batch.branchId || batch.branch_id;
-            if (!branchId || !batchBranchId || batchBranchId === branchId) {
-              const ownedForProduct = ownedBatchesByProduct.get(productId) || [];
-              ownedForProduct.push(batch);
-              ownedBatchesByProduct.set(productId, ownedForProduct);
-            }
-          });
-
-          results = results.filter((product: any) => {
-            const productId = String(product.id || product.ProductID || '');
-            const hasBatchRecords = (batchRecordsByProduct.get(productId) || []).length > 0;
-            return getSellableLayerQuantity(
-              tenantLayers.get(productId) || [],
-              ownedBatchesByProduct.get(productId) || [],
-              hasBatchRecords,
-              product.ExpiryDate || product.Expiry_Date || product.expiryDate
-            ) > 0;
-          });
-        }
-
-        results = results.slice(0, 20);
-        
-        // ✅ إزالة الأصناف المكررة بناءً على الاسم
-        const uniqueResults = results.filter((product, index, self) =>
-          index === self.findIndex((p) => (p.Name || p.name || '').trim() === (product.Name || product.name || '').trim())
-        );
-        
-        setFilteredProducts(uniqueResults as ProductItem[]);
-      } else { 
-        setFilteredProducts([]); 
-      } 
+        setLiveStockByProduct(stockMap);
+        const visibleResults = mode === 'sale' && !isReturnMode
+          ? uniqueResults.filter(product => (stockMap[product.id] ?? 0) > 0)
+          : uniqueResults;
+        setFilteredProducts(visibleResults);
+      } catch (searchError) {
+        if (currentSearchRequestId !== searchRequestIdRef.current) return;
+        console.warn('[ItemEntryModal] Failed to resolve autocomplete stock:', searchError);
+        setLiveStockByProduct({});
+        setFilteredProducts([]);
+      }
     }, 300);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+    };
   }, [manualItemName, mode, isReturnMode]);
 
   const loadLastSaleDetails = useCallback(async (productId: string) => {
@@ -708,6 +622,7 @@ if (mode === 'sale') {
   setManualItemName(e.target.value); 
   setSelectedProductId(null); 
   setFilteredProducts([]);
+  setLiveStockByProduct({});
   setShowSearchDropdown(true); 
 }}
                 onFocus={() => {
@@ -739,7 +654,13 @@ if (mode === 'sale') {
                       >
                         <span>{p.Name}</span>
                         <span className="text-[11px] font-bold text-slate-400">
-                          رصيد: {getProjectedAutocompleteStock(p, mode, invoiceItems)}
+                          رصيد: {getProjectedAutocompleteStock(
+                            p,
+                            mode,
+                            invoiceItems,
+                            liveStockByProduct[p.id] ?? 0,
+                            { isReturnMode, excludeItemId: initialData?.id }
+                          )}
                         </span>
                       </button>
                     ))}
@@ -748,17 +669,23 @@ if (mode === 'sale') {
               </AnimatePresence>
             </div>
 
-            {/* شريط ذكاء المنتج للمبيعات (Sales Intelligence Badge) */}
-            {mode === 'sale' && availableStock !== null && (
-              <div className="mt-2 flex items-center justify-between bg-teal-50/80 border border-teal-100 px-2.5 py-1 rounded-lg text-[11px]">
+            {/* شريط المخزون والتنبؤ موحد للمشتريات والمبيعات والمرتجعات */}
+            {selectedProductId && availableStock !== null && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-teal-50/80 border border-teal-100 px-2.5 py-1.5 rounded-lg text-[11px]">
                 <div className="flex items-center gap-1.5 font-bold text-teal-800">
                   <Box size={13} className="text-teal-600" />
                   <span>المتوفر بالمخزن:</span>
-                  <span className={`font-black ${availableStock <= 0 ? 'text-red-500' : 'text-teal-900'}`}>
-                    {availableStock}
+                  <span className={`font-black ${getProjectedAutocompleteStock({ id: selectedProductId }, mode, invoiceItems, availableStock, { isReturnMode, excludeItemId: initialData?.id }) <= 0 ? 'text-red-500' : 'text-teal-900'}`}>
+                    {getProjectedAutocompleteStock({ id: selectedProductId }, mode, invoiceItems, availableStock, { isReturnMode, excludeItemId: initialData?.id })}
                   </span>
                 </div>
-                {lastSellingPriceSuggestion !== null && (
+                <div className="flex items-center gap-1 font-bold text-slate-600">
+                  <span>المتوقع بعد الإضافة:</span>
+                  <span className="font-black text-emerald-800">
+                    {getProjectedAutocompleteStock({ id: selectedProductId }, mode, invoiceItems, availableStock, { isReturnMode, draftQty: tempQty, excludeItemId: initialData?.id })}
+                  </span>
+                </div>
+                {mode === 'sale' && lastSellingPriceSuggestion !== null && (
                   <div className="flex items-center gap-1 text-slate-600 font-bold" title={priceInsight || undefined}>
                     <TrendingUp size={12} className="text-emerald-600" />
                     <span>آخر بيع:</span>
@@ -776,8 +703,8 @@ if (mode === 'sale') {
               <div className="space-y-0.5 md:space-y-1.5 min-w-0">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] md:text-xs font-bold text-slate-400 text-right block">الكمية المطلوبة</label>
-                  {availableStock !== null && mode === 'sale' && (
-                    <span className="text-[10px] md:text-xs font-bold text-slate-400">متاح ({availableStock})</span>
+                  {availableStock !== null && selectedProductId && (
+                    <span className="text-[10px] md:text-xs font-bold text-slate-400">متاح ({getProjectedAutocompleteStock({ id: selectedProductId }, mode, invoiceItems, availableStock, { isReturnMode, excludeItemId: initialData?.id })})</span>
                   )}
                 </div>
                 <input 
@@ -790,7 +717,7 @@ if (mode === 'sale') {
                   inputMode="decimal"
                   enterKeyHint="next"
                   className={`w-full box-border h-10 md:h-12 bg-slate-50 border rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none ${
-                    mode === 'sale' && availableStock !== null && Number(tempQty) > availableStock
+                    mode === 'sale' && !isReturnMode && availableStock !== null && selectedProductId && Number(tempQty) > getProjectedAutocompleteStock({ id: selectedProductId }, mode, invoiceItems, availableStock, { isReturnMode, excludeItemId: initialData?.id })
                       ? 'border-red-400 bg-red-50 text-red-600' 
                       : 'border-slate-200'
                   }`} 
