@@ -47,6 +47,7 @@ interface ItemEntryModalProps {
   onClose: () => void;
   onAdd: (item: FinalItemPayload) => void;
   mode: 'purchase' | 'sale';
+  canOverrideSalePrice?: boolean;
   isReturnMode?: boolean;
   customerId?: string;
   invoiceItems?: Array<{ id?: string; productId?: string; product_id?: string; qty?: number | string; quantity?: number | string }>;
@@ -64,8 +65,9 @@ interface ItemEntryModalProps {
 }
 
 export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
-  isOpen, onClose, onAdd, mode, initialData, isReturnMode = false, customerId, invoiceItems = []
+  isOpen, onClose, onAdd, mode, initialData, canOverrideSalePrice = false, isReturnMode = false, customerId, invoiceItems = []
 }) => {
+  const isEditSession = Boolean(initialData?.id);
   const [manualItemName, setManualItemName] = useState<string>('');
   const [tempQty, setTempQty] = useState<string | number>('');
   const [tempPrice, setTempPrice] = useState<string | number>('');
@@ -84,6 +86,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const [lastSellingPriceSuggestion, setLastSellingPriceSuggestion] = useState<number | null>(null);
   const [priceInsight, setPriceInsight] = useState<string>('');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [catalogSalePrice, setCatalogSalePrice] = useState<number | null>(null);
 
   // تتبع الارتفاع المتبقي ديناميكياً للتعامل مع كيبورد الموبايل
   const [isKeyboardUp, setIsKeyboardUp] = useState<boolean>(false);
@@ -100,6 +103,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const requestIdRef = useRef<number>(0); // منع تسابق طلبات بيانات الصنف
   const searchRequestIdRef = useRef<number>(0);
   const manualPriceEditedRef = useRef<boolean>(false); // حماية السعر الذي أدخله المستخدم من التحميلات المتأخرة
+  const allowExpiryRefreshRef = useRef<boolean>(true);
   const modalWasOpenRef = useRef(false);
   const initializedSessionKeyRef = useRef<string | null>(null);
   const hasUserEditedNameRef = useRef(false);
@@ -213,6 +217,13 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     const currentRequestId = ++requestIdRef.current;
     try {
       const prod = currentProd || (await db.products.get(prodId)) as ProductItem;
+      const resolvedCatalogPrice = Number((prod as any)?.price ?? (prod as any)?.UnitPrice ?? (prod as any)?.unitPrice);
+      if (Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0) {
+        setCatalogSalePrice(resolvedCatalogPrice);
+      }
+      const originalProductId = initialDataRef.current?.productId || (initialDataRef.current?.product as any)?.id || null;
+      const preserveInitialExpiry = mode === 'sale' && Boolean(initialDataRef.current?.expiryDate) &&
+        !allowExpiryRefreshRef.current && (!originalProductId || prodId === originalProductId);
       const liveStock = await resolveLiveStockForProducts(
         [{ ...(prod || { id: prodId }), id: prodId }],
         mode
@@ -241,18 +252,20 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         return mode !== 'sale' || !getExpiryStatus(expiry).isExpired;
       });
 
-      if (activeLayers.length > 0) {
-        const earliest = [...activeLayers].sort((a: any, b: any) => {
-          const left = new Date(a.expiry_date || a.expiryDate || '9999-12-31').getTime();
-          const right = new Date(b.expiry_date || b.expiryDate || '9999-12-31').getTime();
-          return left - right;
-        })[0];
-        if (earliest?.expiry_date || earliest?.expiryDate) {
-          setTempExpiry(normalizeToISODate(earliest.expiry_date || earliest.expiryDate));
+      if (!preserveInitialExpiry) {
+        if (activeLayers.length > 0) {
+          const earliest = [...activeLayers].sort((a: any, b: any) => {
+            const left = new Date(a.expiry_date || a.expiryDate || '9999-12-31').getTime();
+            const right = new Date(b.expiry_date || b.expiryDate || '9999-12-31').getTime();
+            return left - right;
+          })[0];
+          if (earliest?.expiry_date || earliest?.expiryDate) {
+            setTempExpiry(normalizeToISODate(earliest.expiry_date || earliest.expiryDate));
+          }
+        } else if (prod?.ExpiryDate || prod?.Expiry_Date || prod?.expiryDate) {
+          const expiry = prod.ExpiryDate || prod.Expiry_Date || prod.expiryDate;
+          setTempExpiry(normalizeToISODate(expiry));
         }
-      } else if (prod?.ExpiryDate || prod?.Expiry_Date || prod?.expiryDate) {
-        const expiry = prod.ExpiryDate || prod.Expiry_Date || prod.expiryDate;
-        setTempExpiry(normalizeToISODate(expiry));
       }
 
       if (mode === 'sale') {
@@ -330,6 +343,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
     const sessionData = initialDataRef.current;
     if (sessionData) {
+      allowExpiryRefreshRef.current = false;
       setManualItemName(sessionData.name || '');
       setTempQty(sessionData.qty || '');
       setTempPrice(sessionData.price ?? '');
@@ -343,6 +357,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         loadProductIntelligenceRef.current(pId, sessionData.product || undefined);
       }
     } else {
+      allowExpiryRefreshRef.current = true;
       resetFormRef.current();
     }
 
@@ -359,6 +374,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
   const resetForm = () => {
     manualPriceEditedRef.current = false;
+    allowExpiryRefreshRef.current = true;
+    setCatalogSalePrice(null);
     setManualItemName('');
     setTempQty('');
     setTempPrice('');
@@ -484,6 +501,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
   const selectProduct = (p: ProductItem) => {
     manualPriceEditedRef.current = false;
+    const originalProductId = initialDataRef.current?.productId || (initialDataRef.current?.product as any)?.id || null;
+    allowExpiryRefreshRef.current = !initialDataRef.current?.expiryDate || p.id !== originalProductId;
     setManualItemName(p.Name || '');
     setCategoryName(p.categoryName || p.category || p.Category || '');
     setSelectedProductId(p.id);
@@ -534,7 +553,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         category: categoryName || 'عام', 
         sum: parseFloat(tempQty as string) * parseFloat(tempPrice as string) 
       });
-      success("تم إضافة الصنف بنجاح");
+      success(isEditSession ? 'تم تعديل الصنف بنجاح' : 'تم إضافة الصنف بنجاح');
       
       if (initialData) {
         onClose();
@@ -713,7 +732,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   value={tempQty} 
                   onChange={e => setTempQty(e.target.value)} 
                   onFocus={() => setShowSearchDropdown(false)}
-                  onKeyDown={e => focusNextField(e, () => priceInputRef.current)}
+                  onKeyDown={e => focusNextField(e, () => (mode === 'purchase' || canOverrideSalePrice ? priceInputRef.current : noteInputRef.current))}
                   inputMode="decimal"
                   enterKeyHint="next"
                   className={`w-full box-border h-10 md:h-12 bg-slate-50 border rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none ${
@@ -758,14 +777,23 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
             {/* صف 2: السعر | التصنيف */}
             <div className="grid grid-cols-2 gap-2.5 md:gap-4 w-full min-w-0 box-border">
               <div className="space-y-0.5 md:space-y-1.5 min-w-0">
-                <label className="text-[11px] md:text-xs font-bold text-slate-400 text-right block">
-                  {mode === 'purchase' ? 'سعر الشراء' : 'سعر البيع'}
-                </label>
-                <input 
-                  ref={priceInputRef} 
-                  type="number" 
-                  step="any" 
-                  value={tempPrice} 
+                <div className="flex items-center justify-between gap-1">
+                  <label className="text-[11px] md:text-xs font-bold text-slate-400 text-right block">
+                    {mode === 'purchase' ? 'سعر الشراء' : 'سعر البيع'}
+                  </label>
+                  {mode === 'sale' && !canOverrideSalePrice && (
+                    <span className="text-[10px] md:text-xs text-teal-700 font-bold flex items-center gap-0.5 whitespace-nowrap">
+                      <Lock size={10} /> السعر نظامي
+                    </span>
+                  )}
+                </div>
+                <input
+                  ref={priceInputRef}
+                  type="number"
+                  step="any"
+                  value={tempPrice}
+                  disabled={mode === 'sale' && !canOverrideSalePrice}
+                  readOnly={mode === 'sale' && !canOverrideSalePrice}
                   onChange={e => {
                     manualPriceEditedRef.current = true;
                     setTempPrice(e.target.value);
@@ -774,9 +802,32 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   onKeyDown={e => focusNextField(e, () => noteInputRef.current)}
                   inputMode="decimal"
                   enterKeyHint="next"
-                  className="w-full box-border h-10 md:h-12 bg-slate-50 border border-slate-200 rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white" 
-                  placeholder="0.00" 
+                  className={'w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white ' + (mode === 'sale' && !canOverrideSalePrice ? 'bg-slate-100/80 cursor-not-allowed opacity-85' : 'bg-slate-50')}
+                  placeholder="0.00"
                 />
+                {mode === 'sale' && !canOverrideSalePrice && isEditSession && (() => {
+                  const catalogPrice = catalogSalePrice ?? Number((initialData?.product as any)?.price ?? initialData?.product?.UnitPrice);
+                  const previousPrice = Number(initialData?.price);
+                  const hasLegacyManualPrice = Number.isFinite(catalogPrice) && Number.isFinite(previousPrice) &&
+                    Math.abs(previousPrice - catalogPrice) > 0.000001;
+                  return hasLegacyManualPrice ? (
+                    <div className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 p-2 space-y-1.5">
+                      <p className="text-[10px] leading-relaxed text-amber-800 font-bold">
+                        هذا الصنف يحمل سعراً يدوياً مختلفاً عن سعر الكتالوج. لا يمكن تعديله دون صلاحية.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTempPrice(catalogPrice);
+                          manualPriceEditedRef.current = true;
+                        }}
+                        className="text-[10px] font-black text-teal-800 underline underline-offset-2"
+                      >
+                        إعادة السعر إلى سعر الكتالوج
+                      </button>
+                    </div>
+                  ) : null;
+                })()}
               </div>
 
               <div className="space-y-0.5 md:space-y-1.5 min-w-0">
@@ -838,7 +889,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   <span>جاري الحفظ...</span>
                 </div>
               ) : (
-                initialData ? 'تعديل الصنف' : 'إضافة الصنف'
+                isEditSession ? 'تعديل الصنف' : 'إضافة الصنف'
               )}
             </Button>
             <Button className="flex-1 !h-10 md:!h-12 !rounded-xl !text-[14px] md:!text-base font-bold" variant="neutral" disabled={isSubmitting} onClick={onClose}>

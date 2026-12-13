@@ -11,7 +11,7 @@ import {
 
 interface UnifiedModalProps {
   type?: string;
-  saveFunction?: (data?: any) => Promise<void>;
+  saveFunction?: (data?: any) => Promise<void | boolean>;
   requiredFields?: string[];
   formData?: any;
   setFormData?: React.Dispatch<React.SetStateAction<any>>;
@@ -133,15 +133,21 @@ export const UnifiedModal: React.FC<UnifiedModalProps> = ({
         }
       });
 
-      if (propSaveFunction) {
-        await propSaveFunction(dataToSave);
-      }
-      
+      const saveResult = propSaveFunction
+        ? await propSaveFunction(dataToSave)
+        : undefined;
+
+      // A false result is an explicit save rejection: keep the form and modal intact.
+      if (saveResult === false) return;
+
       if (propSetFormData && !isInvoiceSaveConfirm) {
         propSetFormData({});
       }
-      
-      toast.success("تم الحفظ والترحيل المحاسبي بنجاح ✅");
+
+      // Invoice save flows own their SaveSuccessModal and user-facing notifications.
+      if (!isInvoiceSaveConfirm) {
+        toast.success("تم الحفظ والترحيل المحاسبي بنجاح ✅");
+      }
       if (propOnClose) propOnClose();
     } catch (err: any) {
       console.error(err);
