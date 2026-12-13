@@ -62,7 +62,7 @@ describe('PR-06A business error normalization', () => {
       'ACCOUNTING_PERIOD_NOT_CONFIGURED', 'ACCOUNTING_PERIOD_AMBIGUOUS', 'ACCOUNTING_PERIOD_DATE_INVALID'
     ];
     expect(Object.keys(BUSINESS_ERROR_ARABIC_MESSAGES)).toEqual(expect.arrayContaining(requiredCodes));
-    requiredCodes.forEach(code => expect(BUSINESS_ERROR_ARABIC_MESSAGES[code]).toMatch(/[\\u0600-\\u06FF]/));
+    requiredCodes.forEach(code => expect(BUSINESS_ERROR_ARABIC_MESSAGES[code]).toMatch(/[\u0600-\u06FF]/));
   });
 
   it('translates the permission phrase and common stock/document codes', () => {
