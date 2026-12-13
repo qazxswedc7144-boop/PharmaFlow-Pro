@@ -11,7 +11,7 @@ interface AdjustmentFormProps {
   invoiceId: string;
   currency: string;
   initialType?: 'Discount' | 'Additional Fee' | 'Tax Adjustment';
-  onSave: (adj: Omit<InvoiceAdjustment, 'AdjustmentID' | 'InvoiceID'>) => void;
+  onSave: (adj: Omit<InvoiceAdjustment, 'InvoiceID'>) => Promise<void> | void;
 }
 
 const AdjustmentForm: React.FC<AdjustmentFormProps> = ({ isOpen, onClose, invoiceId: _invoiceId, currency, onSave, initialType }) => {
@@ -24,6 +24,7 @@ const AdjustmentForm: React.FC<AdjustmentFormProps> = ({ isOpen, onClose, invoic
   });
 
   const [inputValue, setInputValue] = useState<number>(0);
+  const [isSaving, setIsSaving] = useState(false);
 
   // App Formula: حساب القيمة النهائية الموقعة تفاعلياً
   // الخصومات تخزن كقيم سالبة، الرسوم موجبة
@@ -38,19 +39,26 @@ const AdjustmentForm: React.FC<AdjustmentFormProps> = ({ isOpen, onClose, invoic
     }
   }, [isOpen, initialType]);
 
-  const handleSave = () => {
-    if (inputValue <= 0) return;
-    
+  const handleSave = async () => {
+    if (inputValue <= 0 || isSaving) return;
+
     const id = db.generateId('ADJ');
-    onSave({
-      ...formData,
-      id,
-      Value: finalCalculatedValue
-    });
-    
-    onClose();
-    setFormData({ id: '', Type: 'Discount', Value: 0, IsPercentage: false, Note: '' });
-    setInputValue(0);
+    setIsSaving(true);
+    try {
+      await onSave({
+        ...formData,
+        id,
+        AdjustmentID: id,
+        Value: finalCalculatedValue
+      });
+      onClose();
+      setFormData({ id: '', Type: 'Discount', Value: 0, IsPercentage: false, Note: '' });
+      setInputValue(0);
+    } catch {
+      // The caller reports the persistence error; keep the form open for correction/retry.
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const getHeaderTitle = () => {
@@ -146,6 +154,7 @@ const AdjustmentForm: React.FC<AdjustmentFormProps> = ({ isOpen, onClose, invoic
             variant="primary" 
             className="flex-[2] !rounded-2xl shadow-xl" 
             onClick={handleSave}
+            disabled={isSaving}
             icon="💾"
           >تأكيد الحفظ</Button>
         </div>

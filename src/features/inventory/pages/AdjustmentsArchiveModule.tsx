@@ -3,10 +3,11 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { AdjustmentRepository } from '@/database/repositories/AdjustmentRepository';
 import { useUI } from '@/contexts/AppContext';
 import { useAppStore } from '@/hooks/useAppStore';
-import { Card, Badge } from '@/components/shared/SharedUI';
+import { Card, Badge, Modal, Button } from '@/components/shared/SharedUI';
 import { Search, Tag, Wallet, Scale, FileText, Trash2 } from 'lucide-react';
 import { FixedSizeList as List } from 'react-window';
 import { InvoiceAdjustment } from '@/types';
+import { useAuthStore } from '@/store/authStore';
 
 interface AdjustmentsArchiveModuleProps {
   onNavigate?: (view: string) => void;
@@ -19,6 +20,18 @@ interface AdjustmentsArchiveModuleProps {
 const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onNavigate }) => {
   const { currency, version, refreshGlobal, addToast } = useUI();
   const { setEditingInvoiceId } = useAppStore();
+  const auth = useAuthStore();
+  const [pendingDelete, setPendingDelete] = useState<InvoiceAdjustment | null>(null);
+  const deletePermissions = ['sales.invoice.delete', 'purchases.invoice.delete'];
+  const hasExplicitDeny = (permission: string) => auth.permissions.some((entry) => {
+    if (typeof entry !== 'string') return false;
+    const value = entry.trim().toLowerCase();
+    const expected = permission.toLowerCase();
+    return value === `deny:${expected}` || value === `!${expected}` || value === `-${expected}`;
+  });
+  const canDeleteAdjustments = auth.permissionsLoaded &&
+    deletePermissions.every(permission => !hasExplicitDeny(permission)) &&
+    deletePermissions.every(permission => auth.hasPermission(permission));
   
   const [searchTerm, setSearchTerm] = useState('');
   const [adjustments, setAdjustments] = useState<InvoiceAdjustment[]>([]);
@@ -36,11 +49,14 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
         ]);
         setAdjustments(data);
         setSummary(sum);
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : 'سبب غير معروف';
+        addToast(`تعذر تحميل سجل التعديلات المالية: ${message}`, 'error');
       } finally {
         setLoading(false);
       }
     };
-    loadData();
+    void loadData();
   }, [version]);
 
   const filteredAdjustments = useMemo(() => {
@@ -64,12 +80,23 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
     onNavigate?.(view);
   };
 
-  const handleDelete = async (e: React.MouseEvent, id: string) => {
+  const openDeleteConfirmation = (e: React.MouseEvent, adjustment: InvoiceAdjustment) => {
     e.stopPropagation();
-    if (confirm("هل أنت متأكد من حذف هذا التعديل المالي؟")) {
-      await AdjustmentRepository.delete(id);
+    setPendingDelete(adjustment);
+  };
+
+  const handleDelete = async () => {
+    if (!pendingDelete) return;
+    try {
+      const identifier = pendingDelete.id || pendingDelete.AdjustmentID;
+      if (!identifier) throw new Error('معرّف التعديل المالي غير موجود.');
+      await AdjustmentRepository.delete(identifier);
       addToast("تم حذف التعديل بنجاح", "success");
+      setPendingDelete(null);
       refreshGlobal();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'سبب غير معروف';
+      addToast(`تعذر حذف التعديل المالي: ${message}`, 'error');
     }
   };
 
@@ -237,13 +264,15 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
                       >
                         <FileText size={16}/>
                       </button>
-                      <button 
-                        onClick={(e) => handleDelete(e, adj.AdjustmentID)}
-                        className="w-9 h-9 bg-white border border-slate-100 rounded-xl text-red-400 hover:bg-red-500 hover:text-white hover:shadow-lg transition-all active:scale-90 flex items-center justify-center"
-                        title="حذف"
-                      >
-                        <Trash2 size={16}/>
-                      </button>
+                      {canDeleteAdjustments && (
+                        <button
+                          onClick={(e) => openDeleteConfirmation(e, adj)}
+                          className="w-9 h-9 bg-white border border-slate-100 rounded-xl text-red-400 hover:bg-red-500 hover:text-white hover:shadow-lg transition-all active:scale-90 flex items-center justify-center"
+                          title="حذف المسودة"
+                        >
+                          <Trash2 size={16}/>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -252,6 +281,29 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
           </List>
         )}
       </Card>
+
+      <Modal
+        isOpen={!!pendingDelete}
+        onClose={() => setPendingDelete(null)}
+        title="تأكيد حذف التعديل المالي"
+      >
+        <div className="space-y-4 p-5 text-right" dir="rtl">
+          <p className="text-sm font-bold text-slate-700">
+            هل تريد حذف هذا التعديل المالي؟ الحذف مسموح للمسودات فقط، وسيُرفض إذا كانت الفاتورة مرحّلة أو مقفلة.
+          </p>
+          <p className="text-xs text-slate-400">
+            المرجع: {pendingDelete?.InvoiceID || '—'}
+          </p>
+          <div className="flex gap-3">
+            <Button variant="secondary" className="flex-1" onClick={() => setPendingDelete(null)}>
+              إلغاء
+            </Button>
+            <Button variant="primary" className="flex-1" onClick={() => void handleDelete()}>
+              تأكيد الحذف
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

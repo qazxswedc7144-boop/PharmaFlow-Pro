@@ -466,6 +466,7 @@ export interface PeriodLockLog extends SyncableEntity {
 export interface InvoiceAdjustment extends SyncableEntity {
   AdjustmentID: string;
   InvoiceID: string;
+  branchId?: string;
   Type: 'Discount' | 'Additional Fee' | 'Tax Adjustment';
   Value: number;
   IsPercentage: boolean;

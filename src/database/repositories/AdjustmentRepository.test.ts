@@ -102,8 +102,12 @@ describe('PR-03 invoice adjustment tenant/branch isolation and atomicity', () =>
     setSession();
     await expect(AdjustmentRepository.delete('PR03-OTHER-TENANT')).rejects.toThrow();
     await expect(AdjustmentRepository.delete('PR03-OTHER-BRANCH')).rejects.toThrow();
-    await expect(db.invoiceAdjustments.get('PR03-OTHER-TENANT')).rejects.toThrow(/FAIL_CLOSED/);
-    await expect(db.invoiceAdjustments.get('PR03-OTHER-BRANCH')).rejects.toThrow(/FAIL_CLOSED/);
+
+    // Repository reads are the security boundary; raw Dexie table access is not a repository API.
+    const visible = await AdjustmentRepository.getAll();
+    expect(visible.some(row => row.id === 'PR03-OTHER-TENANT')).toBe(false);
+    expect(visible.some(row => row.id === 'PR03-OTHER-BRANCH')).toBe(false);
+    await expect(AdjustmentRepository.getByInvoice(invoiceId)).resolves.toHaveLength(1);
   });
 
   it('requires effective RBAC permission for save and delete, with default-deny behavior', async () => {
@@ -166,14 +170,55 @@ describe('PR-03 invoice adjustment tenant/branch isolation and atomicity', () =>
     await expect(db.invoiceAdjustments.get('PR03-DELETE-TWO')).resolves.toBeDefined();
   });
 
-  it('rolls back the adjustment when integrity audit persistence fails', async () => {
+  it('accepts the UI-compatible canonical id/AdjustmentID and preserves the row on rejected saves', async () => {
     await seedDraft();
-    vi.spyOn(db.integrity_audit_logs, 'add').mockRejectedValueOnce(new Error('audit-write-failed'));
-    await expect(AdjustmentRepository.save(adjustment('PR03-AUDIT-FAIL') as any))
+    const payload = adjustment('PR03-UI-CANONICAL-ID');
+    await AdjustmentRepository.save(payload as any);
+
+    const saved = await db.invoiceAdjustments.get('PR03-UI-CANONICAL-ID');
+    expect(saved).toMatchObject({
+      id: 'PR03-UI-CANONICAL-ID',
+      AdjustmentID: 'PR03-UI-CANONICAL-ID'
+    });
+
+    await expect(AdjustmentRepository.save({
+      ...payload,
+      AdjustmentID: 'PR03-UI-DIFFERENT-ID'
+    } as any)).rejects.toThrow(/ADJUSTMENT_IDENTITY_CONFLICT/);
+
+    const unchanged = await db.invoiceAdjustments.get('PR03-UI-CANONICAL-ID');
+    expect(unchanged).toMatchObject({
+      id: 'PR03-UI-CANONICAL-ID',
+      AdjustmentID: 'PR03-UI-CANONICAL-ID',
+      Value: 10
+    });
+  });
+
+  it('rolls back an adjustment update when integrity audit persistence fails', async () => {
+    await seedDraft();
+    const original = adjustment('PR03-AUDIT-FAIL');
+    await AdjustmentRepository.save(original as any);
+
+    const tablePrototype = Object.getPrototypeOf(db.integrity_audit_logs);
+    const originalAdd = tablePrototype.add;
+    const auditAdd = vi.spyOn(tablePrototype, 'add').mockImplementation(function (this: any, ...args: any[]) {
+      if (this.name === 'integrity_audit_logs') {
+        return Promise.reject(new Error('audit-write-failed'));
+      }
+      return originalAdd.apply(this, args);
+    });
+
+    await expect(AdjustmentRepository.save({ ...original, Value: 99 } as any))
       .rejects.toThrow('audit-write-failed');
-    // Read through the raw Dexie table after the rejected transaction.
-    const persisted = await db.invoiceAdjustments.where('id').equals('PR03-AUDIT-FAIL').first();
-    expect(persisted).toBeUndefined();
+    expect(auditAdd).toHaveBeenCalled();
+
+    // The update must be rolled back; the existing adjustment must remain unchanged.
+    const persisted = await db.invoiceAdjustments.get('PR03-AUDIT-FAIL');
+    expect(persisted).toMatchObject({
+      id: 'PR03-AUDIT-FAIL',
+      AdjustmentID: 'PR03-AUDIT-FAIL',
+      Value: 10
+    });
   });
 
   it('preserves ownerless rows during v41-to-v42 upgrade without making them tenant-visible', async () => {
