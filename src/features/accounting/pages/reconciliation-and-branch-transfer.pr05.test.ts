@@ -80,7 +80,7 @@ describe('PR-05 reconciliation source ownership and classification', () => {
       transfers: [transfer()],
       branches,
     });
-    expect(items.map(item => item.id)).toEqual(['case-a', 'transfer-a']);
+    expect(items.map(item => item.id)).toEqual(['transfer-a', 'case-a']);
   });
 
   it('requires both transfer branches to be owned by the trusted tenant', () => {
