@@ -9,6 +9,7 @@ import { ExportService } from '@/services/data/exportService';
 import { Sale, UnifiedInvoice } from '@/types';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
 import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection, resolveInvoiceItemProductId } from '../utils/reportCalculations';
+import { isInvoiceCancelled, isInvoicePosted } from '../utils/invoiceStatus';
 
 
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -18,7 +19,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     customerId: inv.partnerId,
     branchId: inv.branchId || (inv as any).BranchID || undefined,
     totalCost: inv.totalCost ?? 0,
-    InvoiceStatus: inv.documentStatus,
+    InvoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
     finalTotal: inv.finalTotal,
@@ -65,7 +66,7 @@ const CustomerProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
         const stats: Record<string, any> = {};
         let totalSystemProfit = 0;
 
-        sales.filter(s => matchesReportBranch(s.branchId, branchScope) && s.InvoiceStatus === 'POSTED').forEach(sale => {
+        sales.filter(s => matchesReportBranch(s.branchId, branchScope) && isInvoicePosted(s)).forEach(sale => {
           const saleDate = sale.date;
           const matchesFrom = !dateFilter.from || saleDate >= dateFilter.from;
           const matchesTo = !dateFilter.to || saleDate <= dateFilter.to;

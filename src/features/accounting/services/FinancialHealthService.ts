@@ -3,6 +3,7 @@ import { db, getCurrentUserSession } from '@/core/db';
 import { FinancialHealthSnapshot, SystemAlert, Sale, Purchase, Product, CashFlow, UnifiedInvoice } from '@/types';
 import { IS_PREVIEW } from '@/constants';
 import { AnomalyScoringEngine } from '@/services/audit/AnomalyScoringEngine';
+import { isInvoiceCancelled } from '@/features/reports/utils/invoiceStatus';
 
 // Adapter to safely maps UnifiedInvoice to Sale
 function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
@@ -12,7 +13,7 @@ function mapInvoiceToSale(inv: UnifiedInvoice): Sale {
     customerId: inv.partnerId,
     branchId: 'main',
     totalCost: inv.subtotal * 0.7, // COGS estimate
-    InvoiceStatus: inv.documentStatus,
+    InvoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     items: inv.items,
     finalTotal: inv.finalTotal,
@@ -27,7 +28,7 @@ function mapInvoiceToPurchase(inv: UnifiedInvoice): Purchase {
     purchase_id: inv.id,
     supplierId: inv.partnerId,
     supplierName: inv.partnerName,
-    invoiceStatus: inv.documentStatus,
+    invoiceStatus: isInvoiceCancelled(inv) ? 'CANCELLED' : inv.documentStatus,
     paidAmount: inv.paidAmount,
     totalAmount: inv.finalTotal,
     status: inv.financialStatus === 'Paid' ? 'PAID' : 'UNPAID',
@@ -133,12 +134,12 @@ export class FinancialHealthService {
 
     // Accounts Receivable (Unpaid Sales)
     const accountsReceivable = sales
-      .filter(s => s.paymentStatus === 'Credit' && s.InvoiceStatus !== 'CANCELLED')
+      .filter(s => s.paymentStatus === 'Credit' && !isInvoiceCancelled(s))
       .reduce((acc, s) => acc + (s.finalTotal - (s.paidAmount || 0)), 0);
 
     // Accounts Payable (Unpaid Purchases)
     const accountsPayable = purchases
-      .filter(p => p.status === 'UNPAID' && p.invoiceStatus !== 'CANCELLED')
+      .filter(p => p.status === 'UNPAID' && !isInvoiceCancelled(p))
       .reduce((acc, p) => acc + ((p.totalAmount || p.finalTotal || 0) - (p.paidAmount || 0)), 0);
 
     // Inventory Value (Cost Price * Stock)
@@ -147,7 +148,7 @@ export class FinancialHealthService {
     // Gross Profit & Net Profit (Last 30 days)
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    const recentSales = sales.filter(s => new Date(s.date) >= thirtyDaysAgo && s.InvoiceStatus !== 'CANCELLED');
+    const recentSales = sales.filter(s => new Date(s.date) >= thirtyDaysAgo && !isInvoiceCancelled(s));
     
     const totalRevenue = recentSales.reduce((acc, s) => acc + s.finalTotal, 0);
     const totalCOGS = recentSales.reduce((acc, s) => acc + (s.totalCost || 0), 0);
@@ -158,14 +159,15 @@ export class FinancialHealthService {
     const netProfit = grossProfit - totalExpenses;
 
     // Collection Rate % (Paid / Total Credit Sales)
-    const creditSales = sales.filter(s => s.paymentStatus === 'Credit');
+    const creditSales = sales.filter(s => s.paymentStatus === 'Credit' && !isInvoiceCancelled(s));
     const totalCreditAmount = creditSales.reduce((acc, s) => acc + s.finalTotal, 0);
     const totalCollectedAmount = creditSales.reduce((acc, s) => acc + (s.paidAmount || 0), 0);
     const collectionRate = totalCreditAmount > 0 ? (totalCollectedAmount / totalCreditAmount) * 100 : 100;
 
     // Supplier Payment Ratio (Paid / Total Purchases)
-    const totalPurchases = purchases.reduce((acc, p) => acc + (p.totalAmount || p.finalTotal || 0), 0);
-    const totalPaidPurchases = purchases.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
+    const activePurchases = purchases.filter(p => !isInvoiceCancelled(p));
+    const totalPurchases = activePurchases.reduce((acc, p) => acc + (p.totalAmount || p.finalTotal || 0), 0);
+    const totalPaidPurchases = activePurchases.reduce((acc, p) => acc + (p.paidAmount || 0), 0);
     const supplierPaymentRatio = totalPurchases > 0 ? (totalPaidPurchases / totalPurchases) * 100 : 100;
 
     // Stock Turnover Ratio (COGS / Average Inventory)
