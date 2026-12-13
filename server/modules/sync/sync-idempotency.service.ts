@@ -18,6 +18,34 @@ interface StoredIdempotencyRecord {
 }
 
 export class SyncIdempotencyService {
+  /**
+   * Resolve a persisted replay without ever accepting a reused key with a
+   * different payload. A key is scoped by tenant and device in check().
+   */
+  static resolveReplay(
+    mutationId: string,
+    check: { isDuplicate: boolean; isPayloadMismatch: boolean; previousResult?: PerMutationResult }
+  ): PerMutationResult | null {
+    if (!check.isDuplicate) return null;
+    if (check.isPayloadMismatch) {
+      return {
+        id: mutationId,
+        mutationId,
+        status: "REJECTED",
+        success: false,
+        errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH",
+        message: "The idempotency key was already used with a different payload."
+      };
+    }
+    return {
+      ...(check.previousResult || {}),
+      id: mutationId,
+      mutationId,
+      status: "DUPLICATE",
+      success: true
+    };
+  }
+
   // In-memory cache with 24-hour TTL for processed mutations
   private static store = new Map<string, StoredIdempotencyRecord>();
   private static TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -49,7 +77,8 @@ export class SyncIdempotencyService {
     tenantId: string,
     deviceId: string,
     idempotencyKey: string,
-    currentPayload: unknown
+    currentPayload: unknown,
+    tx?: any
   ): Promise<{
     isDuplicate: boolean;
     isPayloadMismatch: boolean;
@@ -58,12 +87,14 @@ export class SyncIdempotencyService {
     const scopedKey = this.getScopedKey(tenantId, deviceId, idempotencyKey);
     
     // 1. Check in-memory first for high-speed local hits
-    let existing = this.store.get(scopedKey);
+    let existing = tx ? undefined : this.store.get(scopedKey);
 
-    // 2. Fallback to Database for cross-instance and durability
+    // Transactional checks bypass process memory and read through the same
+    // Prisma transaction that owns the return/invoice/journal writes.
     if (!existing) {
       try {
-        const dbKey = await prisma.idempotencyKey.findUnique({
+        const client = tx || prisma;
+        const dbKey = await client.idempotencyKey.findUnique({
           where: {
             tenantId_key: {
               tenantId,
@@ -72,6 +103,9 @@ export class SyncIdempotencyService {
           }
         });
         
+        if (dbKey && dbKey.expiresAt <= new Date() && tx) {
+          await tx.idempotencyKey.delete({ where: { id: dbKey.id } });
+        }
         if (dbKey && dbKey.expiresAt > new Date()) {
           existing = {
             scopedKey,
@@ -84,9 +118,10 @@ export class SyncIdempotencyService {
             createdAt: dbKey.createdAt.getTime(),
             expiresAt: dbKey.expiresAt.getTime()
           };
-          this.store.set(scopedKey, existing);
+          if (!tx) this.store.set(scopedKey, existing);
         }
       } catch (err) {
+        if (tx) throw err;
         console.warn("[SyncIdempotency] Database lookup failed:", err);
       }
     }
@@ -221,7 +256,8 @@ export class SyncIdempotencyService {
     idempotencyKey: string,
     payload: unknown,
     result: PerMutationResult,
-    tx?: any
+    tx?: any,
+    atomicClaim = false
   ): Promise<void> {
     const scopedKey = this.getScopedKey(tenantId, deviceId, idempotencyKey);
     const now = Date.now();
@@ -243,30 +279,31 @@ export class SyncIdempotencyService {
       expiresAt: expiresAt
     };
 
-    // 1. Memory update
-    this.store.set(scopedKey, record);
+    const data = {
+      key: scopedKey,
+      tenantId,
+      requestHash: payloadHash,
+      endpoint: "sync_mutation",
+      requestMethod: "POST",
+      responseBody: record.result as any,
+      responseStatus: 200,
+      processing: false,
+      expiresAt: new Date(expiresAt)
+    };
 
-    // 2. Database update
-    const client = tx || prisma;
+    if (tx && atomicClaim) {
+      // Return mutations use a unique insert in the same transaction as stock,
+      // invoice and journal writes. The processor serializes their key first.
+      await tx.idempotencyKey.create({ data });
+      return;
+    }
+
+    this.store.set(scopedKey, record);
     try {
+      const client = tx || prisma;
       await client.idempotencyKey.upsert({
-        where: {
-          tenantId_key: {
-            tenantId,
-            key: scopedKey
-          }
-        },
-        create: {
-          key: scopedKey,
-          tenantId,
-          requestHash: payloadHash,
-          endpoint: "sync_mutation",
-          requestMethod: "POST",
-          responseBody: record.result as any,
-          responseStatus: 200,
-          processing: false,
-          expiresAt: new Date(expiresAt)
-        },
+        where: { tenantId_key: { tenantId, key: scopedKey } },
+        create: data,
         update: {
           responseBody: record.result as any,
           processing: false,

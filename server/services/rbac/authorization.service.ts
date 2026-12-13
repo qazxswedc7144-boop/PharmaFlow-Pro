@@ -180,7 +180,12 @@ export class AuthorizationService {
       PermissionService.getAllPermissions().map((permission) => permission.key)
     );
     for (const key of openTenantPermissionKeys) {
-      effectivePermissions.add(key);
+      // Inventory valuation overrides are privileged exceptions even for the
+      // initial tenant owner/open-tenant bootstrap mode; grant only via an
+      // explicit user override or an explicitly assigned custom role.
+      if (key !== "inventory.return.cost.override") {
+        effectivePermissions.add(key);
+      }
     }
 
     for (const permission of PermissionService.getSystemRolePermissions(tenantRole)) {

@@ -66,6 +66,7 @@ jobs:
           server/tests/sync-security-hardening.test.ts
           server/tests/sync-branch-security-hardening.test.ts
           server/tests/sync-processor-atomic-rollback.test.ts
+          server/modules/sync/return-sync.service.test.ts
           server/tests/legacy-local-sync-cleanup.test.ts
           server/tests/sync-engine-phase6-e2e.test.ts
           server/tests/sync-queue-outbox-atomicity.phase1-1.test.ts
@@ -295,6 +296,13 @@ jobs:
       - name: Run PostgreSQL HTTP Sync integration tests
         if: always()
         run: npx vitest run server/tests/sync.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: "--max-old-space-size=5120"
+
+      # Return posting acceptance: real PostgreSQL + production Sync HTTP router.
+      - name: Run PostgreSQL HTTP Return Sync integration tests
+        if: always()
+        run: npx vitest run server/tests/return-sync.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 

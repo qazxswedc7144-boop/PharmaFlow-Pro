@@ -19,7 +19,7 @@ const KNOWN_ENTITIES = new Set([
   "INVOICE", "SALE", "PURCHASE", "PRODUCT", "PAYMENT", "VOUCHER", "JOURNAL_ENTRY", 
   "INVENTORY_MOVEMENT", "STOCK_ADJUSTMENT", "INVENTORY_BATCH", 
   "BRANCH_TRANSFER", "STOCK_TRANSFER", "TRANSFER", "CUSTOMER", 
-  "SUPPLIER", "SETTINGS", "DEVICE"
+  "SUPPLIER", "SETTINGS", "DEVICE", "SALES_RETURN", "PURCHASE_RETURN"
 ]);
 
 class SyncMutationRollbackError extends Error {
@@ -58,6 +58,8 @@ export class SyncProcessorService {
       "SALE:DELETE": "sales.invoice.delete",
       "SALE:CANCEL": "sales.invoice.delete",
       "PURCHASE:CANCEL": "purchases.invoice.delete",
+      "SALES_RETURN:CREATE": "sales.refund",
+      "PURCHASE_RETURN:CREATE": "purchases.return.create",
       "PURCHASE:CREATE": "purchases.invoice.create",
       "PRODUCT:CREATE": "inventory.product.create",
       "PRODUCT:UPDATE": "inventory.product.update",
@@ -297,14 +299,55 @@ export class SyncProcessorService {
       }
 
       const idempotencyCheck = await SyncIdempotencyService.check(tenantId, envelope.deviceId, idempotencyKey, payload);
-      if (idempotencyCheck.isDuplicate) {
-        results.push({ ...(idempotencyCheck.previousResult || { mutationId, status: "DUPLICATE" }), id: mutationId, mutationId, status: "DUPLICATE", success: true });
-        summary.duplicates.push(mutationId);
+      const replayResult: PerMutationResult | null = !idempotencyCheck.isDuplicate
+        ? null
+        : idempotencyCheck.isPayloadMismatch
+          ? {
+              id: mutationId,
+              mutationId,
+              status: "REJECTED",
+              success: false,
+              errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH",
+              message: "The idempotency key was already used with a different payload."
+            }
+          : {
+              ...(idempotencyCheck.previousResult || {}),
+              id: mutationId,
+              mutationId,
+              status: "DUPLICATE",
+              success: true
+            };
+      if (replayResult) {
+        results.push(replayResult);
+        if (replayResult.status === "DUPLICATE") summary.duplicates.push(mutationId);
+        else summary.rejected.push(mutationId);
         continue;
       }
 
       try {
         const fullResult = await prisma.$transaction(async (tx) => {
+          const isReturnMutation = entity.toUpperCase() === "SALES_RETURN" || entity.toUpperCase() === "PURCHASE_RETURN";
+          if (isReturnMutation) {
+            const lockKey = `${tenantId}:${envelope.deviceId}:${idempotencyKey}`;
+            await tx.$queryRaw`SELECT length(pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text) AS lock_acquired`;
+            const lockedCheck = await SyncIdempotencyService.check(
+              tenantId, envelope.deviceId, idempotencyKey, payload, tx
+            );
+            if (lockedCheck.isDuplicate) {
+              if (lockedCheck.isPayloadMismatch) {
+                return {
+                  id: mutationId, mutationId, status: "REJECTED", success: false,
+                  errorCode: "IDEMPOTENCY_PAYLOAD_MISMATCH",
+                  message: "The idempotency key was already used with a different payload."
+                } as PerMutationResult;
+              }
+              return {
+                ...(lockedCheck.previousResult || {}),
+                id: mutationId, mutationId, status: "DUPLICATE", success: true
+              } as PerMutationResult;
+            }
+          }
+
           const mutationResult = await this.executeEntityMutation({
             mutation, tenantId, branchId: targetBranchId, userId: authenticatedUserId, userRole: authenticatedUserRole, deviceId: envelope.deviceId, version: version || 1, tx
           });
@@ -312,7 +355,11 @@ export class SyncProcessorService {
           const result: PerMutationResult = { ...mutationResult, id: mutationId, mutationId };
 
           if (result.status === "SUCCESS") {
-            await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx);
+            if (isReturnMutation) {
+              await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx, true);
+            } else {
+              await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx);
+            }
             await SyncChangelogService.recordChange({
               tenantId, branchId: targetBranchId, entity, entityId: entityId || mutationId, operation,
               version: result.serverVersion || (version || 1) + 1, mutationId, actorId: authenticatedUserId, deviceId: envelope.deviceId, payload: payload || {}
@@ -332,6 +379,7 @@ export class SyncProcessorService {
 
         results.push(fullResult);
         if (fullResult.status === "SUCCESS") { summary.successful.push(mutationId); summary.applied.push(mutationId); }
+        else if (fullResult.status === "DUPLICATE") { summary.duplicates.push(mutationId); }
         else if (fullResult.status === "CONFLICT") { summary.conflicts.push(mutationId); }
         else if (fullResult.status === "UNAUTHORIZED") { summary.unauthorized.push(mutationId); }
         else { summary.rejected.push(mutationId); }
@@ -458,6 +506,28 @@ export class SyncProcessorService {
           success: false,
           errorCode,
           message: err?.message || "Voucher posting failed"
+        });
+      }
+    }
+
+    if (upperEntity === "SALES_RETURN" || upperEntity === "PURCHASE_RETURN") {
+      if (operation !== "CREATE") {
+        return {
+          id: mutationId, mutationId, status: "REJECTED", success: false,
+          errorCode: "RETURN_OPERATION_NOT_SUPPORTED",
+          message: "Return sync accepts CREATE only."
+        };
+      }
+      try {
+        const { ReturnPostingService } = await import("./return-posting.service.js");
+        return await ReturnPostingService.execute({
+          mutation, tenantId, branchId, userId: params.userId, userRole, tx, version
+        });
+      } catch (err: any) {
+        const errorCode = this.extractDomainErrorCode(err) || "RETURN_POSTING_FAILED";
+        throw new SyncMutationRollbackError({
+          id: mutationId, mutationId, status: errorCode === "RETURN_COST_OVERRIDE_FORBIDDEN" ? "UNAUTHORIZED" : "REJECTED",
+          success: false, errorCode, message: err?.message || "Return posting failed."
         });
       }
     }
