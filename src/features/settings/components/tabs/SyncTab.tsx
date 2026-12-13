@@ -8,7 +8,7 @@ import { Modal, Button } from '@/components/shared/SharedUI';
 import { useToast } from '@/hooks/useToast';
 
 const ACTIVE_OUTBOX = ['PENDING', 'pending', 'RETRYING', 'retrying'];
-const ACTIVE_QUEUE = ['PENDING', 'PROCESSING', 'RETRY_PENDING'];
+const ACTIVE_QUEUE = ['PENDING', 'PROCESSING', 'RETRY_PENDING', 'RETRYING'];
 
 export default function SyncTab() {
   const toast = useToast();
