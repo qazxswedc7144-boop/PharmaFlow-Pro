@@ -19,7 +19,9 @@ import { DraftRecoveryDialog } from '@/components/shared/DraftRecoveryDialog';
 import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
-import { InvoiceItemEditModal } from '@/components/shared/InvoiceItemEditModal';
+import { useAuthStore } from '@/store/authStore';
+import { ErrorManager } from '@/core/errors/ErrorManager';
+import { applySalesItemMutation, normalizeSalesInvoiceItemForEdit } from '../utils/salesInvoiceItemMutation';
 import { Customer, InvoiceItem } from '@/types';
 
 const formatDateDisplay = (dateStr: string) => {
@@ -40,6 +42,7 @@ const formatDateDisplay = (dateStr: string) => {
 const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { refreshGlobal } = useUI();
   const can = useUiPermissionCheck();
+  const canOverrideSalePrice = useAuthStore((s) => s.hasPermission('sales.price.override'));
   const {
     items, setItems,
     manualItemName, setManualItemName,
@@ -113,78 +116,21 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
           : '';
 
   const [editingItem, setEditingItem] = React.useState<InvoiceItem | null>(null);
-  const [isEditModalOpen, setIsEditModalOpen] = React.useState<boolean>(false);
 
   const handleAddItem = React.useCallback((item: InvoiceItem & { productId?: string }) => {
-    const newItem: InvoiceItem = {
-      ...item,
-      product_id: item.productId || item.product_id || '',
-      parent_id: header.invoice_number,
-      row_order: items.length + 1
-    };
-    
-    setItems(prev => {
-      // Check if we are updating an existing row in the table
-      const existingRowIdx = prev.findIndex(i => i.id === newItem.id);
-      const existingRow = prev[existingRowIdx];
-      if (existingRowIdx > -1 && existingRow) {
-        const updated = [...prev];
-        updated[existingRowIdx] = {
-          ...existingRow,
-          ...newItem,
-          row_order: existingRow.row_order
-        };
-        return updated;
-      }
-
-      // Check if item is already present under another index to merge quantities
-      const existingIdx = prev.findIndex(i => 
-        (i.product_id === newItem.product_id && i.product_id && !i.product_id.startsWith('manual-')) || 
-        (i.name === newItem.name && (!i.product_id || i.product_id.startsWith('manual-')))
-      );
-
-      const existingItem = prev[existingIdx];
-      if (existingIdx > -1 && existingItem) {
-        const updated = [...prev];
-        updated[existingIdx] = {
-          ...existingItem,
-          qty: (existingItem.qty || 0) + newItem.qty,
-          sum: ((existingItem.qty || 0) + newItem.qty) * (existingItem.price || 0)
-        };
-        return updated;
-      } else {
-        return [...prev, newItem];
-      }
-    });
-  }, [header.invoice_number, items.length, setItems]);
+    setItems(prev => applySalesItemMutation(prev, item, header.invoice_number));
+  }, [header.invoice_number, setItems]);
 
   const handleDeleteItem = React.useCallback((idx: number) => {
     setItems(prev => prev.filter((_, i) => i !== idx));
   }, [setItems]);
 
   const handleRowClick = React.useCallback((item: InvoiceItem) => {
-    setEditingItem(item);
-    setIsEditModalOpen(true);
-  }, []);
-
-  const handleSaveModalData = React.useCallback((updatedItem: InvoiceItem) => {
-    setItems((prev: InvoiceItem[]) => prev.map(i => {
-      if (i.id === updatedItem.id) {
-        return {
-          ...i,
-          name: updatedItem.name,
-          qty: updatedItem.qty,
-          price: updatedItem.price,
-          expiryDate: updatedItem.expiryDate,
-          notes: updatedItem.notes,
-          sum: updatedItem.qty * updatedItem.price
-        };
-      }
-      return i;
-    }));
-    setIsEditModalOpen(false);
-    setEditingItem(null);
-  }, [setItems]);
+    if (isLocked || isRecovery) return;
+    setSelectedProduct(null);
+    setEditingItem(normalizeSalesInvoiceItemForEdit(item) as InvoiceItem);
+    setIsDetailModalOpen(true);
+  }, [isLocked, isRecovery, setSelectedProduct, setIsDetailModalOpen]);
 
   return (
     <div className="flex flex-col h-[100dvh] h-dvh min-h-dvh max-h-dvh bg-white font-cairo w-full relative overflow-hidden select-none" dir="rtl">
@@ -398,7 +344,11 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
           type="button"
           disabled={isLocked || isRecovery} 
           title={lockReason || undefined}
-          onClick={() => setIsDetailModalOpen(true)}
+          onClick={() => {
+            setEditingItem(null);
+            setSelectedProduct(null);
+            setIsDetailModalOpen(true);
+          }}
           className="w-12 h-12 bg-[#10B981] text-white rounded-xl flex items-center justify-center shadow-sm hover:bg-emerald-600 active:scale-95 transition-all shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Plus size={24} />
@@ -530,6 +480,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
         }}
         onAdd={(item: any) => handleAddItem(item)}
         mode="sale"
+        canOverrideSalePrice={canOverrideSalePrice}
         invoiceItems={items}
         isReturnMode={header.isReturn}
         customerId={header.customer_id || undefined}
@@ -546,7 +497,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
           productId: selectedProduct.id,
           name: manualItemName || selectedProduct.Name || selectedProduct.name,
           qty: tempQty,
-          price: tempPrice || selectedProduct.UnitPrice,
+          price: tempPrice !== '' && tempPrice !== null && tempPrice !== undefined ? tempPrice : (selectedProduct.price ?? selectedProduct.UnitPrice),
           expiryDate: tempExpiry || selectedProduct.ExpiryDate,
           category: categoryName || selectedProduct.categoryName,
           note: tempNote,
@@ -683,7 +634,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
                 <div className="flex justify-between text-xs"><span className="text-slate-500">الضريبة المحسوبة</span><strong>{pricingResult?.taxAmount || '0'} {currency}</strong></div>
                 <div className="flex justify-between text-xs"><span className="text-slate-500">إجمالي الفاتورة</span><strong className="text-[#1E4D4D]">{vTotalSum.toLocaleString()} {currency}</strong></div>
               </div>
-              {pricingError && <p className="text-[11px] font-bold text-red-600">تعذر احتساب السعر: {pricingError}</p>}
+              {pricingError && <p className="text-[11px] font-bold text-red-600">تعذر احتساب السعر: {ErrorManager.normalizeError(pricingError, 'SALES').arabicMessage}</p>}
             </>
           )}
           <Button onClick={() => setIsAdjustmentsOpen(false)} className="w-full !h-11 bg-[#1E4D4D] text-white !rounded-xl font-black text-[13px] mt-1">
@@ -692,18 +643,6 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
         </div>
       </Modal>
 
-      {/* Item edit modal */}
-      <InvoiceItemEditModal 
-        isOpen={isEditModalOpen}
-        item={editingItem as any}
-        mode="sale"
-        currency={currency || "YER"}
-        onSave={(updatedItem: any) => handleSaveModalData(updatedItem)}
-        onClose={() => {
-          setIsEditModalOpen(false);
-          setEditingItem(null);
-        }}
-      />
     </div>
   );
 };
