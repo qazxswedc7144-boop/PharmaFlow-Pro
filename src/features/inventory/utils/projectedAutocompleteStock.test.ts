@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { getProjectedAutocompleteStock } from './projectedAutocompleteStock';
 
+const projectWithOptions = getProjectedAutocompleteStock as unknown as (
+  product: any,
+  mode: 'purchase' | 'sale',
+  invoiceItems?: any[],
+  liveStock?: number | null,
+  options?: { isReturnMode?: boolean; draftQty?: number | string; excludeItemId?: string | null }
+) => number;
+
 describe('purchase and sales autocomplete stock projection', () => {
   const product = { id: 'product-a', stock: 10, StockQuantity: 10 };
   const invoiceItems = [
-    { productId: 'product-a', qty: 2 },
-    { product_id: 'product-a', quantity: 3 },
+    { id: 'line-a', productId: 'product-a', qty: 2 },
+    { id: 'line-b', product_id: 'product-a', quantity: 3 },
     { productId: 'product-b', qty: 50 }
   ];
 
@@ -29,5 +37,45 @@ describe('purchase and sales autocomplete stock projection', () => {
       'purchase',
       [{ product_id: 'product-a', qty: 3 }]
     )).toBe(7);
+  });
+
+  it.each(['sale', 'purchase'] as const)(
+    'uses liveStock as the authoritative base for %s even when product stock is zero',
+    mode => {
+      expect(projectWithOptions(
+        { id: 'product-a', StockQuantity: 0, stock: 0 },
+        mode,
+        [],
+        4
+      )).toBe(4);
+    }
+  );
+
+  it.each([
+    ['sale', false, 8],
+    ['sale', true, 12],
+    ['purchase', false, 12],
+    ['purchase', true, 8]
+  ] as const)(
+    'projects draft quantity with the correct sign for %s return=%s',
+    (mode, isReturnMode, expected) => {
+      expect(projectWithOptions(
+        { id: 'product-a', StockQuantity: 10 },
+        mode,
+        [],
+        10,
+        { isReturnMode, draftQty: 2 }
+      )).toBe(expected);
+    }
+  );
+
+  it('excludes the edited invoice line from pending quantity before applying draft quantity', () => {
+    expect(projectWithOptions(
+      { id: 'product-a', StockQuantity: 10 },
+      'sale',
+      invoiceItems,
+      10,
+      { draftQty: 4, excludeItemId: 'line-a' }
+    )).toBe(3);
   });
 });
