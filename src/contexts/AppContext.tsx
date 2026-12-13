@@ -9,7 +9,8 @@ import { useSettingsStore } from '@/store/useSettingsStore';
 import { useUIStore } from '@/store/useUIStore';
 import { useAccountingStore } from '@/store/accountingStore';
 import { eventBus } from '@/services/eventBus';
-import { db } from '@/core/db';
+import { db, ensureCoreTenantAccounts } from '@/core/db';
+import { useAuthStore } from '@/store/authStore';
 
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { Customer, Supplier } from '@/types';
@@ -26,6 +27,21 @@ export const refreshAllAppData = async () => {
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const activeTenantId = useAuthStore((state) => state.tenantId);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+
+  useEffect(() => {
+    if (!isAuthenticated || typeof activeTenantId !== 'string' || !activeTenantId.trim()) return;
+
+    let cancelled = false;
+    ensureCoreTenantAccounts(activeTenantId).catch((error) => {
+      if (!cancelled) {
+        console.error('[AppContext] Core tenant account initialization failed closed:', error);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [activeTenantId, isAuthenticated]);
+
   useEffect(() => { 
     const init = async () => {
       try {
