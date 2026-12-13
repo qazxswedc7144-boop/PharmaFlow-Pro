@@ -2,16 +2,23 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const owner = { tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a' };
+const auth = vi.hoisted(() => {
+  const owner = { tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a' };
+  return {
+    owner,
+    getOwner: vi.fn(() => ({ ...owner })),
+    getSession: vi.fn(() => ({ ...owner })),
+  };
+});
 vi.mock('@/core/db', () => ({
   db: {},
-  getCurrentUserSession: () => ({ tenantId: owner.tenantId, userId: owner.userId, branchId: owner.branchId }),
-  getTrustedSyncOwner: () => owner,
+  getCurrentUserSession: () => auth.getSession(),
+  getTrustedSyncOwner: () => auth.getOwner(),
 }));
 vi.mock('@/services/auth/tokenProvider', () => ({
   TokenProvider: { getCurrentSession: () => ({
-    isAuthenticated: true, token: 'test-token', tenantId: owner.tenantId,
-    branchId: owner.branchId, user: { id: owner.userId, tenantId: owner.tenantId },
+    isAuthenticated: true, token: 'test-token', tenantId: auth.owner.tenantId,
+    branchId: auth.owner.branchId, user: { id: auth.owner.userId, tenantId: auth.owner.tenantId },
   }) },
 }));
 vi.mock('./device.manager', () => ({
@@ -24,12 +31,7 @@ describe('PR-04 permanently failed outbox purge', () => {
   let database: Dexie;
   let engine: DistributedSyncEngine;
 
-  afterEach(async () => {
-    engine?.stop();
-    if (database?.isOpen()) database.close();
-  });
-
-  it('atomically removes only permanently failed owned outbox and terminal queue pairs', async () => {
+  const openDb = async () => {
     database = new Dexie(`pr04-purge-${Math.random()}`);
     database.version(1).stores({
       syncQueue: '++id, mutationId, tenantId, userId, branchId, syncStatus',
@@ -38,36 +40,69 @@ describe('PR-04 permanently failed outbox purge', () => {
     });
     await database.open();
     engine = new DistributedSyncEngine(database);
-    await database.table('outbox').add({ mutationId: 'm-failed', tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a', status: 'FAILED' });
-    await database.table('syncQueue').add({ mutationId: 'm-failed', tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a', syncStatus: 'REJECTED' });
-    await database.table('outbox').add({ mutationId: 'm-retrying', tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a', status: 'RETRYING' });
-    await database.table('syncQueue').add({ mutationId: 'm-retrying', tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a', syncStatus: 'RETRY_PENDING' });
+  };
+  const outboxRow = (mutationId: string, status: string, tenantId = 'tenant-a', userId = 'user-a') =>
+    ({ mutationId, tenantId, userId, branchId: 'branch-a', status });
+  const queueRow = (mutationId: string, syncStatus: string, tenantId = 'tenant-a', userId = 'user-a') =>
+    ({ mutationId, tenantId, userId, branchId: 'branch-a', syncStatus });
+
+  afterEach(async () => {
+    engine?.stop();
+    if (database?.isOpen()) database.close();
+    auth.getOwner.mockReset().mockImplementation(() => ({ ...auth.owner }));
+    auth.getSession.mockReset().mockImplementation(() => ({ ...auth.owner }));
+  });
+
+  it('atomically removes only permanently failed owned outbox and terminal queue pairs', async () => {
+    await openDb();
+    await database.table('outbox').add(outboxRow('m-failed', 'FAILED'));
+    await database.table('syncQueue').add(queueRow('m-failed', 'REJECTED'));
+    await database.table('outbox').add(outboxRow('m-retrying', 'RETRYING'));
+    await database.table('syncQueue').add(queueRow('m-retrying', 'RETRY_PENDING'));
+    await database.table('outbox').add(outboxRow('m-foreign', 'FAILED', 'tenant-b', 'user-b'));
+    await database.table('syncQueue').add(queueRow('m-foreign', 'FAILED', 'tenant-b', 'user-b'));
+    await database.table('outbox').add({ mutationId: 'm-ownerless', status: 'FAILED' });
 
     const result = await (engine as any).purgePermanentlyFailedMutations();
 
     expect(result).toEqual({ deletedOutboxCount: 1, deletedQueueCount: 1 });
-    expect(await database.table('outbox').toArray()).toHaveLength(1);
-    expect((await database.table('outbox').toArray())[0].mutationId).toBe('m-retrying');
-    expect((await database.table('syncQueue').toArray()).map((row: any) => row.mutationId)).toEqual(['m-retrying']);
+    expect((await database.table('outbox').toArray()).map((row: any) => row.mutationId).sort())
+      .toEqual(['m-foreign', 'm-ownerless', 'm-retrying']);
+    expect((await database.table('syncQueue').toArray()).map((row: any) => row.mutationId).sort())
+      .toEqual(['m-foreign', 'm-retrying']);
     expect(await database.table('integrity_audit_logs').count()).toBe(1);
   });
 
-  it('fails closed rather than deleting a failed outbox paired with an active queue row', async () => {
-    database = new Dexie(`pr04-active-pair-${Math.random()}`);
-    database.version(1).stores({
-      syncQueue: '++id, mutationId, tenantId, userId, branchId, syncStatus',
-      outbox: '++id, &mutationId, tenantId, userId, branchId, status',
-      integrity_audit_logs: '&id, operationId, idempotencyKey, fingerprint, tenantId, branchId, status, startedAt',
-    });
-    await database.open();
-    engine = new DistributedSyncEngine(database);
-    await database.table('outbox').add({ mutationId: 'm-active', tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a', status: 'FAILED' });
-    await database.table('syncQueue').add({ mutationId: 'm-active', tenantId: 'tenant-a', userId: 'user-a', branchId: 'branch-a', syncStatus: 'PENDING' });
-
-    await expect((engine as any).purgePermanentlyFailedMutations()).rejects.toThrow(/FAIL_CLOSED|ACTIVE_QUEUE_PAIR/);
+  it.each(['PENDING', 'PROCESSING', 'RETRY_PENDING'])('fails closed for active queue status %s paired with failed outbox', async (status) => {
+    await openDb();
+    await database.table('outbox').add(outboxRow('m-active', 'FAILED'));
+    await database.table('syncQueue').add(queueRow('m-active', status));
+    await expect((engine as any).purgePermanentlyFailedMutations()).rejects.toThrow(/FAIL_CLOSED/);
     expect(await database.table('outbox').count()).toBe(1);
     expect(await database.table('syncQueue').count()).toBe(1);
     expect(await database.table('integrity_audit_logs').count()).toBe(0);
+  });
+
+  it('rolls back both tables when the audit write fails', async () => {
+    await openDb();
+    await database.table('outbox').add(outboxRow('m-audit', 'FAILED'));
+    await database.table('syncQueue').add(queueRow('m-audit', 'FAILED'));
+    const add = vi.spyOn(database.table('integrity_audit_logs'), 'add').mockRejectedValueOnce(new Error('AUDIT_WRITE_FAILED'));
+    await expect((engine as any).purgePermanentlyFailedMutations()).rejects.toThrow('AUDIT_WRITE_FAILED');
+    expect(await database.table('outbox').count()).toBe(1);
+    expect(await database.table('syncQueue').count()).toBe(1);
+    add.mockRestore();
+  });
+
+  it('fails closed when trusted owner changes during the transaction', async () => {
+    await openDb();
+    await database.table('outbox').add(outboxRow('m-owner-change', 'FAILED'));
+    await database.table('syncQueue').add(queueRow('m-owner-change', 'REJECTED'));
+    auth.getOwner.mockImplementationOnce(() => ({ ...auth.owner }))
+      .mockImplementation(() => ({ tenantId: 'tenant-b', userId: 'user-b', branchId: 'branch-b' }));
+    await expect((engine as any).purgePermanentlyFailedMutations()).rejects.toThrow(/FAIL_CLOSED/);
+    expect(await database.table('outbox').count()).toBe(1);
+    expect(await database.table('syncQueue').count()).toBe(1);
   });
 
   it('wakes the sync engine on SYNC_WAKEUP and removes the listener on stop', () => {
