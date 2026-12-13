@@ -152,6 +152,7 @@ jobs:
           src/features/sales/components/itemEntryModalLifecycle.test.ts
           src/features/sync/saleSyncDto.test.ts
           src/features/sync/sync.engine.transactional-enqueue.test.ts
+          src/features/sync/sync.engine.pr04-purge.test.ts
           src/core/workflow/workflowExecution.sales-atomicity.integration.test.ts
           src/core/workflow/workflowExecution.post-commit.test.ts
           src/features/inventory/services/phase0a-fifo-expiry-safety.test.ts
