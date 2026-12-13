@@ -292,8 +292,8 @@ export class DistributedSyncEngine {
    */
   public async purgePermanentlyFailedMutations(): Promise<{ deletedOutboxCount: number; deletedQueueCount: number }> {
     const initialOwner = getTrustedSyncOwner();
-    if (!initialOwner?.tenantId || !initialOwner?.userId) throw new Error('FAIL_CLOSED: Trusted sync owner is required.');
-    const owner = { tenantId: initialOwner.tenantId, userId: initialOwner.userId, branchId: initialOwner.branchId || null };
+    if (!initialOwner?.tenantId || !initialOwner?.userId || !initialOwner?.branchId) throw new Error('FAIL_CLOSED: Trusted tenant, user, and branch owner are required.');
+    const owner = { tenantId: initialOwner.tenantId, userId: initialOwner.userId, branchId: initialOwner.branchId };
     const assertOwner = (): void => {
       const current = getTrustedSyncOwner();
       const session = getCurrentUserSession();
@@ -351,11 +351,24 @@ export class DistributedSyncEngine {
       }
       assertOwner();
       const operationId = createMutationId();
+      const completedAt = new Date().toISOString();
+      const counts = { deletedOutboxCount, deletedQueueCount };
       await audit.add({
-        id: operationId, operationId, idempotencyKey: operationId,
-        fingerprint: `sync-purge:${owner.tenantId}:${owner.userId}:${pairs.length}`,
-        tenantId: owner.tenantId, branchId: owner.branchId,
-        status: 'COMPLETED', startedAt: new Date().toISOString(),
+        id: operationId,
+        operationId,
+        idempotencyKey: operationId,
+        fingerprint: `SYNC_OUTBOX_PURGE:${owner.tenantId}:${owner.branchId}:${owner.userId}:${pairs.length}`,
+        tenantId: owner.tenantId,
+        branchId: owner.branchId,
+        userId: owner.userId,
+        deviceId: DeviceManager.getDeviceIdentity().deviceId,
+        operationType: 'SYNC_OUTBOX_PURGE',
+        entityType: 'SYNC_MUTATION',
+        entityId: `bulk:${pairs.length}`,
+        status: 'COMMITTED',
+        startedAt: completedAt,
+        completedAt,
+        resultReference: JSON.stringify(counts),
       });
       assertOwner();
       return { deletedOutboxCount, deletedQueueCount };
