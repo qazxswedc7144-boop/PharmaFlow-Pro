@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildReconciliationItems } from '../utils/reconciliationData';
+import { executeTransferCancellation } from '../../branches/utils/transferCancellationGuard';
 
 const readSource = (relativePath: string) =>
   readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8');
@@ -29,6 +30,7 @@ describe('PR-05 reconciliation data safety (baseline RED)', () => {
 
 describe('PR-05 branch transfer cancellation guard (baseline RED)', () => {
   const source = readSource('../../branches/pages/BranchTransfers.tsx');
+  const guard = readSource('../../branches/utils/transferCancellationGuard.ts');
 
   it('requires explicit confirmation before every supported cancellation', () => {
     expect(source).toContain('pendingCancellation');
@@ -38,7 +40,7 @@ describe('PR-05 branch transfer cancellation guard (baseline RED)', () => {
 
   it('locks the specific transfer while cancellation is in progress', () => {
     expect(source).toContain('updatingTransferId');
-    expect(source).toContain('finally');
+    expect(guard).toContain('finally');
   });
 
   it('shows inventory return warning only for IN_TRANSIT', () => {
@@ -116,5 +118,65 @@ describe('PR-05 reconciliation source ownership and classification', () => {
     expect(items.map(item => item.id)).toEqual(['case-a']);
     expect(items[0]?.status).toBe('DISCREPANCY');
     expect(items[0]?.route).toBe('inventory-audit');
+  });
+});
+
+describe('PR-05 transfer cancellation execution guard', () => {
+  it('does not call BranchService before confirmation and blocks duplicate submissions', async () => {
+    const lock = { current: null as string | null };
+    let resolveUpdate!: (value: boolean) => void;
+    const updateStatus = vi.fn(() => new Promise<boolean>(resolve => { resolveUpdate = resolve; }));
+    const setUpdating = vi.fn();
+    const onSuccess = vi.fn();
+
+    expect(updateStatus).not.toHaveBeenCalled();
+    const first = executeTransferCancellation({
+      transferId: 'transfer-1', lock, setUpdatingTransferId: setUpdating, updateStatus, onSuccess,
+    });
+    expect(updateStatus).toHaveBeenCalledTimes(1);
+    expect(lock.current).toBe('transfer-1');
+
+    const duplicate = await executeTransferCancellation({
+      transferId: 'transfer-1', lock, setUpdatingTransferId: setUpdating, updateStatus, onSuccess,
+    });
+    expect(duplicate).toBe(false);
+    expect(updateStatus).toHaveBeenCalledTimes(1);
+
+    resolveUpdate(true);
+    await expect(first).resolves.toBe(true);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(lock.current).toBeNull();
+    expect(setUpdating).toHaveBeenLastCalledWith(null);
+  });
+
+  it('keeps the modal open when the update fails and always releases the lock', async () => {
+    const lock = { current: null as string | null };
+    let modalOpen = true;
+    const setUpdating = vi.fn();
+    const result = await executeTransferCancellation({
+      transferId: 'transfer-fail',
+      lock,
+      setUpdatingTransferId: setUpdating,
+      updateStatus: vi.fn().mockResolvedValue(false),
+      onSuccess: () => { modalOpen = false; },
+    });
+    expect(result).toBe(false);
+    expect(modalOpen).toBe(true);
+    expect(lock.current).toBeNull();
+    expect(setUpdating).toHaveBeenLastCalledWith(null);
+  });
+
+  it('closes the modal only after a successful cancellation', async () => {
+    const lock = { current: null as string | null };
+    let modalOpen = true;
+    await executeTransferCancellation({
+      transferId: 'transfer-ok',
+      lock,
+      setUpdatingTransferId: vi.fn(),
+      updateStatus: vi.fn().mockResolvedValue(true),
+      onSuccess: () => { modalOpen = false; },
+    });
+    expect(modalOpen).toBe(false);
+    expect(lock.current).toBeNull();
   });
 });

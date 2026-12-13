@@ -24,6 +24,7 @@ import { useUI } from '@/contexts/AppContext';
 import { authService } from '@features/auth/services/authService';
 import { BackButton } from '@/components/shared/BackButton';
 import { Modal, Button } from '@/components/shared/SharedUI';
+import { executeTransferCancellation } from '../utils/transferCancellationGuard';
 
 interface TransferItemDraft {
   productId: string;
@@ -264,16 +265,14 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
 
   const confirmCancellation = async () => {
     const pending = pendingCancellation;
-    if (!pending || cancellationLockRef.current === pending.id) return;
-    cancellationLockRef.current = pending.id;
-    setUpdatingTransferId(pending.id);
-    try {
-      const succeeded = await handleUpdateStatus(pending.id, 'CANCELLED');
-      if (succeeded) setPendingCancellation(null);
-    } finally {
-      cancellationLockRef.current = null;
-      setUpdatingTransferId(null);
-    }
+    if (!pending) return;
+    await executeTransferCancellation({
+      transferId: pending.id,
+      lock: cancellationLockRef,
+      setUpdatingTransferId,
+      updateStatus: handleUpdateStatus,
+      onSuccess: () => setPendingCancellation(null),
+    });
   };
 
   // View Details
