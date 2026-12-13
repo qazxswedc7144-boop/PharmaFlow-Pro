@@ -8,7 +8,6 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { Card, Badge, Modal } from '@/components/shared/SharedUI';
 import AdjustmentForm from '@features/inventory/pages/AdjustmentForm';
 import { authService } from '@features/auth/services/authService';
-import { db } from '@/core/db';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { transactionOrchestrator } from '@/services/transactions/transactionOrchestrator';
 import { 

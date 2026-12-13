@@ -239,7 +239,7 @@ describe('PR-03 invoice adjustment tenant/branch isolation and atomicity', () =>
     upgraded.close();
 
     const raw = await new Promise<any>((resolve, reject) => {
-      const request = indexedDB.open(name, 42);
+      const request = indexedDB.open(name);
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const tx = request.result.transaction('invoiceAdjustments', 'readonly');
