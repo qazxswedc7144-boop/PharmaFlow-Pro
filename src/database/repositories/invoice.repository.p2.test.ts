@@ -99,7 +99,7 @@ describe('InvoiceRepository P2 safeguards', () => {
       .toBeLessThan(recent.findIndex(invoice => invoice.id === ids.recentPurchase));
   });
 
-  it('detects inventory transaction dependencies for the matching invoice', async () => {
+  it('does not block cancellation for the original invoice stock movement', async () => {
     await db.inventoryTransactions.put({
       id: ids.inventoryDependency,
       source_doc_id: 'P2-DEPENDENT-SALE',
@@ -109,11 +109,34 @@ describe('InvoiceRepository P2 safeguards', () => {
       branchId
     } as any);
 
-    await expect(InvoiceRepository.checkHasDependencies('P2-DEPENDENT-SALE', 'SALE')).resolves.toBe(true);
+    await expect(InvoiceRepository.checkHasDependencies('P2-DEPENDENT-SALE', 'SALE')).resolves.toBe(false);
     await expect(InvoiceRepository.checkHasDependencies('P2-UNLINKED-SALE', 'SALE')).resolves.toBe(false);
   });
 
-  it('detects journal-entry dependencies for the matching invoice', async () => {
+  it('blocks a linked local sales return but not the original sale stock movement', async () => {
+    await db.inventoryTransactions.put({
+      id: 'P2-LOCAL-RETURN-MOVEMENT',
+      originalReferenceId: 'P2-RETURNED-SALE',
+      originalLayerId: 'LAYER-1',
+      SourceDocumentID: 'P2-LOCAL-RETURN',
+      SourceDocumentType: 'SALE_RETURN',
+      tenantId,
+      branchId
+    } as any);
+    await expect(InvoiceRepository.checkHasDependencies('P2-RETURNED-SALE', 'SALE')).resolves.toBe(true);
+    await expect(InvoiceRepository.checkHasDependencies('P2-UNLINKED-SALE', 'SALE')).resolves.toBe(false);
+  });
+
+  it('blocks active voucher allocation links', async () => {
+    await db.voucherInvoiceLinks.put({
+      id: 'P2-ACTIVE-ALLOCATION', voucherId: 'P2-VOUCHER',
+      invoiceId: 'P2-ALLOCATED-INVOICE', Paid_Amount: 25, tenantId, branchId
+    } as any);
+    await expect(InvoiceRepository.checkHasDependencies('P2-ALLOCATED-INVOICE', 'SALE')).resolves.toBe(true);
+    await expect(InvoiceRepository.checkHasDependencies('P2-OTHER-INVOICE', 'SALE')).resolves.toBe(false);
+  });
+
+  it('does not block cancellation for original journal entries', async () => {
     await db.journalEntries.put({
       id: ids.journalDependency,
       referenceId: 'P2-DEPENDENT-PURCHASE',
@@ -122,7 +145,7 @@ describe('InvoiceRepository P2 safeguards', () => {
       branchId
     } as any);
 
-    await expect(InvoiceRepository.checkHasDependencies('P2-DEPENDENT-PURCHASE', 'PURCHASE')).resolves.toBe(true);
+    await expect(InvoiceRepository.checkHasDependencies('P2-DEPENDENT-PURCHASE', 'PURCHASE')).resolves.toBe(false);
     await expect(InvoiceRepository.checkHasDependencies('P2-UNLINKED-PURCHASE', 'PURCHASE')).resolves.toBe(false);
   });
 });

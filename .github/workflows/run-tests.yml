@@ -112,6 +112,7 @@ jobs:
           src/features/sales/hooks/useSales.save-failure.test.ts
           src/features/sales/utils/saleStockAvailability.test.ts
           src/database/repositories/invoice.repository.p2.test.ts
+          src/services/orchestration/UnifiedBusinessWorkflowOrchestrator.invoice-cancel.test.ts
           src/database/repositories/SupplierRepository.payment-history.test.ts
           src/services/reports/reportEngine.refresh.test.ts
           src/services/integrity/periodService.test.ts
@@ -330,3 +331,4 @@ jobs:
         run: npx vitest run server/tests/voucher-allocation-posting.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
+
