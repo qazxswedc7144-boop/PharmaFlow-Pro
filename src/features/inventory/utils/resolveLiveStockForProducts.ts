@@ -30,7 +30,8 @@ const getLayerQuantity = (layer: any): number => {
 
 /**
  * Resolves one branch-scoped stock snapshot for both autocomplete and modal
- * intelligence. Missing tenant/branch context fails closed to zero stock.
+ * intelligence. Tenant ownership is mandatory; branch-owned records are isolated,
+ * while legacy FIFO layers without branch metadata remain visible within the tenant.
  */
 export async function resolveLiveStockForProducts(
   products: ProductRef[],
@@ -42,7 +43,7 @@ export async function resolveLiveStockForProducts(
   if (productIds.length === 0) return result;
 
   const { tenantId, branchId } = dependencies.getCurrentUserSession();
-  if (!tenantId || !branchId) return result;
+  if (!tenantId) return result;
 
   const [itemIdLayers, productIdLayers, batchRows] = await Promise.all([
     dependencies.db.inventory_layers.where('item_id').anyOf(productIds).toArray(),
@@ -58,7 +59,8 @@ export async function resolveLiveStockForProducts(
     seenLayerIds.add(layerId);
 
     if ((layer.tenantId || layer.tenant_id) !== tenantId) return;
-    if ((layer.branchId || layer.branch_id) !== branchId) return;
+    const layerBranchId = layer.branchId || layer.branch_id;
+    if (branchId && layerBranchId && layerBranchId !== branchId) return;
 
     const productId = String(layer.item_id || layer.product_id || layer.productId || '');
     if (!productIds.includes(productId)) return;
@@ -67,29 +69,38 @@ export async function resolveLiveStockForProducts(
     scopedLayersByProduct.set(productId, rows);
   });
 
-  const scopedBatchesByProduct = new Map<string, any[]>();
+  const tenantBatchesByProduct = new Map<string, any[]>();
+  const ownedBatchesByProduct = new Map<string, any[]>();
   batchRows.forEach((batch: any) => {
     if ((batch.tenantId || batch.tenant_id) !== tenantId) return;
-    if ((batch.branchId || batch.branch_id) !== branchId) return;
 
     const productId = String(batch.productId || batch.product_id || '');
     if (!productIds.includes(productId)) return;
-    const rows = scopedBatchesByProduct.get(productId) || [];
-    rows.push(batch);
-    scopedBatchesByProduct.set(productId, rows);
+
+    const tenantRows = tenantBatchesByProduct.get(productId) || [];
+    tenantRows.push(batch);
+    tenantBatchesByProduct.set(productId, tenantRows);
+
+    const batchBranchId = batch.branchId || batch.branch_id;
+    if (!branchId || !batchBranchId || batchBranchId === branchId) {
+      const ownedRows = ownedBatchesByProduct.get(productId) || [];
+      ownedRows.push(batch);
+      ownedBatchesByProduct.set(productId, ownedRows);
+    }
   });
 
   products.forEach(product => {
     const productId = String(product.id || '');
     if (!productId) return;
     const layers = scopedLayersByProduct.get(productId) || [];
-    const batches = scopedBatchesByProduct.get(productId) || [];
+    const tenantBatches = tenantBatchesByProduct.get(productId) || [];
+    const ownedBatches = ownedBatchesByProduct.get(productId) || [];
 
     result[productId] = mode === 'sale'
       ? getSellableLayerQuantity(
           layers,
-          batches,
-          batches.length > 0,
+          ownedBatches,
+          tenantBatches.length > 0,
           product.ExpiryDate || product.Expiry_Date || product.expiryDate
         )
       : layers.reduce((total, layer) => total + getLayerQuantity(layer), 0);

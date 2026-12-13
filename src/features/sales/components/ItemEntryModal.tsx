@@ -228,8 +228,9 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       const { tenantId, branchId } = getCurrentUserSession();
       const seenLayers = new Map<string, any>();
       [...itemIdLayers, ...productIdLayers].forEach((layer: any) => {
-        if ((layer.tenantId || layer.tenant_id) !== tenantId) return;
-        if ((layer.branchId || layer.branch_id) !== branchId) return;
+        const layerBranchId = layer.branchId || layer.branch_id;
+        if (!tenantId || (layer.tenantId || layer.tenant_id) !== tenantId) return;
+        if (branchId && layerBranchId && layerBranchId !== branchId) return;
         const key = String(layer.id || JSON.stringify(layer));
         seenLayers.set(key, layer);
       });

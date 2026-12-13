@@ -131,13 +131,41 @@ describe('resolveLiveStockForProducts', () => {
     expect(modalStock['product-a']).toBe(4);
   });
 
-  it('fails closed when the active tenant or branch context is unavailable', async () => {
+  it('counts legacy FIFO layers without branch metadata and excludes explicitly foreign-branch layers', async () => {
+    const layers = [
+      { id: 'legacy-layer', item_id: 'product-a', tenantId: 'tenant-a', quantity_remaining: 4 },
+      { id: 'foreign-branch-layer', item_id: 'product-a', tenantId: 'tenant-a', branchId: 'branch-b', quantity_remaining: 80 }
+    ];
+    const dependencies = scopedDependencies(layers, []);
+
+    await expect(resolveLiveStockForProducts([{ id: 'product-a' }], 'sale', dependencies))
+      .resolves.toEqual({ 'product-a': 4 });
+    await expect(resolveLiveStockForProducts([{ id: 'product-a' }], 'purchase', dependencies))
+      .resolves.toEqual({ 'product-a': 4 });
+  });
+
+  it('fails closed when tenant batches exist only in a different branch', async () => {
+    const layers = [
+      { id: 'layer-a', item_id: 'product-a', tenantId: 'tenant-a', quantity_remaining: 4 }
+    ];
+    const batches = [
+      { id: 'batch-foreign', productId: 'product-a', tenantId: 'tenant-a', branchId: 'branch-b', quantity: 4, expiryDate: '2099-12-31' }
+    ];
+
+    await expect(resolveLiveStockForProducts(
+      [{ id: 'product-a' }],
+      'sale',
+      scopedDependencies(layers, batches)
+    )).resolves.toEqual({ 'product-a': 0 });
+  });
+
+  it('fails closed when the active tenant context is unavailable', async () => {
     const dependencies = {
       db: {
-        inventory_layers: makeTable([{ id: 'layer-a', item_id: 'product-a', tenantId: 'tenant-a', branchId: 'branch-a', quantity_remaining: 4 }]),
+        inventory_layers: makeTable([{ id: 'layer-a', item_id: 'product-a', tenantId: 'tenant-a', quantity_remaining: 4 }]),
         medicineBatches: makeTable([])
       },
-      getCurrentUserSession: () => ({ tenantId: 'tenant-a', branchId: null })
+      getCurrentUserSession: () => ({ tenantId: null, branchId: 'branch-a' })
     };
 
     await expect(resolveLiveStockForProducts([{ id: 'product-a' }], 'purchase', dependencies))
