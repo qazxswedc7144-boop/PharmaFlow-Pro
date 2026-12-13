@@ -28,6 +28,7 @@ import { inventoryTransferWorkflow } from '@features/inventory/workflows/Invento
 import { voucherWorkflow } from '@features/accounting/workflows/VoucherWorkflow';
 import { unifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
 import { PeriodLockEngine, type VerifiedPeriodSnapshot } from '@/services/transactions/PeriodLockEngine';
+import { DistributedSyncEngine } from '@features/sync/sync.engine';
 
 function getTrustedContext() {
   const session = TokenProvider.getCurrentSession();
@@ -163,7 +164,8 @@ const UNPOST_WORKFLOW_TABLES = [
   'warehouseStock', 'branchInventory', 'medicineBatches',
   'inventory_layers', 'fifo_consumption_log', 'suppliers', 'customers', 
   'journalEntries', 'journalLines', 'accounts', 'financialTransactions', 
-  'sales', 'purchases', 'auditLogs', 'projectionEvents'
+  'sales', 'purchases', 'auditLogs', 'projectionEvents', 'syncQueue', 'outbox',
+  'voucherInvoiceLinks', 'vouchers', 'receipts', 'payments'
 ];
 
 /**
@@ -678,116 +680,213 @@ export class UnifiedBusinessWorkflowOrchestrator {
   // =========================================================================
   // UNPOST & DELETE UTILITIES
   // =========================================================================
-  public static async unpostInvoice(invoiceId: string, type: 'SALE' | 'PURCHASE'): Promise<{ success: boolean }> {
-    const user = authService.getCurrentUser();
-    if (user?.Role !== 'Admin') {
-      throw new Error("Only administrators can unpost invoices.");
+  private static isInvoiceCancelled(invoice: any): boolean {
+    const values = [
+      invoice?.status, invoice?.documentStatus, invoice?.document_status,
+      invoice?.InvoiceStatus, invoice?.invoiceStatus
+    ].map((value) => String(value || '').trim().toUpperCase());
+    return invoice?.isDeleted === true || values.includes('CANCELLED') || values.includes('VOID');
+  }
+
+  private static invoiceLifecycleValues(...records: any[]): string[] {
+    return records.flatMap((invoice) => [
+      invoice?.status, invoice?.documentStatus, invoice?.document_status,
+      invoice?.InvoiceStatus, invoice?.invoiceStatus
+    ]).map((value) => String(value || '').trim().toUpperCase()).filter(Boolean);
+  }
+
+  private static async unpostInvoiceWithinTransaction(
+    invoiceId: string,
+    type: 'SALE' | 'PURCHASE',
+    user: any,
+    trustedContext: { tenantId: string; branchId: string },
+    reversalTimestamp: string,
+    periodVerification: VerifiedPeriodSnapshot,
+    tx: any
+  ): Promise<{ success: boolean; partnerReversalAmount: number }> {
+    if (!tx || typeof tx.table !== 'function') {
+      throw new Error('INVOICE_UNPOST_TRANSACTION_REQUIRED');
     }
 
-    await BackupService.createBackup(`Auto Backup before Unpost #${invoiceId}`, 'PRE_UNPOST', true);
+    const legacyTable = tx.table(type === 'SALE' ? 'sales' : 'purchases');
+    const invoicesTable = tx.table('invoices');
+    const [legacyInvoice, canonicalInvoice] = await Promise.all([
+      legacyTable.get(invoiceId),
+      invoicesTable.get(invoiceId)
+    ]);
+    if (!legacyInvoice && !canonicalInvoice) throw new Error('Invoice not found.');
+
+    const invoice = { ...(canonicalInvoice || {}), ...(legacyInvoice || {}) };
+    for (const record of [legacyInvoice, canonicalInvoice].filter(Boolean)) {
+      const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
+      const recordBranchId = (record as any).branchId || (record as any).branch_id;
+      if (!recordTenantId || recordTenantId !== trustedContext.tenantId) {
+        throw new Error('CROSS_TENANT_INVOICE_CANCELLATION_FORBIDDEN');
+      }
+      if (!recordBranchId || recordBranchId !== trustedContext.branchId) {
+        throw new Error('CROSS_BRANCH_INVOICE_CANCELLATION_FORBIDDEN');
+      }
+      const declaredType = String((record as any).type || (record as any).Type || '').trim().toUpperCase();
+      if (declaredType && declaredType !== type) {
+        throw new Error('INVOICE_TYPE_MISMATCH');
+      }
+    }
+
+    if (this.isInvoiceCancelled(invoice)) {
+      return { success: true, partnerReversalAmount: 0 };
+    }
+    const lifecycle = this.invoiceLifecycleValues(legacyInvoice, canonicalInvoice);
+    if (!lifecycle.includes('POSTED')) {
+      throw new Error('Only POSTED invoices can be unposted.');
+    }
+
+    const total = Number((invoice as any).finalTotal ?? (invoice as any).totalAmount ?? (invoice as any).total);
+    if (!Number.isFinite(total) || total < 0) {
+      throw new Error('INVOICE_TOTAL_INVALID_FOR_REVERSAL');
+    }
+
+    const paymentStatus = String((invoice as any).paymentStatus || (invoice as any).payment_status || '').trim().toUpperCase();
+    const isCashOrSettled = (invoice as any).isCash === true || ['CASH', 'PAID'].includes(paymentStatus);
+    let partnerReversalAmount = 0;
+    if (!isCashOrSettled) {
+      if (['PARTIAL', 'PARTIALLY_PAID'].includes(paymentStatus)) {
+        const rawPaidAmount = (invoice as any).paidAmount ?? (invoice as any).paid_amount;
+        if (rawPaidAmount === null || rawPaidAmount === undefined) {
+          throw new Error('INVOICE_PARTIAL_PAID_AMOUNT_REQUIRED');
+        }
+        const paidAmount = Number(rawPaidAmount);
+        if (!Number.isFinite(paidAmount) || paidAmount < 0 || paidAmount > total) {
+          throw new Error('INVOICE_PARTIAL_PAID_AMOUNT_INVALID');
+        }
+        partnerReversalAmount = Math.max(0, total - paidAmount);
+      } else {
+        partnerReversalAmount = total;
+      }
+    }
+
+    const invoiceBranchId = (invoice as any).branchId || (invoice as any).branch_id;
+    if (invoiceBranchId !== trustedContext.branchId) {
+      throw new Error('CROSS_BRANCH_INVOICE_CANCELLATION_FORBIDDEN');
+    }
+
+    await AccountingEngine.postInvoice(
+      {
+        ...invoice,
+        tenantId: trustedContext.tenantId,
+        branchId: trustedContext.branchId,
+        isReversal: true,
+        transactionUuid: `UNPOST-REV-${invoiceId}-${reversalTimestamp}`
+      } as any,
+      undefined,
+      tx
+    );
+
+    await unifiedInventoryMutationEngine.executeReversal({
+      originalDocumentId: invoiceId,
+      originalDocumentType: type === 'SALE' ? 'SALE' : 'PURCHASE',
+      reason: `إلغاء ترحيل الفاتورة رقم ${invoiceId}`,
+      userId: user?.id || user?.userId,
+      tenantId: trustedContext.tenantId,
+      branchId: trustedContext.branchId,
+      transactionUuid: `UNPOST-${invoiceId}-${reversalTimestamp}`,
+      timestamp: reversalTimestamp,
+      periodVerification
+    }, tx);
+
+    const partnerId = type === 'SALE'
+      ? ((invoice as any).customerId || (invoice as any).partnerId || (invoice as any).customer_id)
+      : ((invoice as any).supplierId || (invoice as any).partnerId || (invoice as any).supplier_id);
+
+    await FinancialTransactionRepository.record({
+      id: db.generateId('FT'),
+      Transaction_Type: 'Refund',
+      Reference_ID: invoiceId,
+      Reference_Table: type === 'SALE' ? 'Sales_Invoices' : 'Purchase_Invoices',
+      Entity_Type: type === 'SALE' ? 'Customer' : 'Supplier',
+      Entity_Name: partnerId || (type === 'SALE' ? 'عميل نقدي' : 'مورد نقدي'),
+      Amount: total,
+      Direction: type === 'SALE' ? 'Debit' : 'Credit',
+      Transaction_Date: reversalTimestamp,
+      Notes: `[UNPOST REVERSAL] Invoice #${invoiceId}`,
+      tenantId: trustedContext.tenantId,
+      branchId: trustedContext.branchId
+    }, tx);
+
+    if (partnerId && partnerId !== 'عميل نقدي' && partnerId !== 'مورد نقدي' && partnerReversalAmount > 0) {
+      if (type === 'SALE') {
+        await db.updateCustomerBalance(partnerId, -partnerReversalAmount, tx);
+      } else {
+        await db.updateSupplierBalance(partnerId, -partnerReversalAmount, tx);
+      }
+      await SupplierRepository.postToLedger({
+        id: db.generateId('PL'),
+        partnerId,
+        date: reversalTimestamp,
+        description: `عكس قيد فاتورة #${invoiceId}`,
+        debit: type === 'SALE' ? 0 : partnerReversalAmount,
+        credit: type === 'SALE' ? partnerReversalAmount : 0,
+        referenceId: invoiceId,
+        tenantId: trustedContext.tenantId,
+        branchId: trustedContext.branchId
+      }, tx);
+    }
+
+    const draftFields = {
+      status: 'DRAFT_EDIT',
+      documentStatus: 'DRAFT_EDIT',
+      InvoiceStatus: 'DRAFT_EDIT',
+      invoiceStatus: 'DRAFT_EDIT',
+      isDeleted: false,
+      lastModified: reversalTimestamp
+    };
+    if (legacyInvoice) await legacyTable.update(invoiceId, draftFields);
+    if (canonicalInvoice) await invoicesTable.update(invoiceId, draftFields);
+
+    await AuditService.log({
+      action: 'EDIT',
+      module: type,
+      transactionUuid: invoiceId,
+      recordId: invoiceId,
+      after: {
+        invoiceId, type, unpostedBy: user?.User_Email || (user as any)?.email || user?.id,
+        partnerReversalAmount
+      }
+    }, tx);
+
+    return { success: true, partnerReversalAmount };
+  }
+
+  public static async unpostInvoice(invoiceId: string, type: 'SALE' | 'PURCHASE'): Promise<{ success: boolean }> {
+    const user = authService.getCurrentUser?.() || useAuthStore.getState().user;
+    if (!user || user?.Role !== 'Admin') {
+      throw new Error('Only administrators can unpost invoices.');
+    }
 
     const trustedContext = getTrustedContext();
-    await GlobalGuard.checkSystemState('إلغاء ترحيل');
+    if (!trustedContext.branchId) {
+      throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: Cannot unpost without a trusted branch.');
+    }
+    const invoice = type === 'SALE'
+      ? await InvoiceRepository.getSaleById(invoiceId)
+      : await InvoiceRepository.getPurchaseById(invoiceId);
+    if (!invoice) throw new Error('Invoice not found.');
+    if (this.isInvoiceCancelled(invoice)) return { success: true };
+
+    const invoiceDate = (invoice as any).date || (invoice as any).Date || new Date().toISOString();
+    await GlobalGuard.checkSystemState('إلغاء ترحيل', invoiceDate);
     const reversalTimestamp = new Date().toISOString();
     const periodVerification = await PeriodLockEngine.verifyOpenPeriodForTransaction(
-      reversalTimestamp,
+      invoiceDate,
       trustedContext.tenantId,
       'إلغاء ترحيل'
     );
+    await BackupService.createBackup(`Auto Backup before Unpost #${invoiceId}`, 'PRE_UNPOST', true);
 
     const result = await TransactionService.runSafe(invoiceId, async (tx) => {
       try {
-        // Read the source invoice through the same transaction used for every reversal write.
-        const invoiceTable = tx.table(type === 'SALE' ? 'sales' : 'purchases');
-        const invoice = await invoiceTable.get(invoiceId)
-          || await tx.table('invoices').get(invoiceId);
-
-        if (!invoice) throw new Error("Invoice not found.");
-
-        const status = (invoice as any).InvoiceStatus || (invoice as any).invoiceStatus;
-        if (status !== 'POSTED') {
-          throw new Error("Only POSTED invoices can be unposted.");
-        }
-
-        const reversalBranchId = (invoice as any).branchId || (invoice as any).branch_id || trustedContext.branchId;
-        if (!reversalBranchId) {
-          throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: Cannot reverse invoice without a trusted branchId.');
-        }
-
-        // Create compensating journal entries; preserve the original posted entries.
-        await AccountingEngine.postInvoice(
-          {
-            ...(invoice as any),
-            tenantId: trustedContext.tenantId,
-            branchId: reversalBranchId,
-            isReversal: true,
-            transactionUuid: `UNPOST-REV-${invoiceId}-${Date.now()}`
-          } as any,
-          undefined,
-          tx
+        return await this.unpostInvoiceWithinTransaction(
+          invoiceId, type, user, trustedContext, reversalTimestamp, periodVerification, tx
         );
-
-        // 🚨 MIGRATE: Replace legacy destructive deletions with canonical compensating movements
-        await unifiedInventoryMutationEngine.executeReversal({
-          originalDocumentId: invoiceId,
-          originalDocumentType: type === 'SALE' ? 'SALE' : 'PURCHASE',
-          reason: `إلغاء ترحيل الفاتورة رقم ${invoiceId}`,
-          userId: user?.id || 'admin',
-          tenantId: trustedContext.tenantId,
-          branchId: reversalBranchId,
-          transactionUuid: `UNPOST-${invoiceId}-${Date.now()}`,
-          timestamp: reversalTimestamp,
-          periodVerification
-        }, tx);
-
-        const total = (invoice as any).finalTotal || (invoice as any).totalAmount;
-        const partnerId = type === 'SALE' ? (invoice as any).customerId : (invoice as any).partnerId;
-
-        const ftId = db.generateId('FT');
-        await FinancialTransactionRepository.record({
-          id: ftId,
-          Transaction_Type: 'Refund',
-          Reference_ID: invoiceId,
-          Reference_Table: type === 'SALE' ? 'Sales_Invoices' : 'Purchase_Invoices',
-          Entity_Name: partnerId || 'عميل نقدي',
-          Amount: total,
-          Direction: type === 'SALE' ? 'Debit' : 'Credit',
-          Transaction_Date: new Date().toISOString(),
-          Notes: `[UNPOST REVERSAL] Invoice #${invoiceId}`
-        }, tx);
-
-        if (partnerId && partnerId !== 'عميل نقدي' && partnerId !== 'مورد نقدي') {
-          if (type === 'SALE') {
-            await db.updateCustomerBalance(partnerId, -total, tx);
-          } else {
-            await db.updateSupplierBalance(partnerId, -total, tx);
-          }
-          await SupplierRepository.postToLedger({
-            id: db.generateId('PL'),
-            partnerId,
-            date: new Date().toISOString(),
-            description: `عكس قيد فاتورة #${invoiceId}`,
-            debit: type === 'SALE' ? 0 : total,
-            credit: type === 'SALE' ? total : 0,
-            referenceId: invoiceId
-          }, tx);
-        }
-
-        if (type === 'SALE') {
-          await tx.table('sales').update(invoiceId, { InvoiceStatus: 'DRAFT_EDIT', lastModified: new Date().toISOString() });
-        } else {
-          await tx.table('purchases').update(invoiceId, { invoiceStatus: 'DRAFT_EDIT', lastModified: new Date().toISOString() });
-        }
-
-        await AuditService.log({
-          action: 'EDIT',
-          module: type,
-          transactionUuid: invoiceId,
-          recordId: invoiceId,
-          after: { invoiceId, type, unpostedBy: user?.User_Email }
-        }, tx);
-
-        return { success: true };
       } catch (err: any) {
         FaultService.log({
           type: 'UNPOST_FATAL',
@@ -798,53 +897,140 @@ export class UnifiedBusinessWorkflowOrchestrator {
         });
         throw err;
       }
-    }, invoiceId, UNPOST_WORKFLOW_TABLES);
+    }, undefined, UNPOST_WORKFLOW_TABLES);
 
-    // Publish only after runSafe has committed successfully.
     await ProjectionEventBus.publish('INVOICE_UNPOSTED', invoiceId, { type });
-    return result;
+    return { success: result.success };
   }
 
-  public static async deleteInvoice(invoiceId: string, type: 'SALE' | 'PURCHASE'): Promise<{ success: boolean }> {
-    const invoice = type === 'SALE' 
-      ? await InvoiceRepository.getSaleById(invoiceId)
-      : await InvoiceRepository.getPurchaseById(invoiceId);
-
-    if (!invoice) throw new Error("Invoice not found.");
-
-    const invoiceDate = (invoice as any).date || new Date().toISOString();
-    await GlobalGuard.checkSystemState('حذف فاتورة', invoiceDate);
-
-    const hasDeps = await InvoiceRepository.checkHasDependencies(invoiceId, type);
-    if (hasDeps) {
-      throw new Error("لا يمكن حذف الفاتورة لوجود مستندات مرتبطة بها. يرجى حذف الارتباطات أولاً.");
+  public static async deleteInvoice(
+    invoiceId: string,
+    type: 'SALE' | 'PURCHASE',
+    reason?: string
+  ): Promise<{ success: boolean; alreadyCancelled?: boolean }> {
+    const user = authService.getCurrentUser?.() || useAuthStore.getState().user;
+    const trustedContext = getTrustedContext();
+    if (!trustedContext.branchId) {
+      throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: Cannot cancel invoice without a trusted branch.');
     }
 
+    const invoice = type === 'SALE'
+      ? await InvoiceRepository.getSaleById(invoiceId)
+      : await InvoiceRepository.getPurchaseById(invoiceId);
+    if (!invoice) throw new Error('Invoice not found.');
+    if (this.isInvoiceCancelled(invoice)) {
+      return { success: true, alreadyCancelled: true };
+    }
+
+    const authState = useAuthStore.getState();
+    const permission = type === 'SALE' ? 'sales.invoice.delete' : 'purchases.invoice.delete';
+    if (typeof authState.hasPermission !== 'function' || !authState.hasPermission(permission)) {
+      throw new Error(`PERMISSION_DENIED: ${permission}`);
+    }
+
+    const invoiceDate = (invoice as any).date || (invoice as any).Date || new Date().toISOString();
+    await GlobalGuard.checkSystemState('حذف فاتورة', invoiceDate);
+
+    const dependency = await InvoiceRepository.getBlockingDependency(invoiceId, type);
+    if (dependency) throw new Error(dependency);
+
+    const reversalTimestamp = new Date().toISOString();
+    const isPosted = this.invoiceLifecycleValues(invoice).includes('POSTED');
+    const periodVerification = isPosted
+      ? await PeriodLockEngine.verifyOpenPeriodForTransaction(invoiceDate, trustedContext.tenantId, 'حذف فاتورة')
+      : undefined;
     await BackupService.createBackup(`Auto Backup before Delete #${invoiceId}`, 'PRE_DELETE', true);
 
-    return await TransactionService.runSafe(invoiceId, async () => {
+    const session = TokenProvider.getCurrentSession();
+    const userId = session?.user?.id || (session?.user as any)?.userId || (session?.user as any)?.user_id;
+    if (!userId) throw new Error('TRUSTED_USER_CONTEXT_REQUIRED: Cannot enqueue invoice cancellation without a trusted user.');
+    const idempotencyKey = `INVOICE_CANCEL:${trustedContext.tenantId}:${invoiceId}`;
+
+    const result = await TransactionService.runSafe(invoiceId, async (tx) => {
       try {
-        const status = (invoice as any).InvoiceStatus || (invoice as any).invoiceStatus;
-        if (status === 'POSTED') {
-          await this.unpostInvoice(invoiceId, type);
+        const legacyTable = tx.table(type === 'SALE' ? 'sales' : 'purchases');
+        const invoicesTable = tx.table('invoices');
+        const [legacyInvoice, canonicalInvoice] = await Promise.all([
+          legacyTable.get(invoiceId),
+          invoicesTable.get(invoiceId)
+        ]);
+        if (!legacyInvoice && !canonicalInvoice) throw new Error('Invoice not found.');
+
+        const current = { ...(canonicalInvoice || {}), ...(legacyInvoice || {}) };
+        for (const record of [legacyInvoice, canonicalInvoice].filter(Boolean)) {
+          const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
+          const recordBranchId = (record as any).branchId || (record as any).branch_id;
+          if (!recordTenantId || recordTenantId !== trustedContext.tenantId) {
+            throw new Error('CROSS_TENANT_INVOICE_CANCELLATION_FORBIDDEN');
+          }
+          if (!recordBranchId || recordBranchId !== trustedContext.branchId) {
+            throw new Error('CROSS_BRANCH_INVOICE_CANCELLATION_FORBIDDEN');
+          }
+          const declaredType = String((record as any).type || (record as any).Type || '').trim().toUpperCase();
+          if (declaredType && declaredType !== type) throw new Error('INVOICE_TYPE_MISMATCH');
+        }
+        if (this.isInvoiceCancelled(current)) return { success: true, alreadyCancelled: true };
+
+        const inTransactionDependency = await InvoiceRepository.getBlockingDependency(invoiceId, type, tx);
+        if (inTransactionDependency) throw new Error(inTransactionDependency);
+
+        let partnerReversalAmount = 0;
+        if (this.invoiceLifecycleValues(legacyInvoice, canonicalInvoice).includes('POSTED')) {
+          if (!periodVerification) throw new Error('ACCOUNTING_PERIOD_VERIFICATION_REQUIRED');
+          const reversal = await this.unpostInvoiceWithinTransaction(
+            invoiceId, type, user, trustedContext, reversalTimestamp, periodVerification, tx
+          );
+          partnerReversalAmount = reversal.partnerReversalAmount;
         }
 
-        if (type === 'SALE') {
-          await db.sales.update(invoiceId, { InvoiceStatus: 'VOID', isDeleted: true, lastModified: new Date().toISOString() });
-        } else {
-          await db.purchases.update(invoiceId, { invoiceStatus: 'VOID', isDeleted: true, lastModified: new Date().toISOString() });
-        }
+        const now = new Date().toISOString();
+        const legacyVoidFields = {
+          InvoiceStatus: 'VOID',
+          invoiceStatus: 'VOID',
+          status: 'CANCELLED',
+          isDeleted: true,
+          lastModified: now
+        };
+        const canonicalVoidFields = {
+          status: 'CANCELLED',
+          documentStatus: 'VOID',
+          InvoiceStatus: 'VOID',
+          invoiceStatus: 'VOID',
+          isDeleted: true,
+          lastModified: now
+        };
+        if (legacyInvoice) await legacyTable.update(invoiceId, legacyVoidFields);
+        if (canonicalInvoice) await invoicesTable.update(invoiceId, canonicalVoidFields);
 
         await AuditService.log({
           action: 'DELETE',
           module: type,
           transactionUuid: invoiceId,
           recordId: invoiceId,
-          after: { invoiceId, type, deletedBy: authService.getCurrentUser()?.User_Email }
-        });
+          after: {
+            invoiceId, type, reason: reason || null,
+            deletedBy: user?.User_Email || (user as any)?.email || user?.id,
+            partnerReversalAmount
+          }
+        }, tx);
 
-        await ProjectionEventBus.publish('INVOICE_DELETED', invoiceId, { type });
-        return { success: true };
+        await DistributedSyncEngine.getInstance(db).enqueueWithinTransaction(
+          'CANCEL',
+          {
+            id: invoiceId,
+            invoiceId,
+            tenantId: trustedContext.tenantId,
+            branchId: trustedContext.branchId,
+            type,
+            reason: reason || null,
+            userId
+          },
+          type === 'SALE' ? 'INVOICE' : 'PURCHASE',
+          idempotencyKey,
+          { tenantId: trustedContext.tenantId, branchId: trustedContext.branchId }
+        );
+
+        return { success: true, alreadyCancelled: false };
       } catch (err: any) {
         FaultService.log({
           type: 'DELETE_FATAL',
@@ -855,7 +1041,12 @@ export class UnifiedBusinessWorkflowOrchestrator {
         });
         throw err;
       }
-    }, invoiceId, UNPOST_WORKFLOW_TABLES);
+    }, undefined, UNPOST_WORKFLOW_TABLES);
+
+    if (!result.alreadyCancelled) {
+      await ProjectionEventBus.publish('INVOICE_DELETED', invoiceId, { type });
+    }
+    return { success: result.success, alreadyCancelled: result.alreadyCancelled };
   }
 
   // Helper methods

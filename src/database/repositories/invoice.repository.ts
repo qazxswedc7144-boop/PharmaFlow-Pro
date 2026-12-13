@@ -37,29 +37,23 @@ const getInvoiceSequence = (value: unknown, type: 'SALE' | 'PURCHASE'): number |
   return Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : null;
 };
 
-const invoiceReferenceFields = [
-  'invoiceId', 'invoice_id', 'source_doc_id', 'sourceDocId',
-  'SourceDocumentID', 'SourceDocumentId', 'referenceId', 'reference_id',
-  'sourceId', 'source_id', 'documentId', 'document_id',
-  'linkedInvoiceId', 'linked_invoice_id'
-] as const;
-
-const hasInvoiceReference = (record: any, invoiceId: string): boolean =>
-  invoiceReferenceFields.some(field => (
-    record?.[field] !== undefined &&
-    record?.[field] !== null &&
-    String(record[field]) === invoiceId
-  ));
+const getTrustedInvoiceScope = () => {
+  const session = getCurrentUserSession();
+  const tenantId = typeof session.tenantId === 'string' ? session.tenantId.trim() : '';
+  const branchId = typeof session.branchId === 'string' ? session.branchId.trim() : '';
+  if (!tenantId || !branchId || tenantId === '*' || branchId === '*') {
+    throw new Error('FAIL_CLOSED: Trusted tenantId and branchId are required for invoice access.');
+  }
+  return { tenantId, branchId };
+};
 
 const belongsToCurrentInvoiceScope = (
   record: any,
-  scope: ReturnType<typeof getCurrentUserSession>
+  scope: { tenantId: string; branchId: string }
 ): boolean => {
   const recordTenantId = record?.tenantId ?? record?.tenant_id;
   const recordBranchId = record?.branchId ?? record?.branch_id;
-  if (scope.tenantId && recordTenantId && recordTenantId !== scope.tenantId) return false;
-  if (scope.branchId && recordBranchId && recordBranchId !== scope.branchId) return false;
-  return true;
+  return recordTenantId === scope.tenantId && recordBranchId === scope.branchId;
 };
 
 
@@ -76,20 +70,28 @@ export const InvoiceRepository = {
   },
 
   getSaleById: async (id: string): Promise<Sale | undefined> => {
+    const scope = getTrustedInvoiceScope();
     const legacySale = await db.sales.get(id);
-    if (legacySale) return legacySale as Sale;
+    if (legacySale) {
+      return belongsToCurrentInvoiceScope(legacySale, scope) ? legacySale as Sale : undefined;
+    }
 
     const unifiedInvoice = await db.invoices.get(id);
-    if (!unifiedInvoice || !matchesInvoiceType(unifiedInvoice, 'SALE')) return undefined;
+    if (!unifiedInvoice || !matchesInvoiceType(unifiedInvoice, 'SALE') ||
+        !belongsToCurrentInvoiceScope(unifiedInvoice, scope)) return undefined;
     return unifiedInvoice as unknown as Sale;
   },
 
   getPurchaseById: async (id: string): Promise<Purchase | undefined> => {
+    const scope = getTrustedInvoiceScope();
     const legacyPurchase = await db.purchases.get(id);
-    if (legacyPurchase) return legacyPurchase as Purchase;
+    if (legacyPurchase) {
+      return belongsToCurrentInvoiceScope(legacyPurchase, scope) ? legacyPurchase as Purchase : undefined;
+    }
 
     const unifiedInvoice = await db.invoices.get(id);
-    if (!unifiedInvoice || !matchesInvoiceType(unifiedInvoice, 'PURCHASE')) return undefined;
+    if (!unifiedInvoice || !matchesInvoiceType(unifiedInvoice, 'PURCHASE') ||
+        !belongsToCurrentInvoiceScope(unifiedInvoice, scope)) return undefined;
     return unifiedInvoice as unknown as Purchase;
   },
 
@@ -205,38 +207,99 @@ export const InvoiceRepository = {
     ];
   },
 
-  checkHasDependencies: async (invoiceId: string, _type: 'SALE' | 'PURCHASE'): Promise<boolean> => {
-    if (!invoiceId) return false;
+  getBlockingDependency: async (
+    invoiceId: string,
+    type: 'SALE' | 'PURCHASE',
+    tx?: any
+  ): Promise<string | null> => {
+    if (!invoiceId) return null;
+    const scope = getTrustedInvoiceScope();
+    const table = (name: string) => tx?.table ? tx.table(name) : db.table(name);
 
-    const scope = getCurrentUserSession();
-    if (!scope.tenantId) {
-      throw new Error('FAIL_CLOSED: Cannot check invoice dependencies without an active tenant session.');
+    const links = await table('voucherInvoiceLinks').where('invoiceId').equals(invoiceId).toArray();
+    for (const link of links) {
+      const linkTenantId = link?.tenantId ?? link?.tenant_id;
+      if (!linkTenantId) throw new Error('INVOICE_DEPENDENCY_SCOPE_UNVERIFIABLE');
+      if (linkTenantId !== scope.tenantId) continue;
+      const paidAmount = Number(link.Paid_Amount ?? link.paid_amount ?? link.amount);
+      if (Number.isFinite(paidAmount) && paidAmount <= 0) continue;
+      const linkBranchId = link?.branchId ?? link?.branch_id;
+      if (linkBranchId && linkBranchId !== scope.branchId) continue;
+      if (linkBranchId === scope.branchId) return 'INVOICE_HAS_ACTIVE_PAYMENT_ALLOCATIONS';
+
+      const voucherId = String(link.voucherId || link.voucher_id || '');
+      if (!voucherId) return 'INVOICE_HAS_ACTIVE_PAYMENT_ALLOCATIONS';
+      const safeGetVoucherSource = async (tableName: string) => {
+        try {
+          return await table(tableName).get(voucherId);
+        } catch {
+          return undefined;
+        }
+      };
+      const [voucher, receipt, payment] = await Promise.all([
+        safeGetVoucherSource('vouchers'),
+        safeGetVoucherSource('receipts'),
+        safeGetVoucherSource('payments')
+      ]);
+      const source = voucher || receipt || payment;
+      if (!source) return 'INVOICE_HAS_ACTIVE_PAYMENT_ALLOCATIONS';
+      const voucherTenantId = source.tenantId ?? source.tenant_id;
+      const voucherBranchId = source.branchId ?? source.branch_id;
+      if (!voucherTenantId || !voucherBranchId) throw new Error('INVOICE_DEPENDENCY_SCOPE_UNVERIFIABLE');
+      if (voucherTenantId === scope.tenantId && voucherBranchId === scope.branchId) {
+        return 'INVOICE_HAS_ACTIVE_PAYMENT_ALLOCATIONS';
+      }
     }
 
-    // Use the canonical indexed references written by the inventory and accounting engines.
-    // This avoids a full-table scan when users open or edit invoices.
-    const [inventoryTransactions, journalEntryGroups] = await Promise.all([
-      db.inventoryTransactions.where('source_doc_id').equals(invoiceId).toArray(),
-      Promise.all([
-        db.journalEntries.where('sourceId').equals(invoiceId).toArray(),
-        db.journalEntries.where('source_id').equals(invoiceId).toArray(),
-        db.journalEntries.where('referenceId').equals(invoiceId).toArray(),
-        db.journalEntries.where('reference_id').equals(invoiceId).toArray()
-      ])
-    ]);
-    const journalEntryMap = new Map<string, any>();
-    journalEntryGroups.flat().forEach((entry: any) => {
-      journalEntryMap.set(String(entry.id), entry);
-    });
-    const journalEntries = Array.from(journalEntryMap.values());
+    const movements = await table('inventoryTransactions').toArray();
+    const returnTypes = type === 'SALE'
+      ? new Set(['SALE_RETURN', 'RETURN_SALE', 'SALES_RETURN'])
+      : new Set(['PURCHASE_RETURN', 'RETURN_PURCHASE']);
+    for (const movement of movements) {
+      const originalReference = movement?.originalReferenceId || movement?.original_reference_id ||
+        movement?.originalSaleId || movement?.original_sale_id ||
+        movement?.originalPurchaseId || movement?.original_purchase_id;
+      const movementType = String(
+        movement?.SourceDocumentType || movement?.sourceDocType ||
+        movement?.source_doc_type || movement?.docType || movement?.documentType || ''
+      ).trim().toUpperCase();
+      if (String(originalReference || '') !== invoiceId || !returnTypes.has(movementType)) continue;
+      const movementTenantId = movement?.tenantId ?? movement?.tenant_id;
+      const movementBranchId = movement?.branchId ?? movement?.branch_id;
+      if (!movementTenantId) throw new Error('INVOICE_DEPENDENCY_SCOPE_UNVERIFIABLE');
+      if (movementTenantId !== scope.tenantId) continue;
+      if (!movementBranchId) return type === 'SALE' ? 'INVOICE_HAS_LINKED_RETURNS' : 'INVOICE_HAS_LINKED_RETURNS';
+      if (movementBranchId === scope.branchId) return 'INVOICE_HAS_LINKED_RETURNS';
+    }
 
-    const hasInventoryDependency = inventoryTransactions.some((record: any) =>
-      belongsToCurrentInvoiceScope(record, scope) && hasInvoiceReference(record, invoiceId)
-    );
-    if (hasInventoryDependency) return true;
+    const invoices = await table('invoices').toArray();
+    const originalIdFields = type === 'SALE'
+      ? ['originalSaleId', 'original_sale_id', 'originalInvoiceId', 'original_invoice_id']
+      : ['originalPurchaseId', 'original_purchase_id', 'originalInvoiceId', 'original_invoice_id'];
+    for (const candidate of invoices) {
+      const originalId = originalIdFields
+        .map((field) => candidate?.[field])
+        .find((value) => value !== undefined && value !== null);
+      if (String(originalId || '') !== invoiceId) continue;
+      const candidateType = String(candidate?.type || candidate?.Type || candidate?.invoiceType || '').trim().toUpperCase();
+      const isReturn = candidate?.isReturn === true ||
+        (type === 'SALE' ? ['SALE_RETURN', 'RETURN_SALE', 'SALES_RETURN'].includes(candidateType)
+          : ['PURCHASE_RETURN', 'RETURN_PURCHASE'].includes(candidateType));
+      if (!isReturn) continue;
+      if (!belongsToCurrentInvoiceScope(candidate, scope)) continue;
+      const status = String(candidate?.documentStatus || candidate?.document_status ||
+        candidate?.InvoiceStatus || candidate?.invoiceStatus || candidate?.status || '').trim().toUpperCase();
+      if (!status || ['POSTED', 'CONFIRMED', 'LOCKED'].includes(status)) {
+        return 'INVOICE_HAS_LINKED_RETURNS';
+      }
+    }
 
-    return journalEntries.some((record: any) =>
-      belongsToCurrentInvoiceScope(record, scope) && hasInvoiceReference(record, invoiceId)
-    );
-  }
+    return null;
+  },
+
+  checkHasDependencies: async (
+    invoiceId: string,
+    type: 'SALE' | 'PURCHASE',
+    tx?: any
+  ): Promise<boolean> => (await InvoiceRepository.getBlockingDependency(invoiceId, type, tx)) !== null
 };
