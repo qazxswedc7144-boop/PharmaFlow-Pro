@@ -94,5 +94,5 @@ export function resolveBusinessErrorCode(message: string): string | null {
 
 export function resolveBusinessErrorMessage(message: string): string | null {
   const code = resolveBusinessErrorCode(message);
-  return code ? BUSINESS_ERROR_ARABIC_MESSAGES[code] : null;
+  return code ? BUSINESS_ERROR_ARABIC_MESSAGES[code] ?? null : null;
 }

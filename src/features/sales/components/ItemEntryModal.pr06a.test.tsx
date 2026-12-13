@@ -27,6 +27,7 @@ describe('PR-06A ItemEntryModal and UnifiedModal contracts', () => {
     expect(itemModal).toContain('const isEditSession = Boolean(initialData?.id)');
     expect(itemModal).toContain('تم تعديل الصنف بنجاح');
     expect(itemModal).toContain('تم إضافة الصنف بنجاح');
+    expect(itemModal.split("success(isEditSession ? 'تم تعديل الصنف بنجاح' : 'تم إضافة الصنف بنجاح')").length - 1).toBe(2);
     expect(itemModal).toContain('if (initialData) {');
     expect(itemModal).toContain("mode === 'purchase'");
   });

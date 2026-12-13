@@ -589,7 +589,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         category: categoryName || 'عام', 
         sum: parseFloat(tempQty as string) * parseFloat(tempPrice as string) 
       });
-      success("تم إضافة الصنف بنجاح");
+      success(isEditSession ? 'تم تعديل الصنف بنجاح' : 'تم إضافة الصنف بنجاح');
       if (initialData) {
         onClose();
       } else {
