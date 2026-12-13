@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountingEngine } from './AccountingEngine';
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import 'fake-indexeddb/auto';
-import { db } from '@/core/db';
+import { db, ensureCoreTenantAccounts } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { AccountingRepository } from '@/database/repositories/AccountingRepository';
 
@@ -23,9 +23,9 @@ describe('AccountingEngine local SALE tax split', () => {
     TokenProvider.clearSession();
   });
 
-  it('uses a tenant-qualified fallback when a core account is absent from the active tenant chart', async () => {
+  it('fails closed when a core account is absent instead of returning a non-existent account id', async () => {
     await expect(AccountingEngine.getCoreAccount('INVENTORY'))
-      .resolves.toBe('TENANT-UNIT-001::ACC-102');
+      .rejects.toThrow(/Tenant core account is missing/);
   });
 
   it('does not swallow tenant account lookup failures', async () => {
@@ -176,4 +176,180 @@ describe('AccountingEngine local SALE tax split', () => {
     vi.spyOn(CurrencyService, 'convertToBase').mockImplementation(async (amount: number) => ({ baseAmount: amount, rate: 1 }));
     await expect(AccountingEngine.generateSalesEntry({ id: 'SALE-TAX-CROSS-TENANT-001', SaleID: 'SALE-TAX-CROSS-TENANT-001', date: '2026-11-08T12:00:00.000Z', paymentStatus: 'Credit', currencyCode: 'USD', totalAmount: 115, revenueAmount: 100, taxAmount: 15, tenantId: 'TENANT-UNIT-001', branchId: 'BRANCH-UNIT-001', items: [] } as any, [])).rejects.toThrow('No tenant-owned active tax payable liability account is configured.');
   });
+});
+
+
+describe('core tenant account initialization safety', () => {
+  const tenantId = 'TENANT-CORE-INIT-001';
+
+  beforeEach(async () => {
+    TokenProvider.setSession(
+      { id: 'USER-CORE-INIT-001', tenantId, role: 'admin' } as any,
+      'core-init-access-token',
+      { tenantId, branchId: 'BRANCH-CORE-INIT-001', roles: ['admin'] }
+    );
+    await db.accounts.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TokenProvider.clearSession();
+  });
+
+  it('adds only missing template accounts and never changes an existing account record', async () => {
+    const existing = {
+      id: 'CUSTOM-CASH-001',
+      code: '101',
+      name: 'Cash account configured by tenant',
+      type: 'ASSET',
+      balance: 1575,
+      balance_type: 'DEBIT',
+      tenantId,
+      isActive: true,
+      customMarker: 'preserve-me'
+    };
+    await db.accounts.add(existing as any);
+
+    await ensureCoreTenantAccounts(db, tenantId);
+    await ensureCoreTenantAccounts(db, tenantId);
+
+    await expect(db.accounts.get(existing.id)).resolves.toEqual(existing);
+    const tenantAccounts = await db.accounts.where('tenantId').equals(tenantId).toArray();
+    expect(tenantAccounts).toHaveLength(9);
+    expect(tenantAccounts.filter(account => account.code === '101')).toHaveLength(1);
+  });
+
+  it('fails closed when the tenant account read fails instead of seeding an empty chart', async () => {
+    const failingTx = {
+      table: (name: string) => {
+        if (name !== 'accounts') throw new Error(`Unexpected table: ${name}`);
+        return {
+          where: () => { throw new Error('core-account-read-failed'); },
+          add: vi.fn()
+        };
+      }
+    };
+
+    await expect((ensureCoreTenantAccounts as any)(db, tenantId, failingTx))
+      .rejects.toThrow('core-account-read-failed');
+    await expect(db.accounts.where('tenantId').equals(tenantId).count()).resolves.toBe(0);
+  });
+
+  it('rejects a core account whose existing tenant-owned record has the wrong accounting type', async () => {
+    await db.accounts.add({
+      id: `${tenantId}::ACC-102`,
+      code: '102',
+      name: 'Incorrectly classified inventory',
+      type: 'EXPENSE',
+      balance: 0,
+      tenantId,
+      isActive: true
+    } as any);
+
+    await expect(AccountingEngine.getCoreAccount('INVENTORY'))
+      .rejects.toThrow(/CORE_ACCOUNT_TYPE_MISMATCH/);
+  });
+
+  it('resolves core accounts through the supplied transaction account table', async () => {
+    const account = {
+      id: `${tenantId}::ACC-102`, code: '102', type: 'ASSET',
+      balance: 0, tenantId, isActive: true
+    };
+    const tx = {
+      table: (name: string) => {
+        if (name !== 'accounts') throw new Error(`Unexpected table: ${name}`);
+        return {
+          where: (field: string) => ({
+            equals: (value: string) => ({
+              toArray: async () => field === 'tenantId' && value === tenantId ? [account] : []
+            })
+          })
+        };
+      }
+    };
+
+    const globalRead = vi.spyOn(db.accounts, 'where');
+    await expect((AccountingEngine.getCoreAccount as any)('INVENTORY', tx))
+      .resolves.toBe(account.id);
+    expect(globalRead).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('invoice posting with initialized core tenant accounts', () => {
+  const tenantId = 'TENANT-CORE-POST-001';
+
+  beforeEach(async () => {
+    TokenProvider.setSession(
+      { id: 'USER-CORE-POST-001', tenantId, role: 'admin' } as any,
+      'core-post-access-token',
+      { tenantId, branchId: 'BRANCH-CORE-POST-001', roles: ['admin'] }
+    );
+    await db.accounts.clear();
+    await db.journalEntries.clear();
+    await db.journalLines.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TokenProvider.clearSession();
+  });
+
+  it('posts purchase and sales invoices using tenant-seeded accounts inside the same transaction', async () => {
+    vi.spyOn(CurrencyService, 'convertToBase').mockImplementation(async (amount: number) => ({
+      baseAmount: amount,
+      rate: 1
+    }));
+
+    const sale = {
+      id: 'CORE-INIT-SALE-001', type: 'SALE', tenantId, branchId: 'BRANCH-CORE-INIT-001',
+      SaleID: 'CORE-INIT-SALE-001', date: '2026-12-13T10:00:00.000Z',
+      paymentStatus: 'Credit', currencyCode: 'YER', totalAmount: 100,
+      revenueAmount: 100, taxAmount: 0, items: []
+    } as any;
+    const purchase = {
+      id: 'CORE-INIT-PURCHASE-001', type: 'PURCHASE', tenantId, branchId: 'BRANCH-CORE-INIT-001',
+      invoiceId: 'CORE-INIT-PURCHASE-001', date: '2026-12-13T10:00:00.000Z',
+      status: 'CREDIT', currencyCode: 'YER', totalAmount: 75, items: []
+    } as any;
+
+    await db.transaction('rw', db.accounts, db.journalEntries, db.journalLines, async (tx) => {
+      await AccountingEngine.postInvoice(sale, { totalCost: 0 }, tx);
+      await AccountingEngine.postInvoice(purchase, undefined, tx);
+    });
+
+    const accounts = await db.accounts.where('tenantId').equals(tenantId).toArray();
+    const entries = await db.journalEntries.where('tenantId').equals(tenantId).toArray();
+    const lines = await db.journalLines.where('tenantId').equals(tenantId).toArray();
+    expect(accounts).toHaveLength(9);
+    expect(entries).toHaveLength(2);
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    expect(entries.every(entry => entry.tenantId === tenantId)).toBe(true);
+    expect(lines.every(line => line.accountId.includes(tenantId))).toBe(true);
+  });
+
+  it('does not resolve or seed core accounts from another tenant', async () => {
+    const otherTenant = 'TENANT-CORE-INIT-OTHER';
+    TokenProvider.setSession(
+      { id: 'USER-CORE-INIT-OTHER', tenantId: otherTenant, role: 'admin' } as any,
+      'core-init-other-token',
+      { tenantId: otherTenant, branchId: 'BRANCH-CORE-INIT-OTHER', roles: ['admin'] }
+    );
+    await ensureCoreTenantAccounts(db, otherTenant);
+    const otherTenantAccountCount = await db.accounts.where('tenantId').equals(otherTenant).count();
+
+    TokenProvider.setSession(
+      { id: 'USER-UNIT-001', tenantId, role: 'admin' } as any,
+      'unit-test-access-token',
+      { tenantId, branchId: 'BRANCH-CORE-INIT-001', roles: ['admin'] }
+    );
+    await ensureCoreTenantAccounts(db, tenantId);
+
+    const resolved = await AccountingEngine.getCoreAccount('INVENTORY');
+    expect(resolved).toBe(`${tenantId}::ACC-102`);
+    expect(resolved).not.toContain(otherTenant);
+    expect(await db.accounts.where('tenantId').equals(tenantId).count()).toBe(9);
+    expect(otherTenantAccountCount).toBe(9);
+  });
+
 });
