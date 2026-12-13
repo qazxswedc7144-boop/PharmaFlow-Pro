@@ -5,7 +5,7 @@ type SalesItemRecord = Record<string, any>;
 const getExpiryDate = (item: SalesItemRecord): string =>
   normalizeToISODate(item.expiryDate || item.ExpiryDate || item.expiry_date || item.expirationDate || '');
 
-export const normalizeSalesInvoiceItemForEdit = <T extends object>(item: T): T & SalesItemRecord => {
+export const normalizeSalesInvoiceItemForEdit = (item: object): SalesItemRecord => {
   const source = item as SalesItemRecord;
   const productId = source.product_id || source.productId || '';
   const name = source.name || source.productName || source.Name || '';
@@ -30,7 +30,7 @@ export const normalizeSalesInvoiceItemForEdit = <T extends object>(item: T): T &
     category,
     batchId: source.batchId ?? source.batch_id,
     batchNumber: source.batchNumber ?? source.batch_number,
-  } as T & SalesItemRecord;
+  };
 };
 
 export const applySalesItemMutation = <T extends object>(
