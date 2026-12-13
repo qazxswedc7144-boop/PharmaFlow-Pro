@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getProjectedAutocompleteStock } from './projectedAutocompleteStock';
+import { resolveLiveStockForProducts } from './resolveLiveStockForProducts';
 
 const projectWithOptions = getProjectedAutocompleteStock as unknown as (
   product: any,
@@ -77,5 +78,65 @@ describe('purchase and sales autocomplete stock projection', () => {
       10,
       { draftQty: 4, excludeItemId: 'line-a' }
     )).toBe(3);
+  });
+});
+
+
+describe('resolveLiveStockForProducts', () => {
+  const makeTable = (records: any[]) => ({
+    where: (index: string) => ({
+      anyOf: (ids: string[]) => ({
+        toArray: async () => records.filter(record => ids.includes(String(record[index] || '')))
+      })
+    })
+  });
+
+  const scopedDependencies = (layers: any[], batches: any[]) => ({
+    db: {
+      inventory_layers: makeTable(layers),
+      medicineBatches: makeTable(batches)
+    },
+    getCurrentUserSession: () => ({ tenantId: 'tenant-a', branchId: 'branch-a' })
+  });
+
+  it('uses the same branch-scoped FIFO layer and batch balance for dropdown and modal', async () => {
+    const layers = [
+      { id: 'layer-a', item_id: 'product-a', productId: 'product-a', tenantId: 'tenant-a', branchId: 'branch-a', quantity_remaining: 4 },
+      { id: 'layer-other-tenant', item_id: 'product-a', tenantId: 'tenant-b', branchId: 'branch-a', quantity_remaining: 90 },
+      { id: 'layer-other-branch', item_id: 'product-a', tenantId: 'tenant-a', branchId: 'branch-b', quantity_remaining: 70 }
+    ];
+    const batches = [
+      { id: 'batch-a', productId: 'product-a', tenantId: 'tenant-a', branchId: 'branch-a', quantity: 4, expiryDate: '2099-12-31' },
+      { id: 'batch-other-tenant', productId: 'product-a', tenantId: 'tenant-b', branchId: 'branch-a', quantity: 90, expiryDate: '2099-12-31' },
+      { id: 'batch-other-branch', productId: 'product-a', tenantId: 'tenant-a', branchId: 'branch-b', quantity: 70, expiryDate: '2099-12-31' }
+    ];
+    const dependencies = scopedDependencies(layers, batches);
+
+    const dropdownStock = await resolveLiveStockForProducts(
+      [{ id: 'product-a', StockQuantity: 0 }],
+      'sale',
+      dependencies
+    );
+    const modalStock = await resolveLiveStockForProducts(
+      [{ id: 'product-a', StockQuantity: 0 }],
+      'purchase',
+      dependencies
+    );
+
+    expect(dropdownStock['product-a']).toBe(4);
+    expect(modalStock['product-a']).toBe(4);
+  });
+
+  it('fails closed when the active tenant or branch context is unavailable', async () => {
+    const dependencies = {
+      db: {
+        inventory_layers: makeTable([{ id: 'layer-a', item_id: 'product-a', tenantId: 'tenant-a', branchId: 'branch-a', quantity_remaining: 4 }]),
+        medicineBatches: makeTable([])
+      },
+      getCurrentUserSession: () => ({ tenantId: 'tenant-a', branchId: null })
+    };
+
+    await expect(resolveLiveStockForProducts([{ id: 'product-a' }], 'purchase', dependencies))
+      .resolves.toEqual({ 'product-a': 0 });
   });
 });
