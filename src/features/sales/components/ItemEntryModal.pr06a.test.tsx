@@ -32,6 +32,14 @@ describe('PR-06A ItemEntryModal and UnifiedModal contracts', () => {
     expect(itemModal).toContain("mode === 'purchase'");
   });
 
+  it('does not allow a stale product-intelligence request to overwrite the selected catalog price', () => {
+    const loadStart = itemModal.indexOf('const loadProductIntelligence = useCallback');
+    const staleGuard = itemModal.indexOf('if (currentRequestId !== requestIdRef.current) return;', loadStart);
+    const catalogWrite = itemModal.indexOf('setCatalogSalePrice(resolvedCatalogPrice)', loadStart);
+    expect(staleGuard).toBeGreaterThan(loadStart);
+    expect(catalogWrite).toBeGreaterThan(staleGuard);
+  });
+
   it('guards the asynchronous expiry write for an unchanged edit-session product', () => {
     expect(itemModal).toContain('preserveInitialExpiry');
     expect(itemModal).toContain('allowExpiryRefreshRef');

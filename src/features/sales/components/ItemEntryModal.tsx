@@ -217,10 +217,6 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     const currentRequestId = ++requestIdRef.current;
     try {
       const prod = currentProd || (await db.products.get(prodId)) as ProductItem;
-      const resolvedCatalogPrice = Number((prod as any)?.price ?? (prod as any)?.UnitPrice ?? (prod as any)?.unitPrice);
-      if (Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0) {
-        setCatalogSalePrice(resolvedCatalogPrice);
-      }
       const originalProductId = initialDataRef.current?.productId || (initialDataRef.current?.product as any)?.id || null;
       const preserveInitialExpiry = mode === 'sale' && Boolean(initialDataRef.current?.expiryDate) &&
         !allowExpiryRefreshRef.current && (!originalProductId || prodId === originalProductId);
@@ -229,6 +225,10 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         mode
       );
       if (currentRequestId !== requestIdRef.current) return;
+      const resolvedCatalogPrice = Number((prod as any)?.price ?? (prod as any)?.UnitPrice ?? (prod as any)?.unitPrice);
+      if (Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0) {
+        setCatalogSalePrice(resolvedCatalogPrice);
+      }
       setAvailableStock(liveStock[prodId] ?? 0);
 
       // Keep the existing earliest-expiry behavior without deriving stock a second time.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ErrorManager } from './ErrorManager';
-import { ErrorCode } from './errorCodes';
+import { BUSINESS_ERROR_ARABIC_MESSAGES, ErrorCode } from './errorCodes';
 
 describe('PR-06A business error normalization', () => {
   it('translates a wrapped price override code without leaking the raw token', () => {
@@ -43,6 +43,26 @@ describe('PR-06A business error normalization', () => {
     expect(result.code).toBe(ErrorCode.ERR_UNKNOWN);
     expect(result.arabicMessage).toBe('حدث خطأ غير متوقع، يرجى المحاولة مرة أخرى.');
     expect(result.message).toContain(raw);
+  });
+
+  it('has explicit Arabic translations for every required business and authorization code', () => {
+    const requiredCodes = [
+      'PRICE_OVERRIDE_FORBIDDEN', 'DISCOUNT_LIMIT_EXCEEDED', 'DISCOUNT_ONLY_ALLOWED_ON_SALE',
+      'SALES_POLICY_UNAVAILABLE', 'SALES_POLICY_UNAVAILABLE_OFFLINE', 'SALES_POLICY_FETCH_FAILED',
+      'SALES_POLICY_RESPONSE_INVALID', 'INVALID_SALES_POLICY', 'SALES_PRICE_POLICY_MISMATCH',
+      'LOCAL_PRODUCT_PRICE_UNAVAILABLE', 'LOCAL_PRODUCT_REFERENCE_UNAVAILABLE', 'INVALID_SALE_LINE_PRICE',
+      'INVALID_SERVER_PRODUCT_PRICE', 'INVALID_SALE_QUANTITY', 'SALE_ITEMS_REQUIRED',
+      'AUTHORIZATION_DENIED', 'PERMISSION_DENIED', 'UNAUTHENTICATED', 'BRANCH_INACTIVE_OR_FORBIDDEN',
+      'BRANCH_MEMBERSHIP_REQUIRED', 'PAYMENT_REQUIRED', 'INSUFFICIENT_STOCK', 'ERR_INSUFFICIENT_STOCK',
+      'EXPIRED_BATCH_REJECTED', 'BATCH_NOT_FOUND', 'PRODUCT_NOT_FOUND', 'PRODUCT_NOT_FOUND_OR_INACTIVE',
+      'CUSTOMER_NOT_FOUND', 'SUPPLIER_NOT_FOUND', 'DUPLICATE_INVOICE_ID', 'DUPLICATE_INVOICE_NUMBER',
+      'INVOICE_EXISTS', 'INVALID_PURCHASE_COST', 'SALES_RETURN_EXCEEDS_ORIGINAL_FIFO_QUANTITY',
+      'ORIGINAL_SALE_NOT_FOUND', 'ORIGINAL_SALE_NOT_ELIGIBLE', 'FIFO_RETURN_COST_UNAVAILABLE',
+      'IDEMPOTENCY_CONFLICT', 'IDEMPOTENCY_PAYLOAD_MISMATCH', 'ACCOUNTING_PERIOD_LOCKED',
+      'ACCOUNTING_PERIOD_NOT_CONFIGURED', 'ACCOUNTING_PERIOD_AMBIGUOUS', 'ACCOUNTING_PERIOD_DATE_INVALID'
+    ];
+    expect(Object.keys(BUSINESS_ERROR_ARABIC_MESSAGES)).toEqual(expect.arrayContaining(requiredCodes));
+    requiredCodes.forEach(code => expect(BUSINESS_ERROR_ARABIC_MESSAGES[code]).toMatch(/[\\u0600-\\u06FF]/));
   });
 
   it('translates the permission phrase and common stock/document codes', () => {
