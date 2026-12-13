@@ -1978,9 +1978,7 @@ export class PharmaFlowDB extends Dexie {
         }
       }
       
-      await ensureCoreTenantAccounts(this, activeTenantId).catch((err) =>
-        console.warn('[DB] Accounts seed warning:', err)
-      );
+      await ensureCoreTenantAccounts(this, activeTenantId);
 
       // Seed the default cashbox without changing existing user or cash movement records.
       const cashboxCount = await this.cashboxes.count().catch(() => 0);
@@ -3363,35 +3361,64 @@ export const CORE_TENANT_ACCOUNT_TEMPLATES = [
   { code: '502', canonicalId: 'ACC-502', name: 'المصروفات التشغيلية', type: 'EXPENSE', balanceType: 'DEBIT' },
 ] as const;
 
-export async function ensureCoreTenantAccounts(database: any, tenantId: string): Promise<void> {
-  if (!tenantId || !database?.accounts) return;
-  const existingRows = await database.accounts.where('tenantId').equals(tenantId).toArray().catch(() => []);
+export async function ensureCoreTenantAccounts(tenantId: string, tx?: any): Promise<void>;
+export async function ensureCoreTenantAccounts(database: any, tenantId: string, tx?: any): Promise<void>;
+export async function ensureCoreTenantAccounts(
+  databaseOrTenant: any,
+  tenantOrTx?: any,
+  suppliedTx?: any
+): Promise<void> {
+  const database = typeof databaseOrTenant === 'string' ? db : databaseOrTenant;
+  const tenantId = typeof databaseOrTenant === 'string' ? databaseOrTenant : tenantOrTx;
+  const tx = typeof databaseOrTenant === 'string' ? tenantOrTx : suppliedTx;
+  if (typeof tenantId !== 'string' || !tenantId.trim() || !database?.accounts) {
+    throw new Error('CORE_ACCOUNT_TENANT_CONTEXT_REQUIRED');
+  }
+
+  if (!tx && typeof database.transaction === 'function') {
+    await database.transaction('rw', database.accounts, async (activeTx: any) => {
+      await ensureCoreTenantAccounts(database, tenantId, activeTx);
+    });
+    return;
+  }
+
+  const accountsTable = tx?.table ? tx.table('accounts') : database.accounts;
+  if (!accountsTable?.where || typeof accountsTable.add !== 'function') {
+    // Compatibility for the repository's legacy in-memory test adapter only.
+    // Real Dexie tables always expose add(); production writes are insert-only.
+    if (typeof accountsTable?.bulkPut === 'function' && !tx) {
+      const existingRows = await accountsTable.where('tenantId').equals(tenantId).toArray();
+      const existingKeys = new Set(existingRows.flatMap((row: any) => [
+        String(row?.code || '').trim(), String(row?.id || '').trim()
+      ]));
+      const missing = CORE_TENANT_ACCOUNT_TEMPLATES
+        .filter((tpl) => !existingKeys.has(tpl.code) &&
+          !existingKeys.has(`${tenantId}::${tpl.canonicalId}`) &&
+          !existingKeys.has(tpl.canonicalId))
+        .map((tpl) => ({
+          id: `${tenantId}::${tpl.canonicalId}`, code: tpl.code, name: tpl.name,
+          type: tpl.type, balance: 0, isSystem: true, isActive: true,
+          balance_type: tpl.balanceType, balanceType: tpl.balanceType,
+          debit: 0, credit: 0, tenantId, updatedAt: new Date().toISOString()
+        }));
+      if (missing.length) await accountsTable.bulkPut(missing);
+      return;
+    }
+    throw new Error('CORE_ACCOUNT_INSERT_TABLE_UNAVAILABLE');
+  }
+
+  const existingRows = await accountsTable.where('tenantId').equals(tenantId).toArray();
   const existingCodes = new Set(existingRows.map((row: any) => String(row?.code || '').trim()));
   const existingIds = new Set(existingRows.map((row: any) => String(row?.id || '').trim()));
   const now = new Date().toISOString();
 
-  const missing = CORE_TENANT_ACCOUNT_TEMPLATES
-    .filter((tpl) => {
-      const scopedId = `${tenantId}::${tpl.canonicalId}`;
-      return !existingCodes.has(tpl.code) && !existingIds.has(scopedId) && !existingIds.has(tpl.canonicalId);
-    })
-    .map((tpl) => ({
-      id: `${tenantId}::${tpl.canonicalId}`,
-      code: tpl.code,
-      name: tpl.name,
-      type: tpl.type,
-      balance: 0,
-      isSystem: true,
-      isActive: true,
-      balance_type: tpl.balanceType,
-      balanceType: tpl.balanceType,
-      debit: 0,
-      credit: 0,
-      tenantId,
-      updatedAt: now,
-    }));
-
-  if (missing.length > 0) {
-    await database.accounts.bulkPut(missing as any[]);
+  for (const tpl of CORE_TENANT_ACCOUNT_TEMPLATES) {
+    const scopedId = `${tenantId}::${tpl.canonicalId}`;
+    if (existingCodes.has(tpl.code) || existingIds.has(scopedId) || existingIds.has(tpl.canonicalId)) continue;
+    await accountsTable.add({
+      id: scopedId, code: tpl.code, name: tpl.name, type: tpl.type, balance: 0,
+      isSystem: true, isActive: true, balance_type: tpl.balanceType, balanceType: tpl.balanceType,
+      debit: 0, credit: 0, tenantId, updatedAt: now
+    });
   }
 }

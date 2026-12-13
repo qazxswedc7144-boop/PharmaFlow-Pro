@@ -184,8 +184,8 @@ async function seedState() {
   } as any);
 
   await db.accounts.bulkPut([
-    { id: 'ACC-102', tenantId: TENANT_ID, name: 'Inventory', balance: 100 },
-    { id: 'ACC-401', tenantId: TENANT_ID, name: 'Adjustment Gain', balance: 0 },
+    { id: 'ACC-102', tenantId: TENANT_ID, name: 'Inventory', type: 'ASSET', balance_type: 'DEBIT', isActive: true, balance: 100 },
+    { id: 'ACC-401', tenantId: TENANT_ID, name: 'Adjustment Gain', type: 'REVENUE', balance_type: 'CREDIT', isActive: true, balance: 0 },
   ] as any);
 }
 
