@@ -1,4 +1,4 @@
-import { db, getCurrentUserSession } from '@/core/db';
+import { db, getCurrentUserSession, ensureCoreTenantAccounts } from '@/core/db';
 import { configurationService } from '@/services/config/configurationService';
 import { AccountingEntry, JournalLine, Sale, Purchase, InvoiceItem, UnifiedInvoice } from '@/types';
 import { CurrencyService } from '@/services/localization/CurrencyService';
@@ -33,82 +33,123 @@ export class AccountingEngine {
     return (purchase.items || []).reduce((acc, item) => acc + ((item.qty ?? 0) * (item.price ?? 0)), 0);
   }
 
-  static async getCoreAccount(type: 'CASH' | 'BANK' | 'RECEIVABLE' | 'PAYABLE' | 'INVENTORY' | 'SALES_REVENUE' | 'TAX_PAYABLE' | 'COGS' | 'EXPENSE'): Promise<string> {
-    const defaults: Record<string, string> = {
-      CASH: 'ACC-101',
-      BANK: 'ACC-104',
-      RECEIVABLE: 'ACC-103',
-      PAYABLE: 'ACC-201',
-      INVENTORY: 'ACC-102',
-      SALES_REVENUE: 'ACC-401',
-      TAX_PAYABLE: 'ACC-202',
-      COGS: 'ACC-501',
-      EXPENSE: 'ACC-502'
+  static async getCoreAccount(
+    type: 'CASH' | 'BANK' | 'RECEIVABLE' | 'PAYABLE' | 'INVENTORY' | 'SALES_REVENUE' | 'TAX_PAYABLE' | 'COGS' | 'EXPENSE',
+    tx?: any
+  ): Promise<string> {
+    const defaults: Record<string, { id: string; code: string; accountType: string; balanceType: string }> = {
+      CASH: { id: 'ACC-101', code: '101', accountType: 'ASSET', balanceType: 'DEBIT' },
+      BANK: { id: 'ACC-104', code: '104', accountType: 'ASSET', balanceType: 'DEBIT' },
+      RECEIVABLE: { id: 'ACC-103', code: '103', accountType: 'ASSET', balanceType: 'DEBIT' },
+      PAYABLE: { id: 'ACC-201', code: '201', accountType: 'LIABILITY', balanceType: 'CREDIT' },
+      INVENTORY: { id: 'ACC-102', code: '102', accountType: 'ASSET', balanceType: 'DEBIT' },
+      SALES_REVENUE: { id: 'ACC-401', code: '401', accountType: 'REVENUE', balanceType: 'CREDIT' },
+      TAX_PAYABLE: { id: 'ACC-202', code: '202', accountType: 'LIABILITY', balanceType: 'CREDIT' },
+      COGS: { id: 'ACC-501', code: '501', accountType: 'EXPENSE', balanceType: 'DEBIT' },
+      EXPENSE: { id: 'ACC-502', code: '502', accountType: 'EXPENSE', balanceType: 'DEBIT' }
     };
-    const codes: Record<string, string> = {
-      CASH: '101',
-      BANK: '104',
-      RECEIVABLE: '103',
-      PAYABLE: '201',
-      INVENTORY: '102',
-      SALES_REVENUE: '401',
-      TAX_PAYABLE: '202',
-      COGS: '501',
-      EXPENSE: '502'
-    };
-
     const activeTenantId = getCurrentUserSession()?.tenantId;
-    const canonicalId = defaults[type] || '';
-    const canonicalCode = codes[type] || '';
-    if (!canonicalId) throw new AccountingError({ message: 'Unknown core account type.', arabicMessage: 'نوع الحساب الأساسي غير معروف.', module: 'ACCOUNTING' });
-
-    // Isolated unit-test fixtures may omit both tenant context and the Dexie accounts table.
-    // A real initialized database without trusted tenant context must fail closed.
+    const template = defaults[type];
+    if (!template) {
+      throw new AccountingError({ message: 'Unknown core account type.', arabicMessage: 'نوع الحساب الأساسي غير معروف.', module: 'ACCOUNTING' });
+    }
     if (!activeTenantId) {
-      if (!(db as any)?.accounts?.where) return canonicalId;
+      if (!(db as any)?.accounts?.where) return template.id;
       throw new AccountingError({
         message: 'Trusted tenant context is required to resolve a core account.',
         arabicMessage: 'يلزم سياق مؤسسة موثوق لتحديد الحساب الأساسي.',
         module: 'ACCOUNTING'
       });
     }
-    if (!(db as any)?.accounts?.where) return `${activeTenantId}::${canonicalId}`;
 
-    // Never convert an IndexedDB query failure into an empty chart of accounts.
-    const tenantAccounts = await (db as any).accounts.where('tenantId').equals(activeTenantId).toArray();
+    const accountsTable = tx?.table ? tx.table('accounts') : (db as any)?.accounts;
+    if (!accountsTable?.where) {
+      if (!tx) return `${activeTenantId}::${template.id}`;
+      throw new AccountingError({
+        message: 'Transaction-scoped accounts table is unavailable.',
+        arabicMessage: 'جدول الحسابات غير متاح داخل المعاملة الحالية.',
+        module: 'ACCOUNTING',
+        metadata: { tenantId: activeTenantId }
+      });
+    }
+
+    const tenantAccounts = await accountsTable.where('tenantId').equals(activeTenantId).toArray();
+    let configuredId: string | undefined;
     try {
       const setting = configurationService.getSync<any>(`ACCOUNT_${type}`);
-      const configuredId = typeof setting === 'string' ? setting : setting?.value;
-      if (typeof configuredId === 'string' && configuredId.trim()) {
-        const owned = tenantAccounts.find((account: any) =>
-          account?.id === configuredId && account?.tenantId === activeTenantId
-        );
-        if (owned?.id) return owned.id;
-      }
+      const value = typeof setting === 'string' ? setting : setting?.value;
+      if (typeof value === 'string' && value.trim()) configuredId = value.trim();
     } catch (error) {
       console.warn(`Error fetching ACCOUNT_${type} from configurationService:`, error);
     }
 
-    const matched = tenantAccounts.find((account: any) =>
-      account?.tenantId === activeTenantId && (
-        account?.id === `${activeTenantId}::${canonicalId}` ||
-        account?.id === canonicalId ||
-        String(account?.code || '').trim() === canonicalCode
-      )
+    const scopedId = `${activeTenantId}::${template.id}`;
+    const candidates = tenantAccounts.filter((account: any) =>
+      account?.id === scopedId ||
+      account?.id === template.id ||
+      String(account?.code || '').trim() === template.code ||
+      (configuredId !== undefined && account?.id === configuredId)
     );
-    return matched?.id || `${activeTenantId}::${canonicalId}`;
+
+    if (candidates.length !== 1) {
+      throw new AccountingError({
+        message: candidates.length === 0
+          ? 'Tenant core account is missing or its configured mapping is invalid.'
+          : 'Multiple tenant accounts match the same core account template.',
+        arabicMessage: candidates.length === 0
+          ? 'الحساب الأساسي المطلوب غير موجود أو أن ربطه المحدد غير صالح.'
+          : 'يوجد أكثر من حساب مطابق لقالب الحساب الأساسي؛ تم إيقاف الترحيل.',
+        module: 'ACCOUNTING',
+        metadata: { tenantId: activeTenantId, coreAccountType: type, matchingAccountCount: candidates.length }
+      });
+    }
+
+    const account = candidates[0];
+    if (configuredId && account?.id !== configuredId) {
+      throw new AccountingError({
+        message: 'Configured core account conflicts with the tenant account template.',
+        arabicMessage: 'الحساب المحدد في الإعدادات يتعارض مع حساب المؤسسة المطابق للقالب.',
+        module: 'ACCOUNTING',
+        metadata: { tenantId: activeTenantId, coreAccountType: type, configuredAccountId: configuredId, matchedAccountId: account?.id }
+      });
+    }
+    const accountType = String(account?.type ?? account?.account_type ?? '').trim().toUpperCase();
+    const balanceType = String(account?.balanceType ?? account?.balance_type ?? '').trim().toUpperCase();
+    if (account?.tenantId !== activeTenantId) {
+      throw new AccountingError({
+        message: 'Cross-tenant core account resolution is forbidden.',
+        arabicMessage: 'لا يسمح باستخدام حساب أساسي تابع لمؤسسة أخرى.',
+        module: 'ACCOUNTING',
+        metadata: { tenantId: activeTenantId, accountId: account?.id }
+      });
+    }
+    if (accountType !== template.accountType ||
+        (balanceType && balanceType !== template.balanceType) ||
+        account?.isActive === false) {
+      throw new AccountingError({
+        message: 'CORE_ACCOUNT_TYPE_MISMATCH: Core account type, normal balance, or active state conflicts with its template.',
+        arabicMessage: 'نوع الحساب الأساسي أو طبيعته المحاسبية أو حالة تفعيله تتعارض مع القالب المعتمد.',
+        module: 'ACCOUNTING',
+        metadata: {
+          tenantId: activeTenantId, accountId: account?.id, coreAccountType: type,
+          expectedType: template.accountType, actualType: accountType,
+          expectedBalanceType: template.balanceType, actualBalanceType: balanceType
+        }
+      });
+    }
+    return account.id;
   }
 
   static async seedAccounts() {
     console.log('AccountingEngine.seedAccounts called - now managed via Dexie settings');
   }
 
-  static async generateSalesEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const arAcc = await this.getCoreAccount('RECEIVABLE');
-    const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
-    const cogsAcc = await this.getCoreAccount('COGS');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+  static async generateSalesEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }, tx?: any): Promise<AccountingEntry> {
+    const cashAcc = await this.getCoreAccount('CASH', tx);
+    const arAcc = await this.getCoreAccount('RECEIVABLE', tx);
+    const revenueAcc = await this.getCoreAccount('SALES_REVENUE', tx);
+    const cogsAcc = await this.getCoreAccount('COGS', tx);
+    const invAcc = await this.getCoreAccount('INVENTORY', tx);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');
@@ -150,7 +191,7 @@ export class AccountingEngine {
     // Resolve tax payable strictly from the active tenant's own chart of accounts.
     // Missing or ambiguous configuration fails closed; no global/default account is allowed.
     const taxPayableAccount = taxAmount.greaterThan(0)
-      ? await this.resolveTenantTaxPayableAccount(tenantId)
+      ? await this.resolveTenantTaxPayableAccount(tenantId, tx)
       : null;
 
     // 1. Settlement and revenue/tax split.
@@ -209,7 +250,7 @@ export class AccountingEngine {
     };
   }
 
-  private static async resolveTenantTaxPayableAccount(tenantId?: string): Promise<{ id: string }> {
+  private static async resolveTenantTaxPayableAccount(tenantId?: string, tx?: any): Promise<{ id: string }> {
     if (!tenantId || !tenantId.trim()) {
       throw new AccountingError({
         message: 'Trusted tenant context is required to resolve the tax payable account.',
@@ -218,7 +259,16 @@ export class AccountingEngine {
       });
     }
 
-    const tenantAccounts = await db.accounts
+    const accountsTable = tx?.table ? tx.table('accounts') : db.accounts;
+    const trustedTenantId = getCurrentUserSession()?.tenantId;
+    if (!trustedTenantId || trustedTenantId !== tenantId) {
+      throw new AccountingError({
+        message: 'Trusted tenant context does not match the tax account tenant.',
+        arabicMessage: 'سياق المؤسسة الموثوق لا يطابق مؤسسة حساب الضريبة.',
+        module: 'ACCOUNTING'
+      });
+    }
+    const tenantAccounts = await accountsTable
       .where('tenantId')
       .equals(tenantId)
       .toArray();
@@ -249,10 +299,10 @@ export class AccountingEngine {
     return { id: candidates[0].id };
   }
 
-  static async generatePurchaseEntry(purchase: Purchase): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const apAcc = await this.getCoreAccount('PAYABLE');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+  static async generatePurchaseEntry(purchase: Purchase, tx?: any): Promise<AccountingEntry> {
+    const cashAcc = await this.getCoreAccount('CASH', tx);
+    const apAcc = await this.getCoreAccount('PAYABLE', tx);
+    const invAcc = await this.getCoreAccount('INVENTORY', tx);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');
@@ -296,12 +346,12 @@ export class AccountingEngine {
     };
   }
 
-  static async generateReturnEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const arAcc = await this.getCoreAccount('RECEIVABLE');
-    const revenueAcc = await this.getCoreAccount('SALES_REVENUE');
-    const cogsAcc = await this.getCoreAccount('COGS');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+  static async generateReturnEntry(sale: Sale, items: InvoiceItem[], costResult?: { totalCost: number; currency?: 'BASE' | 'INVOICE'; itemCosts?: Record<string, number> }, tx?: any): Promise<AccountingEntry> {
+    const cashAcc = await this.getCoreAccount('CASH', tx);
+    const arAcc = await this.getCoreAccount('RECEIVABLE', tx);
+    const revenueAcc = await this.getCoreAccount('SALES_REVENUE', tx);
+    const cogsAcc = await this.getCoreAccount('COGS', tx);
+    const invAcc = await this.getCoreAccount('INVENTORY', tx);
 
     const lines: JournalLine[] = [];
     const entryId = generateTransactionUuid('JE');
@@ -355,10 +405,10 @@ export class AccountingEngine {
     };
   }
 
-  static async generatePurchaseReturnEntry(purchase: Purchase): Promise<AccountingEntry> {
-    const cashAcc = await this.getCoreAccount('CASH');
-    const apAcc = await this.getCoreAccount('PAYABLE');
-    const invAcc = await this.getCoreAccount('INVENTORY');
+  static async generatePurchaseReturnEntry(purchase: Purchase, tx?: any): Promise<AccountingEntry> {
+    const cashAcc = await this.getCoreAccount('CASH', tx);
+    const apAcc = await this.getCoreAccount('PAYABLE', tx);
+    const invAcc = await this.getCoreAccount('INVENTORY', tx);
 
     const lines: JournalLine[] = [];
     const entryId = `JE-${Date.now()}`;
@@ -403,6 +453,17 @@ export class AccountingEngine {
     tenantId?: string;
     branchId?: string;
   }): Promise<AccountingEntry> {
+    const trustedTenantId = getCurrentUserSession()?.tenantId;
+    const voucherTenantId = params.tenantId || trustedTenantId;
+    if (!trustedTenantId || !voucherTenantId || voucherTenantId !== trustedTenantId) {
+      throw new AccountingError({
+        message: 'Trusted tenant context is required to initialize voucher core accounts.',
+        arabicMessage: 'يلزم سياق مؤسسة موثوق لتهيئة حسابات السند.',
+        module: 'ACCOUNTING'
+      });
+    }
+    await ensureCoreTenantAccounts(voucherTenantId);
+
     const cashAcc = await this.getCoreAccount('CASH');
     const bankAcc = await this.getCoreAccount('BANK');
     const arAcc = await this.getCoreAccount('RECEIVABLE');
@@ -608,31 +669,50 @@ export class AccountingEngine {
       return;
     }
 
+    const trustedTenantId = getCurrentUserSession()?.tenantId;
+    if (trustedTenantId) {
+      if (tx && typeof tx.table !== 'function') {
+        throw new AccountingError({
+          message: 'Invoice posting requires a valid transaction context.',
+          arabicMessage: 'ترحيل الفاتورة يتطلب سياق معاملة صالحاً.',
+          module: 'ACCOUNTING'
+        });
+      }
+      if ((invoice as any).tenantId !== trustedTenantId) {
+        throw new AccountingError({
+          message: 'Trusted tenant context does not match the invoice tenant.',
+          arabicMessage: 'سياق المؤسسة الموثوق لا يطابق مؤسسة الفاتورة.',
+          module: 'ACCOUNTING'
+        });
+      }
+      await ensureCoreTenantAccounts(trustedTenantId, tx);
+    }
+
     let entry: AccountingEntry | AccountingEntry[];
 
     if (type === 'SALE') {
       const saleObj = invoice as Sale;
 
       if (isReturn) {
-        entry = await this.generateReturnEntry(
-          saleObj,
-          saleObj.items || [],
-          costResult
-        );
+        entry = tx?.table
+          ? await this.generateReturnEntry(saleObj, saleObj.items || [], costResult, tx)
+          : await this.generateReturnEntry(saleObj, saleObj.items || [], costResult);
       } else {
-        entry = await this.generateSalesEntry(
-          saleObj,
-          saleObj.items || [],
-          costResult
-        );
+        entry = tx?.table
+          ? await this.generateSalesEntry(saleObj, saleObj.items || [], costResult, tx)
+          : await this.generateSalesEntry(saleObj, saleObj.items || [], costResult);
       }
     } else {
       const purchaseObj = invoice as Purchase;
 
       if (isReturn) {
-        entry = await this.generatePurchaseReturnEntry(purchaseObj);
+        entry = tx?.table
+          ? await this.generatePurchaseReturnEntry(purchaseObj, tx)
+          : await this.generatePurchaseReturnEntry(purchaseObj);
       } else {
-        entry = await this.generatePurchaseEntry(purchaseObj);
+        entry = tx?.table
+          ? await this.generatePurchaseEntry(purchaseObj, tx)
+          : await this.generatePurchaseEntry(purchaseObj);
       }
     }
     
