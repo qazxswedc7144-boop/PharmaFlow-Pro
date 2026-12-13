@@ -8,7 +8,6 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { Card, Badge, Modal } from '@/components/shared/SharedUI';
 import AdjustmentForm from '@features/inventory/pages/AdjustmentForm';
 import { authService } from '@features/auth/services/authService';
-import { db } from '@/core/db';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { transactionOrchestrator } from '@/services/transactions/transactionOrchestrator';
 import { 
@@ -942,9 +941,23 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
           currency={currency}
           onSave={async (adj) => {
             const id = targetInvoice.entityType === 'SALE' ? (targetInvoice.SaleID || targetInvoice.id) : (targetInvoice.invoiceId || targetInvoice.purchase_id || targetInvoice.id);
-            await AdjustmentRepository.save({ ...adj, AdjustmentID: db.generateId('ADJ'), InvoiceID: id });
-            addToast("تمت إضافة التعديل المالي بنجاح ✅", "success");
-            refreshGlobal();
+            try {
+              if (!adj.id || adj.AdjustmentID !== adj.id) {
+                throw new Error('معرّف التعديل المالي غير موحّد.');
+              }
+              await AdjustmentRepository.save({
+                ...adj,
+                id: adj.id,
+                AdjustmentID: adj.id,
+                InvoiceID: id
+              });
+              addToast("تمت إضافة التعديل المالي بنجاح ✅", "success");
+              refreshGlobal();
+            } catch (error: unknown) {
+              const message = error instanceof Error ? error.message : "سبب غير معروف";
+              addToast(`تعذر حفظ التعديل المالي: ${message}`, "error");
+              throw error;
+            }
           }}
         />
       )}

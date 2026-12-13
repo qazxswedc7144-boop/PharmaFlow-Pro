@@ -51,7 +51,7 @@ const TENANT_SCOPED_TABLES = new Set([
   'syncQueue', 'sync_queue', 'outbox',
   'branchTransfers', 'branchInventory', 'inventoryCorrectionCases',
   'cashboxes', 'cashFlow', 'users', 'userPermissions', 'vouchers', 'receipts', 'payments',
-  'financialHealthSnapshots', 'systemAlerts', 'accountingPeriods', 'tenantSalesPolicies'
+  'financialHealthSnapshots', 'systemAlerts', 'accountingPeriods', 'tenantSalesPolicies', 'invoiceAdjustments'
 ]);
 
 function requireTenantForTable(table: any, operation: string) {
@@ -1117,6 +1117,13 @@ export class PharmaFlowDB extends Dexie {
     // Version 41: Tenant-scoped, bounded client diagnostic logs.
     this.version(41).stores({
       diagnosticLogs: '&id, tenantId, timestamp, operation, [tenantId+timestamp]'
+    });
+
+    // Version 42: Tenant/branch-scoped invoice adjustments.
+    // No upgrade callback is intentional: ownerless legacy rows remain untouched
+    // and cannot be claimed by the active tenant or branch.
+    this.version(42).stores({
+      invoiceAdjustments: '&id, InvoiceID, AdjustmentID, tenantId, branchId, [tenantId+InvoiceID], [tenantId+branchId], [tenantId+branchId+InvoiceID]'
     });
 
     // Handle structural integrity and recovery
