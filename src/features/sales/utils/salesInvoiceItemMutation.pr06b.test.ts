@@ -78,6 +78,22 @@ describe('PR-06B sales invoice item mutation behavior', () => {
     });
   });
 
+  it('merges manually entered rows by name only when the price is identical', async () => {
+    const mutation = await loadMutation();
+    expect(mutation, 'salesInvoiceItemMutation helper must exist').not.toBeNull();
+    if (!mutation) return;
+    const previous = [{
+      id: 'manual-old', product_id: 'manual-old', productId: 'manual-old',
+      name: 'Custom item', qty: 1, quantity: 1, price: 4, unitPrice: 4,
+      sum: 4, subtotal: 4, row_order: 1,
+    }];
+    const merged = mutation.applySalesItemMutation(previous, {
+      id: 'manual-new', productId: 'manual-new', name: 'Custom item', qty: 2, price: 4,
+    }, 'INV-001');
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ qty: 3, quantity: 3, sum: 12, subtotal: 12 });
+  });
+
   it('keeps a same-product row separate when its incoming price differs', async () => {
     const mutation = await loadMutation();
     expect(mutation, 'salesInvoiceItemMutation helper must exist').not.toBeNull();

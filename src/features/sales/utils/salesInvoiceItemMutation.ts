@@ -7,12 +7,12 @@ const getExpiryDate = (item: SalesItemRecord): string =>
 
 export const normalizeSalesInvoiceItemForEdit = <T extends object>(item: T): T & SalesItemRecord => {
   const source = item as SalesItemRecord;
-  const productId = source.product_id ?? source.productId ?? '';
-  const name = source.name ?? source.productName ?? source.Name ?? '';
+  const productId = source.product_id || source.productId || '';
+  const name = source.name || source.productName || source.Name || '';
   const qty = Number(source.qty ?? source.quantity ?? 0);
   const price = Number(source.price ?? source.unitPrice ?? 0);
   const note = source.note ?? source.notes ?? '';
-  const category = source.category ?? source.categoryName ?? '';
+  const category = source.category || source.categoryName || '';
 
   return {
     ...source,
@@ -28,9 +28,9 @@ export const normalizeSalesInvoiceItemForEdit = <T extends object>(item: T): T &
     note,
     notes: note,
     category,
-    batchId: source.batchId,
-    batchNumber: source.batchNumber,
-  };
+    batchId: source.batchId ?? source.batch_id,
+    batchNumber: source.batchNumber ?? source.batch_number,
+  } as T & SalesItemRecord;
 };
 
 export const applySalesItemMutation = <T extends object>(
