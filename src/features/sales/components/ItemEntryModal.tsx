@@ -15,7 +15,6 @@ import { resolveLiveStockForProducts } from '@features/inventory/utils/resolveLi
 import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPurchaseProduct';
 import { formatProductRegistrationError } from './productRegistrationError';
 import { findExistingProductByName } from './productLookup';
-import { getSellableLayerQuantity } from '../utils/saleStockAvailability';
 
 interface ProductItem {
   id: string;

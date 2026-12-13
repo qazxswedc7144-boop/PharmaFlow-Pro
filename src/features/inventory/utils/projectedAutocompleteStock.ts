@@ -32,7 +32,9 @@ export function getProjectedAutocompleteStock(
 ): number {
   const liveStockValue = typeof liveStock === 'number' && Number.isFinite(liveStock)
     ? liveStock
-    : Number(product.StockQuantity ?? product.stock ?? 0);
+    : mode === 'purchase'
+      ? Number(product.StockQuantity ?? product.stock ?? 0)
+      : 0;
   const currentStock = Number.isFinite(liveStockValue) ? liveStockValue : 0;
   const pendingQuantity = invoiceItems.reduce((total, item) => {
     const itemProductId = item.productId || item.product_id;

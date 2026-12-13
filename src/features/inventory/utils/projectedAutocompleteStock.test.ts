@@ -25,7 +25,11 @@ describe('purchase and sales autocomplete stock projection', () => {
   });
 
   it('subtracts unsaved sales quantities from the current stock', () => {
-    expect(getProjectedAutocompleteStock(product, 'sale', invoiceItems)).toBe(5);
+    expect(getProjectedAutocompleteStock(product, 'sale', invoiceItems, 10)).toBe(5);
+  });
+
+  it('does not use product master stock as a sales fallback when live FIFO stock is absent', () => {
+    expect(getProjectedAutocompleteStock(product, 'sale', invoiceItems)).toBe(-5);
   });
 
   it('returns the live stock when the product is not in the current invoice', () => {
