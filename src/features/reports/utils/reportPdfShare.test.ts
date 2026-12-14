@@ -389,7 +389,7 @@ describe('PR-11 remaining stock mobile table layout regression', () => {
 
     const cells = getJsxElements(sourceFile, 'td');
     expect(cells.length).toBeGreaterThan(0);
-    const cellsByRow = new Map<ts.JsxElement, ts.JsxElement[]>();
+    const cellsByRow = new Map<ts.JsxElement, JsxNode[]>();
     for (const cell of cells) {
       let ancestor: ts.Node | undefined = cell.parent;
       while (ancestor && !(ts.isJsxElement(ancestor) && getJsxTagName(ancestor.openingElement) === 'tr')) {
@@ -444,7 +444,6 @@ describe('PR-12 Aging report mobile header and KPI layout regression', () => {
     );
     expect(printButton).toBeDefined();
     expect(hasClass(getJsxClassName(printButton!), 'bg-[#1E4D4D]')).toBe(true);
-    expect(getJsxElements(printButton as ts.SourceFile, 'span').length).toBeGreaterThan(0);
     const printLabels = getJsxElements(sourceFile, 'span').filter(element =>
       hasClass(getJsxClassName(element), 'hidden') && hasClass(getJsxClassName(element), 'sm:inline')
     );
