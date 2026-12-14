@@ -313,7 +313,7 @@ const getJsxAttributeValue = (element: JsxNode | JsxOpeningLike, name: string): 
   return undefined;
 };
 
-const hasClass = (className: string, token: string) => className.split(/\\s+/).includes(token);
+const hasClass = (className: string, token: string) => className.split(/\s+/).includes(token);
 
 const getJsxElements = (sourceFile: ts.SourceFile, tagName: string): JsxNode[] => {
   const elements: JsxNode[] = [];
@@ -509,7 +509,7 @@ describe('PR-12 HTML report tables horizontal-scroll structure', () => {
     expect(tables.length).toBeGreaterThan(0);
     for (const table of tables) {
       const tableClasses = getJsxClassName(table);
-      expect(tableClasses).toMatch(/min-w-\\[\\d+px\\]/);
+      expect(tableClasses).toMatch(/min-w-\[\d+px\]/);
       expect(hasClass(tableClasses, 'border-collapse')).toBe(true);
       expect(hasJsxAncestor(table, ancestor => {
         const classes = getJsxClassName(ancestor);
