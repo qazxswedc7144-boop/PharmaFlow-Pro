@@ -807,9 +807,9 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                 />
                 {mode === 'sale' && !canOverrideSalePrice && isEditSession && (() => {
                   const catalogPrice = catalogSalePrice ?? Number((initialData?.product as any)?.price ?? initialData?.product?.UnitPrice);
-                  const previousPrice = Number(initialData?.price);
-                  const hasLegacyManualPrice = Number.isFinite(catalogPrice) && Number.isFinite(previousPrice) &&
-                    Math.abs(previousPrice - catalogPrice) > 0.000001;
+                  const currentPrice = Number(tempPrice);
+                  const hasLegacyManualPrice = Number.isFinite(catalogPrice) && Number.isFinite(currentPrice) &&
+                    Math.abs(currentPrice - catalogPrice) > 0.000001;
                   return hasLegacyManualPrice ? (
                     <div className="mt-1.5 rounded-lg border border-amber-200 bg-amber-50 p-2 space-y-1.5">
                       <p className="text-[10px] leading-relaxed text-amber-800 font-bold">

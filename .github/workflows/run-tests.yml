@@ -152,6 +152,7 @@ jobs:
           src/features/sales/components/itemEntryModalLifecycle.test.ts
           src/core/errors/ErrorManager.pr06a.test.ts
           src/features/sales/components/ItemEntryModal.pr06a.test.tsx
+          src/features/sales/utils/salesInvoiceItemMutation.pr06b.test.ts
           src/features/sync/saleSyncDto.test.ts
           src/features/sync/sync.engine.transactional-enqueue.test.ts
           src/features/sync/sync.engine.pr04-purge.test.ts
