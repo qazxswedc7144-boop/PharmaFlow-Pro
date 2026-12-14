@@ -278,8 +278,7 @@ const getJsxTagName = (element: ts.JsxOpeningElement | ts.JsxSelfClosingElement)
   ts.isIdentifier(element.tagName) ? element.tagName.text : '';
 
 const getJsxClassName = (
-  element: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
-  sourceFile: ts.SourceFile
+  element: ts.JsxOpeningElement | ts.JsxSelfClosingElement
 ): string => {
   const attribute = element.attributes.properties.find(property =>
     ts.isJsxAttribute(property) && ts.isIdentifier(property.name) && property.name.text === 'className'
@@ -308,11 +307,11 @@ describe('PR-11 remaining stock mobile table layout regression', () => {
     const sourceFile = readTsx(relativePath);
     const divs = getJsxElements(sourceFile, 'div');
     expect(divs.some(element => {
-      const classes = getJsxClassName(element.openingElement, sourceFile);
+      const classes = getJsxClassName(element.openingElement);
       return ['flex-1', 'flex', 'flex-col', 'min-w-0'].every(token => hasClass(classes, token));
     })).toBe(true);
     expect(divs.some(element => {
-      const classes = getJsxClassName(element.openingElement, sourceFile);
+      const classes = getJsxClassName(element.openingElement);
       return hasClass(classes, 'w-full') && hasClass(classes, 'overflow-x-auto');
     })).toBe(true);
   });
@@ -321,13 +320,13 @@ describe('PR-11 remaining stock mobile table layout regression', () => {
     const sourceFile = readTsx(relativePath);
     const tables = getJsxElements(sourceFile, 'table');
     expect(tables.some(table =>
-      hasClass(getJsxClassName(table.openingElement, sourceFile), 'min-w-[640px]')
+      hasClass(getJsxClassName(table.openingElement), 'min-w-[640px]')
     )).toBe(true);
 
     const headers = getJsxElements(sourceFile, 'th');
     expect(headers.length).toBeGreaterThan(0);
     for (const header of headers) {
-      expect(hasClass(getJsxClassName(header.openingElement, sourceFile), 'whitespace-nowrap')).toBe(true);
+      expect(hasClass(getJsxClassName(header.openingElement), 'whitespace-nowrap')).toBe(true);
     }
 
     const cells = getJsxElements(sourceFile, 'td');
@@ -347,11 +346,13 @@ describe('PR-11 remaining stock mobile table layout regression', () => {
     expect(cellsByRow.size).toBeGreaterThan(0);
     for (const rowCells of cellsByRow.values()) {
       const itemNameCell = rowCells[0];
-      const itemNameClasses = getJsxClassName(itemNameCell.openingElement, sourceFile);
+      expect(itemNameCell).toBeDefined();
+      if (!itemNameCell) throw new Error('Each remaining-stock row must have an item-name cell.');
+      const itemNameClasses = getJsxClassName(itemNameCell.openingElement);
       expect(hasClass(itemNameClasses, 'min-w-[160px]')).toBe(true);
       expect(hasClass(itemNameClasses, 'whitespace-nowrap')).toBe(false);
       for (const numericOrStatusCell of rowCells.slice(1)) {
-        expect(hasClass(getJsxClassName(numericOrStatusCell.openingElement, sourceFile), 'whitespace-nowrap')).toBe(true);
+        expect(hasClass(getJsxClassName(numericOrStatusCell.openingElement), 'whitespace-nowrap')).toBe(true);
       }
     }
   });
