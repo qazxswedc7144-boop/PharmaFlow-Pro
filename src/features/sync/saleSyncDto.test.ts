@@ -137,4 +137,135 @@ describe('toSaleSyncDTO', () => {
 
     expect(InvoiceSchema.safeParse(legacyEnvelope).success).toBe(false);
   });
+
+  it('accepts UUID and explicitly supported historical partner identifiers, but rejects placeholders', () => {
+    for (const partnerId of [
+      CUSTOMER_ID,
+      'CUS-1765700000000',
+      'CUST-123456',
+      'C-123456',
+      'SUP-123456',
+      'SUPP-123456',
+      'S-123456',
+    ]) {
+      const dto = toSaleSyncDTO({
+        sale: {
+          invoiceNumber: 'LEGACY-PARTNER',
+          partnerId,
+          totalAmount: 10,
+          items: [{ productId: PRODUCT_ID, qty: 1, price: 10 }],
+        },
+      });
+      expect(dto.partnerId).toBe(partnerId);
+    }
+
+    for (const partnerId of ['manual-123', 'PARTNER-123', 'CUS-12']) {
+      expect(() => toSaleSyncDTO({
+        sale: {
+          invoiceNumber: 'INVALID-PARTNER',
+          partnerId,
+          totalAmount: 10,
+          items: [{ productId: PRODUCT_ID, qty: 1, price: 10 }],
+        },
+      })).toThrow();
+    }
+
+    for (const partnerId of ['', '   ']) {
+      expect(InvoiceSchema.safeParse({
+        invoiceNumber: 'INVALID-EMPTY-PARTNER',
+        type: 'SALE',
+        partnerId,
+        totalAmount: 10,
+        items: [{ productId: PRODUCT_ID, qty: 1, price: 10 }],
+      }).success).toBe(false);
+    }
+  });
+
+  it('accepts UUID and explicitly supported historical product identifiers, but rejects placeholders', () => {
+    for (const productId of [PRODUCT_ID, 'PRD-123456', 'PROD-123456']) {
+      const dto = toSaleSyncDTO({
+        sale: {
+          invoiceNumber: 'LEGACY-PRODUCT',
+          totalAmount: 10,
+          items: [{ productId, qty: 1, price: 10 }],
+        },
+      });
+      expect(dto.items[0]!.productId).toBe(productId);
+    }
+
+    for (const productId of ['manual-123', '', '   ', 'PRODUCT-123', 'PRD-12']) {
+      expect(() => toSaleSyncDTO({
+        sale: {
+          invoiceNumber: 'INVALID-PRODUCT',
+          totalAmount: 10,
+          items: [{ productId, qty: 1, price: 10 }],
+        },
+      })).toThrow();
+    }
+  });
+
+  it('omits blank expiry dates and normalizes valid calendar dates without rollover', () => {
+    for (const expiryDate of ['', '   ']) {
+      const dto = toSaleSyncDTO({
+        sale: {
+          invoiceNumber: 'EMPTY-EXPIRY',
+          totalAmount: 10,
+          items: [{ productId: PRODUCT_ID, qty: 1, price: 10, expiryDate }],
+        },
+      });
+      expect(dto.items[0]!).not.toHaveProperty('expiryDate');
+    }
+
+    for (const expiryDate of ['2027/12/05', '2027-12-05']) {
+      const dto = toSaleSyncDTO({
+        sale: {
+          invoiceNumber: 'VALID-EXPIRY',
+          totalAmount: 10,
+          items: [{ productId: PRODUCT_ID, qty: 1, price: 10, expiryDate }],
+        },
+      });
+      expect(dto.items[0]!.expiryDate).toBeInstanceOf(Date);
+      expect(dto.items[0]!.expiryDate?.toISOString()).toBe('2027-12-05T00:00:00.000Z');
+    }
+  });
+
+  it('rejects impossible calendar dates, malformed expiry text, and Invalid Date objects', () => {
+    for (const expiryDate of ['2028-02-30', '2027-13-01', 'not-a-date']) {
+      expect(() => toSaleSyncDTO({
+        sale: {
+          invoiceNumber: 'INVALID-EXPIRY',
+          totalAmount: 10,
+          items: [{ productId: PRODUCT_ID, qty: 1, price: 10, expiryDate }],
+        },
+      })).toThrow();
+    }
+
+    expect(() => toSaleSyncDTO({
+      sale: {
+        invoiceNumber: 'INVALID-DATE-OBJECT',
+        totalAmount: 10,
+        items: [{ productId: PRODUCT_ID, qty: 1, price: 10, expiryDate: new Date(Number.NaN) }],
+      },
+    })).toThrow();
+
+    expect(InvoiceSchema.safeParse({
+      invoiceNumber: 'EMPTY-EXPIRY-SCHEMA',
+      type: 'SALE',
+      totalAmount: 10,
+      items: [{ productId: PRODUCT_ID, qty: 1, price: 10, expiryDate: '' }],
+    }).success).toBe(false);
+  });
+
+  it('generates distinct RFC 4122 version 4 entity UUIDs', async () => {
+    const uuidUtils = await import('@/utils/uuid');
+    const generateEntityUuid = (uuidUtils as any).generateEntityUuid as (() => string) | undefined;
+    expect(generateEntityUuid).toBeTypeOf('function');
+    const first = generateEntityUuid!();
+    const second = generateEntityUuid!();
+    const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    expect(first).toMatch(uuidV4);
+    expect(second).toMatch(uuidV4);
+    expect(second).not.toBe(first);
+  });
+
 });

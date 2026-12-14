@@ -690,6 +690,170 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     })).toBe(0);
   });
 
+
+  it('rejects creating a SALE invoice with a customer owned by another tenant', async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const foreignCustomerId = `CUS-FOREIGN-${ctx.suffix}`;
+    await prisma.customer.create({
+      data: { id: foreignCustomerId, tenantId: ctx.tenantBId, name: 'Foreign Tenant Customer' }
+    });
+
+    const response = await request(ctx, "/api/invoices/create", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: {
+        invoiceNumber: `FOREIGN-CUSTOMER-${ctx.suffix}`,
+        type: "SALE",
+        partnerId: foreignCustomerId,
+        partnerType: "CUSTOMER",
+        totalAmount: 10,
+        paymentStatus: "UNPAID",
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
+      }
+    });
+
+    expect(response.status, JSON.stringify(response.body)).toBe(404);
+    expect(response.body.error).toBe("CUSTOMER_NOT_FOUND");
+    expect(await prisma.invoice.count({
+      where: { tenantId: ctx.tenantAId, invoiceNumber: `FOREIGN-CUSTOMER-${ctx.suffix}` }
+    })).toBe(0);
+  });
+
+  it('rejects creating a SALE invoice with a nonexistent customer UUID', async () => {
+    const ctx = getContext();
+    const missingCustomerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const response = await request(ctx, "/api/invoices/create", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: {
+        invoiceNumber: `MISSING-CUSTOMER-${ctx.suffix}`,
+        type: "SALE",
+        partnerId: missingCustomerId,
+        partnerType: "CUSTOMER",
+        totalAmount: 10,
+        paymentStatus: "UNPAID",
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
+      }
+    });
+
+    expect(response.status, JSON.stringify(response.body)).toBe(404);
+    expect(response.body.error).toBe("CUSTOMER_NOT_FOUND");
+  });
+
+  it('accepts an existing same-tenant customer with a supported historical local identifier', async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const historicalCustomerId = `CUS-${ctx.suffix}`;
+    await prisma.customer.create({
+      data: { id: historicalCustomerId, tenantId: ctx.tenantAId, name: 'Historical Local Customer' }
+    });
+
+    const response = await request(ctx, "/api/invoices/create", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: {
+        invoiceNumber: `HISTORICAL-CUSTOMER-${ctx.suffix}`,
+        type: "SALE",
+        partnerId: historicalCustomerId,
+        partnerType: "CUSTOMER",
+        totalAmount: 10,
+        paymentStatus: "UNPAID",
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
+      }
+    });
+
+    expect(response.status, JSON.stringify(response.body)).toBe(201);
+    expect(response.body.invoice.partnerId).toBe(historicalCustomerId);
+    expect(response.body.invoice.partnerType).toBe("CUSTOMER");
+  });
+
+  it('rejects a partnerType that contradicts the SALE invoice partner contract', async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const supplier = await prisma.supplier.create({
+      data: { tenantId: ctx.tenantAId, name: `Wrong Type Supplier ${ctx.suffix}` }
+    });
+
+    const response = await request(ctx, "/api/invoices/create", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: {
+        invoiceNumber: `WRONG-PARTNER-TYPE-${ctx.suffix}`,
+        type: "SALE",
+        partnerId: supplier.id,
+        partnerType: "SUPPLIER",
+        totalAmount: 10,
+        paymentStatus: "UNPAID",
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
+      }
+    });
+
+    expect(response.status, JSON.stringify(response.body)).toBe(404);
+    expect(response.body.error).toBe("CUSTOMER_NOT_FOUND");
+  });
+
+
+  it('rejects creating a PURCHASE invoice with a supplier owned by another tenant', async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const foreignSupplierId = `SUP-FOREIGN-${ctx.suffix}`;
+    await prisma.supplier.create({
+      data: { id: foreignSupplierId, tenantId: ctx.tenantBId, name: 'Foreign Tenant Supplier' }
+    });
+
+    const response = await request(ctx, "/api/invoices/create", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: {
+        invoiceNumber: `FOREIGN-SUPPLIER-${ctx.suffix}`,
+        type: "PURCHASE",
+        partnerId: foreignSupplierId,
+        partnerType: "SUPPLIER",
+        totalAmount: 10,
+        paymentStatus: "UNPAID",
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
+      }
+    });
+
+    expect(response.status, JSON.stringify(response.body)).toBe(404);
+    expect(response.body.error).toBe("SUPPLIER_NOT_FOUND");
+    expect(await prisma.invoice.count({
+      where: { tenantId: ctx.tenantAId, invoiceNumber: `FOREIGN-SUPPLIER-${ctx.suffix}` }
+    })).toBe(0);
+  });
+
+  it('rejects a CUSTOMER partnerType on a PURCHASE invoice', async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const customer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `Wrong Type Customer ${ctx.suffix}` }
+    });
+
+    const response = await request(ctx, "/api/invoices/create", {
+      method: "POST",
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      body: {
+        invoiceNumber: `PURCHASE-WRONG-PARTNER-TYPE-${ctx.suffix}`,
+        type: "PURCHASE",
+        partnerId: customer.id,
+        partnerType: "CUSTOMER",
+        totalAmount: 10,
+        paymentStatus: "UNPAID",
+        items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
+      }
+    });
+
+    expect(response.status, JSON.stringify(response.body)).toBe(404);
+    expect(response.body.error).toBe("SUPPLIER_NOT_FOUND");
+  });
+
 }, { includeInvoiceRoutes: true, includeAccountingRoutes: true });
 
 
