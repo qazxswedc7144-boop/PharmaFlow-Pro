@@ -87,32 +87,32 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
       onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="flex-1 flex flex-col">
-        <div className="overflow-x-auto">
-        <table className="w-full text-right zebra-table border-collapse text-[11px] sm:text-xs">
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="w-full overflow-x-auto">
+        <table className="w-full min-w-[640px] text-right zebra-table border-collapse text-[11px] sm:text-xs">
           <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
             <tr>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الصنف</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الرصيد</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">التكلفة</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">القيمة</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">تنبؤ الطلب</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الحالة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">الصنف</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">الرصيد</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">التكلفة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">القيمة</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">تنبؤ الطلب</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">الحالة</th>
             </tr>
           </thead>
           {filteredData.length > 0 && (
             <tbody className="divide-y divide-slate-50">
             {filteredData.map((item, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">{item.name}</td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700 min-w-[160px}">{item.name}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D] whitespace-nowrap">
                   <span className={item.qty <= item.minLevel ? 'text-red-500' : ''}>
                     {item.qty} {item.unit}
                   </span>
                 </td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500 text-xs">{item.cost.toLocaleString()} {currency}</td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">{item.stockValue.toLocaleString()} {currency}</td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500 text-xs whitespace-nowrap">{item.cost.toLocaleString()} {currency}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D] whitespace-nowrap">{item.stockValue.toLocaleString()} {currency}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 whitespace-nowrap">
                   <div className="flex flex-col">
                     <span className="text-emerald-600 font-black text-sm">
                       {predict([item, item])}
@@ -120,7 +120,7 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
                     <span className="text-[8px] text-slate-300 font-bold uppercase tracking-widest">متوقع</span>
                   </div>
                 </td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 whitespace-nowrap">
                   <Badge variant={item.qty <= 0 ? 'danger' : item.qty <= item.minLevel ? 'warning' : 'success'}>
                     {item.qty <= 0 ? 'منتهي' : item.qty <= item.minLevel ? 'منخفض' : 'متوفر'}
                   </Badge>
