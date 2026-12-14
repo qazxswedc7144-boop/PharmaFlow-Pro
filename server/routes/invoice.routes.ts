@@ -124,6 +124,42 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
         throw error;
       }
 
+      const partnerId = typeof data.partnerId === "string" ? data.partnerId.trim() : "";
+      if (partnerId) {
+        const isSalesDocument = data.type === "SALE" || data.type === "RETURN_SALE";
+        if (isSalesDocument) {
+          if (data.partnerType === "SUPPLIER") {
+            const error: any = new Error("CUSTOMER_NOT_FOUND");
+            error.code = "CUSTOMER_NOT_FOUND";
+            throw error;
+          }
+          const customer = await tx.customer.findFirst({
+            where: { id: partnerId, tenantId },
+            select: { id: true }
+          });
+          if (!customer) {
+            const error: any = new Error("CUSTOMER_NOT_FOUND");
+            error.code = "CUSTOMER_NOT_FOUND";
+            throw error;
+          }
+        } else {
+          if (data.partnerType === "CUSTOMER") {
+            const error: any = new Error("SUPPLIER_NOT_FOUND");
+            error.code = "SUPPLIER_NOT_FOUND";
+            throw error;
+          }
+          const supplier = await tx.supplier.findFirst({
+            where: { id: partnerId, tenantId },
+            select: { id: true }
+          });
+          if (!supplier) {
+            const error: any = new Error("SUPPLIER_NOT_FOUND");
+            error.code = "SUPPLIER_NOT_FOUND";
+            throw error;
+          }
+        }
+      }
+
       const productIds: string[] = [...new Set<string>(
         data.items.map((item: any) => item.productId as string)
       )];
@@ -298,6 +334,12 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
     }
     if (err.code === "INVOICE_EXISTS") {
       return res.status(409).json({ error: "INVOICE_EXISTS", message: "رقم الفاتورة مستخدم مسبقاً داخل المؤسسة." });
+    }
+    if (err.code === "CUSTOMER_NOT_FOUND") {
+      return res.status(404).json({ error: "CUSTOMER_NOT_FOUND", message: "العميل غير موجود داخل المؤسسة." });
+    }
+    if (err.code === "SUPPLIER_NOT_FOUND") {
+      return res.status(404).json({ error: "SUPPLIER_NOT_FOUND", message: "المورد غير موجود داخل المؤسسة." });
     }
     if (err.code === "PRODUCT_NOT_FOUND_OR_INACTIVE") {
       return res.status(404).json({ error: "PRODUCT_NOT_FOUND_OR_INACTIVE", message: "أحد المنتجات غير موجود أو غير نشط داخل المؤسسة." });
