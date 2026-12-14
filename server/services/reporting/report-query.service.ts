@@ -416,8 +416,8 @@ export class ReportQueryService {
     return [
       { id: "ACC-101", code: "ACC-101", name: "الصندوق والنقدية (Cash)", type: "ASSET", balance: 0, tenantId },
       { id: "ACC-104", code: "ACC-104", name: "البنك والحسابات الجارية (Bank)", type: "ASSET", balance: 0, tenantId },
-      { id: "ACC-102", code: "ACC-102", name: "العملاء والمدينون (Accounts Receivable)", type: "ASSET", balance: 0, tenantId },
-      { id: "ACC-103", code: "ACC-103", name: "مخزون الأدوية والبضائع (Inventory)", type: "ASSET", balance: 0, tenantId },
+      { id: "ACC-102", code: "ACC-102", name: "مخزون الأدوية والبضائع (Inventory)", type: "ASSET", balance: 0, tenantId },
+      { id: "ACC-103", code: "ACC-103", name: "العملاء والمدينون (Accounts Receivable)", type: "ASSET", balance: 0, tenantId },
       { id: "ACC-201", code: "ACC-201", name: "الموردون والدائنون (Accounts Payable)", type: "LIABILITY", balance: 0, tenantId },
       { id: "ACC-202", code: "ACC-202", name: "أمانات ضريبة القيمة المضافة (VAT Payable)", type: "LIABILITY", balance: 0, tenantId },
       { id: "ACC-301", code: "ACC-301", name: "رأس المال (Owner Equity)", type: "EQUITY", balance: 0, tenantId },
