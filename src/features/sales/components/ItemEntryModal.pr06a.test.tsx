@@ -78,7 +78,7 @@ describe('PR-10 unregistered sales product guard and mobile modal positioning', 
     expect(itemModal).toMatch(/canCreatePurchase\s*&&\s*onNavigateToPurchases/);
     expect(itemModal).toContain('تعديل الاسم / إغلاق');
     expect(itemModal).toContain('setIsUnregisteredSaleProductOpen(false)');
-    expect(itemModal).toContain('لا يغلق ItemEntryModal');
+    expect(itemModal).toContain('onClick={() => setIsUnregisteredSaleProductOpen(false)}');
   });
 
   it('navigates to purchases only from the permission-gated warning action and closes both dialogs', () => {
@@ -87,9 +87,10 @@ describe('PR-10 unregistered sales product guard and mobile modal positioning', 
   });
 
   it('uses the same top-of-viewport positioning for the purchase and unregistered-sale confirmation modals', () => {
-    expect(itemModal).toContain('positionClass="items-start pt-[15vh]"');
-    expect(itemModal).not.toContain('positionClass="items-center"');
-    expect(itemModal).toContain('isUnregisteredSaleProductOpen');
+    const confirmationModals = itemModal.slice(itemModal.indexOf('{/* نافذة التأكيد للمشتريات */}'));
+    expect(confirmationModals.match(/positionClass="items-start pt-\\[15vh\\]"/g)).toHaveLength(2);
+    expect(confirmationModals).not.toContain('positionClass="items-center"');
+    expect(confirmationModals).toContain('isUnregisteredSaleProductOpen');
   });
 
   it('positions the new-customer dialog above the mobile keyboard', () => {
