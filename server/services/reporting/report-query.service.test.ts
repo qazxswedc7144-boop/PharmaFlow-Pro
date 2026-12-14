@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks=vi.hoisted(()=>({productFindMany:vi.fn(),inventoryLayerFindMany:vi.fn(),invoiceFindMany:vi.fn()}));
 vi.mock('../../database/prisma.js',()=>({prisma:{product:{findMany:mocks.productFindMany},
  inventoryLayer:{findMany:mocks.inventoryLayerFindMany},invoice:{findMany:mocks.invoiceFindMany}}}));
+import { prisma } from '../../database/prisma.js';
 import {ReportQueryService} from './report-query.service.js';
 import {FinancialReportEngine} from './financial-report.engine.js';
 const tenantA='tenant-A',branchA='branch-A';
@@ -116,4 +117,136 @@ describe('FinancialReportEngine.generateInventoryValuation',()=>{
   mocks.inventoryLayerFindMany.mockResolvedValue([layer({unitCost:-1})]);await expect(run()).rejects.toThrow('Invalid unitCost');
   mocks.inventoryLayerFindMany.mockResolvedValue([layer({unitCost:Number.NaN})]);await expect(run()).rejects.toThrow('Invalid unitCost');
  });
+});
+
+
+describe('PR-07 canonical account mapping', () => {
+  beforeEach(() => {
+    ReportQueryService.clearMockData();
+  });
+
+  afterEach(() => {
+    ReportQueryService.clearMockData();
+  });
+
+  it('uses the tenant default chart fallback with ACC-102 as Inventory and ACC-103 as Accounts Receivable', async () => {
+    expect(prisma).not.toHaveProperty('account');
+
+    const accounts = await ReportQueryService.getAccounts({ tenantId: tenantA } as any);
+    const inventory = accounts.find(account => account.code === 'ACC-102');
+    const receivables = accounts.find(account => account.code === 'ACC-103');
+
+    expect(inventory?.name).toContain('Inventory');
+    expect(inventory?.name).toContain('مخزون');
+    expect(receivables?.name).toContain('Accounts Receivable');
+    expect(receivables?.name).toContain('العملاء');
+    expect(accounts.find(account => account.code === 'ACC-101')?.name).toContain('Cash');
+    expect(accounts.find(account => account.code === 'ACC-104')?.name).toContain('Bank');
+    expect(accounts.find(account => account.code === 'ACC-201')?.name).toContain('Accounts Payable');
+    expect(accounts.find(account => account.code === 'ACC-504')).toBeDefined();
+  });
+
+  const account = (id: string, code: string, name: string, type: 'ASSET' | 'EQUITY') => ({
+    id, code, name, type, balance: 0, tenantId: tenantA
+  });
+
+  const journalLine = (
+    id: string,
+    accountId: string,
+    accountCode: string,
+    accountName: string,
+    accountType: 'ASSET' | 'EQUITY',
+    debit: number,
+    credit: number
+  ) => ({
+    id,
+    entryId: 'journal-pr07',
+    accountId,
+    accountCode,
+    accountName,
+    accountType,
+    debit,
+    credit,
+    description: 'PR-07 balance sheet mapping fixture',
+    entryDate: '2026-12-14',
+    entryNumber: 'JE-PR07',
+    sourceType: 'MANUAL',
+    status: 'POSTED',
+    branchId: branchA,
+    tenantId: tenantA,
+    isSynced: true
+  });
+
+  const runBalanceSheet = async (
+    accounts: ReturnType<typeof account>[],
+    journalLines: ReturnType<typeof journalLine>[]
+  ) => {
+    ReportQueryService.seedMockData({ accounts, journalLines });
+    return FinancialReportEngine.generateBalanceSheet(
+      { tenantId: tenantA, branchId: branchA, asOfDate: '2026-12-14' } as any,
+      'user-pr07'
+    );
+  };
+
+  it('classifies numeric standard codes exactly and keeps 1020 in other assets using journal-line balances', async () => {
+    const report = await runBalanceSheet(
+      [
+        account('inventory-102', '102', 'Inventory', 'ASSET'),
+        account('receivable-103', '103', 'Accounts Receivable', 'ASSET'),
+        account('cash-101', '101', 'Cash on Hand', 'ASSET'),
+        account('other-1020', '1020', 'Miscellaneous Asset', 'ASSET'),
+        account('capital-301', '301', 'Owner Capital', 'EQUITY')
+      ],
+      [
+        journalLine('line-inventory', 'inventory-102', '102', 'Inventory', 'ASSET', 5000, 0),
+        journalLine('line-receivable', 'receivable-103', '103', 'Accounts Receivable', 'ASSET', 3000, 0),
+        journalLine('line-cash', 'cash-101', '101', 'Cash on Hand', 'ASSET', 2000, 0),
+        journalLine('line-other', 'other-1020', '1020', 'Miscellaneous Asset', 'ASSET', 700, 0),
+        journalLine('line-capital', 'capital-301', '301', 'Owner Capital', 'EQUITY', 0, 10700)
+      ]
+    );
+
+    expect(report.assets.inventoryValuation).toEqual([
+      expect.objectContaining({ code: '102', amount: 5000 })
+    ]);
+    expect(report.assets.accountsReceivable).toEqual([
+      expect.objectContaining({ code: '103', amount: 3000 })
+    ]);
+    expect(report.assets.cashAndEquivalents).toEqual([
+      expect.objectContaining({ code: '101', amount: 2000 })
+    ]);
+    expect(report.assets.otherAssets).toEqual([
+      expect.objectContaining({ code: '1020', amount: 700 })
+    ]);
+    expect(report.assets.totalInventory).toBe(5000);
+    expect(report.assets.totalReceivables).toBe(3000);
+    expect(report.assets.totalCashAndBank).toBe(2000);
+    expect(report.isBalanced).toBe(true);
+  });
+
+  it('classifies ACC-102 and ACC-103 prefixed codes correctly and groups ACC-101/ACC-104 as cash and bank', async () => {
+    const report = await runBalanceSheet(
+      [
+        account('inventory-acc102', 'ACC-102', 'Inventory', 'ASSET'),
+        account('receivable-acc103', 'ACC-103', 'Accounts Receivable', 'ASSET'),
+        account('cash-acc101', 'ACC-101', 'Cash on Hand', 'ASSET'),
+        account('bank-acc104', 'ACC-104', 'Bank Account', 'ASSET'),
+        account('capital-acc301', 'ACC-301', 'Owner Capital', 'EQUITY')
+      ],
+      [
+        journalLine('line-inventory-prefixed', 'inventory-acc102', 'ACC-102', 'Inventory', 'ASSET', 5000, 0),
+        journalLine('line-receivable-prefixed', 'receivable-acc103', 'ACC-103', 'Accounts Receivable', 'ASSET', 3000, 0),
+        journalLine('line-cash-prefixed', 'cash-acc101', 'ACC-101', 'Cash on Hand', 'ASSET', 2000, 0),
+        journalLine('line-bank-prefixed', 'bank-acc104', 'ACC-104', 'Bank Account', 'ASSET', 1000, 0),
+        journalLine('line-capital-prefixed', 'capital-acc301', 'ACC-301', 'Owner Capital', 'EQUITY', 0, 11000)
+      ]
+    );
+
+    expect(report.assets.totalInventory).toBe(5000);
+    expect(report.assets.totalReceivables).toBe(3000);
+    expect(report.assets.totalCashAndBank).toBe(3000);
+    expect(report.assets.inventoryValuation[0]?.code).toBe('ACC-102');
+    expect(report.assets.accountsReceivable[0]?.code).toBe('ACC-103');
+    expect(report.isBalanced).toBe(true);
+  });
 });
