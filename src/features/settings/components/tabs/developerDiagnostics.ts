@@ -104,7 +104,8 @@ export async function loadSafeDiagnosticLogs(): Promise<SafeDiagnosticLog[]> {
     .slice(0, 5).map(toSafeDiagnosticLog);
 }
 
-export function formatSafeDiagnosticLogForCopy(entry: SafeDiagnosticLog): string {
+export function formatSafeDiagnosticLogForCopy(entry: SafeDiagnosticLog | undefined): string {
+  if (!entry) return '';
   const lines = [
     'ID: ' + redactDiagnosticText(entry.id),
     'Timestamp: ' + String(entry.timestamp || ''),
