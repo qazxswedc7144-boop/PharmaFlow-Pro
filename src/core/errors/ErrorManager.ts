@@ -5,6 +5,7 @@ import { AppLogger } from '../logger/AppLogger';
 import { useUIStore } from '@/store/useUIStore';
 import { authService } from '@features/auth/services/authService';
 import { extractReadableErrorMessage } from '@/shared/network/transport/errorMessage';
+import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
 
 export interface HandleErrorOptions {
   module?: string;
@@ -186,6 +187,7 @@ export class ErrorManager {
       /(?:^|\n)\s*at\s+.+:\d+:\d+/m,
       /^\s*\{[\s\S]*\}\s*$/,
       /\bTRUSTED_TENANT_CONTEXT_REQUIRED\b/i,
+      /\bTRUSTED_BRANCH_CONTEXT_REQUIRED\b/i,
       /\bCROSS_TENANT_[A-Z0-9_]*\b/i,
       /\bPrisma(?:Client|KnownRequest|Validation|UnknownRequest)?Error\b/i,
       /\b(?:ECONNREFUSED|ETIMEDOUT|ENOTFOUND|SQLSTATE)\b/i,
@@ -204,6 +206,19 @@ export class ErrorManager {
       Object.assign(normalized.metadata, opts.metadata);
     }
 
+    const action = opts.action || 'ERROR_OCCURRED';
+
+    // Best-effort diagnostic persistence must never block or replace error handling.
+    try {
+      const diagnosticWrite = writeDiagnosticLog(db, error, {
+        operation: fallbackModule + ':' + action,
+        context: { errorCode: normalized.code, module: fallbackModule, action }
+      });
+      void Promise.resolve(diagnosticWrite).catch(() => undefined);
+    } catch {
+      // Preserve the original application error if diagnostic logging fails synchronously.
+    }
+
     // 1. Log to developer console / logger
     if (normalized.severity === 'CRITICAL') {
       AppLogger.critical(normalized);
@@ -213,7 +228,6 @@ export class ErrorManager {
 
     // 2. Audit Log persistence
     const currentUser = opts.userId || authService.getCurrentUser()?.User_Email || (authService.getCurrentUser() as any)?.Username || 'SYSTEM';
-    const action = opts.action || 'ERROR_OCCURRED';
     const auditDetails = `[Code: ${normalized.code}] [Module: ${normalized.module}] [Message: ${normalized.message}] [ArabicMsg: ${normalized.arabicMessage}]`;
 
     // Async background logging to avoid blocking execution. Unknown technical details

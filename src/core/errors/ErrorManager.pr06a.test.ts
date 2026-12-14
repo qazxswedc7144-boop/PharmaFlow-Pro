@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('@/services/system/diagnosticLogger', () => ({ writeDiagnosticLog: vi.fn().mockResolvedValue(undefined) }));
 import { ErrorManager } from './ErrorManager';
 import { BUSINESS_ERROR_ARABIC_MESSAGES, ErrorCode } from './errorCodes';
+import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
 
 describe('PR-06A business error normalization', () => {
   it('translates a wrapped price override code without leaking the raw token', () => {
@@ -37,6 +39,7 @@ describe('PR-06A business error normalization', () => {
     'Error: failed\n    at postInvoice (src/server.ts:12:4)',
     '{"error":"INTERNAL","stack":"secret"}',
     'TRUSTED_TENANT_CONTEXT_REQUIRED',
+    'TRUSTED_BRANCH_CONTEXT_REQUIRED',
     'CROSS_TENANT_BRANCH_ACCESS'
   ])('does not expose technical or security detail: %s', (raw) => {
     const result = ErrorManager.normalizeError(raw);
@@ -72,5 +75,24 @@ describe('PR-06A business error normalization', () => {
       .toBe('الكمية المطلوبة غير متوفرة في المخزون.');
     expect(ErrorManager.normalizeError('DUPLICATE_INVOICE_NUMBER').arabicMessage)
       .toBe('رقم الفاتورة مستخدم من قبل.');
+  });
+});
+
+describe('PR-08 ErrorManager diagnostics hardening', () => {
+  it('maps invoice validation failures without exposing internal details', () => {
+    const result = ErrorManager.normalizeError(new Error('INVOICE_VALIDATION_FAILED: quantity invalid; secret-value'));
+    expect(result.arabicMessage).toBe('بيانات الفاتورة غير مكتملة أو غير متطابقة، يرجى مراجعة الأصناف والإجمالي.');
+    expect(result.arabicMessage).not.toContain('quantity');
+    expect(result.arabicMessage).not.toContain('secret-value');
+    expect(BUSINESS_ERROR_ARABIC_MESSAGES).not.toHaveProperty('TRUSTED_TENANT_CONTEXT_REQUIRED');
+    expect(BUSINESS_ERROR_ARABIC_MESSAGES).not.toHaveProperty('TRUSTED_BRANCH_CONTEXT_REQUIRED');
+  });
+  it('writes a best-effort diagnostic with minimal context from handleError', () => {
+    vi.mocked(writeDiagnosticLog).mockClear();
+    const error = new Error('save failed');
+    const result = ErrorManager.handleError(error, { module: 'SALES', action: 'SAVE_SALE', showToast: false });
+    expect(writeDiagnosticLog).toHaveBeenCalledWith(expect.anything(), error, {
+      operation: 'SALES:SAVE_SALE', context: { errorCode: result.code, module: 'SALES', action: 'SAVE_SALE' }
+    });
   });
 });

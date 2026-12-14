@@ -79,6 +79,7 @@ export const BUSINESS_ERROR_ARABIC_MESSAGES: Readonly<Record<string, string>> = 
   ACCOUNTING_PERIOD_NOT_CONFIGURED: 'لا توجد فترة محاسبية مهيأة لهذا التاريخ.',
   ACCOUNTING_PERIOD_AMBIGUOUS: 'يوجد تداخل بين أكثر من فترة محاسبية لهذا التاريخ.',
   ACCOUNTING_PERIOD_DATE_INVALID: 'تاريخ الفترة المحاسبية غير صالح.',
+  INVOICE_VALIDATION_FAILED: 'بيانات الفاتورة غير مكتملة أو غير متطابقة، يرجى مراجعة الأصناف والإجمالي.',
 });
 
 const BUSINESS_ERROR_CODES = Object.keys(BUSINESS_ERROR_ARABIC_MESSAGES)
