@@ -158,10 +158,6 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     }), { purchases: 0, profit: 0, qty: 0 });
   }, [filteredData]);
 
-  if (loading || fifoStatus === 'loading') {
-    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
-  }
-
   const shareReportPDF = useReportPdfShare({
     title: "تقرير أرباح الموردين",
     columns: ["المورد", "الكميات", "المشتريات", "الأرباح", "المساهمة"],
@@ -169,9 +165,13 @@ const SupplierProfitReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
     filename: "SupplierProfitReport",
     meta: { currency },
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
-    enabled: !loading && fifoStatus !== 'error',
+    enabled: !loading && fifoStatus === 'ready',
     addToast
   });
+
+  if (loading || fifoStatus === 'loading') {
+    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
+  }
 
   return (
     <ReportPageLayout

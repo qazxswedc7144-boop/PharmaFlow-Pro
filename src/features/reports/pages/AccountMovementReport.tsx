@@ -84,10 +84,6 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     }, { debit: 0, credit: 0 });
   }, [filteredData]);
 
-  if (loading) {
-    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
-  }
-
   const shareReportPDF = useReportPdfShare({
     title: "تقرير حركة الحسابات",
     columns: ["التاريخ", "المرجع", "النوع", "الحساب", "المبلغ", "الرصيد"],
@@ -98,6 +94,10 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     enabled: !loading,
     addToast
   });
+
+  if (loading) {
+    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
+  }
 
   return (
     <ReportPageLayout

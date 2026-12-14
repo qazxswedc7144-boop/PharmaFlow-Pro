@@ -157,10 +157,6 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     }, { in: 0, out: 0 });
   }, [filteredData]);
 
-  if (loading) {
-    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
-  }
-
   const shareReportPDF = useReportPdfShare({
     title: "حركة الأصناف التفصيلية",
     columns: ["التاريخ", "الحركة", "الصنف", "الكمية", "الرصيد", "المرجع"],
@@ -171,6 +167,10 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
     enabled: !loading,
     addToast
   });
+
+  if (loading) {
+    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
+  }
 
   return (
     <ReportPageLayout

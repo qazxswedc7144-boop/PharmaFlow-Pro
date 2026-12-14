@@ -109,10 +109,6 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
      }), { sales: 0, qty: 0 });
   }, [filteredData]);
 
-  if (loading) {
-    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
-  }
-
   const shareReportPDF = useReportPdfShare({
     title: "تقرير المبيعات حسب الصنف",
     columns: ["اسم الصنف", "الكمية المباعة", "إجمالي المبيعات", "متوسط السعر", "المساهمة"],
@@ -123,6 +119,10 @@ const SalesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
     enabled: !loading,
     addToast
   });
+
+  if (loading) {
+    return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
+  }
 
   return (
     <ReportPageLayout
