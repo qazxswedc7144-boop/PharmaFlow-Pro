@@ -58,7 +58,7 @@ const salesModule = readFileSync(resolve(process.cwd(), 'src/features/sales/page
 describe('PR-10 unregistered sales product guard and mobile modal positioning', () => {
   it('blocks unregistered products in sale mode before onAdd and never creates a manual product id', () => {
     const finalizeStart = itemModal.indexOf('const handleFinalize = async () => {');
-    const finalizeEnd = itemModal.indexOf('setIsSubmitting(true)', finalizeStart);
+    const finalizeEnd = itemModal.indexOf('const handleConfirmRegister = async () => {', finalizeStart);
     const finalize = itemModal.slice(finalizeStart, finalizeEnd);
 
     expect(finalize).toContain("if (!existing && mode === 'sale')");
