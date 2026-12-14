@@ -43,6 +43,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
   const { refreshGlobal } = useUI();
   const can = useUiPermissionCheck();
   const canOverrideSalePrice = useAuthStore((s) => s.hasPermission('sales.price.override'));
+  const canCreatePurchase = useAuthStore((s) => s.hasPermission('purchases.invoice.create'));
   const {
     items, setItems,
     manualItemName, setManualItemName,
@@ -481,6 +482,8 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
         onAdd={(item: any) => handleAddItem(item)}
         mode="sale"
         canOverrideSalePrice={canOverrideSalePrice}
+        canCreatePurchase={canCreatePurchase}
+        onNavigateToPurchases={() => onNavigate?.('purchases')}
         invoiceItems={items}
         isReturnMode={header.isReturn}
         customerId={header.customer_id || undefined}
@@ -508,11 +511,11 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
       {/* MODALS - FLATTENED DESIGN */}
       <AnimatePresence>
         {isAddCustomerModalOpen && (
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" dir="rtl">
+          <div className="fixed inset-0 z-[9999] flex items-start justify-center pt-[15vh] p-4 bg-slate-900/50 backdrop-blur-sm" dir="rtl">
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              initial={{ opacity: 0, scale: 0.95, y: -20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              exit={{ opacity: 0, scale: 0.95, y: -20 }}
               transition={{ duration: 0.2 }}
               className="bg-white rounded-2xl w-full max-w-[340px] shadow-2xl overflow-hidden p-5 relative"
             >
