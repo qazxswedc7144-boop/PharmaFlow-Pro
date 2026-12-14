@@ -88,7 +88,7 @@ describe('PR-10 unregistered sales product guard and mobile modal positioning', 
 
   it('uses the same top-of-viewport positioning for the purchase and unregistered-sale confirmation modals', () => {
     const confirmationModals = itemModal.slice(itemModal.indexOf('{/* نافذة التأكيد للمشتريات */}'));
-    expect(confirmationModals.match(/positionClass="items-start pt-\\[15vh\\]"/g)).toHaveLength(2);
+    expect(confirmationModals.split('positionClass="items-start pt-[15vh]"').length - 1).toBe(2);
     expect(confirmationModals).not.toContain('positionClass="items-center"');
     expect(confirmationModals).toContain('isUnregisteredSaleProductOpen');
   });
