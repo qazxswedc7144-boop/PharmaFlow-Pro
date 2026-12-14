@@ -212,7 +212,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
             <td className="border border-slate-300 p-1">{m.ref}</td>
           </tr>
         ))}</tbody>
-      </
+      </table>
         <div className="w-full overflow-x-auto print:hidden">
           <div className="min-w-[680px]">
         <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs print:hidden whitespace-nowrap">
@@ -224,7 +224,6 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
           <div className="w-1/12 min-w-0 text-right whitespace-nowrap">المرجع</div>
         </div>
 
-table>
 
                 {filteredData.length === 0 ? (
           <div className="flex-1 flex items-center justify-center px-4 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
