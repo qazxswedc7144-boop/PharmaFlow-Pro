@@ -318,11 +318,28 @@ export class FinancialReportEngine {
         amount: balance
       };
 
-      if (a.code.includes("101") || a.code.includes("104") || a.name.includes("نقد") || a.name.includes("صندوق") || a.name.includes("بنك")) {
+      const normalizedCode = String(a.code ?? "").trim().toUpperCase();
+      const hasCanonicalAssetCode = /^(?:ACC-)?(?:101|102|103|104)$/.test(normalizedCode);
+      const isCashOrBankCode = /^(?:ACC-)?(?:101|104)$/.test(normalizedCode);
+      const isReceivableCode = /^(?:ACC-)?103$/.test(normalizedCode);
+      const isInventoryCode = /^(?:ACC-)?102$/.test(normalizedCode);
+      const normalizedName = String(a.name ?? "").trim().toLowerCase();
+
+      if (isCashOrBankCode || (!hasCanonicalAssetCode &&
+        (normalizedName.includes("cash") || normalizedName.includes("cashbox") ||
+          normalizedName.includes("bank") || normalizedName.includes("نقد") ||
+          normalizedName.includes("صندوق") || normalizedName.includes("بنك")))) {
         cashAndEquivalents.push(item);
-      } else if (a.code.includes("102") || a.name.includes("عملاء") || a.name.includes("مدين")) {
+      } else if (isReceivableCode || (!hasCanonicalAssetCode &&
+        (normalizedName.includes("customer") || normalizedName.includes("customers") ||
+          normalizedName.includes("debtor") || normalizedName.includes("debtors") ||
+          normalizedName.includes("receivable") || normalizedName.includes("عملاء") ||
+          normalizedName.includes("مدين")))) {
         accountsReceivable.push(item);
-      } else if (a.code.includes("103") || a.name.includes("مخزون") || a.name.includes("بضائع")) {
+      } else if (isInventoryCode || (!hasCanonicalAssetCode &&
+        (normalizedName.includes("inventory") || normalizedName.includes("stock") ||
+          normalizedName.includes("goods") || normalizedName.includes("مخزون") ||
+          normalizedName.includes("بضائع")))) {
         inventoryValuation.push(item);
       } else {
         otherAssets.push(item);
