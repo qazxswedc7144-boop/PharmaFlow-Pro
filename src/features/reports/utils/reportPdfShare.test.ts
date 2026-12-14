@@ -274,30 +274,88 @@ describe('PR-11 report React Hooks ordering regression', () => {
   });
 });
 
-const getJsxTagName = (element: ts.JsxOpeningElement | ts.JsxSelfClosingElement): string =>
-  ts.isIdentifier(element.tagName) ? element.tagName.text : '';
+type JsxNode = ts.JsxElement | ts.JsxSelfClosingElement;
+type JsxOpeningLike = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
 
-const getJsxClassName = (
-  element: ts.JsxOpeningElement | ts.JsxSelfClosingElement
-): string => {
-  const attribute = element.attributes.properties.find(property =>
-    ts.isJsxAttribute(property) && ts.isIdentifier(property.name) && property.name.text === 'className'
-  );
-  if (!attribute || !ts.isJsxAttribute(attribute) || !attribute.initializer ||
-      !ts.isStringLiteral(attribute.initializer)) return '';
-  return attribute.initializer.text;
+const getJsxTagName = (element: JsxOpeningLike): string => {
+  const readName = (name: ts.JsxTagNameExpression): string => {
+    if (ts.isIdentifier(name)) return name.text;
+    if (ts.isPropertyAccessExpression(name)) return `${readName(name.expression as ts.JsxTagNameExpression)}.${name.name.text}`;
+    return name.getText();
+  };
+  return readName(element.tagName);
 };
 
-const hasClass = (className: string, token: string) => className.split(/\s+/).includes(token);
+const getJsxOpeningElement = (node: JsxNode): JsxOpeningLike =>
+  ts.isJsxElement(node) ? node.openingElement : node;
 
-const getJsxElements = (sourceFile: ts.SourceFile, tagName: string) => {
-  const elements: ts.JsxElement[] = [];
+const getJsxClassName = (element: JsxNode | JsxOpeningLike): string => {
+  const opening = 'openingElement' in element ? getJsxOpeningElement(element) : element;
+  const attribute = opening.attributes.properties.find(property =>
+    ts.isJsxAttribute(property) && ts.isIdentifier(property.name) && property.name.text === 'className'
+  );
+  if (!attribute || !ts.isJsxAttribute(attribute) || !attribute.initializer) return '';
+  if (ts.isStringLiteral(attribute.initializer)) return attribute.initializer.text;
+  if (ts.isJsxExpression(attribute.initializer) && attribute.initializer.expression &&
+      ts.isStringLiteral(attribute.initializer.expression)) return attribute.initializer.expression.text;
+  return '';
+};
+
+const getJsxAttributeValue = (element: JsxNode | JsxOpeningLike, name: string): string | undefined => {
+  const opening = 'openingElement' in element ? getJsxOpeningElement(element) : element;
+  const attribute = opening.attributes.properties.find(property =>
+    ts.isJsxAttribute(property) && ts.isIdentifier(property.name) && property.name.text === name
+  );
+  if (!attribute || !ts.isJsxAttribute(attribute) || !attribute.initializer) return undefined;
+  if (ts.isStringLiteral(attribute.initializer)) return attribute.initializer.text;
+  if (ts.isJsxExpression(attribute.initializer) && attribute.initializer.expression &&
+      ts.isStringLiteral(attribute.initializer.expression)) return attribute.initializer.expression.text;
+  return undefined;
+};
+
+const hasClass = (className: string, token: string) => className.split(/\\s+/).includes(token);
+
+const getJsxElements = (sourceFile: ts.SourceFile, tagName: string): JsxNode[] => {
+  const elements: JsxNode[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxElement(node) && getJsxTagName(node.openingElement) === tagName) elements.push(node);
+    else if (ts.isJsxSelfClosingElement(node) && getJsxTagName(node) === tagName) elements.push(node);
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
   return elements;
+};
+
+const getJsxDescendantText = (node: JsxNode): string => {
+  let value = '';
+  const visit = (child: ts.Node) => {
+    if (ts.isJsxText(child)) value += child.text;
+    ts.forEachChild(child, visit);
+  };
+  visit(node);
+  return value;
+};
+
+const hasJsxAncestor = (
+  node: JsxNode,
+  predicate: (ancestor: JsxNode) => boolean
+): boolean => {
+  let ancestor: ts.Node | undefined = node.parent;
+  while (ancestor) {
+    if ((ts.isJsxElement(ancestor) || ts.isJsxSelfClosingElement(ancestor)) && predicate(ancestor)) return true;
+    ancestor = ancestor.parent;
+  }
+  return false;
+};
+
+const getJsxAncestors = (node: JsxNode): JsxNode[] => {
+  const ancestors: JsxNode[] = [];
+  let ancestor: ts.Node | undefined = node.parent;
+  while (ancestor) {
+    if (ts.isJsxElement(ancestor) || ts.isJsxSelfClosingElement(ancestor)) ancestors.push(ancestor);
+    ancestor = ancestor.parent;
+  }
+  return ancestors;
 };
 
 describe('PR-11 remaining stock mobile table layout regression', () => {
@@ -307,11 +365,11 @@ describe('PR-11 remaining stock mobile table layout regression', () => {
     const sourceFile = readTsx(relativePath);
     const divs = getJsxElements(sourceFile, 'div');
     expect(divs.some(element => {
-      const classes = getJsxClassName(element.openingElement);
+      const classes = getJsxClassName(element);
       return ['flex-1', 'flex', 'flex-col', 'min-w-0'].every(token => hasClass(classes, token));
     })).toBe(true);
     expect(divs.some(element => {
-      const classes = getJsxClassName(element.openingElement);
+      const classes = getJsxClassName(element);
       return hasClass(classes, 'w-full') && hasClass(classes, 'overflow-x-auto');
     })).toBe(true);
   });
@@ -320,13 +378,13 @@ describe('PR-11 remaining stock mobile table layout regression', () => {
     const sourceFile = readTsx(relativePath);
     const tables = getJsxElements(sourceFile, 'table');
     expect(tables.some(table =>
-      hasClass(getJsxClassName(table.openingElement), 'min-w-[640px]')
+      hasClass(getJsxClassName(table), 'min-w-[640px]')
     )).toBe(true);
 
     const headers = getJsxElements(sourceFile, 'th');
     expect(headers.length).toBeGreaterThan(0);
     for (const header of headers) {
-      expect(hasClass(getJsxClassName(header.openingElement), 'whitespace-nowrap')).toBe(true);
+      expect(hasClass(getJsxClassName(header), 'whitespace-nowrap')).toBe(true);
     }
 
     const cells = getJsxElements(sourceFile, 'td');
@@ -348,12 +406,160 @@ describe('PR-11 remaining stock mobile table layout regression', () => {
       const itemNameCell = rowCells[0];
       expect(itemNameCell).toBeDefined();
       if (!itemNameCell) throw new Error('Each remaining-stock row must have an item-name cell.');
-      const itemNameClasses = getJsxClassName(itemNameCell.openingElement);
+      const itemNameClasses = getJsxClassName(itemNameCell);
       expect(hasClass(itemNameClasses, 'min-w-[160px]')).toBe(true);
       expect(hasClass(itemNameClasses, 'whitespace-nowrap')).toBe(false);
       for (const numericOrStatusCell of rowCells.slice(1)) {
-        expect(hasClass(getJsxClassName(numericOrStatusCell.openingElement), 'whitespace-nowrap')).toBe(true);
+        expect(hasClass(getJsxClassName(numericOrStatusCell), 'whitespace-nowrap')).toBe(true);
       }
+    }
+  });
+});
+
+
+const pr12HtmlTableReports = [
+  'src/features/reports/pages/AgingReportModule.tsx',
+  'src/features/reports/pages/ExpiryItemsReport.tsx',
+  'src/features/reports/pages/SalesByItemReport.tsx',
+  'src/features/reports/pages/ItemProfitsReport.tsx',
+  'src/features/reports/pages/CustomerProfitReport.tsx',
+  'src/features/reports/pages/SupplierProfitReport.tsx',
+  'src/features/reports/pages/PurchasesByItemReport.tsx',
+  'src/features/reports/pages/AdvancedReportsModule.tsx',
+  'src/features/reports/pages/FinancialEngineReport.tsx'
+] as const;
+
+const pr12MovementReports = [
+  'src/features/reports/pages/ItemMovementDetailsReport.tsx',
+  'src/features/reports/pages/AccountMovementReport.tsx'
+] as const;
+
+describe('PR-12 Aging report mobile header and KPI layout regression', () => {
+  const relativePath = 'src/features/reports/pages/AgingReportModule.tsx';
+
+  it('uses the compact branded PDF print action and an accessible MoreVertical export menu', () => {
+    const sourceFile = readTsx(relativePath);
+    const printButton = getJsxElements(sourceFile, 'motion.button').find(element =>
+      getJsxAttributeValue(element, 'id') === 'print-report-header-btn'
+    );
+    expect(printButton).toBeDefined();
+    expect(hasClass(getJsxClassName(printButton!), 'bg-[#1E4D4D]')).toBe(true);
+    expect(getJsxElements(printButton as ts.SourceFile, 'span').length).toBeGreaterThan(0);
+    const printLabels = getJsxElements(sourceFile, 'span').filter(element =>
+      hasClass(getJsxClassName(element), 'hidden') && hasClass(getJsxClassName(element), 'sm:inline')
+    );
+    expect(printLabels.some(element => hasJsxAncestor(element, ancestor => ancestor === printButton))).toBe(true);
+
+    expect(getJsxElements(sourceFile, 'MoreVertical').length).toBeGreaterThan(0);
+    const dropdowns = getJsxElements(sourceFile, 'motion.div').filter(element => {
+      const classes = getJsxClassName(element);
+      return hasClass(classes, 'absolute') && getJsxDescendantText(element).includes('تصدير Excel (CSV)');
+    });
+    expect(dropdowns.some(element => {
+      const text = getJsxDescendantText(element);
+      return text.includes('تصدير Excel (CSV)') && text.includes('تصدير PDF') && text.includes('مشاركة كملف PDF');
+    })).toBe(true);
+    const oldPrintButtons = getJsxElements(sourceFile, 'Button').filter(element =>
+      getJsxAttributeValue(element, 'variant') === 'print'
+    );
+    expect(oldPrintButtons).toHaveLength(0);
+  });
+
+  it('places partner search before the 2-column summary grid and gives all four KPI cards shrink-safe sizing', () => {
+    const sourceFile = readTsx(relativePath);
+    const searchInput = getJsxElements(sourceFile, 'input').find(element =>
+      getJsxAttributeValue(element, 'placeholder') === 'بحث باسم الشريك...'
+    );
+    const summaryGrid = getJsxElements(sourceFile, 'div').find(element =>
+      hasClass(getJsxClassName(element), 'grid-cols-2') &&
+      hasClass(getJsxClassName(element), 'lg:grid-cols-4')
+    );
+    expect(searchInput).toBeDefined();
+    expect(summaryGrid).toBeDefined();
+    expect(searchInput!.getStart(sourceFile)).toBeLessThan(summaryGrid!.getStart(sourceFile));
+    const cards = getJsxElements(sourceFile, 'motion.div').filter(element =>
+      hasJsxAncestor(element, ancestor => ancestor === summaryGrid)
+    );
+    expect(cards).toHaveLength(4);
+    for (const card of cards) {
+      const classes = getJsxClassName(card);
+      expect(hasClass(classes, 'min-w-0')).toBe(true);
+      expect(hasClass(classes, 'h-full')).toBe(true);
+    }
+  });
+});
+
+describe('PR-12 shared report layout shrink safety', () => {
+  it('sets min-w-0 on main and its direct motion content wrapper', () => {
+    const sourceFile = readTsx('src/features/reports/components/ReportPageLayout.tsx');
+    const main = getJsxElements(sourceFile, 'main')[0];
+    expect(main).toBeDefined();
+    expect(hasClass(getJsxClassName(main!), 'min-w-0')).toBe(true);
+    const inner = getJsxElements(sourceFile, 'motion.div').find(element =>
+      getJsxAncestors(element).some(ancestor => ancestor === main)
+    );
+    expect(inner).toBeDefined();
+    expect(hasClass(getJsxClassName(inner!), 'min-w-0')).toBe(true);
+  });
+});
+
+describe('PR-12 HTML report tables horizontal-scroll structure', () => {
+  it.each(pr12HtmlTableReports)('%s gives every screen table a real scroll ancestor, minimum width, and nowrap headers', relativePath => {
+    const sourceFile = readTsx(relativePath);
+    const tables = getJsxElements(sourceFile, 'table');
+    expect(tables.length).toBeGreaterThan(0);
+    for (const table of tables) {
+      const tableClasses = getJsxClassName(table);
+      expect(tableClasses).toMatch(/min-w-\\[\\d+px\\]/);
+      expect(hasClass(tableClasses, 'border-collapse')).toBe(true);
+      expect(hasJsxAncestor(table, ancestor => {
+        const classes = getJsxClassName(ancestor);
+        return hasClass(classes, 'w-full') && hasClass(classes, 'overflow-x-auto');
+      })).toBe(true);
+      const headers = getJsxElements(sourceFile, 'th').filter(header =>
+        hasJsxAncestor(header, ancestor => ancestor === table)
+      );
+      expect(headers.length).toBeGreaterThan(0);
+      for (const header of headers) {
+        expect(hasClass(getJsxClassName(header), 'whitespace-nowrap')).toBe(true);
+      }
+    }
+  });
+});
+
+describe('PR-12 movement report mobile scroll and print isolation', () => {
+  it.each(pr12MovementReports)('%s keeps screen content horizontally scrollable without hiding the print table', relativePath => {
+    const sourceFile = readTsx(relativePath);
+    const list = getJsxElements(sourceFile, 'List')[0];
+    expect(list).toBeDefined();
+    const minWidthAncestor = getJsxAncestors(list!).find(ancestor =>
+      hasClass(getJsxClassName(ancestor), 'min-w-[680px]')
+    );
+    expect(minWidthAncestor).toBeDefined();
+    expect(getJsxAncestors(minWidthAncestor!).some(ancestor => {
+      const classes = getJsxClassName(ancestor);
+      return hasClass(classes, 'w-full') && hasClass(classes, 'overflow-x-auto') && hasClass(classes, 'print:hidden');
+    })).toBe(true);
+
+    const screenHeader = getJsxElements(sourceFile, 'div').find(element =>
+      hasClass(getJsxClassName(element), 'print:hidden') &&
+      getJsxAncestors(element).some(ancestor => ancestor === minWidthAncestor)
+    );
+    expect(screenHeader).toBeDefined();
+    const headerCells = getJsxElements(sourceFile, 'div').filter(element =>
+      hasJsxAncestor(element, ancestor => ancestor === screenHeader) &&
+      /whitespace-nowrap/.test(getJsxClassName(element))
+    );
+    expect(headerCells.length).toBeGreaterThan(0);
+
+    const printTables = getJsxElements(sourceFile, 'table').filter(table =>
+      hasClass(getJsxClassName(table), 'hidden') && hasClass(getJsxClassName(table), 'print:table')
+    );
+    expect(printTables.length).toBeGreaterThan(0);
+    for (const printTable of printTables) {
+      expect(getJsxAncestors(printTable).some(ancestor =>
+        hasClass(getJsxClassName(ancestor), 'print:hidden')
+      )).toBe(false);
     }
   });
 });
