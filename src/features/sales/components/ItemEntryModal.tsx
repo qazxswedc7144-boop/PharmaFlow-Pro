@@ -48,6 +48,8 @@ interface ItemEntryModalProps {
   onAdd: (item: FinalItemPayload) => void;
   mode: 'purchase' | 'sale';
   canOverrideSalePrice?: boolean;
+  canCreatePurchase?: boolean;
+  onNavigateToPurchases?: () => void;
   isReturnMode?: boolean;
   customerId?: string;
   invoiceItems?: Array<{ id?: string; productId?: string; product_id?: string; qty?: number | string; quantity?: number | string }>;
@@ -65,7 +67,7 @@ interface ItemEntryModalProps {
 }
 
 export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
-  isOpen, onClose, onAdd, mode, initialData, canOverrideSalePrice = false, isReturnMode = false, customerId, invoiceItems = []
+  isOpen, onClose, onAdd, mode, initialData, canOverrideSalePrice = false, canCreatePurchase = false, onNavigateToPurchases, isReturnMode = false, customerId, invoiceItems = []
 }) => {
   const isEditSession = Boolean(initialData?.id);
   const [manualItemName, setManualItemName] = useState<string>('');
@@ -78,6 +80,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const [filteredProducts, setFilteredProducts] = useState<ProductItem[]>([]);
   const [liveStockByProduct, setLiveStockByProduct] = useState<Record<string, number>>({});
   const [isConfirmNewProductOpen, setIsConfirmNewProductOpen] = useState<boolean>(false);
+  const [isUnregisteredSaleProductOpen, setIsUnregisteredSaleProductOpen] = useState<boolean>(false);
   const [isConfirmedNewProduct, setIsConfirmedNewProduct] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   
@@ -319,6 +322,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      setIsUnregisteredSaleProductOpen(false);
       modalWasOpenRef.current = false;
       hasUserEditedNameRef.current = false;
       setShowSearchDropdown(false);
@@ -338,6 +342,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     if (!shouldInitialize) return;
 
     initializedSessionKeyRef.current = initialDataSessionKey;
+    setIsUnregisteredSaleProductOpen(false);
     hasUserEditedNameRef.current = false;
     setShowSearchDropdown(false);
 
@@ -527,7 +532,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     let finalProductId = selectedProductId || existing?.id || null;
 
     if (!existing && mode === 'sale') {
-      finalProductId = finalProductId || ('manual-' + Date.now());
+      setIsUnregisteredSaleProductOpen(true);
+      return;
     }
 
     if (!existing && mode === 'purchase' && !isConfirmedNewProduct) { 
@@ -900,7 +906,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       </Modal>
 
       {/* نافذة التأكيد للمشتريات */}
-      <Modal isOpen={isConfirmNewProductOpen} onClose={() => setIsConfirmNewProductOpen(false)} title="" maxWidth="max-w-[320px] w-[90vw]" noPadding={true} showCloseButton={false} positionClass="items-center">
+      <Modal isOpen={isConfirmNewProductOpen} onClose={() => setIsConfirmNewProductOpen(false)} title="" maxWidth="max-w-[320px] w-[90vw]" noPadding={true} showCloseButton={false} positionClass="items-start pt-[15vh]">
         <div dir="rtl" className="p-4 text-center space-y-3 bg-white rounded-2xl box-border w-full font-cairo">
           <div className="w-12 h-12 bg-emerald-50 rounded-full flex items-center justify-center mx-auto text-emerald-600">
             <Package size={24} />
@@ -924,6 +930,52 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
             </button>
             <button type="button" disabled={isSubmitting} onClick={() => setIsConfirmNewProductOpen(false)} className="flex-1 h-10 bg-slate-100 text-slate-600 rounded-xl text-[13px] font-bold active:scale-95 transition-all disabled:opacity-50">
               إلغاء
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* تنبيه الصنف غير المسجل في المبيعات */}
+      <Modal
+        isOpen={isUnregisteredSaleProductOpen}
+        onClose={() => setIsUnregisteredSaleProductOpen(false)}
+        title=""
+        maxWidth="max-w-[320px] w-[90vw]"
+        noPadding={true}
+        showCloseButton={false}
+        positionClass="items-start pt-[15vh]"
+      >
+        <div dir="rtl" className="p-4 text-center space-y-3 bg-white rounded-2xl box-border w-full font-cairo">
+          <div className="w-12 h-12 bg-amber-50 rounded-full flex items-center justify-center mx-auto text-amber-600">
+            <Package size={24} />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-[15px] font-black text-[#1E4D4D]">صنف غير مسجّل في المخزون</h3>
+            <p className="text-[12px] font-medium text-slate-500 leading-relaxed">
+              هذا الصنف غير مسجّل في المخزون. يجب توريده عبر فاتورة المشتريات أولاً قبل بيعه.
+            </p>
+            <p className="text-[13px] font-black text-[#1E4D4D] break-words">{manualItemName}</p>
+          </div>
+          <div className="flex flex-col gap-2 pt-1 box-border">
+            {canCreatePurchase && onNavigateToPurchases && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsUnregisteredSaleProductOpen(false);
+                  onClose();
+                  onNavigateToPurchases();
+                }}
+                className="w-full h-10 bg-[#1E4D4D] text-white rounded-xl text-[12px] font-bold active:scale-95 transition-all"
+              >
+                توريد صنف جديد (المشتريات)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsUnregisteredSaleProductOpen(false)}
+              className="w-full h-10 bg-slate-100 text-slate-700 rounded-xl text-[12px] font-bold active:scale-95 transition-all"
+            >
+              تعديل الاسم / إغلاق
             </button>
           </div>
         </div>
