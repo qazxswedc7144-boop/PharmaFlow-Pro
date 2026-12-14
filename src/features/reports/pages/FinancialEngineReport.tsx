@@ -813,25 +813,25 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-right text-xs">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[600px] border-collapse text-right text-xs">
             <thead className="bg-slate-50 dark:bg-slate-700/50 text-slate-500 font-bold border-b">
               <tr>
-                <th className="p-3">رمز الحساب</th>
-                <th className="p-3">اسم الحساب</th>
-                <th className="p-3">النوع</th>
-                <th className="p-3">مدين منتهي</th>
-                <th className="p-3">دائن منتهي</th>
+                <th className="p-3 whitespace-nowrap">رمز الحساب</th>
+                <th className="p-3 whitespace-nowrap">اسم الحساب</th>
+                <th className="p-3 whitespace-nowrap">النوع</th>
+                <th className="p-3 whitespace-nowrap">مدين منتهي</th>
+                <th className="p-3 whitespace-nowrap">دائن منتهي</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-700 font-medium">
               {filtered.map((r: any, idx: number) => (
                 <tr key={idx} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/30">
-                  <td className="p-3 font-mono font-bold text-slate-600 dark:text-slate-300">{r.code || '-'}</td>
-                  <td className="p-3 font-bold text-slate-800 dark:text-slate-100">{r.name}</td>
-                  <td className="p-3 text-slate-500">{r.type || 'عام'}</td>
-                  <td className="p-3 font-bold text-emerald-600">{formatNum(r.endingDebit)}</td>
-                  <td className="p-3 font-bold text-blue-600">{formatNum(r.endingCredit)}</td>
+                  <td className="p-3 font-mono font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">{r.code || '-'}</td>
+                  <td className="p-3 font-bold text-slate-800 dark:text-slate-100 min-w-[160px] whitespace-nowrap">{r.name}</td>
+                  <td className="p-3 text-slate-500 whitespace-nowrap">{r.type || 'عام'}</td>
+                  <td className="p-3 font-bold text-emerald-600 whitespace-nowrap">{formatNum(r.endingDebit)}</td>
+                  <td className="p-3 font-bold text-blue-600 whitespace-nowrap">{formatNum(r.endingCredit)}</td>
                 </tr>
               ))}
             </tbody>
@@ -938,12 +938,12 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
   const keys = Object.keys(sample as object).slice(0, 6);
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-right text-xs">
+    <div className="w-full overflow-x-auto">
+      <table className="w-full min-w-[600px] border-collapse text-right text-xs">
         <thead className="bg-slate-50 dark:bg-slate-700/50 text-slate-500 font-bold border-b">
           <tr>
             {keys.map((k, idx) => (
-              <th key={idx} className="p-3 capitalize">{k}</th>
+              <th key={idx} className="p-3 capitalize whitespace-nowrap">{k}</th>
             ))}
           </tr>
         </thead>
@@ -951,7 +951,7 @@ function RenderReportTable({ activeTab, data, searchTerm, currency, formatNum }:
           {filtered.map((row: any, rIdx: number) => (
             <tr key={rIdx} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/30">
               {keys.map((k, cIdx) => (
-                <td key={cIdx} className="p-3 font-semibold text-slate-700 dark:text-slate-200">
+                <td key={cIdx} className="p-3 font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
                   {typeof row[k] === 'number' ? formatNum(row[k]) : String(row[k] ?? '-')}
                 </td>
               ))}

@@ -130,7 +130,7 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
       onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="flex flex-col w-full">
+      <div className="flex flex-col w-full min-w-0">
         {/* Active Time Filter Indicator */}
         {(fromDate || toDate) && (
           <div className="mx-6 mt-6 mb-2 p-4 bg-teal-50/50 border border-teal-100/40 rounded-2xl flex items-center justify-between text-xs text-[#1E4D4D]">
@@ -144,23 +144,23 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
           </div>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[480px] border-collapse text-right zebra-table text-[11px] sm:text-xs">
             <thead className="bg-[#F8FAFA] text-slate-400 font-bold text-[10px] uppercase tracking-widest border-b border-slate-100">
               <tr>
-                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right font-bold">اسم الصنف</th>
-                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold">الكمية المشتراة</th>
-                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold">إجمالي التكلفة</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right font-bold whitespace-nowrap">اسم الصنف</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold whitespace-nowrap">الكمية المشتراة</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold whitespace-nowrap">إجمالي التكلفة</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50 text-slate-700">
               {filteredData.map((item, idx) => (
                 <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold">{item.name}</td>
-                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-[#1E4D4D]">
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold min-w-[160px]">{item.name}</td>
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-[#1E4D4D] whitespace-nowrap">
                     {item.qty.toLocaleString()}
                   </td>
-                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-emerald-600">
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-center font-bold text-emerald-600 whitespace-nowrap">
                     {item.total.toLocaleString()} {currency}
                   </td>
                 </tr>

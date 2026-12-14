@@ -442,17 +442,17 @@ const AdvancedReportsModule: React.FC<{ onBack: () => void }> = ({ onBack }) => 
                     </button>
                   </div>
                   {aiAnalysis && <div className="bg-white p-3 sm:p-6 rounded-2xl border border-indigo-100 shadow-lg"><div className="prose prose-slate max-w-none text-right" dir="rtl"><SafeMarkdown>{aiAnalysis}</SafeMarkdown></div></div>}
-                  <div className="overflow-x-auto relative">
-                    <table className="w-full text-right text-[11px] sm:text-xs zebra-table">
+                  <div className="w-full overflow-x-auto relative">
+                    <table className="w-full min-w-[640px] border-collapse text-right text-[11px] sm:text-xs zebra-table">
                       <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
-                        <tr>{columns.map(column => <th key={column} className="px-2 sm:px-4 md:px-6 py-3">{column}</th>)}</tr>
+                        <tr>{columns.map(column => <th key={column} className="px-2 sm:px-4 md:px-6 py-3 whitespace-nowrap">{column}</th>)}</tr>
                       </thead>
                       <tbody className="divide-y divide-slate-50">
                         {filteredData.map((row, index) => {
                           const record = mapAdvancedReportExport(activeSection, [row]).records[0];
                           return (
                             <tr key={index} className="hover:bg-slate-50 transition-colors">
-                              {columns.map(column => <td key={column} className="px-2 sm:px-4 md:px-6 py-3 font-semibold text-slate-700">{String(record?.[column] ?? '—')}</td>)}
+                              {columns.map(column => <td key={column} className="px-2 sm:px-4 md:px-6 py-3 font-semibold text-slate-700 whitespace-nowrap">{String(record?.[column] ?? '—')}</td>)}
                             </tr>
                           );
                         })}
