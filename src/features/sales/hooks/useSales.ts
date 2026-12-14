@@ -24,7 +24,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { TenantSalesPolicyService, type CachedTenantSalesPolicy } from '@features/sales/services/tenantSalesPolicy.service';
 import { LocalSalesPricingService, type LocalSalesPricingResult } from '@features/sales/services/localSalesPricing.service';
 import { getSalesDraftOperationKey, restoreSalesDraftItems } from '@features/sales/services/salesDraftRecovery.service';
-import { generateTransactionUuid } from '@/utils/uuid';
+import { generateEntityUuid, generateTransactionUuid } from '@/utils/uuid';
 import { normalizeRole } from '@/utils/permissions';
 
 const DRAFT_KEY = 'pharmaflow_sales_draft';
@@ -304,7 +304,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
 
   const confirmAddCustomer = useCallback(async () => {
     try {
-      const newId = `CUS-${Date.now()}`;
+      const newId = generateEntityUuid();
       const newCus: Supplier = {
         id: newId,
         Supplier_ID: newId,
@@ -615,6 +615,10 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
       }
       const priceVal = Number(authoritativePrice);
 
+      const expiryCandidate = tempExpiry.trim() ? tempExpiry : (prod?.ExpiryDate || prod?.expiryDate);
+      const expiryValue = typeof expiryCandidate === 'string' && !expiryCandidate.trim()
+        ? undefined
+        : expiryCandidate;
       const newItem: any = {
         id: db.generateId('SALE_DET'), parent_id: header.invoice_number,
         product_id: prod?.id || db.generateId('NEW'),
@@ -623,7 +627,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
         qty: qtyVal,
         sum: qtyVal * priceVal, 
         row_order: items.length + 1,
-        expiryDate: tempExpiry || prod?.ExpiryDate || prod?.expiryDate || '',
+        expiryDate: expiryValue,
         category: categoryName || prod?.categoryName || (prod as any)?.category || '',
         notes: tempNote
       };
