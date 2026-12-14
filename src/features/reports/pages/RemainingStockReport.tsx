@@ -104,7 +104,7 @@ const RemainingStockReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ 
             <tbody className="divide-y divide-slate-50">
             {filteredData.map((item, idx) => (
               <tr key={idx} className="hover:bg-slate-50/50 transition-colors">
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700 min-w-[160px}">{item.name}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700 min-w-[160px]">{item.name}</td>
                 <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D] whitespace-nowrap">
                   <span className={item.qty <= item.minLevel ? 'text-red-500' : ''}>
                     {item.qty} {item.unit}

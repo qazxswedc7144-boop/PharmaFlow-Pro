@@ -52,18 +52,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   }, [branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
   const data = useMemo(() => {
-    const shareReportPDF = useReportPdfShare({
-    title: "تقرير أرباح الأصناف",
-    columns: ["اسم الصنف", "الكمية", "المبيعات", "التكلفة", "الربح"],
-    rows: filteredData.map(d => [d.name, d.qty, d.revenue.toLocaleString(), d.cost.toLocaleString(), d.profit.toLocaleString()]),
-    filename: "ItemProfitsReport",
-    meta: { currency },
-    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
-    enabled: !loading && fifoStatus === 'ready',
-    addToast
-  });
-
-  if (loading || fifoStatus !== 'ready') return [];
+    if (loading || fifoStatus !== 'ready') return [];
     const productMap = new Map(products.map(product => [String(product.id), product] as const));
     const resolveItemCost = createInvoiceItemCostResolver(fifoIndex);
 
@@ -135,6 +124,17 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       qty: acc.qty + curr.qty
     }), { revenue: 0, cost: 0, profit: 0, qty: 0 });
   }, [filteredData]);
+
+  const shareReportPDF = useReportPdfShare({
+    title: "تقرير أرباح الأصناف",
+    columns: ["اسم الصنف", "الكمية", "المبيعات", "التكلفة", "الربح"],
+    rows: filteredData.map(d => [d.name, d.qty, d.revenue.toLocaleString(), d.cost.toLocaleString(), d.profit.toLocaleString()]),
+    filename: "ItemProfitsReport",
+    meta: { currency },
+    scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
+    enabled: !loading && fifoStatus === 'ready',
+    addToast
+  });
 
   if (loading || fifoStatus === 'loading') {
     return <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-4 border-[#1E4D4D] border-t-transparent rounded-full animate-spin"></div></div>;
