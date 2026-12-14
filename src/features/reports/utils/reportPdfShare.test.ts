@@ -288,7 +288,7 @@ const getJsxClassName = (
   return attribute.initializer.text;
 };
 
-const hasClass = (className: string, token: string) => className.split(/\\s+/).includes(token);
+const hasClass = (className: string, token: string) => className.split(/\s+/).includes(token);
 
 const getJsxElements = (sourceFile: ts.SourceFile, tagName: string) => {
   const elements: ts.JsxElement[] = [];
