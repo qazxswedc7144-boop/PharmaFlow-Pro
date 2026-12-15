@@ -6,7 +6,7 @@ import { AccountingRepository } from '@/database/repositories/AccountingReposito
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { cashboxTransferWorkflow } from '../workflows/CashboxTransferWorkflow';
 import { generateTransactionUuid } from '@/utils/uuid';
-import { BackButton } from '@/components/shared/BackButton';
+import { ModuleHeader } from '@/components/shared/ModuleHeader';
 import { Wallet, Plus, ArrowLeftRight, X, RefreshCw } from 'lucide-react';
 
 interface CashboxesModuleProps {
@@ -241,18 +241,19 @@ const CashboxesModule: React.FC<CashboxesModuleProps> = ({ onNavigate }) => {
 
   return (
     <div className="w-full space-y-5 py-3 font-cairo" dir="rtl">
-      <header className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          {onNavigate && <BackButton onClick={() => onNavigate('dashboard')} />}
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1E4D4D] text-white"><Wallet size={23} /></div>
-          <div><h1 className="text-xl font-black text-[#1E4D4D]">إدارة الصناديق</h1><p className="mt-1 text-xs font-semibold text-slate-500">الأرصدة مستمدة من الحسابات المحاسبية المرتبطة</p></div>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <button onClick={openTransfer} disabled={activeCashboxes.length < 2} className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#1E4D4D]/20 px-4 py-3 text-xs font-extrabold text-[#1E4D4D] disabled:cursor-not-allowed disabled:opacity-40"><ArrowLeftRight size={16} /> تحويل بين الصناديق</button>
-          <button onClick={openCreate} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E4D4D] px-4 py-3 text-xs font-extrabold text-white shadow-sm hover:bg-[#163d3d]"><Plus size={16} /> إضافة صندوق جديد</button>
-          <button onClick={() => void loadData()} className="rounded-xl border border-slate-200 p-3 text-slate-500" title="تحديث"><RefreshCw size={16} /></button>
-        </div>
-      </header>
+      <ModuleHeader
+        title="إدارة الصناديق"
+        subtitle="الأرصدة مستمدة من الحسابات المحاسبية المرتبطة"
+        icon={<Wallet className="w-4 h-4 text-emerald-300" />}
+        onBack={() => onNavigate?.('dashboard')}
+        actions={(
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={openTransfer} disabled={activeCashboxes.length < 2} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#1E4D4D]/20 px-2.5 py-2 text-[10px] font-extrabold text-[#1E4D4D] disabled:cursor-not-allowed disabled:opacity-40"><ArrowLeftRight size={14} /> تحويل</button>
+            <button type="button" onClick={openCreate} className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#1E4D4D] px-2.5 py-2 text-[10px] font-extrabold text-white shadow-sm hover:bg-[#163d3d]"><Plus size={14} /> إضافة</button>
+            <button type="button" onClick={() => void loadData()} className="rounded-xl border border-slate-200 p-2 text-slate-500" title="تحديث" aria-label="تحديث"><RefreshCw size={15} /></button>
+          </div>
+        )}
+      />
 
       {error && !modal && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-bold text-rose-700">{error}</div>}
       {loading ? <div className="rounded-2xl bg-white p-10 text-center text-sm font-bold text-slate-500">جاري تحميل الصناديق...</div> :
