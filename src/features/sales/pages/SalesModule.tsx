@@ -4,7 +4,7 @@ import { Modal, Button } from '@/components/shared/SharedUI';
 import { ItemEntryModal } from '@features/sales/components/ItemEntryModal';
 import PrintMenu from '@/components/shared/PrintMenu';
 import { 
-  Plus, CheckCircle2, Package, RotateCcw, ArrowRight,
+  Plus, CheckCircle2, Package, RotateCcw,
   Percent, User, Search
 } from 'lucide-react';
 import { useSales } from '@features/sales/hooks/useSales';
@@ -20,6 +20,7 @@ import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
 import { useAuthStore } from '@/store/authStore';
+import ModuleHeader from '@/components/shared/ModuleHeader';
 import { ErrorManager } from '@/core/errors/ErrorManager';
 import { applySalesItemMutation, normalizeSalesInvoiceItemForEdit } from '../utils/salesInvoiceItemMutation';
 import { Customer, InvoiceItem } from '@/types';
@@ -136,27 +137,17 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
   return (
     <div className="flex flex-col h-[100dvh] h-dvh min-h-dvh max-h-dvh bg-white font-cairo w-full relative overflow-hidden select-none" dir="rtl">
       {/* HEADER SECTION - FLAT & FULL WIDTH */}
-      <div className="shrink-0 z-30 border-b border-slate-100 bg-white">
-        <div className="py-2 px-2 flex items-center justify-between gap-[4px] w-full overflow-hidden">
-          {/* Main Toolbar Row */}
-          <div className="flex items-center gap-[4px] flex-1">
-            <button 
-              onClick={() => onNavigate?.('dashboard')} 
-              className="w-7 h-7 bg-slate-50 border border-slate-100 rounded-lg flex items-center justify-center text-[#1E4D4D] hover:bg-slate-100 transition-all shrink-0"
-              title="الرجوع للرئيسية"
-            >
-              <ArrowRight size={16} />
-            </button>
-
-            {/* Print and Return buttons container */}
-            <div className="flex items-center justify-center gap-[5%] flex-1">
-              {/* Print Menu (compact) */}
-              <div className="shrink-0 scale-90 origin-right">
+      <div className="shrink-0 z-30 border-b border-slate-100 bg-white px-2 py-2">
+        <ModuleHeader
+          title="فاتورة مبيعات"
+          subtitle="إدارة عملية البيع والمرتجعات والتحصيل"
+          icon={<Package size={18} />}
+          onBack={() => onNavigate?.('dashboard')}
+          actions={<div className="flex flex-wrap items-center justify-end gap-1 max-w-[68vw]">
+            <div className="shrink-0 scale-90 origin-right">
                 <PrintMenu data={printData} type="SALE" items={items} />
               </div>
-
-              {/* Return Button */}
-              <button 
+            <button 
                 onClick={() => setHeader({...header, isReturn: !header.isReturn})}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg border transition-all text-[10px] font-black select-none shrink-0 ${
                   header.isReturn 
@@ -167,11 +158,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
                 <RotateCcw size={12} className={header.isReturn ? 'animate-spin-slow' : ''} />
                 <span>المرتجع</span>
               </button>
-            </div>
-          </div>
-
-          {/* Right side: Payment Toggle (smaller) */}
-          <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 w-[132px] shrink-0">
+            <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 w-[132px] shrink-0">
             <button 
               onClick={() => setHeader({...header, payment_method: 'Cash'})}
               className={`flex-1 py-2 rounded-lg text-xs font-black transition-all relative z-10 ${header.payment_method === 'Cash' ? 'text-white' : 'text-slate-400'}`}
@@ -191,7 +178,9 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
               آجل
             </button>
           </div>
-        </div>
+          </div>}
+        />
+      </div>
 
         {/* DATA DIVIDERS SECTION */}
         <div className="border-t border-slate-50 overflow-x-visible bg-white">
