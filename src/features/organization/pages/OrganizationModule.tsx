@@ -10,8 +10,14 @@ import { PermissionMatrix } from '../components/PermissionMatrix';
 import { BranchSecurityManager } from '../components/BranchSecurityManager';
 import { OrganizationAuditLog } from '../components/OrganizationAuditLog';
 import { useAuthStore } from '../../../store/authStore';
+import { ModuleHeader } from '@/components/shared/ModuleHeader';
 
-export const OrganizationModule: React.FC = () => {
+interface OrganizationModuleProps {
+  onNavigate?: (view: string) => void;
+  onBack?: () => void;
+}
+
+export const OrganizationModule: React.FC<OrganizationModuleProps> = ({ onNavigate, onBack }) => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'roles' | 'matrix' | 'branches' | 'audit'>('dashboard');
   const { tenantId, user } = useAuthStore();
 
@@ -25,29 +31,15 @@ export const OrganizationModule: React.FC = () => {
   ] as const;
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
-      {/* Top Header Card */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-100 shadow-sm">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#1E4D4D] to-[#2E7272] text-white flex items-center justify-center shadow-lg shadow-emerald-950/15">
-            <Building2 size={24} />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-black text-slate-800">
-                إدارة المؤسسة والصلاحيات المتقدمة (RBAC & IAM)
-              </h1>
-              <span className="bg-emerald-50 text-emerald-700 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-emerald-200">
-                Sovereign Enterprise
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 font-medium mt-0.5">
-              معرف المؤسسة الحالي: <span className="font-mono text-slate-600 font-bold">{tenantId || 'غير معرف'}</span> | المستخدم: <span className="font-bold text-slate-700">{user?.username || user?.role || 'المشرف'}</span>
-            </p>
-          </div>
-        </div>
-
-        {/* Tab Navigation */}
+    <div dir="rtl" className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
+      <ModuleHeader
+        title="إدارة المؤسسة والصلاحيات المتقدمة (RBAC & IAM)"
+        subtitle={<>معرف المؤسسة الحالي: <span className="font-mono font-bold">{tenantId || 'غير معرف'}</span> | المستخدم: <span className="font-bold">{user?.username || user?.role || 'المشرف'}</span></>}
+        icon={<Building2 className="w-4 h-4 text-emerald-300" />}
+        onBack={onBack ?? (onNavigate ? () => onNavigate('dashboard') : undefined)}
+        actions={<span className="bg-emerald-50 text-emerald-700 text-[10px] font-black px-2.5 py-1 rounded-full border border-emerald-200">Sovereign Enterprise</span>}
+      />
+      {/* Tab Navigation */}
         <div className="flex items-center gap-1.5 bg-slate-50 p-1.5 rounded-2xl border border-slate-200/60 overflow-x-auto custom-scrollbar">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -68,7 +60,6 @@ export const OrganizationModule: React.FC = () => {
             );
           })}
         </div>
-      </div>
 
       {/* Main View Area */}
       <div>
