@@ -32,8 +32,14 @@ import {
 } from '../backup.types';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { db } from '@/core/db';
+import { ModuleHeader } from '@/components/shared/ModuleHeader';
 
-export const BackupCenter = () => {
+interface BackupCenterProps {
+  onNavigate?: (view: string) => void;
+  onBack?: () => void;
+}
+
+export const BackupCenter: React.FC<BackupCenterProps> = ({ onNavigate, onBack }) => {
   const { backupPassword } = useSettingsStore();
 
   // Async operational states
@@ -254,28 +260,24 @@ export const BackupCenter = () => {
 
   return (
     <div className="p-6 font-cairo max-w-7xl mx-auto space-y-6" dir="rtl">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
-        <div>
-          <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2.5">
-            <ShieldCheck className="text-[#1E4D4D] dark:text-teal-400" size={28} />
-            <span>مركز إدارة وحماية النسخ الاحتياطية</span>
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            إدارة متقدمة للنسخ المحلية المشفرة، سياسات الاحتفاظ، والتحقق الدوري من سلامة البيانات
-          </p>
-        </div>
-
-        <button
-          onClick={loadBackupData}
-          disabled={isLoadingInventory}
-          className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer w-fit"
-          title="تحديث السجل"
-        >
-          <RefreshCw size={14} className={isLoadingInventory ? "animate-spin" : ""} />
-          <span>تحديث السجل</span>
-        </button>
-      </div>
+      <ModuleHeader
+        title="مركز إدارة وحماية النسخ الاحتياطية"
+        subtitle="إدارة متقدمة للنسخ المحلية المشفرة، سياسات الاحتفاظ، والتحقق الدوري من سلامة البيانات"
+        icon={<ShieldCheck className="w-4 h-4 text-emerald-300" />}
+        onBack={onBack ?? (onNavigate ? () => onNavigate('dashboard') : undefined)}
+        actions={(
+          <button
+            type="button"
+            onClick={loadBackupData}
+            disabled={isLoadingInventory}
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all disabled:opacity-50 cursor-pointer w-fit"
+            title="تحديث السجل"
+          >
+            <RefreshCw size={14} className={isLoadingInventory ? "animate-spin" : ""} />
+            <span>تحديث السجل</span>
+          </button>
+        )}
+      />
 
       {/* Notifications */}
       {errorMessage && (
