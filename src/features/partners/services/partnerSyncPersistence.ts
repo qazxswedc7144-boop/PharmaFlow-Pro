@@ -4,13 +4,8 @@ type PartnerEntityType = 'CUSTOMER' | 'SUPPLIER';
 type PartnerSyncEngine = {
   enqueueWithinTransaction(operation: string, payload: Record<string, unknown>, entityType: string, idempotencyKey?: string, options?: { tenantId?: string; branchId?: string }): Promise<unknown>;
 };
-type PartnerDatabase = {
-  customers: any; suppliers: any; syncQueue: any; outbox: any;
-  transaction(mode: 'rw', tables: any[], callback: () => Promise<unknown>): Promise<unknown>;
-};
-
 export async function persistPartnerWithOutbox(params: {
-  db: PartnerDatabase; engine: PartnerSyncEngine; entityType: PartnerEntityType;
+  db: any; engine: PartnerSyncEngine; entityType: PartnerEntityType;
   partner: Record<string, any>; tenantId: string; branchId: string;
 }): Promise<string> {
   const { db, engine, entityType, partner, tenantId, branchId } = params;
@@ -43,7 +38,7 @@ export async function persistPartnerWithOutbox(params: {
       ...(existing || {}), ...partner, id,
       Customer_ID: id, Supplier_ID: id,
       Customer_Name: name, Supplier_Name: name, Name: name, name,
-      Phone: phone, phone, Email: email, email, balance,
+      Phone: phone, phone, Email: email, email, balance, Balance: balance,
       tenantId, tenant_id: tenantId,
       isActive, Is_Active: isActive, is_active: isActive,
       version, createdAt: existing?.createdAt || partner.createdAt || partner.Created_At || now,

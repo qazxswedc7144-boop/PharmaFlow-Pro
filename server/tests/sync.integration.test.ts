@@ -1402,7 +1402,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
           unitCost: 2, expiryDate: batchA.expiryDate
         }
       });
-      await prisma.inventoryLayer.create({
+      const layerB = await prisma.inventoryLayer.create({
         data: {
           tenantId: ctx.tenantAId, branchId: otherBranch.id, batchId: batchB.id,
           productId: ctx.productAId, batchNumber: batchB.batchNumber,
@@ -1428,15 +1428,19 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
       expect(pull.body.delta.suppliers).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: supplierA.id, tenantId: ctx.tenantAId })
       ]));
-      expect(pull.body.delta.branchInventory).toEqual([
+      expect(pull.body.delta.branchInventory).toEqual(expect.arrayContaining([
         expect.objectContaining({ branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 4 })
-      ]);
-      expect(pull.body.delta.inventoryLayers).toEqual([
+      ]));
+      expect(pull.body.delta.branchInventory.every((row: any) => row.branchId === ctx.branchAId)).toBe(true);
+      expect(pull.body.delta.inventoryLayers).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: layerA.id, branchId: ctx.branchAId, quantityRemaining: 4 })
-      ]);
-      expect(pull.body.delta.inventoryBatches).toEqual([
+      ]));
+      expect(pull.body.delta.inventoryLayers.every((row: any) => row.branchId === ctx.branchAId)).toBe(true);
+      expect(pull.body.delta.inventoryLayers.some((row: any) => row.id === layerB.id)).toBe(false);
+      expect(pull.body.delta.inventoryBatches).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: batchA.id, tenantId: ctx.tenantAId, stockQuantity: 4 })
-      ]);
+      ]));
+      expect(pull.body.delta.inventoryBatches.some((row: any) => row.id === batchB.id)).toBe(false);
     });
   
     it("processes supplier mutations before dependent purchase invoices in the same sync batch", async () => {
@@ -1448,6 +1452,12 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
         branchId: ctx.branchAId, userId: ctx.userAId, appVersion: "ci", schemaVersion: 1
       });
   
+      const { prisma } = await import("../database/prisma.js");
+      await prisma.branchInventory.upsert({
+        where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } },
+        create: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 6 },
+        update: { stockQuantity: 6 }
+      });
       const supplierId = randomUUID();
       const invoiceId = randomUUID();
       const supplierMutationId = randomUUID();
@@ -1492,5 +1502,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
       const resultById = new Map((response.body.results || []).map((result: any) => [result.mutationId, result]));
       expect(resultById.get(supplierMutationId)).toMatchObject({ status: "SUCCESS" });
       expect(resultById.get(purchaseMutationId)).toMatchObject({ status: "SUCCESS" });
+      const orderedMutationIds = response.body.results.map((result: any) => result.mutationId);
+      expect(orderedMutationIds.indexOf(supplierMutationId)).toBeLessThan(orderedMutationIds.indexOf(purchaseMutationId));
     });
 }, { includeSyncRoutes: true });

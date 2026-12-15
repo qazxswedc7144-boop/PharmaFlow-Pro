@@ -176,8 +176,7 @@ describe('DistributedSyncEngine transactional sale enqueue', () => {
   });
 
   it('rolls back a supplier write when the paired outbox write fails', async () => {
-    const outbox = localDb.table('outbox');
-    const addSpy = vi.spyOn(outbox, 'add').mockRejectedValueOnce(new Error('OUTBOX_WRITE_FAILED'));
+    const addSpy = vi.spyOn(localDb.outbox, 'add').mockRejectedValueOnce(new Error('OUTBOX_WRITE_FAILED'));
 
     await expect(persistPartnerWithOutbox({
       db: localDb,
