@@ -97,11 +97,12 @@ export class InventoryService {
       }
     }
 
-    const normalizedName = normalizeProductNameForDedup((product as any).Name || product.name);
+    const incomingName = String((product as any).Name ?? '').trim() || product.name;
+    const normalizedName = normalizeProductNameForDedup(incomingName);
     if (normalizedName) {
       const duplicate = findTenantProductByNormalizedName(
         await db.products.toArray() as any[],
-        ((product as any).Name && String((product as any).Name).trim()) ? (product as any).Name : product.name,
+        incomingName,
         tenantId,
         isNew ? undefined : product.id
       );
