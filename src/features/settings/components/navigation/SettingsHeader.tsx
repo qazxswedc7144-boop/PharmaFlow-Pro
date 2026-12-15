@@ -2,7 +2,7 @@ import React from 'react';
 import { LogOut, Settings, LucideIcon, LoaderCircle } from 'lucide-react';
 import { BackButton } from '@/components/shared/BackButton';
 import { useAuth } from '@features/auth/hooks/useAuth';
-import { shouldShowSettingsLogout } from '../../navigation/settingsNavigation';
+import { resolveSettingsBackDestination, shouldShowSettingsLogout } from '../../navigation/settingsNavigation';
 
 interface SettingsHeaderProps {
   searchQuery?: string;
@@ -12,6 +12,7 @@ interface SettingsHeaderProps {
   onBackToDashboard?: () => void;
   onBackToCardList?: () => void;
   isMobileDrillDown?: boolean;
+  isMobileViewport?: boolean;
   activeSectionTitle?: string;
   activeSectionDescription?: string;
   activeSectionIcon?: React.ComponentType<any> | React.ElementType | LucideIcon;
@@ -22,12 +23,14 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   onBackToDashboard,
   onBackToCardList,
   isMobileDrillDown = false,
+  isMobileViewport = false,
   activeSectionTitle,
   activeSectionDescription,
   activeSectionIcon,
 }) => {
   const handleBack = () => {
-    if (isMobileDrillDown && onBackToCardList) {
+    const destination = resolveSettingsBackDestination(isMobileDrillDown);
+    if (destination === 'list' && onBackToCardList) {
       onBackToCardList();
     } else if (onBackToDashboard) {
       onBackToDashboard();
@@ -91,7 +94,7 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
           </div>
         </div>
 
-        {shouldShowSettingsLogout(isMobileDrillDown) && (
+        {shouldShowSettingsLogout(isMobileDrillDown, isMobileViewport) && (
           <button
             type="button"
             onClick={() => { void handleSignOut(); }}
