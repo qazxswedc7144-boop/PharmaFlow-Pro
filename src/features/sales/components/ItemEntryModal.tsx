@@ -224,7 +224,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     if (!prodId) return;
     const currentRequestId = ++requestIdRef.current;
     setFifoCostLayers([]);
-    setIsLoadingFifoCost(mode === 'sale' && !isReturnMode);
+    if (mode === 'sale' && !isReturnMode) setIsLoadingFifoCost(true);
+    else setIsLoadingFifoCost(false);
     try {
       const prod = currentProd || (await db.products.get(prodId)) as ProductItem;
       const originalProductId = initialDataRef.current?.productId || (initialDataRef.current?.product as any)?.id || null;
