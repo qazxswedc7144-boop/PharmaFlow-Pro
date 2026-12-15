@@ -142,7 +142,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
             onClick={() => fetchBranchesData(true)}
             disabled={isRefreshing}
             title="تحديث البيانات والمؤشرات"
-            className="w-11 h-11 bg-emerald-900/40 hover:bg-emerald-900/60 border border-emerald-700/50 rounded-2xl flex items-center justify-center text-white transition-all cursor-pointer shrink-0 active:scale-95 disabled:opacity-50"
+            className="w-11 h-11 bg-emerald-50 hover:bg-emerald-100 border border-emerald-100 rounded-2xl flex items-center justify-center text-emerald-700 transition-all cursor-pointer shrink-0 active:scale-95 disabled:opacity-50"
           >
             <RotateCw size={17} className={isRefreshing ? 'animate-spin' : ''} />
           </button>
@@ -151,7 +151,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
             <button
               type="button"
               onClick={() => onNavigate('branch-reports')}
-              className="hidden sm:flex items-center gap-2 bg-emerald-900/40 hover:bg-emerald-900/60 border border-emerald-700/50 text-emerald-200 font-bold text-xs px-4 py-3 rounded-2xl transition-all cursor-pointer"
+              className="hidden sm:flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-100 text-emerald-800 font-bold text-xs px-4 py-3 rounded-2xl transition-all cursor-pointer"
             >
               <Activity size={16} />
               <span>التقارير التحليلية المجمعة</span>
