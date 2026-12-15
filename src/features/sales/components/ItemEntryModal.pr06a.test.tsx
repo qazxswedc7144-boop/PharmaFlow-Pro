@@ -129,4 +129,15 @@ describe('below-cost sale guard and FIFO warning', () => {
     expect(getFifoUnitCostForQuantity(layers, 3)).toBeCloseTo(13.333333, 5);
     expect(getFifoUnitCostForQuantity(layers.slice(0, 1), 3)).toBeNull();
   });
+  it('requires a selected product and completed branch-scoped FIFO lookup before a sale can be finalized', () => {
+    const finalizeStart = itemModal.indexOf('const handleFinalize = async () => {');
+    const finalizeEnd = itemModal.indexOf('const handleConfirmRegister = async () => {', finalizeStart);
+    const finalize = itemModal.slice(finalizeStart, finalizeEnd);
+    expect(finalize).toMatch(/existing && mode === 'sale' && !selectedProductId/);
+    expect(finalize).toContain('loadProductIntelligence');
+    expect(finalize).toContain('isLoadingFifoCost');
+    expect(itemModal).toContain('setIsLoadingFifoCost(true)');
+    expect(itemModal).toContain('setFifoCostLayers([])');
+  });
+
 });
