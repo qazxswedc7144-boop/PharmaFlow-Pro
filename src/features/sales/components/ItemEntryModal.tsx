@@ -222,6 +222,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const loadProductIntelligence = useCallback(async (prodId: string, currentProd?: ProductItem) => {
     if (!prodId) return;
     const currentRequestId = ++requestIdRef.current;
+    setFifoCostLayers([]);
     try {
       const prod = currentProd || (await db.products.get(prodId)) as ProductItem;
       const originalProductId = initialDataRef.current?.productId || (initialDataRef.current?.product as any)?.id || null;
@@ -252,6 +253,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         const key = String(layer.id || JSON.stringify(layer));
         seenLayers.set(key, layer);
       });
+      if (currentRequestId !== requestIdRef.current) return;
       const activeLayers = Array.from(seenLayers.values()).filter((layer: any) => {
         const quantity = Number(layer.quantity_remaining ?? layer.quantityRemaining ?? layer.remaining_qty ?? layer.remainingQty ?? 0);
         if (!Number.isFinite(quantity) || quantity <= 0) return false;
