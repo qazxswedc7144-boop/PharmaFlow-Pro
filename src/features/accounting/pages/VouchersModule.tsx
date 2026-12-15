@@ -8,6 +8,7 @@ import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Receipt, Payment, Supplier } from '@/types';
 import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
 interface VouchersModuleProps {
   onNavigate?: (view: string) => void;
@@ -46,12 +47,12 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
   const filteredPartners = useMemo(() => {
     const list = vType === 'RECEIPT' ? customers : suppliers;
     if (!partnerSearch.trim()) return [];
-    return list.filter(p => (p.Supplier_Name || '').toLowerCase().includes(partnerSearch.toLowerCase()));
+    return list.filter(p => matchesPartnerSearch(p as any, partnerSearch));
   }, [vType, customers, suppliers, partnerSearch]);
 
   const selectedPartner = useMemo(() => {
     const list = vType === 'RECEIPT' ? customers : suppliers;
-    return list.find(p => p.id === form.partnerId);
+    return list.find(p => resolvePartnerId(p as any) === form.partnerId);
   }, [vType, customers, suppliers, form.partnerId]);
 
   useEffect(() => {
@@ -97,9 +98,9 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
         addToast('يرجى اختيار أو كتابة اسم المستلم/المسلم', 'error');
         return;
       }
-      const exactMatch = (vType === 'RECEIPT' ? customers : suppliers).find(p => p.Supplier_Name === partnerSearch.trim());
+      const exactMatch = (vType === 'RECEIPT' ? customers : suppliers).find(p => normalizePartnerSearchValue(resolvePartnerDisplayName(p as any)) === normalizePartnerSearchValue(partnerSearch));
       if (exactMatch) {
-        finalPartnerId = exactMatch.id;
+        finalPartnerId = resolvePartnerId(exactMatch as any);
       } else {
         if (window.confirm(`الاسم \"${partnerSearch}\" غير موجود. هل تريد إضافته كـ ${vType === 'RECEIPT' ? 'عميل جديد' : 'مورد جديد'}؟`)) {
           try {
@@ -161,12 +162,14 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
   const filteredHistory = useMemo(() => {
     if (!searchTerm.trim()) return history;
-    const term = searchTerm.toLowerCase();
     return history.filter(h => {
-      const partnerName = 'customer_id' in h
-        ? customers.find(c => c.id === (h as Receipt).customer_id)?.Supplier_Name
-        : suppliers.find(s => s.id === (h as Payment).supplier_id)?.Supplier_Name;
-      return partnerName?.toLowerCase().includes(term) || h.notes?.toLowerCase().includes(term) || h.amount.toString().includes(term);
+      const isReceipt = 'customer_id' in h;
+      const partnerId = isReceipt ? (h as Receipt).customer_id : (h as Payment).supplier_id;
+      const partnerList = isReceipt ? customers : suppliers;
+      const partner = partnerList.find(p => resolvePartnerId(p as any) === partnerId);
+      return matchesPartnerSearch(partner as any, searchTerm) ||
+        normalizePartnerSearchValue(h.notes).includes(normalizePartnerSearchValue(searchTerm)) ||
+        h.amount.toString().includes(searchTerm.trim());
     });
   }, [history, searchTerm, customers, suppliers]);
 
@@ -208,7 +211,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                 <input type="text" className="w-full bg-[#F8FAFA] border-2 border-slate-50 rounded-2xl px-5 py-4 font-black text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] transition-all" placeholder="ابدأ الكتابة للبحث أو إضافة اسم جديد..." value={partnerSearch} onChange={e => { setPartnerSearch(e.target.value); setForm({...form, partnerId: ''}); setShowPartnerDropdown(true); }} onFocus={e => { e.stopPropagation(); setShowPartnerDropdown(true); }} />
                 <AnimatePresence>
                   {showPartnerDropdown && filteredPartners.length > 0 && <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="absolute top-full left-0 right-0 mt-2 bg-white border border-slate-100 rounded-2xl shadow-2xl z-[110] max-h-60 overflow-y-auto custom-scrollbar" onClick={e => e.stopPropagation()}>
-                    {filteredPartners.map(p => <button key={p.id} onClick={e => { e.stopPropagation(); setForm({...form, partnerId: p.id}); setPartnerSearch(p.Supplier_Name || ''); setShowPartnerDropdown(false); }} className="w-full text-right px-5 py-3 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 flex items-center justify-between group"><span className="font-black text-[#1E4D4D]">{p.Supplier_Name}</span><span className="text-[9px] font-bold text-slate-300 group-hover:text-[#1E4D4D]">اختيار</span></button>)}
+                    {filteredPartners.map(p => <button key={p.id} onClick={e => { e.stopPropagation(); setForm({...form, partnerId: resolvePartnerId(p as any)}); setPartnerSearch(resolvePartnerDisplayName(p as any)); setShowPartnerDropdown(false); }} className="w-full text-right px-5 py-3 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 flex items-center justify-between group"><span className="font-black text-[#1E4D4D]">{resolvePartnerDisplayName(p as any)}</span><span className="text-[9px] font-bold text-slate-300 group-hover:text-[#1E4D4D]">اختيار</span></button>)}
                   </motion.div>}
                 </AnimatePresence>
               </div>
@@ -258,7 +261,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                     {isReceipt ? <ArrowDownCircle size={22} /> : <ArrowUpRight size={22} />}
                   </div>
                   <div className="min-w-0 flex-1 text-right">
-                    <h4 className="font-black text-[#1E4D4D] truncate">{partner?.Supplier_Name || 'جهة غير معروفة'}</h4>
+                    <h4 className="font-black text-[#1E4D4D] truncate">{resolvePartnerDisplayName(partner as any) || 'جهة غير معروفة'}</h4>
                     <div className="flex items-center gap-2 mt-1">
                       <Calendar size={11} className="text-slate-300 shrink-0" />
                       <span dir="ltr" className="text-[10px] font-bold text-slate-400">{formatVoucherDate(h.date)}</span>
