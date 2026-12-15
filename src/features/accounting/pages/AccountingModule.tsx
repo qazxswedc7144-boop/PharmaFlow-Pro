@@ -187,7 +187,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
         title="دفتر الأستاذ العام"
         subtitle="General Ledger & Journal Entries"
         icon={<FileText className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
         actions={(
           <div className="hidden sm:flex items-center gap-2 bg-emerald-50/80 text-[#1E4D4D] px-3 py-1.5 rounded-xl border border-emerald-100">
             <CheckCircle2 size={15} className="text-emerald-600" />
