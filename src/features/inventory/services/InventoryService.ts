@@ -101,7 +101,7 @@ export class InventoryService {
     if (normalizedName) {
       const duplicate = findTenantProductByNormalizedName(
         await db.products.toArray() as any[],
-        (product as any).Name ?? product.name,
+        ((product as any).Name && String((product as any).Name).trim()) ? (product as any).Name : product.name,
         tenantId,
         isNew ? undefined : product.id
       );

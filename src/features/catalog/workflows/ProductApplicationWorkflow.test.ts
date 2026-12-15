@@ -136,6 +136,11 @@ describe('PR-15 tenant-scoped product name deduplication', () => {
     expect(findTenantProductByNormalizedName(products, 'اموكسيسيلين', 'TEN-3')).toBeNull();
   });
 
+  it('falls back to the legacy name when the canonical Name field is blank', () => {
+    const products = [{ id: 'P-3', tenantId: 'TEN-1', Name: '   ', name: 'Panadol Extra' }];
+    expect(findTenantProductByNormalizedName(products, 'panadol extra', 'TEN-1')?.id).toBe('P-3');
+  });
+
   it('keeps genuinely different normalized names distinct', () => {
     expect(normalizeProductNameForDedup('Panadol')).not.toBe(normalizeProductNameForDedup('Panadol Extra'));
   });
