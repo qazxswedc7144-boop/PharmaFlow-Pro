@@ -9,7 +9,7 @@ import {
   ArrowUpRight, ArrowDownLeft, Layers, CheckCircle2, TrendingUp
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { BackButton } from '@/components/shared/BackButton';
+import { ModuleHeader } from '@/components/shared/ModuleHeader';
 import { buildJournalEntryPrintHtml, extractCanonicalAccountCode, formatJournalReference, resolveJournalAccountName } from '../utils/journalDisplay';
 
 interface AccountingModuleProps {
@@ -183,54 +183,43 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
 
   return (
     <div className="flex flex-col min-h-full w-full px-2 sm:px-4 py-2 sm:py-4 font-cairo space-y-4" dir="rtl">
-      {/* Modern Header Section */}
-      <header className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden shrink-0 w-full">
-        {/* Row 1: Back Button & Title */}
-        <div className="px-4 sm:px-6 py-4 flex items-center justify-between border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            {onNavigate && (
-              <BackButton onClick={() => onNavigate('dashboard')} />
-            )}
-            <div>
-              <h2 className="text-xl sm:text-2xl font-black text-[#1E4D4D] tracking-tight">دفتر الأستاذ العام</h2>
-              <p className="text-[11px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">General Ledger & Journal Entries</p>
-            </div>
-          </div>
-
-          <div className="hidden sm:flex items-center gap-2 bg-emerald-50/80 text-[#1E4D4D] px-3.5 py-1.5 rounded-xl border border-emerald-100">
+      <ModuleHeader
+        title="دفتر الأستاذ العام"
+        subtitle="General Ledger & Journal Entries"
+        icon={<FileText className="w-4 h-4 text-emerald-300" />}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
+        actions={(
+          <div className="hidden sm:flex items-center gap-2 bg-emerald-50/80 text-[#1E4D4D] px-3 py-1.5 rounded-xl border border-emerald-100">
             <CheckCircle2 size={15} className="text-emerald-600" />
             <span className="text-xs font-bold">النظام المحاسبي متوازن</span>
           </div>
+        )}
+      />
+      <div className="px-4 sm:px-6 py-3.5 flex flex-col md:flex-row items-center gap-3 bg-slate-50/50">
+        <div className="relative flex-1 w-full">
+          <input 
+            className="w-full h-11 bg-white border border-slate-200 rounded-xl px-4 text-xs font-bold text-slate-800 focus:border-[#1E4D4D] focus:ring-2 focus:ring-[#1E4D4D]/10 outline-none shadow-xs transition-all text-right placeholder:text-slate-400" 
+            placeholder="ابحث في القيود، اسم الحساب، المرجع، أو البيان..."
+            value={searchTerm}
+            onChange={e => setSearchTerm(e.target.value)}
+          />
         </div>
-
-        {/* Row 2: Search & Controls */}
-        <div className="px-4 sm:px-6 py-3.5 flex flex-col md:flex-row items-center gap-3 bg-slate-50/50">
-          <div className="relative flex-1 w-full">
-            <input 
-              className="w-full h-11 bg-white border border-slate-200 rounded-xl px-4 text-xs font-bold text-slate-800 focus:border-[#1E4D4D] focus:ring-2 focus:ring-[#1E4D4D]/10 outline-none shadow-xs transition-all text-right placeholder:text-slate-400" 
-              placeholder="ابحث في القيود، اسم الحساب، المرجع، أو البيان..."
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-            />
-          </div>
-          
-          <div className="flex items-center gap-2 w-full md:w-auto justify-end">
-            <button 
-              onClick={() => setShowFullArchive(!showFullArchive)}
-              className={`px-4 h-11 rounded-xl text-xs font-bold transition-all flex items-center gap-2 border ${showFullArchive ? 'bg-[#1E4D4D] text-white border-[#1E4D4D] shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-            >
-              <Layers size={14} /> {showFullArchive ? 'الأرشيف الكامل' : 'عرض المعاملات الأخيرة'}
-            </button>
-            <button 
-              className="w-11 h-11 bg-white text-slate-600 rounded-xl flex items-center justify-center hover:bg-slate-50 border border-slate-200 shadow-xs"
-              title="تصفية"
-            >
-              <Filter size={16} />
-            </button>
-          </div>
+        
+        <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+          <button 
+            onClick={() => setShowFullArchive(!showFullArchive)}
+            className={`px-4 h-11 rounded-xl text-xs font-bold transition-all flex items-center gap-2 border ${showFullArchive ? 'bg-[#1E4D4D] text-white border-[#1E4D4D] shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+          >
+            <Layers size={14} /> {showFullArchive ? 'الأرشيف الكامل' : 'عرض المعاملات الأخيرة'}
+          </button>
+          <button 
+            className="w-11 h-11 bg-white text-slate-600 rounded-xl flex items-center justify-center hover:bg-slate-50 border border-slate-200 shadow-xs"
+            title="تصفية"
+          >
+            <Filter size={16} />
+          </button>
         </div>
-      </header>
-
+      </div>
       {/* Main Ledger Content Card */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col flex-1 min-h-[500px]" ref={containerRef}>
         {/* Table Header */}

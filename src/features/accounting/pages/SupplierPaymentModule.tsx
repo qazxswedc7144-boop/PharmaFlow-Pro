@@ -9,7 +9,7 @@ import {
   History, CheckCircle2, ListChecks,
   Banknote, User, CheckSquare, Square, Calendar
 } from 'lucide-react';
-import { BackButton } from '@/components/shared/BackButton';
+import { ModuleHeader } from '@/components/shared/ModuleHeader';
 import { filterPartnersForSearch, matchesPartnerId, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
 const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> = ({ onNavigate }) => {
@@ -163,18 +163,13 @@ const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> =
 
   return (
     <div className="flex flex-col min-h-full h-full bg-[#F8FAFA] font-cairo w-full relative overflow-x-hidden" dir="rtl">
-      <div className="bg-white px-4 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between shadow-sm shrink-0 h-20 w-full">
-        <div className="flex items-center gap-4">
-          {onNavigate && (
-            <BackButton onClick={() => onNavigate('dashboard')} />
-          )}
-          <div>
-            <h2 className="text-lg font-black text-[#1E4D4D]">سداد مديونية مورد</h2>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">Paid Amount Verification Active</p>
-          </div>
-        </div>
-        <Badge variant="neutral">سند صرف نقدية</Badge>
-      </div>
+      <ModuleHeader
+        title="سداد مديونية مورد"
+        subtitle="Paid Amount Verification Active"
+        icon={<Banknote className="w-4 h-4 text-emerald-300" />}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
+        actions={<Badge variant="neutral">سند صرف نقدية</Badge>}
+      />
 
       <div className="flex-1 p-4 md:p-8 space-y-6 pb-32">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
