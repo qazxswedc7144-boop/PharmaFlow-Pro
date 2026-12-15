@@ -59,3 +59,15 @@ describe("replication branch scope", () => {
     expect(requiresAllBranchesPermission("branch-a", "branch-a", undefined)).toBe(true);
   });
 });
+
+
+describe("invoice read permission mapping", () => {
+  it.each([
+    ["SALE", "view", "sales.invoice.view"],
+    ["RETURN_SALE", "view", "sales.invoice.view"],
+    ["PURCHASE", "view", "purchases.invoice.view"],
+    ["RETURN_PURCHASE", "view", "purchases.invoice.view"],
+  ] as const)("maps %s %s to %s", (type, action, permission) => {
+    expect(resolveInvoicePermission(type, action)).toBe(permission);
+  });
+});

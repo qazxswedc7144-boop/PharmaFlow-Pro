@@ -24,3 +24,22 @@ describe("API permission middleware — default deny", () => {
     expect(next).not.toHaveBeenCalled();
   });
 });
+
+describe("requireAnyPermission authenticated branch scope", () => {
+  it("ignores client branch header and body and evaluates only the authenticated branch", async () => {
+    mocks.canAny.mockResolvedValue(true);
+    const request = req();
+    request.headers["x-branch-id"] = "branch-spoofed-header";
+    request.body.branchId = "branch-spoofed-body";
+    const response = res(), next = vi.fn();
+
+    await requireAnyPermission(["sales.invoice.view"])(request, response, next);
+
+    expect(mocks.canAny).toHaveBeenCalledWith(
+      expect.objectContaining({ branchId: "branch-a" }),
+      ["sales.invoice.view"],
+      expect.objectContaining({ branchId: "branch-a" })
+    );
+    expect(next).toHaveBeenCalledOnce();
+  });
+});

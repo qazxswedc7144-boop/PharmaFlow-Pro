@@ -5,7 +5,7 @@ import { tenantPrisma as prisma } from "../database/tenantPrisma.js";
 import { OfflineDatabaseError } from "../database/prisma.js";
 import { FinancialTransactionService } from "../modules/accounting/services/financialTransaction.service.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
-import { requireAnyPermission, requireInvoiceTypePermission, requirePermission } from "../middleware/permission.middleware.js";
+import { requireInvoiceTypePermission, requirePermission } from "../middleware/permission.middleware.js";
 import { LockingService } from "../modules/locking/locking.service.js";
 import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
 import { InvoiceStatus, DocumentStatus, Prisma } from "@prisma/client";
@@ -517,37 +517,79 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
   }
 });
 
+const INVOICE_READ_TYPES = ["SALE", "RETURN_SALE", "PURCHASE", "RETURN_PURCHASE"] as const;
+
+async function resolveInvoiceReadScope(user: AuthenticatedRequest["user"]): Promise<{
+  tenantId: string;
+  branchId: string;
+  allowedTypes: Array<(typeof INVOICE_READ_TYPES)[number]>;
+} | null> {
+  const tenantId = user?.tenantId?.trim();
+  const userId = user?.userId?.trim();
+  const branchId = user?.branchId?.trim();
+
+  if (!tenantId || !userId || !branchId) return null;
+
+  const [branch, membership] = await Promise.all([
+    prisma.branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true }
+    }),
+    prisma.branchUser.findFirst({
+      where: { userId, tenantId, branchId },
+      select: { userId: true }
+    })
+  ]);
+
+  if (!branch || !membership) return null;
+
+  const decisions = await Promise.all(
+    INVOICE_READ_TYPES.map((type) =>
+      authorizeInvoiceTypePermission(user, type, "view", branchId)
+    )
+  );
+
+  return {
+    tenantId,
+    branchId,
+    allowedTypes: INVOICE_READ_TYPES.filter((_, index) => decisions[index]?.allowed === true)
+  };
+}
+
 /**
  * GET /api/invoices
- * Retrieves a list of invoices with pagination and strict tenant isolation.
+ * Returns only invoice types the authenticated user may view in their active branch.
+ * The trusted branch is taken exclusively from the signed session and verified in PostgreSQL.
  */
-invoiceRouter.get("/", authenticateToken, requireAnyPermission(["sales.invoice.view", "purchases.invoice.view"]), async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.get("/", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const limit = Math.min(parseInt(req.query.limit as string) || 50, 200);
-    const offset = parseInt(req.query.offset as string) || 0;
-    const tenantId = req.user?.tenantId;
+    const scope = await resolveInvoiceReadScope(req.user);
+    if (!scope) {
+      return res.status(403).json({ error: "BRANCH_PERMISSION_CONTEXT_INVALID" });
+    }
+    if (scope.allowedTypes.length === 0) {
+      return res.status(403).json({ error: "PERMISSION_DENIED" });
+    }
 
-    const whereClause: any = tenantId ? { tenantId } : {};
+    const limit = Math.min(parseInt(req.query.limit as string) || 50, 200);
+    const offset = Math.max(0, parseInt(req.query.offset as string) || 0);
+    const whereClause = {
+      tenantId: scope.tenantId,
+      branchId: scope.branchId,
+      type: { in: scope.allowedTypes }
+    };
 
     const invoices = await prisma.invoice.findMany({
       where: whereClause,
       take: limit,
       skip: offset,
       orderBy: { date: "desc" },
-      include: {
-        items: true
-      }
+      include: { items: true }
     });
 
     const total = await prisma.invoice.count({ where: whereClause });
 
-    return res.json({
-      success: true,
-      total,
-      limit,
-      offset,
-      invoices
-    });
+    return res.json({ success: true, total, limit, offset, invoices });
   } catch (err: any) {
     if (err instanceof OfflineDatabaseError) return res.status(503).json({ success: false, offline: true, message: "Database unavailable." });
     return res.status(500).json({ error: "INTERNAL_ERROR", message: err.message });
@@ -556,30 +598,41 @@ invoiceRouter.get("/", authenticateToken, requireAnyPermission(["sales.invoice.v
 
 /**
  * GET /api/invoices/:id
- * Retrieve a single invoice structure with tenant validation.
+ * Retrieves an invoice only within the authenticated tenant and active branch,
+ * then checks the permission for the actual persisted invoice type.
  */
-invoiceRouter.get("/:id", authenticateToken, requireAnyPermission(["sales.invoice.view", "purchases.invoice.view"]), async (req: AuthenticatedRequest, res: Response) => {
+invoiceRouter.get("/:id", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId;
-    const invoice = await prisma.invoice.findUnique({
-      where: { id: req.params.id },
+    const scope = await resolveInvoiceReadScope(req.user);
+    if (!scope) {
+      return res.status(403).json({ error: "BRANCH_PERMISSION_CONTEXT_INVALID" });
+    }
+    if (scope.allowedTypes.length === 0) {
+      return res.status(403).json({ error: "PERMISSION_DENIED" });
+    }
+
+    const invoice = await prisma.invoice.findFirst({
+      where: {
+        id: req.params.id,
+        tenantId: scope.tenantId,
+        branchId: scope.branchId
+      },
       include: {
         items: {
-          include: {
-            product: true
-          }
+          include: { product: true }
         }
       }
     });
 
-    if (!invoice || (tenantId && invoice.tenantId && invoice.tenantId !== tenantId)) {
+    if (!invoice) {
       return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
     }
 
-    return res.json({
-      success: true,
-      invoice
-    });
+    if (!scope.allowedTypes.includes(invoice.type as (typeof INVOICE_READ_TYPES)[number])) {
+      return res.status(403).json({ error: "PERMISSION_DENIED" });
+    }
+
+    return res.json({ success: true, invoice });
   } catch (err: any) {
     if (err instanceof OfflineDatabaseError) return res.status(503).json({ success: false, offline: true, message: "Database unavailable." });
     return res.status(500).json({ error: "INTERNAL_ERROR", message: err.message });

@@ -328,7 +328,7 @@ export function requireAnyPermission(permissions: string[]) {
       return;
     }
 
-    const branchId = (req.headers["x-branch-id"] as string) || (req.body && req.body.branchId) || undefined;
+    const branchId = authReq.user.branchId?.trim() || undefined;
 
     const userContext: UserIdentityContext = {
       userId: authReq.user.userId,

@@ -1,10 +1,10 @@
-export type InvoicePermissionAction = "create" | "approve";
+export type InvoicePermissionAction = "create" | "approve" | "view";
 
-const INVOICE_PERMISSION_BY_TYPE: Record<string, { create: string; approve: string }> = {
-  SALE: { create: "sales.invoice.create", approve: "sales.invoice.approve" },
-  RETURN_SALE: { create: "sales.invoice.create", approve: "sales.invoice.approve" },
-  PURCHASE: { create: "purchases.invoice.create", approve: "purchases.invoice.approve" },
-  RETURN_PURCHASE: { create: "purchases.invoice.create", approve: "purchases.invoice.approve" }
+const INVOICE_PERMISSION_BY_TYPE: Record<string, { create: string; approve: string; view: string }> = {
+  SALE: { create: "sales.invoice.create", approve: "sales.invoice.approve", view: "sales.invoice.view" },
+  RETURN_SALE: { create: "sales.invoice.create", approve: "sales.invoice.approve", view: "sales.invoice.view" },
+  PURCHASE: { create: "purchases.invoice.create", approve: "purchases.invoice.approve", view: "purchases.invoice.view" },
+  RETURN_PURCHASE: { create: "purchases.invoice.create", approve: "purchases.invoice.approve", view: "purchases.invoice.view" }
 };
 
 export function resolveInvoicePermission(
