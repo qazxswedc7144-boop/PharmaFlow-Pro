@@ -19,6 +19,8 @@ describe('pending products retry handling', () => {
     const firstPendingProduct = firstAttempt.pendingProducts[0]!;
     const firstFinalizedItem = firstAttempt.items[0]!;
     expect(firstFinalizedItem.productId).toBe(firstPendingProduct.id);
+    expect(firstPendingProduct.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    expect(firstPendingProduct.ProductID).toBe(firstPendingProduct.id);
 
     // Simulate a failed save: the caller retains the pending list and current invoice items.
     const retryAttempt = collectPendingProductsForInvoice(

@@ -4,6 +4,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 
 import { configurationService } from '@/services/config/configurationService';
 import { normalizeRole } from '@/utils/permissions';
+import { persistPartnerWithOutbox } from '@/features/partners/services/partnerSyncPersistence';
 
 function ensureItemPrimaryKey(table: any, item: any) {
   if (!item || typeof item !== 'object') return item;
@@ -3070,8 +3071,24 @@ export const dbProxy = new Proxy({} as any, {
     if (prop === 'createDailyAuditTask') return async (task: any) => dbProxy.dailyAuditTasks.add(task);
     if (prop === 'saveAuditProgress') return async (progress: any) => dbProxy.auditProgress.put(progress);
     if (prop === 'finalizeAudit') return async (taskId: string, results: any) => dbProxy.dailyAuditTasks.update(taskId, { ...results, status: 'COMPLETED' });
-    if (prop === 'saveCustomer') return async (customer: any) => dbProxy.customers.put(customer);
-    if (prop === 'saveSupplier') return async (supplier: any) => dbProxy.suppliers.put(supplier);
+    if (prop === 'saveCustomer') return async (customer: any) => {
+      const owner = getTrustedSyncOwner();
+      if (!owner?.tenantId || !owner.userId || !owner.branchId) throw new Error('TRUSTED_PARTNER_SYNC_CONTEXT_REQUIRED');
+      const { DistributedSyncEngine } = await import('@/features/sync/sync.engine');
+      return persistPartnerWithOutbox({
+        db: dbProxy as any, engine: DistributedSyncEngine.getInstance(dbProxy as any),
+        entityType: 'CUSTOMER', partner: customer, tenantId: owner.tenantId, branchId: owner.branchId
+      });
+    };
+    if (prop === 'saveSupplier') return async (supplier: any) => {
+      const owner = getTrustedSyncOwner();
+      if (!owner?.tenantId || !owner.userId || !owner.branchId) throw new Error('TRUSTED_PARTNER_SYNC_CONTEXT_REQUIRED');
+      const { DistributedSyncEngine } = await import('@/features/sync/sync.engine');
+      return persistPartnerWithOutbox({
+        db: dbProxy as any, engine: DistributedSyncEngine.getInstance(dbProxy as any),
+        entityType: 'SUPPLIER', partner: supplier, tenantId: owner.tenantId, branchId: owner.branchId
+      });
+    };
     if (prop === 'saveProduct') return async (product: any) => dbProxy.products.put(product);
     if (prop === 'softDeleteProduct') return async (id: string) => dbProxy.products.update(id, { is_active: false });
     if (prop === 'saveAccount') return async (account: any) => dbProxy.accounts.put(account);

@@ -1,6 +1,7 @@
 
 import { db } from '@/core/db';
 import { Supplier } from '@/types';
+import { generateEntityUuid } from '@/utils/uuid';
 
 export const SupplierRepository = {
   getAll: async (): Promise<Supplier[]> => {
@@ -38,34 +39,39 @@ export const SupplierRepository = {
   },
 
   getById: async (id: string, type?: 'S' | 'C'): Promise<Supplier | undefined> => {
-    if (type === 'C' || id.startsWith('C-')) {
-      return await db.customers.get(id);
-    }
-    return await db.suppliers.get(id);
+    if (type === 'C' || (!type && id.startsWith('C-'))) return db.customers.get(id);
+    if (type === 'S' || (!type && id.startsWith('S-'))) return db.suppliers.get(id);
+    const customer = await db.customers.get(id);
+    return customer || db.suppliers.get(id);
   },
 
   save: async (partner: Supplier, type?: 'S' | 'C'): Promise<string> => {
-    const isCustomer = type === 'C' || partner.Supplier_ID?.startsWith('C-') || partner.id?.startsWith('C-');
-    const partnerId = partner.id || partner.Supplier_ID || (isCustomer ? `C-${Date.now()}` : `S-${Date.now()}`);
-    const partnerPayload = {
-      ...partner,
-      id: partnerId,
-      Supplier_ID: partner.Supplier_ID || partnerId
-    };
-    if (isCustomer) {
-       const key = await db.customers.put(partnerPayload);
-       return String(key);
+    const isCustomer = type === 'C' || (!type && (
+      partner.id?.startsWith('C-') || partner.Supplier_ID?.startsWith('C-') ||
+      Boolean(partner.Customer_ID && !partner.Supplier_ID)
+    ));
+    const partnerId = partner.id || partner.Supplier_ID || partner.Customer_ID || generateEntityUuid();
+    const partnerPayload = { ...partner, id: partnerId, Supplier_ID: partnerId, Customer_ID: partnerId };
+    const existing = await SupplierRepository.getById(partnerId, isCustomer ? 'C' : 'S');
+    const masterFields = ['name', 'Supplier_Name', 'Customer_Name', 'phone', 'Phone', 'email', 'Email', 'address', 'Address', 'taxNumber', 'Tax_Number', 'isActive', 'Is_Active'];
+    const masterDataChanged = !existing || masterFields.some((field) =>
+      (partner as any)[field] !== undefined && (partner as any)[field] !== (existing as any)[field]
+    );
+    if (existing && !masterDataChanged) {
+      const table = isCustomer ? db.customers : db.suppliers;
+      await table.put({ ...existing, ...partnerPayload });
+      return partnerId;
     }
-    const key = await db.suppliers.put(partnerPayload);
-    return String(key);
+    if (isCustomer) return String(await db.saveCustomer(partnerPayload as any));
+    return String(await db.saveSupplier(partnerPayload as any));
   },
 
-  delete: async (id: string): Promise<void> => {
-    if (id.startsWith('C-')) {
-      await db.customers.delete(id);
-    } else {
-      await db.suppliers.delete(id);
-    }
+  delete: async (id: string, type?: 'S' | 'C'): Promise<void> => {
+    if (type === 'C' || (!type && id.startsWith('C-'))) return db.customers.delete(id);
+    if (type === 'S' || (!type && id.startsWith('S-'))) return db.suppliers.delete(id);
+    const customer = await db.customers.get(id);
+    if (customer) return db.customers.delete(id);
+    return db.suppliers.delete(id);
   },
 
   postToLedger: async (entry: any, tx?: any): Promise<void> => {

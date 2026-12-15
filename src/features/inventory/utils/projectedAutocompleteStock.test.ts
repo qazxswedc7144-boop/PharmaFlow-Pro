@@ -171,4 +171,20 @@ describe('resolveLiveStockForProducts', () => {
     await expect(resolveLiveStockForProducts([{ id: 'product-a' }], 'purchase', dependencies))
       .resolves.toEqual({ 'product-a': 0 });
   });
+  it('uses only batch rows referenced by the active branch FIFO layers when batch rows have no branch field', async () => {
+    const layers = [
+      { id: 'layer-branch-a', item_id: 'product-a', productId: 'product-a', batchId: 'batch-branch-a', tenantId: 'tenant-a', branchId: 'branch-a', quantity_remaining: 4 }
+    ];
+    const batches = [
+      { id: 'batch-branch-a', productId: 'product-a', tenantId: 'tenant-a', quantity: 0, expiryDate: '2099-12-31' },
+      { id: 'batch-branch-b', productId: 'product-a', tenantId: 'tenant-a', quantity: 100, expiryDate: '2099-12-31' }
+    ];
+
+    await expect(resolveLiveStockForProducts(
+      [{ id: 'product-a' }],
+      'sale',
+      scopedDependencies(layers, batches)
+    )).resolves.toEqual({ 'product-a': 0 });
+  });
+
 });

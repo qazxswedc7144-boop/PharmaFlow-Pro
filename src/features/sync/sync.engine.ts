@@ -24,6 +24,22 @@ export type SyncEngineState =
   | 'ERROR' 
   | 'STOPPED';
 
+export function sortSyncMutationsByDependency<T extends { entityType?: string; createdAt?: string | number | Date }>(items: T[]): T[] {
+  const priority = (entityType?: string): number => {
+    const normalized = String(entityType || '').toUpperCase();
+    if (normalized === 'CUSTOMER' || normalized === 'SUPPLIER') return 0;
+    if (['INVOICE', 'SALE', 'PURCHASE', 'SALES_RETURN', 'PURCHASE_RETURN'].includes(normalized)) return 1;
+    return 2;
+  };
+  return [...items].sort((left, right) => {
+    const difference = priority(left.entityType) - priority(right.entityType);
+    if (difference !== 0) return difference;
+    const leftTime = left.createdAt instanceof Date ? left.createdAt.getTime() : new Date(left.createdAt || 0).getTime();
+    const rightTime = right.createdAt instanceof Date ? right.createdAt.getTime() : new Date(right.createdAt || 0).getTime();
+    return leftTime - rightTime;
+  });
+}
+
 type SyncSessionSnapshot = {
   tenantId: string;
   userId: string;
@@ -1319,13 +1335,6 @@ export class DistributedSyncEngine {
       if (response.ok) {
         const data = await response.json();
         if (data.success) {
-          if (data.nextCursor) {
-            this.lastPulledCursor = data.nextCursor;
-          }
-          if (data.serverTimestamp) {
-            this.lastSyncTimestamp = data.serverTimestamp;
-          }
-
           if (Array.isArray(data.changes) && data.changes.length > 0) {
             // Sort changes by cursor to guarantee monotonic sequence
             const sortedChanges = [...data.changes].sort((a, b) => (Number(a.cursor) || 0) - (Number(b.cursor) || 0));
@@ -1333,9 +1342,6 @@ export class DistributedSyncEngine {
             for (const change of sortedChanges) {
               await this.applyServerChange(change);
             }
-
-            // Update persistent device sequence tracking
-            DeviceManager.updateSequence(this.lastPulledCursor, this.lastPulledCursor);
           }
 
           if (data.delta) {
@@ -1366,7 +1372,45 @@ export class DistributedSyncEngine {
       syncStatus: 'SYNCED',
       updatedAt: inv.updatedAt || new Date().toISOString()
     }))).catch((err: any) => console.warn('[DistributedSyncEngine] Invoice pull update warning:', err));
-  }
+  }            const { customers, suppliers, branchInventory, inventoryLayers, inventoryBatches } = data.delta;
+            const tenantId = session.tenantId;
+            const branchId = session.branchId || null;
+            const validCustomers = Array.isArray(customers) ? customers.filter((row: any) => row.tenantId === tenantId) : [];
+            const validSuppliers = Array.isArray(suppliers) ? suppliers.filter((row: any) => row.tenantId === tenantId) : [];
+            const validBranchInventory = branchId && Array.isArray(branchInventory) ? branchInventory.filter((row: any) => row.tenantId === tenantId && row.branchId === branchId) : [];
+            const validInventoryLayers = branchId && Array.isArray(inventoryLayers) ? inventoryLayers.filter((row: any) => row.tenantId === tenantId && row.branchId === branchId) : [];
+            const visibleBatchIds = new Set(validInventoryLayers.map((layer: any) => String(layer.batchId || '')).filter(Boolean));
+            const validInventoryBatches = Array.isArray(inventoryBatches) ? inventoryBatches.filter((row: any) => row.tenantId === tenantId && visibleBatchIds.has(String(row.id))) : [];
+            const partnerStockTables = [(this.db as any).customers, (this.db as any).suppliers, (this.db as any).branchInventory, (this.db as any).inventory_layers, (this.db as any).medicineBatches].filter(Boolean);
+            if (partnerStockTables.length) {
+              await (this.db as any).transaction('rw', partnerStockTables, async () => {
+                if (validCustomers.length && (this.db as any).customers) {
+                  const existingRows = await (this.db as any).customers.bulkGet(validCustomers.map((row: any) => row.id));
+                  const rows = validCustomers.map((row: any, index: number) => {
+                    const existing = existingRows[index] as any;
+                    if (existing && ['PENDING', 'RETRY_PENDING', 'PROCESSING'].includes(existing.syncStatus)) return existing;
+                    return { ...(existing || {}), ...row, id: row.id, Customer_ID: row.id, Supplier_ID: row.id, Customer_Name: row.name, Supplier_Name: row.name, Name: row.name, Phone: row.phone || '', Email: row.email || '', balance: Number(row.balance ?? existing?.balance ?? 0), Balance: Number(row.balance ?? existing?.balance ?? 0), Is_Active: row.isActive !== false, isActive: row.isActive !== false, tenantId, is_synced: 1, isSynced: true, syncStatus: 'SYNCED' };
+                  });
+                  await (this.db as any).customers.bulkPut(rows);
+                }
+                if (validSuppliers.length && (this.db as any).suppliers) {
+                  const existingRows = await (this.db as any).suppliers.bulkGet(validSuppliers.map((row: any) => row.id));
+                  const rows = validSuppliers.map((row: any, index: number) => {
+                    const existing = existingRows[index] as any;
+                    if (existing && ['PENDING', 'RETRY_PENDING', 'PROCESSING'].includes(existing.syncStatus)) return existing;
+                    return { ...(existing || {}), ...row, id: row.id, Supplier_ID: row.id, Customer_ID: row.id, Supplier_Name: row.name, Customer_Name: row.name, Name: row.name, Phone: row.phone || '', Email: row.email || '', balance: Number(row.balance ?? existing?.balance ?? 0), Is_Active: row.isActive !== false, isActive: row.isActive !== false, tenantId, is_synced: 1, isSynced: true, syncStatus: 'SYNCED' };
+                  });
+                  await (this.db as any).suppliers.bulkPut(rows);
+                }
+                if (validBranchInventory.length && (this.db as any).branchInventory) await (this.db as any).branchInventory.bulkPut(validBranchInventory);
+                if (validInventoryLayers.length && (this.db as any).inventory_layers) await (this.db as any).inventory_layers.bulkPut(validInventoryLayers.map((row: any) => ({ ...row, item_id: row.productId, product_id: row.productId, batch_id: row.batchId, quantity_remaining: row.quantityRemaining, expiry_date: row.expiryDate })));
+                if (validInventoryBatches.length && (this.db as any).medicineBatches) await (this.db as any).medicineBatches.bulkPut(validInventoryBatches.map((row: any) => ({ ...row, quantity: Number(row.stockQuantity || 0), remainingQty: Number(row.stockQuantity || 0), expiry_date: row.expiryDate })));
+              });
+            }
+
+          if (data.nextCursor !== undefined && data.nextCursor !== null) this.lastPulledCursor = data.nextCursor;
+          if (data.serverTimestamp) this.lastSyncTimestamp = data.serverTimestamp;
+          DeviceManager.updateSequence(this.lastPulledCursor, this.lastPulledCursor);
           }
         }
       }
@@ -1483,10 +1527,9 @@ export class DistributedSyncEngine {
         }
         const batch = await this.db.syncQueue.where('syncStatus').anyOf('PENDING', 'RETRY_PENDING').toArray();
         assertSyncSessionCurrent(snapshot);
-        const eligible = batch.filter(item => item.tenantId === snapshot.tenantId &&
-          item.userId === snapshot.userId)
-          .sort((a,b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime())
-          .slice(0, SYNC_CONFIG.BATCH_CHUNK_SIZE);
+        const eligible = sortSyncMutationsByDependency(
+          batch.filter(item => item.tenantId === snapshot.tenantId && item.userId === snapshot.userId)
+        ).slice(0, SYNC_CONFIG.BATCH_CHUNK_SIZE);
         for (const mutation of eligible) {
           assertSyncSessionCurrent(snapshot);
           await this.processMutationWithRetry(mutation);

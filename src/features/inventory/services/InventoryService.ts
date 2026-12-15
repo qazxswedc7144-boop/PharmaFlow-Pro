@@ -3,6 +3,7 @@ import { Product, MedicineBatch, MedicineAlert } from '@/types';
 import { db } from '@/core/db';
 import { unifiedInventoryMutationEngine } from './UnifiedInventoryMutationEngine';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+import { generateEntityUuid } from '@/utils/uuid';
 
 function getTrustedContext() {
   const session = TokenProvider.getCurrentSession();
@@ -112,7 +113,7 @@ export class InventoryService {
     };
 
     if (isNew) {
-      productPayload.id = `PRD-${Date.now()}`;
+      productPayload.id = generateEntityUuid();
       productPayload.Created_At = now;
       productPayload.createdAt = Date.now();
     }
