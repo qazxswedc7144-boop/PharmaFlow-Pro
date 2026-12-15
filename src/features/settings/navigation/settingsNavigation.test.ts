@@ -10,6 +10,10 @@ import {
   isMobileSettingsDrillDown,
 } from './settingsNavigation';
 import { resetSettingsScrollPositions } from '../pages/SettingsModule';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Settings } from 'lucide-react';
+import { SettingsGroupCard } from '../components/navigation/SettingsGroupCard';
 
 function createHistoryMock() {
   const entries: Array<{ state: unknown; url: string }> = [{ state: null, url: '/dashboard' }];
@@ -127,5 +131,22 @@ describe('Settings scroll reset', () => {
 
     expect(innerScrollContainer.scrollTop).toBe(0);
     expect(windowScrollTo).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Settings mobile flat layout', () => {
+  it('renders compact settings groups as flat full-width rows rather than nested cards', () => {
+    const group = { id: 'system', title: 'النظام', description: 'إعدادات النظام', icon: Settings, colorClass: 'text-emerald-700 bg-emerald-50' } as any;
+    const items = [{
+      id: 'general', title: 'عام', description: 'إعدادات عامة', keywords: [],
+      icon: Settings, groupId: 'system', component: (() => null) as any
+    }] as any;
+    const markup = renderToStaticMarkup(createElement(SettingsGroupCard, {
+      group, items, onSelectSection: () => undefined, isCompact: true
+    }));
+    expect(markup).toContain('data-layout="flat"');
+    expect(markup).toContain('rounded-none');
+    expect(markup).toContain('shadow-none');
+    expect(markup).toContain('bg-transparent');
   });
 });
