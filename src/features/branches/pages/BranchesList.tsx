@@ -5,13 +5,13 @@ import {
   Building2, MapPin, Phone, SlidersHorizontal, 
   Plus, Search, Edit2, RotateCw, ArrowLeftRight, 
   Activity, UserCheck, Clock, CheckCircle2, 
-  AlertTriangle, Wifi, ShieldCheck
+  AlertTriangle, Wifi
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Branch, BranchMetrics } from '@/types';
 import { BranchService } from '../services/BranchService';
 import { useUI } from '@/contexts/AppContext';
-import { BackButton } from '@/components/shared/BackButton';
+import ModuleHeader from '@/components/shared/ModuleHeader';
 import { 
   BranchFormModal, 
   BranchSettingsModal, 
@@ -108,42 +108,12 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   return (
     <div className="space-y-4 sm:space-y-5 w-full pb-12 max-w-7xl mx-auto px-2 sm:px-4" dir="rtl">
       {/* 1. Header Banner */}
-      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[28px] p-5 sm:p-6 text-white shadow-xl relative overflow-hidden w-full">
-        {/* Background ambient lighting */}
-        <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/10 rounded-full blur-2xl pointer-events-none" />
-
-        {/* Header Top Section: Title, Subtitle, Icon */}
-        <div className="flex justify-between items-start gap-3 sm:gap-4 mb-5 relative z-10">
-          <div className="flex items-start gap-3 flex-1">
-            {onNavigate && (
-              <BackButton 
-                onClick={() => onNavigate('dashboard')} 
-                variant="emerald" 
-              />
-            )}
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl md:text-2xl font-black text-white tracking-tight">
-                  إدارة شبكة الفروع والمخازن
-                </h1>
-                <span className="hidden sm:inline-flex items-center gap-1 bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                  <ShieldCheck size={13} />
-                  <span>ERP Enterprise</span>
-                </span>
-              </div>
-              <p className="text-xs md:text-sm text-emerald-200/90 font-medium mt-1 leading-relaxed max-w-2xl">
-                إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية
-              </p>
-            </div>
-          </div>
-          <div className="w-11 h-11 sm:w-13 sm:h-13 bg-emerald-500/20 border border-emerald-500/30 rounded-2xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-            <Building2 size={24} />
-          </div>
-        </div>
-
-        {/* Action Controls Row */}
-        <div className="flex items-center gap-2.5 relative z-10">
+      <ModuleHeader
+        title="إدارة شبكة الفروع والمخازن"
+        subtitle="إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية"
+        icon={<Building2 size={18} />}
+        onBack={() => onNavigate?.('dashboard')}
+        actions={<div className="flex flex-wrap items-center gap-2 justify-end">
           <button
             type="button"
             onClick={() => {
@@ -172,7 +142,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
             onClick={() => fetchBranchesData(true)}
             disabled={isRefreshing}
             title="تحديث البيانات والمؤشرات"
-            className="w-11 h-11 bg-emerald-900/40 hover:bg-emerald-900/60 border border-emerald-700/50 rounded-2xl flex items-center justify-center text-white transition-all cursor-pointer shrink-0 active:scale-95 disabled:opacity-50"
+            className="w-11 h-11 bg-emerald-50 hover:bg-emerald-100 border border-emerald-100 rounded-2xl flex items-center justify-center text-emerald-700 transition-all cursor-pointer shrink-0 active:scale-95 disabled:opacity-50"
           >
             <RotateCw size={17} className={isRefreshing ? 'animate-spin' : ''} />
           </button>
@@ -181,15 +151,14 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
             <button
               type="button"
               onClick={() => onNavigate('branch-reports')}
-              className="hidden sm:flex items-center gap-2 bg-emerald-900/40 hover:bg-emerald-900/60 border border-emerald-700/50 text-emerald-200 font-bold text-xs px-4 py-3 rounded-2xl transition-all cursor-pointer"
+              className="hidden sm:flex items-center gap-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-100 text-emerald-800 font-bold text-xs px-4 py-3 rounded-2xl transition-all cursor-pointer"
             >
               <Activity size={16} />
               <span>التقارير التحليلية المجمعة</span>
             </button>
           )}
-        </div>
-      </div>
-
+</div>}
+      />
       {/* 2. Top Metric Statistics Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
         <div className="bg-white rounded-2xl p-3.5 border border-slate-100 shadow-sm flex items-center justify-between">

@@ -5,7 +5,7 @@ import { ItemEntryModal } from '@features/sales/components/ItemEntryModal';
 import { 
   Search, Trash2, Plus, Camera, RotateCcw, CheckCircle2,
   ShoppingBag, Package, Percent, Clock,
-  User, FileText, ArrowRight, Sparkles
+  User, FileText, Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { usePurchases } from '@features/purchases/hooks/usePurchases';
@@ -20,6 +20,7 @@ import { SaveSuccessModal } from '@/components/shared/SaveSuccessModal';
 import { DraftRecoveryDialog } from '@/components/shared/DraftRecoveryDialog';
 import { SmartImportModal } from '../components/SmartImportModal';
 import { normalizeToISODate, formatExpiryDateDisplay, getExpiryStatus } from '@/utils/expiryUtils';
+import ModuleHeader from '@/components/shared/ModuleHeader';
 
 // Memoized Item Row Component for Performance
 import { Product, InvoiceItem } from '@/types';
@@ -342,20 +343,13 @@ const existingItemIndex = items.findIndex(i =>
   return (
     <div className="flex flex-col h-[100dvh] h-dvh min-h-dvh max-h-dvh bg-white font-cairo w-full relative overflow-hidden select-none" dir="rtl">
       {/* HEADER SECTION - FLAT & FULL WIDTH */}
-      <div className="shrink-0 z-30 border-b border-slate-100 bg-white">
-        <div className="py-2 px-3 flex items-center justify-between gap-2.5 w-full overflow-hidden bg-white">
-          {/* Main Toolbar Row: Back -> Smart Import -> Return */}
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            {/* Back Button */}
-            <button 
-              onClick={() => safeNavigate('dashboard')} 
-              className="w-7 h-7 bg-slate-50 border border-slate-100 rounded-lg flex items-center justify-center text-[#1E4D4D] hover:bg-slate-100 transition-all shrink-0"
-              title="الرجوع للرئيسية"
-            >
-              <ArrowRight size={16} />
-            </button>
-
-            {/* Smart Import Button */}
+      <div className="shrink-0 z-30 border-b border-slate-100 bg-white px-2 py-2">
+        <ModuleHeader
+          title="فاتورة مشتريات"
+          subtitle="إدارة التوريد والموردين والمرتجعات والتحصيل"
+          icon={<ShoppingBag size={18} />}
+          onBack={() => safeNavigate('dashboard')}
+          actions={<div className="flex flex-wrap items-center justify-end gap-1 max-w-[70vw]">
             <div className="relative shrink-0">
               <input 
                 type="file" 
@@ -380,8 +374,6 @@ const existingItemIndex = items.findIndex(i =>
                 <span>الاستيراد الذكي</span>
               </button>
             </div>
-
-            {/* Return Button */}
             <button 
               onClick={() => setHeader({...header, isReturn: !header.isReturn})}
               className={`flex items-center gap-1 px-2 py-1 rounded-lg border transition-all text-[10px] font-black select-none shrink-0 active:scale-95 ${
@@ -393,10 +385,7 @@ const existingItemIndex = items.findIndex(i =>
               <RotateCcw size={12} className={header.isReturn ? 'animate-spin-slow' : ''} />
               <span>المرتجع</span>
             </button>
-          </div>
-
-          {/* Right side: Payment Toggle (Cash/Credit) */}
-          <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 w-[110px] shrink-0">
+            <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 w-[110px] shrink-0">
             <button 
               onClick={() => setHeader({...header, payment_method: 'Cash'})}
               className={`flex-1 py-1 rounded-md text-[9px] font-black transition-all relative z-10 ${header.payment_method === 'Cash' ? 'text-white' : 'text-slate-400'}`}
@@ -416,8 +405,8 @@ const existingItemIndex = items.findIndex(i =>
               آجل
             </button>
           </div>
-        </div>
-
+          </div>}
+        />
         {/* DATA DIVIDERS SECTION */}
         <form onSubmit={(e) => e.preventDefault()} className="border-t border-slate-50 overflow-x-visible bg-white">
           <div className="flex flex-row gap-2 items-center w-full px-3 py-2">
