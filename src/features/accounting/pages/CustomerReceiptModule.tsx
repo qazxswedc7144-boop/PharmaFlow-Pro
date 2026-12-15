@@ -10,7 +10,7 @@ import {
   Banknote, User, CheckSquare, Square, ArrowDownCircle, Calendar
 } from 'lucide-react';
 import { BackButton } from '@/components/shared/BackButton';
-import { matchesPartnerSearch, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
+import { filterPartnersForSearch, matchesPartnerId, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
 const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> = ({ onNavigate }) => {
   const { customers } = useAccounting();
@@ -27,12 +27,11 @@ const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> =
   const [isProcessing, setIsProcessing] = useState(false);
 
   const filteredCustomers = useMemo(() => {
-    if (!customerSearchTerm.trim()) return customers.filter(c => (c.balance || 0) > 0);
-    return customers.filter(c => matchesPartnerSearch(c as any, customerSearchTerm));
+    return filterPartnersForSearch(customers as any[], customerSearchTerm);
   }, [customers, customerSearchTerm]);
 
   const selectedCustomer = useMemo(() =>
-    customers.find(c => resolvePartnerId(c as any) === selectedCustomerId),
+    customers.find(c => matchesPartnerId(c as any, selectedCustomerId)),
     [customers, selectedCustomerId]
   );
 
@@ -166,9 +165,9 @@ const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> =
                             {filteredCustomers.length > 0 ? (
                               filteredCustomers.map(c => (
                                 <button 
-                                  key={(c.Supplier_ID || '')} 
+                                  key={resolvePartnerId(c as any)} 
                                   onClick={() => {
-                                    setSelectedCustomerId((c.Supplier_ID || ''));
+                                    setSelectedCustomerId(resolvePartnerId(c as any));
                                     setCustomerSearchTerm((resolvePartnerDisplayName(c as any) || ''));
                                     setShowCustomerDropdown(false);
                                   }}

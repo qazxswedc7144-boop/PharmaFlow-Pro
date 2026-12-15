@@ -10,7 +10,7 @@ import {
   Banknote, User, CheckSquare, Square, Calendar
 } from 'lucide-react';
 import { BackButton } from '@/components/shared/BackButton';
-import { matchesPartnerSearch, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
+import { filterPartnersForSearch, matchesPartnerId, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
 const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> = ({ onNavigate }) => {
   const { suppliers } = useAccounting();
@@ -27,12 +27,11 @@ const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> =
   const [isProcessing, setIsProcessing] = useState(false);
 
   const filteredSuppliers = useMemo(() => {
-    if (!supplierSearchTerm.trim()) return suppliers.filter(s => (s.balance || 0) > 0);
-    return suppliers.filter(s => matchesPartnerSearch(s as any, supplierSearchTerm));
+    return filterPartnersForSearch(suppliers as any[], supplierSearchTerm);
   }, [suppliers, supplierSearchTerm]);
 
   const selectedSupplier = useMemo(() =>
-    suppliers.find(s => resolvePartnerId(s as any) === selectedSupplierId),
+    suppliers.find(s => matchesPartnerId(s as any, selectedSupplierId)),
     [suppliers, selectedSupplierId]
   );
 
@@ -199,9 +198,9 @@ const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> =
                             {filteredSuppliers.length > 0 ? (
                               filteredSuppliers.map(s => (
                                 <button 
-                                  key={(s.Supplier_ID || '')} 
+                                  key={resolvePartnerId(s as any)} 
                                   onClick={() => {
-                                    setSelectedSupplierId((s.Supplier_ID || ''));
+                                    setSelectedSupplierId(resolvePartnerId(s as any));
                                     setSupplierSearchTerm((resolvePartnerDisplayName(s as any) || ''));
                                     setShowSupplierDropdown(false);
                                   }}

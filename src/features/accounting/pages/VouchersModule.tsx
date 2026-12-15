@@ -8,7 +8,7 @@ import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Receipt, Payment, Supplier } from '@/types';
 import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
+import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
 interface VouchersModuleProps {
   onNavigate?: (view: string) => void;
@@ -52,7 +52,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
   const selectedPartner = useMemo(() => {
     const list = vType === 'RECEIPT' ? customers : suppliers;
-    return list.find(p => resolvePartnerId(p as any) === form.partnerId);
+    return list.find(p => matchesPartnerId(p as any, form.partnerId));
   }, [vType, customers, suppliers, form.partnerId]);
 
   useEffect(() => {
@@ -98,7 +98,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
         addToast('يرجى اختيار أو كتابة اسم المستلم/المسلم', 'error');
         return;
       }
-      const exactMatch = (vType === 'RECEIPT' ? customers : suppliers).find(p => normalizePartnerSearchValue(resolvePartnerDisplayName(p as any)) === normalizePartnerSearchValue(partnerSearch));
+      const exactMatch = (vType === 'RECEIPT' ? customers : suppliers).find(p => matchesPartnerExactSearch(p as any, partnerSearch));
       if (exactMatch) {
         finalPartnerId = resolvePartnerId(exactMatch as any);
       } else {
@@ -166,7 +166,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
       const isReceipt = 'customer_id' in h;
       const partnerId = isReceipt ? (h as Receipt).customer_id : (h as Payment).supplier_id;
       const partnerList = isReceipt ? customers : suppliers;
-      const partner = partnerList.find(p => resolvePartnerId(p as any) === partnerId);
+      const partner = partnerList.find(p => matchesPartnerId(p as any, partnerId));
       return matchesPartnerSearch(partner as any, searchTerm) ||
         normalizePartnerSearchValue(h.notes).includes(normalizePartnerSearchValue(searchTerm)) ||
         h.amount.toString().includes(searchTerm.trim());
@@ -211,7 +211,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                 <input type="text" className="w-full bg-[#F8FAFA] border-2 border-slate-50 rounded-2xl px-5 py-4 font-black text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] transition-all" placeholder="ابدأ الكتابة للبحث أو إضافة اسم جديد..." value={partnerSearch} onChange={e => { setPartnerSearch(e.target.value); setForm({...form, partnerId: ''}); setShowPartnerDropdown(true); }} onFocus={e => { e.stopPropagation(); setShowPartnerDropdown(true); }} />
                 <AnimatePresence>
                   {showPartnerDropdown && filteredPartners.length > 0 && <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="absolute top-full left-0 right-0 mt-2 bg-white border border-slate-100 rounded-2xl shadow-2xl z-[110] max-h-60 overflow-y-auto custom-scrollbar" onClick={e => e.stopPropagation()}>
-                    {filteredPartners.map(p => <button key={p.id} onClick={e => { e.stopPropagation(); setForm({...form, partnerId: resolvePartnerId(p as any)}); setPartnerSearch(resolvePartnerDisplayName(p as any)); setShowPartnerDropdown(false); }} className="w-full text-right px-5 py-3 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 flex items-center justify-between group"><span className="font-black text-[#1E4D4D]">{resolvePartnerDisplayName(p as any)}</span><span className="text-[9px] font-bold text-slate-300 group-hover:text-[#1E4D4D]">اختيار</span></button>)}
+                    {filteredPartners.map(p => <button key={resolvePartnerId(p as any)} onClick={e => { e.stopPropagation(); setForm({...form, partnerId: resolvePartnerId(p as any)}); setPartnerSearch(resolvePartnerDisplayName(p as any)); setShowPartnerDropdown(false); }} className="w-full text-right px-5 py-3 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 flex items-center justify-between group"><span className="font-black text-[#1E4D4D]">{resolvePartnerDisplayName(p as any)}</span><span className="text-[9px] font-bold text-slate-300 group-hover:text-[#1E4D4D]">اختيار</span></button>)}
                   </motion.div>}
                 </AnimatePresence>
               </div>

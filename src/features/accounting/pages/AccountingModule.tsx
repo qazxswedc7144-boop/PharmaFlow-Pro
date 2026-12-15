@@ -84,7 +84,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
     
     // Reverse for display (newest first)
     return lines.reverse();
-  }, [journalEntries]);
+  }, [journalEntries, accounts]);
 
   const filteredLines = useMemo(() => {
     let baseData = (deferredSearch.trim() || showFullArchive) ? flattenedLines : flattenedLines.slice(0, 500);
