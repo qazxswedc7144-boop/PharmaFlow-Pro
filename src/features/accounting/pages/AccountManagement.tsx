@@ -74,7 +74,7 @@ const AccountManagement: React.FC<AccountManagementProps> = ({ onNavigate }) => 
         title="الدليل المحاسبي"
         subtitle="إدارة شجرة الحسابات العامة للصيدلية"
         icon={<Scale className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
         actions={(
           <button type="button" onClick={() => { setEditingAccount({ type: 'EXPENSE', isActive: true }); setIsModalOpen(true); }} className="bg-[#1E4D4D] text-white px-4 py-2.5 rounded-xl font-black text-xs shadow-sm hover:bg-[#163D3D] transition-all cursor-pointer whitespace-nowrap">➕ إضافة حساب</button>
         )}
