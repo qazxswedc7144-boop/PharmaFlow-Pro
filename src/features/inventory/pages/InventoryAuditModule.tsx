@@ -16,6 +16,7 @@ import {
 
 import { Product } from '@/types';
 import { useAuthStore } from '@/store/authStore';
+import ModuleHeader from '@/components/shared/ModuleHeader';
 
 interface InventoryAuditModuleProps {
   lang: 'en' | 'ar';
@@ -216,12 +217,13 @@ const InventoryAuditModule: React.FC<InventoryAuditModuleProps> = ({ lang, onNav
             ? 'لقد ساهمت في الحفاظ على دقة المخزون بنسبة 100% اليوم. تم تحديث كافة السجلات وتوثيق الفوارق بنجاح.' 
             : 'You helped maintain 100% stock accuracy today. All records updated and mismatches logged successfully.'}
         </p>
-        <button 
-          onClick={() => onNavigate?.(from || 'dashboard', null, { replace: true })}
-          className="bg-[#1E4D4D] text-white px-10 py-4 rounded-2xl font-black shadow-xl hover:scale-105 transition-transform cursor-pointer"
-        >
-          {isAr ? 'العودة للرئيسية ➦' : 'Back to Dashboard ➦'}
-        </button>
+        <ModuleHeader
+          title={isAr ? 'اكتمل فحص المخزون' : 'Inventory audit completed'}
+          subtitle={isAr ? 'تم تحديث سجلات الجرد وتوثيق الفوارق' : 'Audit records have been updated'}
+          icon={<ShieldCheck size={18} />}
+          onBack={() => onNavigate?.(from === 'dashboard' ? 'dashboard' : 'inventory', null, { replace: true })}
+          backLabel={from === 'dashboard' ? 'العودة للرئيسية' : 'العودة للمخازن'}
+        />
       </div>
     );
   }
@@ -231,30 +233,16 @@ const InventoryAuditModule: React.FC<InventoryAuditModuleProps> = ({ lang, onNav
   return (
     <div className="p-6 md:p-10 space-y-8 bg-[#F0F7F7] min-h-full" dir={isAr ? 'rtl' : 'ltr'}>
       
-      {/* Dynamic Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex items-center gap-6">
-          <button 
-            onClick={() => onNavigate?.(from || 'inventory', null, { replace: true })}
-            className="w-12 h-12 bg-white rounded-2xl text-[#1E4D4D] flex items-center justify-center shadow-md active:scale-90 transition-transform cursor-pointer"
-            title={from === 'dashboard' ? 'العودة للرئيسية' : 'العودة للمخازن'}
-          >
-            {isAr ? '➔' : '➔'}
-          </button>
-          <div className="space-y-1">
-            <h2 className="text-3xl font-black text-[#1E4D4D]">
-              {isAr ? 'فحص وجرد اتساق المخزون' : 'Stock Consistency & Auditing'}
-            </h2>
-            <p className="text-slate-400 text-sm font-bold">
-              {isAr 
-                ? 'تدقيق الحركات وجدول القيود ومعاملات التشغيلات مع سلامة الأرصدة التجميعية' 
-                : 'Process ledger verification, movements consistency, duplicates and automated repairs'}
-            </p>
-          </div>
-        </div>
-
-        {/* Tab Controls */}
-        <div className="flex bg-white/70 p-1.5 rounded-2xl border border-slate-100 gap-2 shrink-0">
+      <ModuleHeader
+        title={isAr ? 'فحص وجرد اتساق المخزون' : 'Stock Consistency & Auditing'}
+        subtitle={isAr
+          ? 'تدقيق الحركات وجدول القيود ومعاملات التشغيلات مع سلامة الأرصدة التجميعية'
+          : 'Process ledger verification, movements consistency, duplicates and automated repairs'}
+        icon={<ShieldCheck size={18} />}
+        onBack={() => onNavigate?.(from === 'dashboard' ? 'dashboard' : 'inventory', null, { replace: true })}
+        backLabel={from === 'dashboard' ? (isAr ? 'العودة للرئيسية' : 'Back to Dashboard') : (isAr ? 'العودة للمخازن' : 'Back to Inventory')}
+      />
+              <div className="flex bg-white/70 p-1.5 rounded-2xl border border-slate-100 gap-2 shrink-0">
           <button 
             onClick={() => setActiveTab('daily')}
             className={`px-5 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${
@@ -277,8 +265,7 @@ const InventoryAuditModule: React.FC<InventoryAuditModuleProps> = ({ lang, onNav
             <span>{isAr ? 'مطابق اتساق القيود والمخزن' : 'Systemic Consistency Ledger'}</span>
           </button>
         </div>
-      </div>
-
+      
       {activeTab === 'daily' ? (
         // TAB 1: DAILY COUNT AUDITING TASK
         <div className="space-y-6">

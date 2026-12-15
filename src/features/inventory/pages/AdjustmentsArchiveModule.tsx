@@ -8,6 +8,7 @@ import { Search, Tag, Wallet, Scale, FileText, Trash2 } from 'lucide-react';
 import { FixedSizeList as List } from 'react-window';
 import { InvoiceAdjustment } from '@/types';
 import { useAuthStore } from '@/store/authStore';
+import ModuleHeader from '@/components/shared/ModuleHeader';
 
 interface AdjustmentsArchiveModuleProps {
   onNavigate?: (view: string) => void;
@@ -142,16 +143,12 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
 
   return (
     <div className="p-4 md:p-8 space-y-8 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in duration-500" dir="rtl">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
-          <div className="w-16 h-16 bg-[#1E4D4D] text-white rounded-[24px] flex items-center justify-center text-3xl shadow-xl">🏷️</div>
-          <div>
-            <h2 className="text-2xl md:text-3xl font-black text-[#1E4D4D] tracking-tight">سجل الرسوم والخصومات</h2>
-            <p className="text-slate-400 text-sm font-bold uppercase tracking-widest">إدارة الضرائب، الرسوم، والخصومات المالية</p>
-          </div>
-        </div>
-        <button onClick={() => onNavigate?.('dashboard')} className="bg-white border border-slate-200 text-[#1E4D4D] px-8 py-4 rounded-[22px] text-xs font-black flex items-center gap-2 hover:bg-slate-50 transition-all shadow-sm active:scale-95">🏠 الرئيسية</button>
-      </div>
+      <ModuleHeader
+        title="سجل الرسوم والخصومات"
+        subtitle="إدارة الضرائب، الرسوم، والخصومات المالية"
+        icon={<Tag size={18} />}
+        onBack={() => onNavigate?.('dashboard')}
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
          <Card className="border-r-8 border-red-500 !p-5 flex flex-col justify-center">
