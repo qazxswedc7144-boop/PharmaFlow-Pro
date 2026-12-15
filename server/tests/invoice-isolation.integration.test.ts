@@ -854,12 +854,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     expect(response.body.error).toBe("SUPPLIER_NOT_FOUND");
   });
 
-}, { includeInvoiceRoutes: true, includeAccountingRoutes: true });
 
-
-
-
-  it("scopes invoice list, count, and detail to the authenticated branch despite a spoofed branch header", async () => {
+it("scopes invoice list, count, and detail to the authenticated branch despite a spoofed branch header", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
     const otherBranch = await prisma.branch.create({
@@ -909,3 +905,5 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     expect(listed.status).toBe(403);
     expect(listed.body.error).toMatch(/BRANCH|INVOICE|PERMISSION/);
   });
+
+}, { includeInvoiceRoutes: true, includeAccountingRoutes: true });
