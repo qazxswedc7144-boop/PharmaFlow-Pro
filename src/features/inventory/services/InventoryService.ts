@@ -4,6 +4,7 @@ import { db } from '@/core/db';
 import { unifiedInventoryMutationEngine } from './UnifiedInventoryMutationEngine';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { generateEntityUuid } from '@/utils/uuid';
+import { findTenantProductByNormalizedName, normalizeProductNameForDedup } from '../utils/productNameDedup';
 
 function getTrustedContext() {
   const session = TokenProvider.getCurrentSession();
@@ -88,25 +89,34 @@ export class InventoryService {
 
     if (!isNew) {
       const existing = await db.products.get(product.id);
-
       if (existing) {
-        const existingTenant =
-          (existing as any).tenantId ||
-          (existing as any).tenant_id;
-
+        const existingTenant = (existing as any).tenantId || (existing as any).tenant_id;
         if (!existingTenant || existingTenant !== tenantId) {
-          throw new Error(
-            `[InventoryService] CROSS_TENANT_VIOLATION: Product '${product.id}' belongs to another tenant or lacks valid tenant binding.`
-          );
+          throw new Error(`[InventoryService] CROSS_TENANT_VIOLATION: Product '${product.id}' belongs to another tenant or lacks valid tenant binding.`);
         }
       }
     }
 
+    const normalizedName = normalizeProductNameForDedup((product as any).Name ?? product.name);
+    if (normalizedName) {
+      const duplicate = findTenantProductByNormalizedName(
+        await db.products.toArray() as any[],
+        (product as any).Name ?? product.name,
+        tenantId,
+        isNew ? undefined : product.id
+      );
+      if (duplicate) throw new Error('يوجد صنف مسجل مسبقاً بنفس الاسم');
+    }
+
+    const stockValue = Number((product as any).stock ?? (product as any).StockQuantity ?? (product as any).quantity ?? 0);
+    const safeStock = Number.isFinite(stockValue) ? stockValue : 0;
     const productPayload: any = {
       ...product,
+      stock: safeStock,
+      StockQuantity: safeStock,
       tenantId,
       tenant_id: tenantId,
-      branchId: branchId || product.branchId,
+      branchId,
       updated_at: now,
       updatedAt: now,
       lastModified: now
