@@ -195,6 +195,7 @@ describe('Wave 1 shared ModuleHeader UI contract', () => {
       expect(page.source, page.path).toContain("from '@/components/shared/ModuleHeader'");
       expect(page.source, page.path).toContain('<ModuleHeader');
       expect(page.source, page.path).not.toContain('absolute top-4 left-4');
+      expect(page.source, page.path).not.toContain('BackButton');
     }
   });
 
