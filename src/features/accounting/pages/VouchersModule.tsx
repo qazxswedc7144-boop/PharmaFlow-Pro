@@ -180,7 +180,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
         title="سندات القبض والصرف"
         subtitle="Voucher Management System"
         icon={<CreditCard className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-1">
