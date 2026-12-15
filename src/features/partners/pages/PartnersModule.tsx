@@ -137,6 +137,15 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
     }
   };
 
+  const getSearchPlaceholder = () => {
+    switch (activeTab) {
+      case 'CUSTOMERS': return 'البحث في قائمة العملاء...';
+      case 'SUPPLIERS': return 'البحث في قائمة الموردين...';
+      case 'PARTNERS': return 'البحث في قائمة الشركاء...';
+      case 'ALL': return 'البحث في دليل جهات الاتصال...';
+    }
+  };
+
   const getHeaderTitle = () => {
     switch (activeTab) {
       case 'SUPPLIERS': return 'إدارة الموردين';
@@ -156,24 +165,26 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
   };
 
   return (
-    <div className="p-4 md:p-8 space-y-8 bg-[#F8FAFA] min-h-full font-cairo" dir="rtl">
-      {/* Header Section */}
-      <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#1E4D4D] p-4 rounded-2xl shadow-sm">
-        <button
-          onClick={() => onNavigate?.('dashboard')}
-          className="absolute top-4 left-4 w-8 h-8 bg-white rounded-lg flex items-center justify-center text-[#1E4D4D] hover:bg-slate-100 transition-all shadow-sm"
-          title="الرجوع للرئيسية"
-          aria-label="الرجوع للرئيسية"
-        >
-          <ArrowRight size={18} />
-        </button>
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 bg-white/10 text-white rounded-xl flex items-center justify-center shrink-0">
-            {activeTab === 'SUPPLIERS' ? <Truck size={24} /> : activeTab === 'PARTNERS' ? <Building2 size={24} /> : activeTab === 'ALL' ? <BookOpen size={24} /> : <Users size={24} />}
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-lg font-black text-white tracking-tight">{getHeaderTitle()}</h2>
-            <p className="text-[11px] font-bold text-white/70 leading-relaxed mt-1">{getHeaderDescription()}</p>
+    <div dir="rtl" className="w-full min-h-screen bg-slate-50/50 p-2 md:p-6 space-y-3 text-right font-cairo">
+      {/* Unified Reports Center header */}
+      <div className="bg-white rounded-2xl p-3 shadow-2xs border border-slate-100">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              aria-label="الرجوع للرئيسية"
+              onClick={() => onNavigate?.('dashboard')}
+              className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-xl shrink-0 transition-colors active:scale-95"
+            >
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <div className="w-8 h-8 bg-[#064e46] text-white rounded-xl flex items-center justify-center shrink-0 shadow-xs">
+              {activeTab === 'SUPPLIERS' ? <Truck className="w-4 h-4 text-emerald-300" /> : activeTab === 'PARTNERS' ? <Building2 className="w-4 h-4 text-emerald-300" /> : activeTab === 'ALL' ? <BookOpen className="w-4 h-4 text-emerald-300" /> : <Users className="w-4 h-4 text-emerald-300" />}
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-sm font-bold text-slate-900 leading-relaxed">{getHeaderTitle()}</h1>
+              <p className="text-[11px] text-slate-500">{getHeaderDescription()}</p>
+            </div>
           </div>
         </div>
       </div>
@@ -192,7 +203,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
           <Search className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-[#1E4D4D] transition-colors" size={18} />
           <input 
             type="text" 
-            placeholder={`البحث في قائمة ${getPartnerLabel()}ين...`}
+            placeholder={getSearchPlaceholder()}
             className="w-full h-12 bg-white border border-slate-100 rounded-xl pr-11 pl-4 text-[11px] font-black outline-none focus:border-[#1E4D4D] shadow-sm transition-all"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -211,7 +222,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
       </div>
 
       {/* Partner list */}
-      <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+      <div className="w-full bg-transparent border-0 rounded-none shadow-none">
         {filteredPartners.length > 0 ? (
           <AnimatePresence mode="popLayout">
             {filteredPartners.map((p: any, idx: number) => {
@@ -228,7 +239,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={{ duration: 0.18 }}
-                  className="flex items-center gap-3 px-4 py-4 border-b border-slate-100 last:border-b-0"
+                  className="flex items-center gap-3 px-4 py-4 border-b border-slate-200/70 last:border-b-0 bg-white/80"
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
@@ -276,7 +287,7 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
             })}
           </AnimatePresence>
         ) : (
-          <div className="flex flex-col items-center justify-center text-center px-6 py-14">
+          <div className="w-full flex flex-col items-center justify-center text-center px-6 py-14 bg-transparent">
             {activeTab === 'SUPPLIERS' ? <Truck size={48} className="text-slate-200 mb-4" /> : <Users size={48} className="text-slate-200 mb-4" />}
             <p className="text-sm font-bold text-slate-400">لا توجد بيانات مسجلة حالياً. اضغط على زر الإضافة للبدء.</p>
           </div>
