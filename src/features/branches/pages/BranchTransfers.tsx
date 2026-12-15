@@ -326,7 +326,9 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
   return (
     <div dir="rtl" className="w-full space-y-6 pb-12 font-sans">
       {/* 1. Header Banner */}
-      <div className="space-y-4">
+      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[28px] p-5 sm:p-6 text-white shadow-xl relative overflow-hidden w-full">
+        <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/5 rounded-full blur-2xl pointer-events-none" />
         <ModuleHeader
           title="المناقلات والتحويلات المخزنية البينية"
           subtitle="تحويل المخزون الدوائي وموازنة الإمدادات بين الفروع والمستودعات مع تدقيق كامل لطبقات المخزون"
