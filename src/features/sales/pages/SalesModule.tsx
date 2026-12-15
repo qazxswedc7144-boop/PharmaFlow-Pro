@@ -180,8 +180,6 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
           </div>
           </div>}
         />
-      </div>
-
         {/* DATA DIVIDERS SECTION */}
         <div className="border-t border-slate-50 overflow-x-visible bg-white">
           <div className="flex flex-row gap-2 items-center w-full px-3 py-2">
