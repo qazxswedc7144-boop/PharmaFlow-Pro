@@ -407,8 +407,6 @@ const existingItemIndex = items.findIndex(i =>
           </div>
           </div>}
         />
-      </div>
-
         {/* DATA DIVIDERS SECTION */}
         <form onSubmit={(e) => e.preventDefault()} className="border-t border-slate-50 overflow-x-visible bg-white">
           <div className="flex flex-row gap-2 items-center w-full px-3 py-2">
