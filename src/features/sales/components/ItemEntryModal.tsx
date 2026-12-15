@@ -94,6 +94,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [catalogSalePrice, setCatalogSalePrice] = useState<number | null>(null);
   const [fifoCostLayers, setFifoCostLayers] = useState<any[]>([]);
+  const [isLoadingFifoCost, setIsLoadingFifoCost] = useState(false);
 
   // تتبع الارتفاع المتبقي ديناميكياً للتعامل مع كيبورد الموبايل
   const [isKeyboardUp, setIsKeyboardUp] = useState<boolean>(false);
@@ -223,6 +224,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     if (!prodId) return;
     const currentRequestId = ++requestIdRef.current;
     setFifoCostLayers([]);
+    setIsLoadingFifoCost(mode === 'sale' && !isReturnMode);
     try {
       const prod = currentProd || (await db.products.get(prodId)) as ProductItem;
       const originalProductId = initialDataRef.current?.productId || (initialDataRef.current?.product as any)?.id || null;
@@ -268,6 +270,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           )
         : [];
       setFifoCostLayers(valuationLayers);
+      setIsLoadingFifoCost(false);
 
       if (!preserveInitialExpiry) {
         if (activeLayers.length > 0) {
@@ -298,9 +301,10 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         }
       }
     } catch (err) {
+      if (currentRequestId === requestIdRef.current) setIsLoadingFifoCost(false);
       console.warn('[ItemEntryModal] Failed to fetch product intelligence:', err);
     }
-  }, [mode, currency]);
+  }, [mode, currency, isReturnMode]);
 
   // مراقبة الـ Visual Viewport للتعامل مع كيبورد أندرويد كروم
   useEffect(() => {
@@ -396,6 +400,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     allowExpiryRefreshRef.current = true;
     setCatalogSalePrice(null);
     setFifoCostLayers([]);
+    setIsLoadingFifoCost(false);
     setManualItemName('');
     setTempQty('');
     setTempPrice('');
@@ -538,20 +543,37 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     qtyInputRef.current?.focus();
   };
 
-  const fifoUnitCost = mode === 'sale' && !isReturnMode
+  const fifoUnitCost = mode === 'sale' && !isReturnMode && selectedProductId
     ? getFifoUnitCostForQuantity(fifoCostLayers, Number(tempQty) > 0 ? Number(tempQty) : 1)
     : null;
   const belowCostAssessment = assessBelowCostSale(Number(tempPrice), fifoUnitCost, canOverrideSalePrice);
 
   const handleFinalize = async () => {
-    if (!manualItemName || !tempQty || !tempPrice) return;
+    if (!manualItemName) return;
+
+    // Resolve an exact-name sale product and its branch FIFO layers before finalizing.
+    const existing = await findExistingProductByName<any>(db.products, manualItemName);
+    if (existing && mode === 'sale' && !selectedProductId) {
+      const productId = String(existing.id || existing.ProductID || '').trim();
+      if (!productId) {
+        error('تعذر تحديد معرف الصنف؛ لم تتم إضافة البند.');
+        return;
+      }
+      setSelectedProductId(productId);
+      setCategoryName(existing.categoryName || existing.category || existing.Category || '');
+      void loadProductIntelligence(productId, { ...existing, id: productId } as ProductItem);
+      return;
+    }
+
+    if (!tempQty || !tempPrice) return;
+    if (mode === 'sale' && !isReturnMode && isLoadingFifoCost) {
+      error('انتظر اكتمال قراءة تكلفة FIFO للفرع قبل إضافة بند البيع.');
+      return;
+    }
     if (mode === 'sale' && !isReturnMode && belowCostAssessment.requiresOverride) {
       error(`سعر البيع أقل من تكلفة FIFO (${fifoUnitCost?.toLocaleString() ?? '—'}). يلزم امتلاك صلاحية sales.price.override لإتمام البيع.`);
       return;
     }
-    
-    // Resolve exact product names through the indexed Name/name fields (no full-table scan).
-    const existing = await findExistingProductByName<any>(db.products, manualItemName);
 
     let finalProductId = selectedProductId || existing?.id || null;
 
@@ -669,7 +691,9 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                 onChange={e => { 
   hasUserEditedNameRef.current = true;
   setManualItemName(e.target.value); 
-  setSelectedProductId(null); 
+  setSelectedProductId(null);
+  setFifoCostLayers([]);
+  setIsLoadingFifoCost(false);
   setFilteredProducts([]);
   setLiveStockByProduct({});
   setShowSearchDropdown(true); 
@@ -835,6 +859,9 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   className={'w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white ' + (mode === 'sale' && !canOverrideSalePrice ? 'bg-slate-100/80 cursor-not-allowed opacity-85' : 'bg-slate-50')}
                   placeholder="0.00"
                 />
+                {mode === 'sale' && !isReturnMode && isLoadingFifoCost && (
+                  <p className="mt-1 text-[10px] font-bold text-slate-500" role="status">جارٍ التحقق من تكلفة FIFO للفرع الحالي...</p>
+                )}
                 {mode === 'sale' && !isReturnMode && belowCostAssessment.isBelowCost && (
                   <div role="alert" data-testid="below-cost-warning" className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2 space-y-1">
                     <p className="text-[11px] leading-relaxed text-amber-900 font-black">تحذير: سعر البيع أقل من تكلفة المخزون وفق تقييم FIFO.</p>
