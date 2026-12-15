@@ -894,6 +894,41 @@ it("scopes invoice list, count, and detail to the authenticated branch despite a
     expect(detail.body.error).toBe("NOT_FOUND");
   });
 
+  it("blocks CASHIER from PURCHASE invoice detail and excludes PURCHASE from invoice list", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const purchase = await prisma.invoice.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        branchId: ctx.branchAId,
+        invoiceNumber: `CASHIER-PURCHASE-${ctx.suffix}`,
+        type: "PURCHASE",
+        totalAmount: 23,
+        status: "DRAFT",
+        paymentStatus: "UNPAID",
+        documentStatus: "ACTIVE",
+      },
+    });
+    await prisma.tenantUser.update({
+      where: { tenantId_userId: { tenantId: ctx.tenantAId, userId: ctx.userAId } },
+      data: { role: "CASHIER" },
+    });
+    const login = await request(ctx, "/api/v1/auth/login", {
+      method: "POST",
+      body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!" },
+    });
+    expect(login.status, JSON.stringify(login.body)).toBe(200);
+    const cashierToken = login.body.accessToken as string;
+
+    const listed = await request(ctx, "/api/invoices", { token: cashierToken });
+    expect(listed.status).toBe(200);
+    expect(listed.body.invoices.some((invoice: any) => invoice.id === purchase.id)).toBe(false);
+
+    const detail = await request(ctx, `/api/invoices/${purchase.id}`, { token: cashierToken });
+    expect(detail.status).toBe(403);
+    expect(detail.body.error).toBe("PERMISSION_DENIED");
+  });
+
   it("fails closed when the authenticated user no longer has active-branch membership", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
