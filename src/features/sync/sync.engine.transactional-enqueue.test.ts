@@ -31,7 +31,8 @@ vi.mock('@/core/db', () => ({
   }),
 }));
 
-import { DistributedSyncEngine } from './sync.engine';
+import { DistributedSyncEngine, sortSyncMutationsByDependency } from './sync.engine';
+import { persistPartnerWithOutbox } from '@/features/partners/services/partnerSyncPersistence';
 
 describe('DistributedSyncEngine transactional sale enqueue', () => {
   let localDb: Dexie;
@@ -41,6 +42,8 @@ describe('DistributedSyncEngine transactional sale enqueue', () => {
     localDb = new Dexie(`sale-sync-atomicity-${Math.random()}`);
     localDb.version(1).stores({
       invoices: '&id',
+      customers: '&id, tenantId',
+      suppliers: '&id, tenantId',
       inventoryTransactions: '&id',
       journalEntries: '&id',
       syncQueue: '++id, &idempotencyKey, mutationId, tenantId, userId',
@@ -130,4 +133,74 @@ describe('DistributedSyncEngine transactional sale enqueue', () => {
       { tenantId: 'tenant-test', branchId: 'branch-test' },
     )).rejects.toThrow('SYNC_TRANSACTION_SCOPE_MISSING');
   });
+  it('persists a customer and its queue/outbox pair atomically with one canonical UUID', async () => {
+    const partnerId = '11111111-1111-4111-8111-111111111111';
+    await persistPartnerWithOutbox({
+      db: localDb,
+      engine,
+      entityType: 'CUSTOMER',
+      partner: {
+        id: partnerId,
+        Customer_ID: 'legacy-customer-id',
+        Customer_Name: 'Offline Customer',
+        Phone: '777000111',
+        Balance: 85,
+        version: 1
+      },
+      tenantId: 'tenant-test',
+      branchId: 'branch-test'
+    });
+
+    const customer = await localDb.table('customers').get(partnerId);
+    expect(customer).toMatchObject({
+      id: partnerId,
+      Customer_ID: partnerId,
+      Customer_Name: 'Offline Customer',
+      tenantId: 'tenant-test',
+      balance: 85,
+      syncStatus: 'PENDING'
+    });
+    const queue = await localDb.table('syncQueue').toArray();
+    const outbox = await localDb.table('outbox').toArray();
+    expect(queue).toHaveLength(1);
+    expect(outbox).toHaveLength(1);
+    expect(queue[0]).toMatchObject({
+      entityType: 'CUSTOMER',
+      operationType: 'CREATE',
+      tenantId: 'tenant-test',
+      branchId: 'branch-test'
+    });
+    expect(queue[0].payload).toMatchObject({ id: partnerId, name: 'Offline Customer' });
+    expect(queue[0].payload).not.toHaveProperty('balance');
+    expect(outbox[0]).toMatchObject({ entityType: 'CUSTOMER', status: 'PENDING' });
+  });
+
+  it('rolls back a supplier write when the paired outbox write fails', async () => {
+    const outbox = localDb.table('outbox');
+    const addSpy = vi.spyOn(outbox, 'add').mockRejectedValueOnce(new Error('OUTBOX_WRITE_FAILED'));
+
+    await expect(persistPartnerWithOutbox({
+      db: localDb,
+      engine,
+      entityType: 'SUPPLIER',
+      partner: { id: '22222222-2222-4222-8222-222222222222', Supplier_Name: 'Atomic Supplier' },
+      tenantId: 'tenant-test',
+      branchId: 'branch-test'
+    })).rejects.toThrow('OUTBOX_WRITE_FAILED');
+
+    expect(await localDb.table('suppliers').count()).toBe(0);
+    expect(await localDb.table('syncQueue').count()).toBe(0);
+    expect(await localDb.table('outbox').count()).toBe(0);
+    addSpy.mockRestore();
+  });
+
+  it('prioritizes customer and supplier mutations before invoice mutations', () => {
+    const sorted = sortSyncMutationsByDependency([
+      { entityType: 'INVOICE', createdAt: '2026-12-15T00:00:00.000Z' },
+      { entityType: 'SUPPLIER', createdAt: '2026-12-15T00:02:00.000Z' },
+      { entityType: 'CUSTOMER', createdAt: '2026-12-15T00:03:00.000Z' }
+    ]);
+    expect(sorted.map(item => item.entityType)).toEqual(['SUPPLIER', 'CUSTOMER', 'INVOICE']);
+  });
+
 });

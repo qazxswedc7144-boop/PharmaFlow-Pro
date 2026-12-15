@@ -1349,5 +1349,144 @@ describe("InvoiceCancellationService — unit", () => {
       permission.mockRestore();
     }
   });
+  it("pulls tenant partners and only the authenticated branch inventory snapshot", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const otherBranch = await prisma.branch.create({
+      data: { tenantId: ctx.tenantAId, code: `SYNC-OTHER-${ctx.suffix}`, name: "Other tenant-A branch", isActive: true }
+    });
+    const customerA = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `Sync Customer A ${ctx.suffix}`, phone: "777000001" }
+    });
+    const supplierA = await prisma.supplier.create({
+      data: { tenantId: ctx.tenantAId, name: `Sync Supplier A ${ctx.suffix}`, phone: "777000002" }
+    });
+    const customerB = await prisma.customer.create({
+      data: { tenantId: ctx.tenantBId, name: `Sync Customer B ${ctx.suffix}` }
+    });
+
+    const batchA = await prisma.inventoryBatch.create({
+      data: {
+        tenantId: ctx.tenantAId, productId: ctx.productAId,
+        batchNumber: `SYNC-BATCH-A-${ctx.suffix}`, initialQty: 4, stockQuantity: 4,
+        cost: 2, expiryDate: new Date(Date.now() + 180 * 86400000)
+      }
+    });
+    const batchB = await prisma.inventoryBatch.create({
+      data: {
+        tenantId: ctx.tenantAId, productId: ctx.productAId,
+        batchNumber: `SYNC-BATCH-B-${ctx.suffix}`, initialQty: 90, stockQuantity: 90,
+        cost: 2, expiryDate: new Date(Date.now() + 180 * 86400000)
+      }
+    });
+    await prisma.branchInventory.upsert({
+      where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } },
+      create: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 4 },
+      update: { stockQuantity: 4 }
+    });
+    await prisma.branchInventory.create({
+      data: { tenantId: ctx.tenantAId, branchId: otherBranch.id, productId: ctx.productAId, stockQuantity: 90 }
+    });
+    const layerA = await prisma.inventoryLayer.create({
+      data: {
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, batchId: batchA.id,
+        productId: ctx.productAId, batchNumber: batchA.batchNumber,
+        sourceReferenceId: `SYNC-SOURCE-A-${ctx.suffix}`, sourceReferenceType: "PURCHASE",
+        sourceKey: `SYNC-SOURCE-A-${ctx.suffix}`, quantityInitial: 4, quantityRemaining: 4,
+        unitCost: 2, expiryDate: batchA.expiryDate
+      }
+    });
+    await prisma.inventoryLayer.create({
+      data: {
+        tenantId: ctx.tenantAId, branchId: otherBranch.id, batchId: batchB.id,
+        productId: ctx.productAId, batchNumber: batchB.batchNumber,
+        sourceReferenceId: `SYNC-SOURCE-B-${ctx.suffix}`, sourceReferenceType: "PURCHASE",
+        sourceKey: `SYNC-SOURCE-B-${ctx.suffix}`, quantityInitial: 90, quantityRemaining: 90,
+        unitCost: 2, expiryDate: batchB.expiryDate
+      }
+    });
+
+    const pull = await request(ctx, "/api/v1/sync/pull", {
+      method: "POST",
+      token: ctx.tokenA,
+      headers: { "x-branch-id": otherBranch.id },
+      body: { cursor: 0, batchSize: 100, branchId: otherBranch.id }
+    });
+
+    expect(pull.status, JSON.stringify(pull.body)).toBe(200);
+    expect(pull.body.branchId).toBe(ctx.branchAId);
+    expect(pull.body.delta.customers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: customerA.id, tenantId: ctx.tenantAId })
+    ]));
+    expect(pull.body.delta.customers.some((customer: any) => customer.id === customerB.id)).toBe(false);
+    expect(pull.body.delta.suppliers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: supplierA.id, tenantId: ctx.tenantAId })
+    ]));
+    expect(pull.body.delta.branchInventory).toEqual([
+      expect.objectContaining({ branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 4 })
+    ]);
+    expect(pull.body.delta.inventoryLayers).toEqual([
+      expect.objectContaining({ id: layerA.id, branchId: ctx.branchAId, quantityRemaining: 4 })
+    ]);
+    expect(pull.body.delta.inventoryBatches).toEqual([
+      expect.objectContaining({ id: batchA.id, tenantId: ctx.tenantAId, stockQuantity: 4 })
+    ]);
+  });
+
+  it("processes supplier mutations before dependent purchase invoices in the same sync batch", async () => {
+    const ctx = getContext();
+    const { DeviceService } = await import("../modules/sync/device.service.js");
+    const deviceId = `ci-partner-order-device-${ctx.suffix}`;
+    await DeviceService.registerDevice({
+      deviceId, deviceName: "CI Partner Dependency Device", tenantId: ctx.tenantAId,
+      branchId: ctx.branchAId, userId: ctx.userAId, appVersion: "ci", schemaVersion: 1
+    });
+
+    const supplierId = randomUUID();
+    const invoiceId = randomUUID();
+    const supplierMutationId = randomUUID();
+    const purchaseMutationId = randomUUID();
+    const expiryDate = new Date(Date.now() + 180 * 86400000).toISOString();
+    const response = await request(ctx, "/api/v1/sync/push", {
+      method: "POST",
+      token: ctx.tokenA,
+      body: {
+        deviceId,
+        branchId: ctx.branchAId,
+        schemaVersion: 1,
+        mutations: [
+          {
+            id: purchaseMutationId, entity: "PURCHASE", entityId: invoiceId, operation: "CREATE",
+            payload: {
+              id: invoiceId, tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+              purchase: {
+                id: invoiceId, invoiceNumber: `PUR-PARTNER-ORDER-${ctx.suffix}`,
+                date: new Date().toISOString(), type: "PURCHASE", status: "CONFIRMED",
+                documentStatus: "POSTED", partnerId: supplierId, partnerType: "SUPPLIER",
+                paymentStatus: "UNPAID", subtotal: 3, totalAmount: 3, isReturn: false,
+                tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+                items: [{
+                  productId: ctx.productAId, quantity: 1, qty: 1, unitPrice: 3,
+                  unitCost: 2, total: 3, batchNumber: `PUR-PARTNER-BATCH-${ctx.suffix}`, expiryDate
+                }]
+              }
+            },
+            idempotencyKey: randomUUID(), timestamp: Date.now(), version: 1
+          },
+          {
+            id: supplierMutationId, entity: "SUPPLIER", entityId: supplierId, operation: "CREATE",
+            payload: { id: supplierId, name: `Dependency Supplier ${ctx.suffix}`, phone: "777000003", isActive: true },
+            idempotencyKey: randomUUID(), timestamp: Date.now(), version: 1
+          }
+        ]
+      }
+    });
+
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    const resultById = new Map((response.body.results || []).map((result: any) => [result.mutationId, result]));
+    expect(resultById.get(supplierMutationId)).toMatchObject({ status: "SUCCESS" });
+    expect(resultById.get(purchaseMutationId)).toMatchObject({ status: "SUCCESS" });
+  });
+
 });
 
