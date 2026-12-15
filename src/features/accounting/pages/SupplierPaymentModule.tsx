@@ -167,7 +167,7 @@ const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> =
         title="سداد مديونية مورد"
         subtitle="Paid Amount Verification Active"
         icon={<Banknote className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
         actions={<Badge variant="neutral">سند صرف نقدية</Badge>}
       />
 
