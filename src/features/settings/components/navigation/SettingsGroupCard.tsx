@@ -23,8 +23,11 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
   const GroupIcon = group.icon;
 
   return (
-    <section 
-      className="bg-white dark:bg-slate-850 border border-slate-200/90 dark:border-slate-700/80 rounded-2xl shadow-xs p-3.5 sm:p-5 transition-all w-full box-border"
+    <section
+      data-layout={isCompact ? 'flat' : 'card'}
+      className={isCompact
+        ? "w-full min-w-0 bg-transparent dark:bg-transparent border-0 rounded-none shadow-none p-0 box-border"
+        : "bg-white dark:bg-slate-850 border border-slate-200/90 dark:border-slate-700/80 rounded-2xl shadow-xs p-3.5 sm:p-5 transition-all w-full box-border"}
       aria-labelledby={`group-title-${group.id}`}
     >
       {/* Group Header Badge & Info */}
@@ -52,7 +55,7 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
       </div>
 
       {/* Vertical Grouped Cards List (1 column on mobile, responsive grid if specified) */}
-      <div className={`flex flex-col gap-2.5 w-full ${isCompact ? '' : 'sm:grid sm:grid-cols-2'}`}>
+      <div className={`flex flex-col w-full ${isCompact ? 'gap-0 divide-y divide-slate-200/70 dark:divide-slate-700/70' : 'gap-2.5 sm:grid sm:grid-cols-2'}`}>
         {items.map((item) => {
           const ItemIcon = item.icon;
           const isActive = activeSectionId === item.id;
@@ -62,13 +65,13 @@ export const SettingsGroupCard: React.FC<SettingsGroupCardProps> = ({
               key={item.id}
               onClick={() => onSelectSection(item.id)}
               whileTap={{ scale: 0.99 }}
-              className={`w-full text-right p-3.5 sm:p-4 rounded-xl border transition-all flex items-center justify-between gap-3 group cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#1E4D4D]/25 min-h-[56px]
-                ${
-                  isActive
+              className={`w-full text-right p-3.5 sm:p-4 transition-all flex items-center justify-between gap-3 group cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#1E4D4D]/25 min-h-[56px] ${
+                isCompact
+                  ? `rounded-none shadow-none border-0 bg-transparent dark:bg-transparent px-1 py-3 ${isActive ? 'text-[#1E4D4D] dark:text-emerald-400' : 'text-slate-800 dark:text-slate-100'}`
+                  : `rounded-xl border ${isActive
                     ? 'bg-[#1E4D4D]/5 dark:bg-emerald-950/20 border-[#1E4D4D] dark:border-emerald-500 shadow-xs'
-                    : 'bg-slate-50/80 dark:bg-slate-800/60 hover:bg-slate-100/90 dark:hover:bg-slate-800 border-slate-200/80 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
-                }
-              `}
+                    : 'bg-slate-50/80 dark:bg-slate-800/60 hover:bg-slate-100/90 dark:hover:bg-slate-800 border-slate-200/80 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`
+              }`}
               aria-label={`الدخول إلى قسم ${item.title}`}
             >
               {/* Right content in RTL: Icon + Title + Description */}
