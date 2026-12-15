@@ -209,3 +209,50 @@ describe('Wave 1 shared ModuleHeader UI contract', () => {
     expect(supplierPayment).toContain("../utils/partnerSearch");
   });
 });
+
+
+describe('Wave 2 shared ModuleHeader UI contract', () => {
+  const waveTwoPages = [
+    '../features/inventory/pages/InventoryModule.tsx',
+    '../features/inventory/pages/InventoryAuditModule.tsx',
+    '../features/inventory/pages/AdjustmentsArchiveModule.tsx',
+    '../features/sales/pages/SalesModule.tsx',
+    '../features/purchases/pages/PurchasesInvoice.tsx',
+    '../features/sales/pages/InvoicesArchiveModule.tsx',
+    '../features/sales/pages/InvoiceHistoryModule.tsx',
+    '../features/branches/pages/BranchesList.tsx',
+    '../features/branches/pages/BranchTransfers.tsx',
+    '../features/branches/pages/BranchReports.tsx',
+    '../features/settings/pages/HelpModule.tsx',
+  ].map((path) => ({
+    path,
+    source: readFileSync(new URL(path, import.meta.url), 'utf8'),
+  }));
+
+  it('imports and renders the shared ModuleHeader in all 11 Wave 2 pages', () => {
+    expect(waveTwoPages).toHaveLength(11);
+    for (const page of waveTwoPages) {
+      expect(page.source, page.path).toContain("from '@/components/shared/ModuleHeader'");
+      expect(page.source, page.path).toContain('<ModuleHeader');
+      expect(page.source, page.path).not.toContain('BackButton');
+      expect(page.source, page.path).not.toMatch(/className=["'][^"']*absolute[^"']*left-4[^"']*["'][^>]*>\s*<(?:ArrowRight|ChevronRight)/s);
+      expect(page.source, page.path).not.toContain('absolute top-4 left-4');
+    }
+  });
+
+  it('preserves the requested navigation, sales/purchase controls, and transfer cancellation guard contracts', () => {
+    const inventoryAudit = waveTwoPages.find(page => page.path.endsWith('/InventoryAuditModule.tsx'))?.source || '';
+    const sales = waveTwoPages.find(page => page.path.endsWith('/SalesModule.tsx'))?.source || '';
+    const purchases = waveTwoPages.find(page => page.path.endsWith('/PurchasesInvoice.tsx'))?.source || '';
+    const transfers = waveTwoPages.find(page => page.path.endsWith('/BranchTransfers.tsx'))?.source || '';
+
+    expect(inventoryAudit).toContain("from === 'dashboard' ? 'dashboard' : 'inventory'");
+    expect(sales).toContain("setHeader({...header, isReturn: !header.isReturn})");
+    expect(sales).toContain('applySalesItemMutation');
+    expect(sales).toContain('normalizeSalesInvoiceItemForEdit');
+    expect(purchases).toContain('handleSupplierSearch');
+    expect(purchases).toContain('handleAIImport');
+    expect(transfers).toContain('executeTransferCancellation');
+    expect(transfers).toContain('transferCancellationGuard');
+  });
+});
