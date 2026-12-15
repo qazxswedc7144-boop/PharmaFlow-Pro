@@ -147,3 +147,64 @@ describe('PartnersModule mobile UI regression contract', () => {
     expect(partnersSource).not.toContain('البحث في قائمة ${getPartnerLabel()}ين...');
   });
 });
+
+
+describe('Wave 1 shared ModuleHeader UI contract', () => {
+  const moduleHeaderSource = readFileSync(
+    new URL('../components/shared/ModuleHeader.tsx', import.meta.url),
+    'utf8'
+  );
+
+  const waveOnePages = [
+    '../features/backup/pages/BackupCenter.tsx',
+    '../features/organization/pages/OrganizationModule.tsx',
+    '../features/dashboard/pages/FinancialDashboard.tsx',
+    '../features/saas/pages/SaaSModule.tsx',
+    '../features/accounting/pages/AccountingModule.tsx',
+    '../features/accounting/pages/AccountManagement.tsx',
+    '../features/accounting/pages/CashboxesModule.tsx',
+    '../features/accounting/pages/VouchersModule.tsx',
+    '../features/accounting/pages/ExpensesModule.tsx',
+    '../features/accounting/pages/CustomerReceiptModule.tsx',
+    '../features/accounting/pages/SupplierPaymentModule.tsx',
+    '../features/accounting/pages/ReconciliationModule.tsx',
+  ].map((path) => ({
+    path,
+    source: readFileSync(new URL(path, import.meta.url), 'utf8'),
+  }));
+
+  it('implements the unified RTL Reports Center header and right-side back-button contract', () => {
+    expect(moduleHeaderSource).toContain('dir="rtl"');
+    expect(moduleHeaderSource).toContain('bg-white rounded-2xl p-3 shadow-2xs border border-slate-100');
+    expect(moduleHeaderSource).toContain('flex items-center justify-between gap-2');
+    expect(moduleHeaderSource).toContain('flex items-center gap-2 min-w-0');
+    expect(moduleHeaderSource).toContain("aria-label={backLabel || 'الرجوع للرئيسية'}");
+    expect(moduleHeaderSource).toContain('onClick={onBack}');
+    expect(moduleHeaderSource).toContain('<ArrowRight className="w-4 h-4" />');
+    expect(moduleHeaderSource).toContain('w-8 h-8 bg-[#064e46] text-white');
+    expect(moduleHeaderSource.indexOf('onClick={onBack}')).toBeLessThan(
+      moduleHeaderSource.indexOf('w-8 h-8 bg-[#064e46] text-white')
+    );
+    expect(moduleHeaderSource).toContain('text-sm font-bold text-slate-900 leading-relaxed truncate');
+    expect(moduleHeaderSource).toContain('flex items-center gap-2 shrink-0');
+  });
+
+  it('imports and renders ModuleHeader in all 12 Wave 1 pages without legacy absolute back buttons', () => {
+    expect(waveOnePages).toHaveLength(12);
+    for (const page of waveOnePages) {
+      expect(page.source, page.path).toContain("from '@/components/shared/ModuleHeader'");
+      expect(page.source, page.path).toContain('<ModuleHeader');
+      expect(page.source, page.path).not.toContain('absolute top-4 left-4');
+    }
+  });
+
+  it('keeps PR-15 partner search contracts in voucher and customer/supplier payment pages', () => {
+    const vouchers = waveOnePages.find(page => page.path.endsWith('/VouchersModule.tsx'))?.source || '';
+    const customerReceipt = waveOnePages.find(page => page.path.endsWith('/CustomerReceiptModule.tsx'))?.source || '';
+    const supplierPayment = waveOnePages.find(page => page.path.endsWith('/SupplierPaymentModule.tsx'))?.source || '';
+    expect(vouchers).toContain("../utils/partnerSearch");
+    expect(vouchers).toContain('partnerSearch');
+    expect(customerReceipt).toContain("../utils/partnerSearch");
+    expect(supplierPayment).toContain("../utils/partnerSearch");
+  });
+});
