@@ -31,6 +31,15 @@ describe('AdvancedReportsModule strict reporting contract', () => {
     expect(filterAdvancedReportRows(scoped, 'غير موجود')).toHaveLength(0);
   });
 
+  it('filters report rows from the first typed character', () => {
+    const rows = [
+      { tenantId: 'tenant-A', branchId: 'branch-A', name: 'Panadol' },
+      { tenantId: 'tenant-A', branchId: 'branch-A', name: 'Aspirin' }
+    ];
+    const scoped = scopeAdvancedReportRows(rows, branchScope);
+    expect(filterAdvancedReportRows(scoped, 'P')).toEqual([rows[0]]);
+  });
+
   it('allows explicitly cross-branch scope but still rejects records without branch identity', () => {
     const rows = scopeAdvancedReportRows([
       { tenantId: 'tenant-A', branchId: 'branch-A', name: 'A' },

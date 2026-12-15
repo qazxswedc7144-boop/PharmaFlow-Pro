@@ -5,6 +5,7 @@ import {
   pushSettingsDetailHistory,
   replaceSettingsDetailHistory,
   shouldShowSettingsLogout,
+  resolveSettingsBackDestination,
   SETTINGS_DETAIL_HISTORY_KEY,
   isMobileSettingsDrillDown,
 } from './settingsNavigation';
@@ -44,6 +45,13 @@ describe('Settings navigation history', () => {
   it('shows logout only on the settings card-list screen', () => {
     expect(shouldShowSettingsLogout(false)).toBe(true);
     expect(shouldShowSettingsLogout(true)).toBe(false);
+    expect(shouldShowSettingsLogout(false, true)).toBe(false);
+    expect(shouldShowSettingsLogout(true, true)).toBe(false);
+  });
+
+  it('routes the mobile back action to the card list before dashboard navigation', () => {
+    expect(resolveSettingsBackDestination(true)).toBe('list');
+    expect(resolveSettingsBackDestination(false)).toBe('dashboard');
   });
 
   it('returns from a settings detail to the list before leaving settings', () => {
