@@ -134,7 +134,7 @@ const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> =
         title="سند قبض من عميل"
         subtitle="Paid Amount Control Center"
         icon={<ArrowDownCircle className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
         actions={<Badge variant="success">سند قبض نقدية</Badge>}
       />
 
