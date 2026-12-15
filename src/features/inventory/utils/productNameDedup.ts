@@ -1,6 +1,7 @@
 export interface TenantProductNameRecord {
   id?: string; ProductID?: string; name?: string; Name?: string;
   tenantId?: string; tenant_id?: string; deletedAt?: string | null;
+  categoryName?: string; category?: string; Category?: string;
 }
 export function normalizeProductNameForDedup(value: unknown): string {
   return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')
@@ -16,6 +17,6 @@ export function findTenantProductByNormalizedName<T extends TenantProductNameRec
     const productId = String(product.id || product.ProductID || '');
     return !product.deletedAt && productTenantId === tenantId &&
       productId !== excludeProductId &&
-      normalizeProductNameForDedup(product.Name ?? product.name) === normalizedName;
+      normalizeProductNameForDedup(product.Name || product.name) === normalizedName;
   }) || null;
 }

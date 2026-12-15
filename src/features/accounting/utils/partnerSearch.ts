@@ -30,7 +30,7 @@ export function matchesPartnerId(partner: PartnerRecord, id: string | null | und
 export function matchesPartnerExactSearch(partner: PartnerRecord, query: string | null | undefined): boolean {
   if (!partner || !shouldRunAutocompleteSearch(query)) return false;
   const target = normalizePartnerSearchValue(query);
-  return [resolvePartnerDisplayName(partner),resolvePartnerId(partner),partner.Phone,partner.phone]
+  return [resolvePartnerDisplayName(partner),partner.id,partner.Customer_ID,partner.Supplier_ID,partner.Phone,partner.phone]
     .some(value => normalizePartnerSearchValue(value) === target);
 }
 export function filterPartnersForSearch<T extends Record<string, unknown>>(
@@ -43,6 +43,6 @@ export function matchesPartnerSearch(partner: PartnerRecord, query: string | nul
   if (!shouldRunAutocompleteSearch(query)) return false;
   const q=normalizePartnerSearchValue(query);
   if (!q) return false;
-  return [resolvePartnerDisplayName(partner),resolvePartnerId(partner),partner?.Phone,partner?.phone]
+  return [resolvePartnerDisplayName(partner),partner?.id,partner?.Customer_ID,partner?.Supplier_ID,partner?.Phone,partner?.phone]
     .some(value=>normalizePartnerSearchValue(value).includes(q));
 }

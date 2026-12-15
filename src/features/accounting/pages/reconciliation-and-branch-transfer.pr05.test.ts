@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { buildReconciliationItems } from '../utils/reconciliationData';
 import { executeTransferCancellation } from '../../branches/utils/transferCancellationGuard';
+import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, filterPartnersForSearch, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
+import { buildJournalEntryPrintHtml, extractCanonicalAccountCode, formatJournalReference, resolveJournalAccountName } from '../utils/journalDisplay';
 
 const readSource = (relativePath: string) =>
   readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8');
@@ -178,5 +180,60 @@ describe('PR-05 transfer cancellation execution guard', () => {
     });
     expect(modalOpen).toBe(false);
     expect(lock.current).toBeNull();
+  });
+});
+
+
+describe('PR-15 partner search compatibility', () => {
+  it('resolves legacy and canonical partner names and identifiers', () => {
+    expect(resolvePartnerDisplayName({ Customer_Name: 'عميل' })).toBe('عميل');
+    expect(resolvePartnerDisplayName({ supplier_name: 'مورد' })).toBe('مورد');
+    expect(resolvePartnerDisplayName({ name: 'Partner' })).toBe('Partner');
+    expect(resolvePartnerId({ Customer_ID: 'C-1' })).toBe('C-1');
+    expect(resolvePartnerId({ Supplier_ID: 'S-1' })).toBe('S-1');
+    expect(matchesPartnerId({ id: 'P-1', Customer_ID: 'C-1' }, 'C-1')).toBe(true);
+  });
+
+  it('matches from the first character across normalized name, all IDs, and phone', () => {
+    const partner = { Customer_Name: 'أحمد   علي', id: 'P-1', Customer_ID: 'CUS-42', Phone: '777123456' };
+    expect(matchesPartnerSearch(partner, 'أ')).toBe(true);
+    expect(matchesPartnerSearch(partner, 'cus-')).toBe(true);
+    expect(matchesPartnerSearch(partner, '777')).toBe(true);
+    expect(matchesPartnerExactSearch(partner, 'CUS-42')).toBe(true);
+    expect(matchesPartnerExactSearch(partner, 'CUS')).toBe(false);
+  });
+
+  it('shows searched zero-balance partners but defaults to positive balances when search is empty', () => {
+    const partners = [{ name: 'عميل صفر', balance: 0 }, { name: 'عميل مدين', balance: 10 }];
+    expect(filterPartnersForSearch(partners, '').map(p => p.name)).toEqual(['عميل مدين']);
+    expect(filterPartnersForSearch(partners, 'عميل صفر').map(p => p.name)).toEqual(['عميل صفر']);
+  });
+});
+
+describe('PR-15 journal display and printable voucher', () => {
+  it('strips tenant prefixes and resolves chart account names from canonical codes', () => {
+    expect(extractCanonicalAccountCode('11111111-1111::ACC-102')).toBe('ACC-102');
+    expect(resolveJournalAccountName('11111111-1111::ACC-102', [{ code: 'ACC-102', name: 'الصندوق' }])).toBe('الصندوق');
+  });
+
+  it('removes duplicated source type prefixes', () => {
+    expect(formatJournalReference('PURCHASE', 'PUR-PURCHASE-20261215-001')).toBe('PURCHASE #20261215-001');
+    expect(formatJournalReference('SALE', 'SALE-SALE-20261215-001')).toBe('SALE #20261215-001');
+  });
+
+  it('builds a standalone RTL A4 voucher with all debit and credit columns and no raw tenant IDs', () => {
+    const html = buildJournalEntryPrintHtml({
+      date: '2026-12-15', sourceType: 'SALE', sourceId: 'SALE-SALE-001', description: 'فاتورة مبيعات',
+      lines: [{ accountId: 'TENANT::ACC-102', accountName: 'الصندوق', debit: 100, credit: 0 }]
+    });
+    expect(html).toContain('@page');
+    expect(html).toContain('A4');
+    expect(html).toContain('dir="rtl"');
+    expect(html).toContain('الحساب');
+    expect(html).toContain('مدين');
+    expect(html).toContain('دائن');
+    expect(html).toContain('الإجمالي المتوازن');
+    expect(html).not.toContain('TENANT::ACC-102');
+    expect(html).not.toContain('SALE-SALE-001');
   });
 });

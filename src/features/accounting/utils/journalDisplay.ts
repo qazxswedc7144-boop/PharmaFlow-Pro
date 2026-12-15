@@ -12,7 +12,8 @@ export function resolveJournalAccountName(accountId: unknown, accounts: JournalD
   const canonical=extractCanonicalAccountCode(accountId);
   const match=accounts.find(account=>{
     const id=extractCanonicalAccountCode(account.id), code=extractCanonicalAccountCode(account.code);
-    return id===canonical || code===canonical || Boolean(code && canonical.endsWith(code));
+    const canonicalAccountCode = code && !code.startsWith('ACC-') ? 'ACC-' + code : code;
+    return id===canonical || code===canonical || canonicalAccountCode===canonical;
   });
   const name=match?.name || match?.accountName || fallbackName;
   return name && name!=='حساب محلي' ? name : 'حساب غير معروف';
