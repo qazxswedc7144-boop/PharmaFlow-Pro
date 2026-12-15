@@ -5,6 +5,7 @@ import { AuditService } from '@/services/system/AuditService';
 import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 import { DistributedSyncEngine } from '@features/sync/sync.engine';
 import { useAuthStore } from '@/store/authStore';
+import { findTenantProductByNormalizedName, normalizeProductNameForDedup } from '@features/inventory/utils/productNameDedup';
 
 describe('ProductApplicationWorkflow local commit boundary', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -114,5 +115,33 @@ describe('ProductApplicationWorkflow local commit boundary', () => {
       'IDEM-PRODUCT-2',
       { tenantId: 'TEN-1', branchId: 'BR-1' }
     );
+  });
+});
+
+
+describe('PR-15 tenant-scoped product name deduplication', () => {
+  it('normalizes Arabic alef variants, taa marbuta, alef maqsura, case and whitespace', () => {
+    expect(normalizeProductNameForDedup('  أدوية   آلام  ')).toBe(normalizeProductNameForDedup('ادويه الام'));
+    expect(normalizeProductNameForDedup('Panadol   EXTRA')).toBe('panadol extra');
+    expect(normalizeProductNameForDedup('فتى')).toBe('فتي');
+  });
+
+  it('matches only within the same tenant and excludes the edited product', () => {
+    const products = [
+      { id: 'P-1', tenantId: 'TEN-1', Name: 'أموكسيسيلين' },
+      { id: 'P-2', tenantId: 'TEN-2', Name: 'اموكسيسيلين' }
+    ];
+    expect(findTenantProductByNormalizedName(products, 'اموكسيسيلين', 'TEN-1')?.id).toBe('P-1');
+    expect(findTenantProductByNormalizedName(products, 'اموكسيسيلين', 'TEN-1', 'P-1')).toBeNull();
+    expect(findTenantProductByNormalizedName(products, 'اموكسيسيلين', 'TEN-3')).toBeNull();
+  });
+
+  it('falls back to the legacy name when the canonical Name field is blank', () => {
+    const products = [{ id: 'P-3', tenantId: 'TEN-1', Name: '   ', name: 'Panadol Extra' }];
+    expect(findTenantProductByNormalizedName(products, 'panadol extra', 'TEN-1')?.id).toBe('P-3');
+  });
+
+  it('keeps genuinely different normalized names distinct', () => {
+    expect(normalizeProductNameForDedup('Panadol')).not.toBe(normalizeProductNameForDedup('Panadol Extra'));
   });
 });

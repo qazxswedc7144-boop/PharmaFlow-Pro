@@ -10,6 +10,7 @@ import {
   Banknote, User, CheckSquare, Square, ArrowDownCircle, Calendar
 } from 'lucide-react';
 import { BackButton } from '@/components/shared/BackButton';
+import { filterPartnersForSearch, matchesPartnerId, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
 const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> = ({ onNavigate }) => {
   const { customers } = useAccounting();
@@ -26,16 +27,11 @@ const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> =
   const [isProcessing, setIsProcessing] = useState(false);
 
   const filteredCustomers = useMemo(() => {
-    if (!customerSearchTerm) return customers.filter(c => (c.balance || 0) > 0);
-    return customers.filter(c => 
-      (c.balance || 0) > 0 && 
-      ((c.Supplier_Name || '').toLowerCase().includes(customerSearchTerm.toLowerCase()) || 
-       (c.Supplier_ID || '').toLowerCase().includes(customerSearchTerm.toLowerCase()))
-    );
+    return filterPartnersForSearch(customers as any[], customerSearchTerm);
   }, [customers, customerSearchTerm]);
 
-  const selectedCustomer = useMemo(() => 
-    customers.find(c => (c.Supplier_ID || '') === selectedCustomerId),
+  const selectedCustomer = useMemo(() =>
+    customers.find(c => matchesPartnerId(c as any, selectedCustomerId)),
     [customers, selectedCustomerId]
   );
 
@@ -169,15 +165,15 @@ const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> =
                             {filteredCustomers.length > 0 ? (
                               filteredCustomers.map(c => (
                                 <button 
-                                  key={(c.Supplier_ID || '')} 
+                                  key={resolvePartnerId(c as any)} 
                                   onClick={() => {
-                                    setSelectedCustomerId((c.Supplier_ID || ''));
-                                    setCustomerSearchTerm((c.Supplier_Name || ''));
+                                    setSelectedCustomerId(resolvePartnerId(c as any));
+                                    setCustomerSearchTerm((resolvePartnerDisplayName(c as any) || ''));
                                     setShowCustomerDropdown(false);
                                   }}
                                   className="w-full p-4 text-right hover:bg-emerald-50 border-b border-slate-50 last:border-0 flex justify-between items-center group transition-colors"
                                 >
-                                  <div className="font-black text-[#1E4D4D] group-hover:text-emerald-600">{(c.Supplier_Name || '')}</div>
+                                  <div className="font-black text-[#1E4D4D] group-hover:text-emerald-600">{(resolvePartnerDisplayName(c as any) || '')}</div>
                                   <Badge variant="info">{(c.balance || 0).toLocaleString()} {currency}</Badge>
                                 </button>
                               ))

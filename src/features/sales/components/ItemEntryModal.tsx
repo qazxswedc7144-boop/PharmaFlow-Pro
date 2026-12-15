@@ -15,7 +15,7 @@ import { resolveLiveStockForProducts } from '@features/inventory/utils/resolveLi
 import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPurchaseProduct';
 import { generateEntityUuid } from '@/utils/uuid';
 import { formatProductRegistrationError } from './productRegistrationError';
-import { findExistingProductByName } from './productLookup';
+import { findTenantProductByNormalizedName } from '@features/inventory/utils/productNameDedup';
 import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 import { assessBelowCostSale, getFifoUnitCostForQuantity } from '../utils/belowCostSalePolicy';
 
@@ -148,6 +148,11 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     price: string | number,
     cat: string
   ): Promise<string> => {
+    const trustedTenantId = getCurrentUserSession()?.tenantId;
+    if (!trustedTenantId) throw new Error('لا يمكن التحقق من المؤسسة الحالية؛ تعذر حفظ الصنف.');
+    const existingProduct = findTenantProductByNormalizedName(await db.products.toArray(), name, trustedTenantId);
+    const existingProductId = String(existingProduct?.id || existingProduct?.ProductID || '').trim();
+    if (existingProductId) return existingProductId;
     const newProdId = generateEntityUuid();
     const newProd = createNewPurchaseProductRecord({
       id: newProdId,
@@ -553,7 +558,10 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     if (!manualItemName) return;
 
     // Resolve an exact-name sale product and its branch FIFO layers before finalizing.
-    const existing = await findExistingProductByName<any>(db.products, manualItemName);
+    const trustedTenantId = getCurrentUserSession()?.tenantId;
+    const existing = trustedTenantId
+      ? findTenantProductByNormalizedName(await db.products.toArray(), manualItemName, trustedTenantId)
+      : null;
     if (existing && mode === 'sale' && !selectedProductId) {
       const productId = String(existing.id || existing.ProductID || '').trim();
       if (!productId) {

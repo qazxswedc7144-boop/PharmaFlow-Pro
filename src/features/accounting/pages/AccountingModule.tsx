@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { BackButton } from '@/components/shared/BackButton';
+import { buildJournalEntryPrintHtml, extractCanonicalAccountCode, formatJournalReference, resolveJournalAccountName } from '../utils/journalDisplay';
 
 interface AccountingModuleProps {
   onNavigate?: (view: string) => void;
@@ -32,7 +33,7 @@ interface FlattenedJournalLine {
 }
 
 const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
-  const { journalEntries } = useAccounting();
+  const { journalEntries, accounts } = useAccounting();
   const { currency, formatCurrency } = useUI();
   const [searchTerm, setSearchTerm] = useState('');
   const deferredSearch = useDeferredValue(searchTerm);
@@ -68,6 +69,8 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
         
         lines.push({
           ...line,
+          accountId: extractCanonicalAccountCode(line.accountId),
+          accountName: resolveJournalAccountName(line.accountId, accounts as any, line.accountName),
           date: entry.date,
           description: entry.description || '',
           sourceId: entry.sourceId,
@@ -81,7 +84,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
     
     // Reverse for display (newest first)
     return lines.reverse();
-  }, [journalEntries]);
+  }, [journalEntries, accounts]);
 
   const filteredLines = useMemo(() => {
     let baseData = (deferredSearch.trim() || showFullArchive) ? flattenedLines : flattenedLines.slice(0, 500);
@@ -102,6 +105,27 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
     entryCount: journalEntries.length
   }), [journalEntries]);
 
+  const handlePrintSelectedEntry = () => {
+    if (!selectedEntry) return;
+    const printWindow = window.open('', '_blank', 'width=900,height=700');
+    if (!printWindow) {
+      window.alert('يرجى السماح بفتح النوافذ المنبثقة لطباعة القيد.');
+      return;
+    }
+    printWindow.document.open();
+    printWindow.document.write(buildJournalEntryPrintHtml({
+      date: new Date(selectedEntry.date).toLocaleDateString('ar-SA'),
+      sourceType: selectedEntry.sourceType,
+      sourceId: selectedEntry.sourceId,
+      description: selectedEntry.description,
+      lines: selectedEntry.lines,
+      accounts: accounts as any
+    }));
+    printWindow.document.close();
+    printWindow.focus();
+    printWindow.print();
+  };
+
   const Row = ({ index, style }: { index: number; style: React.CSSProperties }) => {
     const line = filteredLines[index];
     if (!line) return null;
@@ -121,7 +145,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
         >
           <div className="w-[16%] md:w-[15%] px-4 text-right truncate">
             <p className="text-[11px] font-black text-[#1E4D4D]">{new Date(line.date).toLocaleDateString('ar-SA')}</p>
-            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mt-0.5 truncate">#{line.sourceId}</p>
+            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mt-0.5 truncate">{formatJournalReference(line.sourceType, line.sourceId)}</p>
           </div>
 
           <div className="w-[24%] md:w-[22%] px-4 text-right truncate">
@@ -285,7 +309,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
                   </div>
                   <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100 space-y-1">
                     <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">المرجع / المصدر</p>
-                    <p className="text-sm font-black text-[#1E4D4D]">{selectedEntry.sourceType} #{selectedEntry.sourceId}</p>
+                    <p className="text-sm font-black text-[#1E4D4D]">{formatJournalReference(selectedEntry.sourceType, selectedEntry.sourceId)}</p>
                   </div>
                 </div>
 
@@ -309,8 +333,8 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
                         {selectedEntry.lines.map((l, i) => (
                           <tr key={i} className="hover:bg-slate-50/50 transition-colors">
                             <td className="py-4 px-6">
-                              <p className="font-black text-[#1E4D4D]">{l.accountName}</p>
-                              <p className="text-[10px] text-slate-400 uppercase mt-0.5">كود: {l.accountId}</p>
+                              <p className="font-black text-[#1E4D4D]">{resolveJournalAccountName(l.accountId, accounts as any, l.accountName)}</p>
+                              <p className="text-[10px] text-slate-400 uppercase mt-0.5">كود: {extractCanonicalAccountCode(l.accountId)}</p>
                             </td>
                             <td className="py-4 px-6 text-center font-black text-rose-600">
                               {l.debit > 0 ? l.debit.toLocaleString() : '-'}
@@ -339,7 +363,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
 
               <div className="p-6 border-t border-slate-100 shrink-0 flex gap-3 bg-slate-50/50">
                 <Button variant="neutral" className="flex-1 !rounded-xl" onClick={() => setSelectedEntry(null)}>إغلاق</Button>
-                <Button variant="primary" className="flex-1 !rounded-xl shadow-md" onClick={() => window.print()}>طباعة القيد</Button>
+                <Button variant="primary" className="flex-1 !rounded-xl shadow-md" onClick={handlePrintSelectedEntry}>طباعة القيد</Button>
               </div>
             </div>
           </Modal>
