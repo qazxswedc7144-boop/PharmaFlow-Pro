@@ -5,7 +5,7 @@ import {
   Building2, MapPin, Phone, SlidersHorizontal, 
   Plus, Search, Edit2, RotateCw, ArrowLeftRight, 
   Activity, UserCheck, Clock, CheckCircle2, 
-  AlertTriangle, Wifi, ShieldCheck
+  AlertTriangle, Wifi
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { Branch, BranchMetrics } from '@/types';
