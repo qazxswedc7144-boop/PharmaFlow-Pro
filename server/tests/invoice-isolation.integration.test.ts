@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 import { definePostgresHttpSuite, request } from "./helpers/postgres-http.integration.helpers.js";
+import jwt from "jsonwebtoken";
+import { getJwtSecret } from "../security/jwtSecrets.js";
 
 definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Posting", (getContext) => {
   it("prevents tenant A from reading tenant B invoice through the authenticated HTTP API", async () => {
@@ -927,6 +929,20 @@ it("scopes invoice list, count, and detail to the authenticated branch despite a
     const detail = await request(ctx, `/api/invoices/${purchase.id}`, { token: cashierToken });
     expect(detail.status).toBe(403);
     expect(detail.body.error).toBe("PERMISSION_DENIED");
+  });
+
+  it("fails closed when the authenticated JWT has no branchId claim", async () => {
+    const ctx = getContext();
+    const tokenWithoutBranch = jwt.sign({
+      userId: ctx.userAId,
+      username: ctx.usernameA,
+      role: "ADMIN",
+      tenantId: ctx.tenantAId
+    }, getJwtSecret(), { algorithm: "HS256", expiresIn: "5m" });
+
+    const listed = await request(ctx, "/api/invoices", { token: tokenWithoutBranch });
+    expect(listed.status).toBe(403);
+    expect(listed.body.error).toBe("BRANCH_PERMISSION_CONTEXT_INVALID");
   });
 
   it("fails closed when the authenticated user no longer has active-branch membership", async () => {
