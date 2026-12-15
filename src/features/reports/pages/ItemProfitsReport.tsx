@@ -166,31 +166,31 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       onPrint={() => window.print()}
     >
       {fifoStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{fifoError || 'تعذر تحميل سجل التكلفة التاريخية FIFO.'}</div>}
-      <div className="overflow-x-auto">
-        <table className="w-full text-right border-collapse zebra-table text-[11px] sm:text-xs">
+      <div className="flex-1 flex flex-col min-w-0"><div className="w-full overflow-x-auto">
+        <table className="w-full min-w-[680px] border-collapse text-right zebra-table text-[11px] sm:text-xs">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-100">
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">الصنف</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">الكمية</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">المبيعات ({currency})</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">التكلفة ({currency})</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">الربح الصافي</th>
-              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">الهامش</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right whitespace-nowrap">الصنف</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right whitespace-nowrap">الكمية</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right whitespace-nowrap">المبيعات ({currency})</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right whitespace-nowrap">التكلفة ({currency})</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right whitespace-nowrap">الربح الصافي</th>
+              <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right whitespace-nowrap">الهامش</th>
             </tr>
           </thead>
           <tbody>
             {filteredData.map((item, idx) => (
               <tr key={idx} className="border-b border-slate-50 hover:bg-slate-50/50 transition-colors">
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">{item.name}</td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">{item.qty.toLocaleString()}</td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500">{item.revenue.toLocaleString()}</td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500">{item.cost.toLocaleString()}</td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700 min-w-[160px]">{item.name}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D] whitespace-nowrap">{item.qty.toLocaleString()}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500 whitespace-nowrap">{item.revenue.toLocaleString()}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-slate-500 whitespace-nowrap">{item.cost.toLocaleString()}</td>
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 whitespace-nowrap">
                    <div className={`font-black ${item.profit >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                       {item.profit.toLocaleString()}
                    </div>
                 </td>
-                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
+                <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 whitespace-nowrap">
                   <div className="flex flex-col">
                     <span className={`text-[11px] font-black ${item.margin >= 0 ? 'text-blue-500' : 'text-red-500'}`}>
                       {item.margin.toFixed(1)}%
@@ -214,7 +214,7 @@ const ItemProfitsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
             )}
           </tbody>
         </table>
-      </div>
+      </div></div>
     </ReportPageLayout>
   );
 };

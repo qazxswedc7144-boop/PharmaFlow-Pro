@@ -124,17 +124,8 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
       onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="flex-1 flex flex-col bg-white overflow-hidden">
-        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs print:hidden">
-          <div className="w-2/12 min-w-0 text-right">التاريخ</div>
-          <div className="w-2/12 min-w-0 text-right">رقم العملية</div>
-          <div className="w-2/12 min-w-0 text-right">نوع العملية</div>
-          <div className="w-3/12 min-w-0 text-right">الحساب</div>
-          <div className="w-1/12 min-w-0 text-center">المبلغ</div>
-          <div className="w-2/12 min-w-0 text-center">الرصيد بعد العملية</div>
-        </div>
-
-      <table className="hidden print:table w-full border-collapse text-[9px]" dir="rtl">
+      <div className="flex-1 flex flex-col min-w-0 bg-white overflow-hidden">
+              <table className="hidden print:table w-full border-collapse text-[9px]" dir="rtl">
         <thead><tr>
           {["التاريخ", "رقم العملية", "نوع العملية", "الحساب", "المبلغ", "الرصيد بعد العملية"].map(header => <th key={header} className="border border-slate-400 bg-slate-100 p-1 text-right">{header}</th>)}
         </tr></thead>
@@ -149,6 +140,17 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
           </tr>
         ))}</tbody>
       </table>
+        <div className="w-full overflow-x-auto print:hidden">
+          <div className="min-w-[680px]">
+        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs print:hidden whitespace-nowrap">
+          <div className="w-2/12 min-w-0 text-right whitespace-nowrap">التاريخ</div>
+          <div className="w-2/12 min-w-0 text-right whitespace-nowrap">رقم العملية</div>
+          <div className="w-2/12 min-w-0 text-right whitespace-nowrap">نوع العملية</div>
+          <div className="w-3/12 min-w-0 text-right whitespace-nowrap">الحساب</div>
+          <div className="w-1/12 min-w-0 text-center whitespace-nowrap">المبلغ</div>
+          <div className="w-2/12 min-w-0 text-center whitespace-nowrap">الرصيد بعد العملية</div>
+        </div>
+
 
                 {filteredData.length === 0 ? (
           <div className="flex-1 flex items-center justify-center px-4 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
@@ -172,7 +174,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
                   key={index}
                   className="flex items-center text-right text-[11px] sm:text-xs px-2 sm:px-4 md:px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
                 >
-                  <div className="w-2/12 min-w-0 font-bold text-slate-500">
+                  <div className="w-2/12 min-w-0 font-bold text-slate-500 whitespace-nowrap">
                     {new Date(m.date).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' })}
                   </div>
                   <div className="w-2/12 min-w-0 text-slate-700 font-bold truncate">
@@ -187,10 +189,10 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
                   <div className="w-3/12 min-w-0 font-bold text-slate-700 truncate">
                     {m.accountName}
                   </div>
-                  <div className={`w-1/12 min-w-0 text-center font-black ${m.amount >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                  <div className={`w-1/12 min-w-0 text-center font-black whitespace-nowrap ${m.amount >= 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                     {m.amount.toLocaleString()} {currency}
                   </div>
-                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D]">
+                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D] whitespace-nowrap">
                     {m.balanceAfter.toLocaleString()} {currency}
                   </div>
                 </div>
@@ -198,6 +200,8 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
             }}
           </List>
         )}
+          </div>
+        </div>
       </div>
     </ReportPageLayout>
   );

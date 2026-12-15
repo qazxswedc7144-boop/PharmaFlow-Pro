@@ -115,28 +115,28 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       {sourceStatus === 'loading' && <div className="p-8 text-center text-slate-500">جارٍ تحميل بيانات التشغيلات ورصيد الفرع...</div>}
       {sourceStatus === 'error' && <div role="alert" className="mx-4 my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-bold text-red-700">{sourceError || 'تعذر تحميل بيانات الصلاحية.'}</div>}
       {sourceStatus === 'ready' && (
-        <div className="flex-1 flex flex-col">
-        <div className="overflow-x-auto">
-          <table className="w-full text-right zebra-table text-[11px] sm:text-xs">
+        <div className="flex-1 flex flex-col min-w-0">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[560px] border-collapse text-right zebra-table text-[11px] sm:text-xs">
             <thead className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100">
               <tr>
-                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الصنف / التشغيلة</th>
-                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">الكمية المتبقية</th>
-                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">تاريخ الانتهاء</th>
-                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right">حالة الصنف</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">الصنف / التشغيلة</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">الكمية المتبقية</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">تاريخ الانتهاء</th>
+                <th className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 text-right whitespace-nowrap">حالة الصنف</th>
               </tr>
             </thead>
             {filteredData.length > 0 && (
             <tbody className="divide-y divide-slate-50">
               {filteredData.map(item => (
                 <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700">
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-bold text-slate-700 min-w-[160px]">
                     <span>{item.name}</span>
                     {item.batchNumber && <span className="mr-2 inline-flex rounded-md bg-slate-100 px-2 py-1 text-[10px] font-mono text-slate-600">{item.batchNumber}</span>}
                   </td>
-                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D]">{item.qty} {item.unit}</td>
-                  <td className={`px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black ${item.status === 'expired' ? 'text-red-500' : item.status === 'expiring_soon' ? 'text-orange-500' : 'text-slate-500'}`}>{item.expiryDate}</td>
-                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4">
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D] whitespace-nowrap">{item.qty} {item.unit}</td>
+                  <td className={`px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black whitespace-nowrap ${item.status === 'expired' ? 'text-red-500' : item.status === 'expiring_soon' ? 'text-orange-500' : 'text-slate-500'}`}>{item.expiryDate}</td>
+                  <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 whitespace-nowrap">
                     <Badge variant={item.status === 'expired' ? 'danger' : item.status === 'expiring_soon' ? 'warning' : 'success'}>
                       {item.status === 'expired' ? 'منتهي' : item.status === 'expiring_soon' ? 'قريب الانتهاء' : 'ساري'}
                     </Badge>

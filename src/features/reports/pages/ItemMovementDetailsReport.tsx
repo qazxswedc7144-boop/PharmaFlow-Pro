@@ -197,17 +197,8 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
       onSharePDF={shareReportPDF}
       onPrint={() => window.print()}
     >
-      <div className="flex-1 flex flex-col bg-white overflow-hidden">
-        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs print:hidden">
-          <div className="w-2/12 min-w-0 text-right">التاريخ</div>
-          <div className="w-2/12 min-w-0 text-right">نوع الحركة</div>
-          <div className="w-3/12 min-w-0 text-right">الصنف</div>
-          <div className="w-2/12 min-w-0 text-center">الكمية</div>
-          <div className="w-2/12 min-w-0 text-center">الرصيد بعد الحركة</div>
-          <div className="w-1/12 min-w-0 text-right">المرجع</div>
-        </div>
-
-      <table className="hidden print:table w-full border-collapse text-[9px]" dir="rtl">
+      <div className="flex-1 flex flex-col min-w-0 bg-white overflow-hidden">
+              <table className="hidden print:table w-full border-collapse text-[9px]" dir="rtl">
         <thead><tr>
           {["التاريخ", "الحركة", "الصنف", "الكمية", "الرصيد", "المرجع"].map(header => <th key={header} className="border border-slate-400 bg-slate-100 p-1 text-right">{header}</th>)}
         </tr></thead>
@@ -222,6 +213,17 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
           </tr>
         ))}</tbody>
       </table>
+        <div className="w-full overflow-x-auto print:hidden">
+          <div className="min-w-[680px]">
+        <div className="bg-[#F8FAFA] text-slate-400 font-black text-[10px] uppercase tracking-widest border-b border-slate-100 flex px-2 sm:px-4 md:px-6 py-3 sm:py-4 text-[11px] sm:text-xs print:hidden whitespace-nowrap">
+          <div className="w-2/12 min-w-0 text-right whitespace-nowrap">التاريخ</div>
+          <div className="w-2/12 min-w-0 text-right whitespace-nowrap">نوع الحركة</div>
+          <div className="w-3/12 min-w-0 text-right whitespace-nowrap">الصنف</div>
+          <div className="w-2/12 min-w-0 text-center whitespace-nowrap">الكمية</div>
+          <div className="w-2/12 min-w-0 text-center whitespace-nowrap">الرصيد بعد الحركة</div>
+          <div className="w-1/12 min-w-0 text-right whitespace-nowrap">المرجع</div>
+        </div>
+
 
                 {filteredData.length === 0 ? (
           <div className="flex-1 flex items-center justify-center px-4 py-12 text-[11px] sm:text-xs text-center text-slate-300 font-black italic">
@@ -245,7 +247,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
                   key={index}
                   className="flex items-center text-right text-[11px] sm:text-xs px-2 sm:px-4 md:px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
                 >
-                  <div className="w-2/12 min-w-0 font-bold text-slate-500">
+                  <div className="w-2/12 min-w-0 font-bold text-slate-500 whitespace-nowrap">
                     {new Date(m.date).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' })}
                   </div>
                   <div className="w-2/12 min-w-0">
@@ -257,10 +259,10 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
                   <div className="w-3/12 min-w-0 font-bold text-slate-700 truncate">
                     {m.itemName}
                   </div>
-                  <div className={`w-2/12 min-w-0 text-center font-black ${m.qty > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
+                  <div className={`w-2/12 min-w-0 text-center font-black whitespace-nowrap ${m.qty > 0 ? 'text-emerald-600' : 'text-red-500'}`}>
                     {m.qty > 0 ? `+${m.qty}` : m.qty} {m.unit}
                   </div>
-                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D]">
+                  <div className="w-2/12 min-w-0 text-center font-black text-[#1E4D4D] whitespace-nowrap">
                     {m.balance} {m.unit}
                   </div>
                   <div className="w-1/12 min-w-0 text-slate-400 font-mono text-[10px] truncate">
@@ -271,6 +273,8 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
             }}
           </List>
         )}
+          </div>
+        </div>
       </div>
     </ReportPageLayout>
   );
