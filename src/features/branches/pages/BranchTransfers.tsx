@@ -22,7 +22,7 @@ import { BranchService } from '../services/BranchService';
 import { Branch, TransferStatus } from '@/types';
 import { useUI } from '@/contexts/AppContext';
 import { authService } from '@features/auth/services/authService';
-import { BackButton } from '@/components/shared/BackButton';
+import ModuleHeader from '@/components/shared/ModuleHeader';
 import { Modal, Button } from '@/components/shared/SharedUI';
 import { executeTransferCancellation } from '../utils/transferCancellationGuard';
 
@@ -326,30 +326,13 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
   return (
     <div dir="rtl" className="w-full space-y-6 pb-12 font-sans">
       {/* 1. Header Banner */}
-      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[28px] p-5 sm:p-6 text-white shadow-xl relative overflow-hidden w-full">
-        <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/5 rounded-full blur-2xl pointer-events-none" />
-
-        <div className="flex justify-between items-start gap-4 mb-6 relative z-10">
-          <div className="flex items-start gap-3 flex-1">
-            {onNavigate && (
-              <BackButton onClick={() => onNavigate('dashboard')} variant="emerald" />
-            )}
-            <div>
-              <h1 className="text-xl md:text-2xl font-bold text-white tracking-tight flex items-center gap-2">
-                المناقلات والتحويلات المخزنية البينية
-              </h1>
-              <p className="text-xs md:text-sm text-emerald-200/90 font-medium mt-1.5 leading-relaxed">
-                تحويل المخزون الدوائي وموازنة الإمدادات بين الفروع والمستودعات مع تدقيق كامل لطبقات المخزون
-              </p>
-            </div>
-          </div>
-          <div className="w-12 h-12 md:w-14 md:h-14 bg-emerald-500/20 border border-emerald-500/30 rounded-2xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-            <ArrowLeftRight size={26} />
-          </div>
-        </div>
-
-        {/* Action / Tabs Row */}
+      <div className="space-y-4">
+        <ModuleHeader
+          title="المناقلات والتحويلات المخزنية البينية"
+          subtitle="تحويل المخزون الدوائي وموازنة الإمدادات بين الفروع والمستودعات مع تدقيق كامل لطبقات المخزون"
+          icon={<ArrowLeftRight size={18} />}
+          onBack={() => onNavigate?.('dashboard')}
+        />
         <div className="flex flex-wrap items-center gap-3 relative z-10">
           <button
             onClick={() => setActiveTab('NEW')}
