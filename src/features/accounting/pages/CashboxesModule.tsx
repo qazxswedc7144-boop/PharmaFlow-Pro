@@ -245,7 +245,7 @@ const CashboxesModule: React.FC<CashboxesModuleProps> = ({ onNavigate }) => {
         title="إدارة الصناديق"
         subtitle="الأرصدة مستمدة من الحسابات المحاسبية المرتبطة"
         icon={<Wallet className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
+        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
         actions={(
           <div className="flex items-center gap-1.5">
             <button type="button" onClick={openTransfer} disabled={activeCashboxes.length < 2} className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#1E4D4D]/20 px-2.5 py-2 text-[10px] font-extrabold text-[#1E4D4D] disabled:cursor-not-allowed disabled:opacity-40"><ArrowLeftRight size={14} /> تحويل</button>
