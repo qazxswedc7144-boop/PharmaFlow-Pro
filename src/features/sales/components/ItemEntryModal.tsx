@@ -16,6 +16,8 @@ import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPur
 import { generateEntityUuid } from '@/utils/uuid';
 import { formatProductRegistrationError } from './productRegistrationError';
 import { findExistingProductByName } from './productLookup';
+import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
+import { assessBelowCostSale, getFifoUnitCostForQuantity } from '../utils/belowCostSalePolicy';
 
 interface ProductItem {
   id: string;
@@ -91,6 +93,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const [priceInsight, setPriceInsight] = useState<string>('');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [catalogSalePrice, setCatalogSalePrice] = useState<number | null>(null);
+  const [fifoCostLayers, setFifoCostLayers] = useState<any[]>([]);
 
   // تتبع الارتفاع المتبقي ديناميكياً للتعامل مع كيبورد الموبايل
   const [isKeyboardUp, setIsKeyboardUp] = useState<boolean>(false);
@@ -256,6 +259,14 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         return mode !== 'sale' || !getExpiryStatus(expiry).isExpired;
       });
 
+      const valuationLayers = mode === 'sale' && tenantId && branchId
+        ? activeLayers.filter((layer: any) =>
+            (layer.tenantId || layer.tenant_id) === tenantId &&
+            (layer.branchId || layer.branch_id) === branchId
+          )
+        : [];
+      setFifoCostLayers(valuationLayers);
+
       if (!preserveInitialExpiry) {
         if (activeLayers.length > 0) {
           const earliest = [...activeLayers].sort((a: any, b: any) => {
@@ -382,6 +393,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     manualPriceEditedRef.current = false;
     allowExpiryRefreshRef.current = true;
     setCatalogSalePrice(null);
+    setFifoCostLayers([]);
     setManualItemName('');
     setTempQty('');
     setTempPrice('');
@@ -402,7 +414,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   useEffect(() => {
     const currentSearchRequestId = ++searchRequestIdRef.current;
     const timer = setTimeout(async () => {
-      if (manualItemName.length <= 1) {
+      if (!shouldRunAutocompleteSearch(manualItemName)) {
         setFilteredProducts([]);
         setLiveStockByProduct({});
         return;
@@ -524,8 +536,17 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     qtyInputRef.current?.focus();
   };
 
+  const fifoUnitCost = mode === 'sale' && !isReturnMode
+    ? getFifoUnitCostForQuantity(fifoCostLayers, Number(tempQty) > 0 ? Number(tempQty) : 1)
+    : null;
+  const belowCostAssessment = assessBelowCostSale(Number(tempPrice), fifoUnitCost, canOverrideSalePrice);
+
   const handleFinalize = async () => {
     if (!manualItemName || !tempQty || !tempPrice) return;
+    if (mode === 'sale' && !isReturnMode && belowCostAssessment.requiresOverride) {
+      error(`سعر البيع أقل من تكلفة FIFO (${fifoUnitCost?.toLocaleString() ?? '—'}). يلزم امتلاك صلاحية sales.price.override لإتمام البيع.`);
+      return;
+    }
     
     // Resolve exact product names through the indexed Name/name fields (no full-table scan).
     const existing = await findExistingProductByName<any>(db.products, manualItemName);
@@ -812,6 +833,17 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   className={'w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white ' + (mode === 'sale' && !canOverrideSalePrice ? 'bg-slate-100/80 cursor-not-allowed opacity-85' : 'bg-slate-50')}
                   placeholder="0.00"
                 />
+                {mode === 'sale' && !isReturnMode && belowCostAssessment.isBelowCost && (
+                  <div role="alert" data-testid="below-cost-warning" className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2 space-y-1">
+                    <p className="text-[11px] leading-relaxed text-amber-900 font-black">تحذير: سعر البيع أقل من تكلفة المخزون وفق تقييم FIFO.</p>
+                    <p className="text-[10px] leading-relaxed text-amber-800 font-semibold">
+                      سعر البيع: {Number(tempPrice).toLocaleString()} {currency} — تكلفة FIFO: {fifoUnitCost?.toLocaleString()} {currency}
+                    </p>
+                    <p className="text-[10px] leading-relaxed text-amber-800 font-bold">
+                      {canOverrideSalePrice ? 'لديك صلاحية sales.price.override؛ يمكنك المتابعة مع بقاء التحذير ظاهراً.' : 'لا يمكن إتمام البيع بهذا السعر دون صلاحية sales.price.override.'}
+                    </p>
+                  </div>
+                )}
                 {mode === 'sale' && !canOverrideSalePrice && isEditSession && (() => {
                   const catalogPrice = catalogSalePrice ?? Number((initialData?.product as any)?.price ?? initialData?.product?.UnitPrice);
                   const currentPrice = Number(tempPrice);
