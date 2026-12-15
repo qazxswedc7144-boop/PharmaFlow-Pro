@@ -208,19 +208,39 @@ const handlePull = async (req: Request, res: Response): Promise<void> => {
   const startTime = Date.now();
   const authReq = req as AuthenticatedRequest;
   const authenticatedTenantId = authReq.user?.tenantId;
+  const authenticatedUserId = authReq.user?.userId;
+  const trustedBranchId = authReq.user?.branchId?.trim();
   if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
      res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
      return;
   }
+  if (!authenticatedUserId || !trustedBranchId) {
+    res.status(403).json({ success: false, error: "TRUSTED_BRANCH_CONTEXT_REQUIRED" });
+    return;
+  }
 
   try {
+    const [activeBranch, branchMembership] = await Promise.all([
+      prisma.branch.findFirst({
+        where: { id: trustedBranchId, tenantId: authenticatedTenantId, isActive: true },
+        select: { id: true }
+      }),
+      prisma.branchUser.findFirst({
+        where: { userId: authenticatedUserId, tenantId: authenticatedTenantId, branchId: trustedBranchId },
+        select: { userId: true }
+      })
+    ]);
+    if (!activeBranch || !branchMembership) {
+      res.status(403).json({ success: false, error: "BRANCH_MEMBERSHIP_REQUIRED" });
+      return;
+    }
     const bodyOrQuery = req.method === "GET" ? req.query : req.body;
     const pullRequest: SyncPullRequest = {
       cursor: bodyOrQuery.cursor,
       batchSize: bodyOrQuery.batchSize ? parseInt(String(bodyOrQuery.batchSize), 10) : 100,
       entities: bodyOrQuery.entities ? (Array.isArray(bodyOrQuery.entities) ? bodyOrQuery.entities : [String(bodyOrQuery.entities)]) : undefined,
       lastSyncTimestamp: bodyOrQuery.lastSyncTimestamp,
-      branchId: bodyOrQuery.branchId || (req.headers["x-branch-id"] as string) || null,
+      branchId: trustedBranchId,
       tenantId: authenticatedTenantId
     };
 
@@ -236,6 +256,11 @@ const handlePull = async (req: Request, res: Response): Promise<void> => {
     // 2. Also fetch updated products and invoices from Prisma if DB connected
     let dbProducts: any[] = [];
     let dbInvoices: any[] = [];
+    let dbCustomers: any[] = [];
+    let dbSuppliers: any[] = [];
+    let dbBranchInventory: any[] = [];
+    let dbInventoryLayers: any[] = [];
+    let dbInventoryBatches: any[] = [];
 
     if (prisma.isConnected && prisma.isConnected()) {
       const sinceTime = pullRequest.lastSyncTimestamp ? new Date(pullRequest.lastSyncTimestamp) : new Date(0);
@@ -248,6 +273,23 @@ const handlePull = async (req: Request, res: Response): Promise<void> => {
 
       dbProducts = await prisma.product.findMany({ where: productWhere, take: 50 }).catch(() => []);
       dbInvoices = await prisma.invoice.findMany({ where: invoiceWhere, take: 50 }).catch(() => []);
+
+      // Partner directories are tenant-wide; inventory projections are restricted to the trusted branch.
+      dbCustomers = await prisma.customer.findMany({ where: { tenantId: authenticatedTenantId } });
+      dbSuppliers = await prisma.supplier.findMany({ where: { tenantId: authenticatedTenantId } });
+      dbBranchInventory = await prisma.branchInventory.findMany({
+        where: { tenantId: authenticatedTenantId, branchId: trustedBranchId }
+      });
+      dbInventoryLayers = await prisma.inventoryLayer.findMany({
+        where: { tenantId: authenticatedTenantId, branchId: trustedBranchId },
+        orderBy: { createdAt: "asc" }
+      });
+      const visibleBatchIds = [...new Set(dbInventoryLayers.map((layer: any) => layer.batchId).filter(Boolean))];
+      dbInventoryBatches = visibleBatchIds.length
+        ? await prisma.inventoryBatch.findMany({
+            where: { tenantId: authenticatedTenantId, id: { in: visibleBatchIds } }
+          })
+        : [];
     }
 
     await SyncAuditService.logEvent({
@@ -275,7 +317,12 @@ const handlePull = async (req: Request, res: Response): Promise<void> => {
       changes: changelogDelta.changes,
       delta: {
         products: dbProducts,
-        invoices: dbInvoices
+        invoices: dbInvoices,
+        customers: dbCustomers,
+        suppliers: dbSuppliers,
+        branchInventory: dbBranchInventory,
+        inventoryLayers: dbInventoryLayers,
+        inventoryBatches: dbInventoryBatches
       }
     };
 

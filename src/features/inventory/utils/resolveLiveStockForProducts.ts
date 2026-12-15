@@ -70,23 +70,13 @@ export async function resolveLiveStockForProducts(
   });
 
   const tenantBatchesByProduct = new Map<string, any[]>();
-  const ownedBatchesByProduct = new Map<string, any[]>();
   batchRows.forEach((batch: any) => {
     if ((batch.tenantId || batch.tenant_id) !== tenantId) return;
-
     const productId = String(batch.productId || batch.product_id || '');
     if (!productIds.includes(productId)) return;
-
     const tenantRows = tenantBatchesByProduct.get(productId) || [];
     tenantRows.push(batch);
     tenantBatchesByProduct.set(productId, tenantRows);
-
-    const batchBranchId = batch.branchId || batch.branch_id;
-    if (!branchId || !batchBranchId || batchBranchId === branchId) {
-      const ownedRows = ownedBatchesByProduct.get(productId) || [];
-      ownedRows.push(batch);
-      ownedBatchesByProduct.set(productId, ownedRows);
-    }
   });
 
   products.forEach(product => {
@@ -94,7 +84,13 @@ export async function resolveLiveStockForProducts(
     if (!productId) return;
     const layers = scopedLayersByProduct.get(productId) || [];
     const tenantBatches = tenantBatchesByProduct.get(productId) || [];
-    const ownedBatches = ownedBatchesByProduct.get(productId) || [];
+    const layerBatchIds = new Set(layers.map((layer: any) => String(layer.batchId || layer.batch_id || '')).filter(Boolean));
+    const ownedBatches = layerBatchIds.size > 0
+      ? tenantBatches.filter((batch: any) => layerBatchIds.has(String(batch.id || batch.batchId || '')))
+      : tenantBatches.filter((batch: any) => {
+          const batchBranchId = batch.branchId || batch.branch_id;
+          return !branchId || !batchBranchId || batchBranchId === branchId;
+        });
 
     result[productId] = mode === 'sale'
       ? getSellableLayerQuantity(

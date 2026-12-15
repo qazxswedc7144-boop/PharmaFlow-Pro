@@ -92,12 +92,12 @@ export class SyncProcessorService {
       "TRANSFER:CREATE": "inventory.transfer.create",
       "TRANSFER:UPDATE": "inventory.transfer.approve",
       "TRANSFER:DELETE": "inventory.transfer.approve",
-      "CUSTOMER:CREATE": "sales.invoice.create",
-      "CUSTOMER:UPDATE": "sales.invoice.update",
-      "CUSTOMER:DELETE": "sales.invoice.delete",
-      "SUPPLIER:CREATE": "purchases.invoice.create",
-      "SUPPLIER:UPDATE": "purchases.invoice.update",
-      "SUPPLIER:DELETE": "purchases.invoice.delete",
+      "CUSTOMER:CREATE": "partners.customer.create",
+      "CUSTOMER:UPDATE": "partners.customer.update",
+      "CUSTOMER:DELETE": "partners.customer.delete",
+      "SUPPLIER:CREATE": "partners.supplier.create",
+      "SUPPLIER:UPDATE": "partners.supplier.update",
+      "SUPPLIER:DELETE": "partners.supplier.delete",
       "SETTINGS:CREATE": "settings.update",
       "SETTINGS:UPDATE": "settings.update",
       "SETTINGS:DELETE": "settings.update",
@@ -253,8 +253,15 @@ export class SyncProcessorService {
     DeviceService.touchDevice(tenantId, envelope.deviceId);
 
     const mutations = Array.isArray(envelope.mutations) ? envelope.mutations : [];
+    const dependencyPriority = (entity: string): number => {
+      const normalized = String(entity || '').toUpperCase();
+      if (normalized === 'CUSTOMER' || normalized === 'SUPPLIER') return 0;
+      if (['INVOICE', 'SALE', 'PURCHASE', 'SALES_RETURN', 'PURCHASE_RETURN'].includes(normalized)) return 1;
+      return 2;
+    };
+    const orderedMutations = [...mutations].sort((left, right) => dependencyPriority(left.entity) - dependencyPriority(right.entity));
 
-    for (const mutation of mutations) {
+    for (const mutation of orderedMutations) {
       const { id: mutationId, entity, entityId, operation, payload, idempotencyKey, version } = mutation;
 
       if (!mutationId || !entity || !idempotencyKey) {
@@ -1112,7 +1119,13 @@ export class SyncProcessorService {
       case "PAYMENT": case "VOUCHER":
         return { paymentNumber: safeData.paymentNumber || safeData.payment_number || undefined, date: safeData.date ? new Date(safeData.date) : undefined, amount: safeData.amount !== undefined ? safeData.amount : undefined, partnerId: safeData.partnerId || safeData.supplier_id || safeData.customer_id || undefined, partnerType: safeData.partnerType || (safeData.supplier_id ? "SUPPLIER" : (safeData.customer_id ? "CUSTOMER" : undefined)), paymentMethod: safeData.paymentMethod || undefined, notes: safeData.notes !== undefined ? safeData.notes : undefined, branchId: branchId, updatedAt: new Date() };
       case "CUSTOMER": case "SUPPLIER":
-        return { name: safeData.name || undefined, phone: safeData.phone || undefined, email: safeData.email || undefined, balance: safeData.balance !== undefined ? safeData.balance : undefined, updatedAt: new Date() };
+        return {
+          name: safeData.name || safeData.Customer_Name || safeData.Supplier_Name || undefined,
+          phone: safeData.phone || safeData.Phone || undefined,
+          email: safeData.email || safeData.Email || undefined,
+          isActive: safeData.isActive !== undefined ? safeData.isActive : (safeData.Is_Active !== undefined ? safeData.Is_Active : undefined),
+          updatedAt: new Date()
+        };
       default:
         return { updatedAt: new Date() };
     }
@@ -1127,7 +1140,14 @@ export class SyncProcessorService {
       case "PAYMENT": case "VOUCHER":
         return { id: entityId, paymentNumber: data.paymentNumber || data.payment_number || `PMT-${Date.now()}`, date: new Date(data.date || Date.now()), amount: data.amount || 0, partnerId: data.partnerId || data.supplier_id || data.customer_id || "", partnerType: data.partnerType || (data.supplier_id ? "SUPPLIER" : "CUSTOMER"), paymentMethod: data.paymentMethod || "CASH", notes: data.notes || null, branchId: branchId, tenantId };
       case "CUSTOMER": case "SUPPLIER":
-        return { id: entityId, name: data.name || "Entity", phone: data.phone || null, email: data.email || null, balance: data.balance || 0, tenantId };
+        return {
+          id: entityId,
+          name: data.name || data.Customer_Name || data.Supplier_Name || "Entity",
+          phone: data.phone || data.Phone || null,
+          email: data.email || data.Email || null,
+          isActive: data.isActive !== undefined ? data.isActive : (data.Is_Active !== undefined ? data.Is_Active : true),
+          tenantId
+        };
       default:
         return { id: entityId, tenantId };
     }

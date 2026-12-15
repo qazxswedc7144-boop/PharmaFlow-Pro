@@ -13,6 +13,7 @@ import { getItemEntryModalSessionKey, shouldInitializeItemEntryModal } from './i
 import { getProjectedAutocompleteStock } from '@features/inventory/utils/projectedAutocompleteStock';
 import { resolveLiveStockForProducts } from '@features/inventory/utils/resolveLiveStockForProducts';
 import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPurchaseProduct';
+import { generateEntityUuid } from '@/utils/uuid';
 import { formatProductRegistrationError } from './productRegistrationError';
 import { findExistingProductByName } from './productLookup';
 
@@ -143,7 +144,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     price: string | number,
     cat: string
   ): Promise<string> => {
-    const newProdId = 'PROD-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
+    const newProdId = generateEntityUuid();
     const newProd = createNewPurchaseProductRecord({
       id: newProdId,
       name,

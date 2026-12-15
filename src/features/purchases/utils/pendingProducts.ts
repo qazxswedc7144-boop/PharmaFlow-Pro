@@ -1,3 +1,5 @@
+import { generateEntityUuid } from '@/utils/uuid';
+
 export interface PendingManualProduct {
   id: string;
   ProductID: string;
@@ -69,7 +71,7 @@ export function collectPendingProductsForInvoice<
     }
 
     const newProductId =
-      'PROD-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
+      generateEntityUuid();
     const newProduct: PendingManualProduct = {
       id: newProductId,
       ProductID: newProductId,

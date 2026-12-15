@@ -3,6 +3,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Supplier } from '@/types';
 import { db } from '@/core/db';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
+import { generateEntityUuid } from '@/utils/uuid';
 import { useAccounting, useUI } from '@/contexts/AppContext';
 import { 
   ChevronUp, Phone, Plus, 
@@ -113,7 +114,7 @@ const SupplierManagement: React.FC<SupplierManagementProps> = ({ lang, onNavigat
     }
 
     try {
-      const id = `${partnerType === 'supplier' ? 'S' : 'C'}-${Date.now()}`;
+      const id = generateEntityUuid();
       const p: Supplier = {
         id,
         Supplier_ID: id,

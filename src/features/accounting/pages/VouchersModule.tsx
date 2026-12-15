@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { db } from '@/core/db';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
+import { generateEntityUuid } from '@/utils/uuid';
 import { voucherService } from '@features/accounting/services/voucherService';
 import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
@@ -102,9 +103,11 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
       } else {
         if (window.confirm(`الاسم \"${partnerSearch}\" غير موجود. هل تريد إضافته كـ ${vType === 'RECEIPT' ? 'عميل جديد' : 'مورد جديد'}؟`)) {
           try {
+            const partnerId = generateEntityUuid();
             const newPartner: Supplier = {
-              id: `${vType === 'RECEIPT' ? 'C' : 'S'}-${Date.now()}`,
-              Supplier_ID: `${vType === 'RECEIPT' ? 'C' : 'S'}-${Date.now()}`,
+              id: partnerId,
+              Supplier_ID: partnerId,
+              Customer_ID: partnerId,
               Supplier_Name: partnerSearch.trim(), balance: 0, openingBalance: 0,
               Is_Active: true, updated_at: new Date().toISOString(), version: 1
             };

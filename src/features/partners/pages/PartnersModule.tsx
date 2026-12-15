@@ -1,6 +1,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { db } from '@/core/db';
+import { generateEntityUuid } from '@/utils/uuid';
 import { useUI, useAccounting } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Button, Modal, Input } from '@/components/shared/SharedUI';
@@ -88,10 +89,11 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
   const handleSave = async () => {
     try {
       const isSupplierMode = activeTab === 'SUPPLIERS' || (editingPartner?.category === 'SUPPLIER');
+      const partnerId = editingPartner.id || generateEntityUuid();
       if (isSupplierMode) {
         const data = {
-          id: editingPartner.id || db.generateId('SUPP'),
-          Supplier_ID: editingPartner.id || db.generateId('SUPP'),
+          id: partnerId,
+          Supplier_ID: partnerId,
           Supplier_Name: editingPartner.name,
           Phone: editingPartner.phone || '',
           Address: editingPartner.address || '',
@@ -103,8 +105,8 @@ const PartnersModule: React.FC<PartnersModuleProps> = ({ onNavigate, subType, in
         await db.saveSupplier(data);
       } else {
         const data = {
-          id: editingPartner.id || db.generateId('CUST'),
-          Customer_ID: editingPartner.id || db.generateId('CUST'),
+          id: partnerId,
+          Customer_ID: partnerId,
           Customer_Name: editingPartner.name,
           Phone: editingPartner.phone || '',
           Address: editingPartner.address || '',
