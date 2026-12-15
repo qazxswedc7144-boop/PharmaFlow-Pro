@@ -4,6 +4,8 @@ import { db } from '@/core/db';
 import { CashFlow } from '@/types';
 import { CashFlowRepository } from '@/database/repositories/CashFlowRepository';
 import { useUI } from '@/contexts/AppContext';
+import { Wallet } from 'lucide-react';
+import { ModuleHeader } from '@/components/shared/ModuleHeader';
 
 interface ExpensesModuleProps {
   lang: 'en' | 'ar';
@@ -67,13 +69,12 @@ const ExpensesModule: React.FC<ExpensesModuleProps> = ({ lang, onNavigate }) => 
 
   return (
     <div className="p-4 md:p-8 space-y-10 animate-in fade-in duration-500" dir={isAr ? 'rtl' : 'ltr'}>
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-amber-500 text-white rounded-2xl flex items-center justify-center text-2xl shadow-lg">💸</div>
-          <h2 className="text-3xl font-black text-[#1E4D4D]">{isAr ? 'التدفق النقدي' : 'Cash Flow Manager'}</h2>
-        </div>
-        <button onClick={() => onNavigate?.('dashboard')} className="w-10 h-10 bg-white border border-slate-100 rounded-xl flex items-center justify-center text-[#1E4D4D] text-xl font-black shadow-sm hover:bg-slate-50 transition-colors">➦</button>
-      </div>
+      <ModuleHeader
+        title={isAr ? 'التدفق النقدي' : 'Cash Flow Manager'}
+        subtitle={isAr ? 'إدارة الإيرادات والمصروفات' : 'Income and expense management'}
+        icon={<Wallet className="w-4 h-4 text-emerald-300" />}
+        onBack={() => onNavigate?.('dashboard')}
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-1 bg-white rounded-[40px] p-8 border border-slate-100 shadow-sm space-y-6 h-fit sticky top-8">
