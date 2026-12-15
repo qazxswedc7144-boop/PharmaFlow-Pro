@@ -1387,8 +1387,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
       });
       await prisma.branchInventory.upsert({
         where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } },
-        create: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 4 },
-        update: { stockQuantity: 4 }
+        create: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 10 },
+        update: { stockQuantity: 10 }
       });
       await prisma.branchInventory.create({
         data: { tenantId: ctx.tenantAId, branchId: otherBranch.id, productId: ctx.productAId, stockQuantity: 90 }
@@ -1429,7 +1429,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
         expect.objectContaining({ id: supplierA.id, tenantId: ctx.tenantAId })
       ]));
       expect(pull.body.delta.branchInventory).toEqual(expect.arrayContaining([
-        expect.objectContaining({ branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 4 })
+        expect.objectContaining({ branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 10 })
       ]));
       expect(pull.body.delta.branchInventory.every((row: any) => row.branchId === ctx.branchAId)).toBe(true);
       expect(pull.body.delta.inventoryLayers).toEqual(expect.arrayContaining([
@@ -1455,8 +1455,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
       const { prisma } = await import("../database/prisma.js");
       await prisma.branchInventory.upsert({
         where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } },
-        create: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 6 },
-        update: { stockQuantity: 6 }
+        create: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, productId: ctx.productAId, stockQuantity: 10 },
+        update: { stockQuantity: 10 }
       });
       const supplierId = randomUUID();
       const invoiceId = randomUUID();
