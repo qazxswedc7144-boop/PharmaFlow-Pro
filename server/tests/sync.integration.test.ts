@@ -1493,4 +1493,4 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
       expect(resultById.get(supplierMutationId)).toMatchObject({ status: "SUCCESS" });
       expect(resultById.get(purchaseMutationId)).toMatchObject({ status: "SUCCESS" });
     });
-});
+}, { includeSyncRoutes: true });
