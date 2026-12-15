@@ -10,10 +10,17 @@ import {
 } from './AdvancedReportsModule';
 import { buildFifoCostIndex, createInvoiceItemCostResolver, readReportCollection } from '../utils/reportCalculations';
 import { isInvoiceCancelled, isInvoiceDraft, isInvoicePosted } from '../utils/invoiceStatus';
+import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 
 const branchScope = { tenantId: 'tenant-A', branchId: 'branch-A', canViewCrossBranch: false };
 
 describe('AdvancedReportsModule strict reporting contract', () => {
+  it('uses the one-character autocomplete threshold for searchable report inputs', () => {
+    expect(shouldRunAutocompleteSearch('')).toBe(false);
+    expect(shouldRunAutocompleteSearch('  ')).toBe(false);
+    expect(shouldRunAutocompleteSearch('X')).toBe(true);
+    expect(shouldRunAutocompleteSearch('دواء')).toBe(true);
+  });
   it('fails closed without tenant identity and isolates tenant and branch before search', () => {
     expect(() => scopeAdvancedReportRows([{ tenantId: 'tenant-A', branchId: 'branch-A' }], {
       tenantId: null, branchId: 'branch-A', canViewCrossBranch: false
@@ -29,6 +36,15 @@ describe('AdvancedReportsModule strict reporting contract', () => {
     expect(scoped.map(row => row.name)).toEqual(['دواء ألف']);
     expect(filterAdvancedReportRows(scoped, 'ألف')).toHaveLength(1);
     expect(filterAdvancedReportRows(scoped, 'غير موجود')).toHaveLength(0);
+  });
+
+  it('filters report rows from the first typed character', () => {
+    const rows = [
+      { tenantId: 'tenant-A', branchId: 'branch-A', name: 'Xanax' },
+      { tenantId: 'tenant-A', branchId: 'branch-A', name: 'Aspirin' }
+    ];
+    const scoped = scopeAdvancedReportRows(rows, branchScope);
+    expect(filterAdvancedReportRows(scoped, 'X')).toEqual([rows[0]]);
   });
 
   it('allows explicitly cross-branch scope but still rejects records without branch identity', () => {

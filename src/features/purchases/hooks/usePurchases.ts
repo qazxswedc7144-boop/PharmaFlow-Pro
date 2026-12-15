@@ -32,6 +32,7 @@ import { cleanupFailedPurchaseOperation } from '../utils/cleanupFailedPurchaseOp
 import { canResetAfterFailedPurchase, cleanupFailedPurchaseDrafts, getPurchaseSaveFailureMessage } from '../utils/purchaseSaveFailure';
 import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
 import { discardPurchaseDrafts } from '../utils/discardPurchaseDrafts';
+import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 
 const DRAFT_KEY = 'pharmaflow_purchase_draft';
 
@@ -97,7 +98,7 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
     const timer = setTimeout(() => {
       (async () => {
         const term = supplierSearchTerm.trim();
-        if (term.length < 2) {
+        if (!shouldRunAutocompleteSearch(term)) {
           setFilteredSuppliers([]);
           return;
         }

@@ -26,6 +26,7 @@ import { LocalSalesPricingService, type LocalSalesPricingResult } from '@feature
 import { getSalesDraftOperationKey, restoreSalesDraftItems } from '@features/sales/services/salesDraftRecovery.service';
 import { generateEntityUuid, generateTransactionUuid } from '@/utils/uuid';
 import { normalizeRole } from '@/utils/permissions';
+import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 
 const DRAFT_KEY = 'pharmaflow_sales_draft';
 
@@ -160,7 +161,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
     const timer = setTimeout(() => {
       (async () => {
         const term = customerSearchTerm.trim();
-        if (term.length < 2) {
+        if (!shouldRunAutocompleteSearch(term)) {
           setFilteredCustomers([]);
           return;
         }

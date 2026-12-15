@@ -25,8 +25,12 @@ export function isSettingsDetailHistoryState(state: unknown): boolean {
   return typeof sectionId === 'string' && sectionId.length > 0;
 }
 
-export function shouldShowSettingsLogout(isDrillDown: boolean): boolean {
-  return !isDrillDown;
+export function shouldShowSettingsLogout(isDrillDown: boolean, isMobileViewport = false): boolean {
+  return !isDrillDown && !isMobileViewport;
+}
+
+export function resolveSettingsBackDestination(isMobileDrillDown: boolean): 'list' | 'dashboard' {
+  return isMobileDrillDown ? 'list' : 'dashboard';
 }
 
 export function handleSettingsPopState(isDrillDown: boolean, returnToList: () => void): boolean {

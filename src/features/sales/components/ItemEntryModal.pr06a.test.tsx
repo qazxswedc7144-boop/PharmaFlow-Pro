@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { assessBelowCostSale, getFifoUnitCostForQuantity } from '../utils/belowCostSalePolicy';
 
 const itemModal = readFileSync(resolve(process.cwd(), 'src/features/sales/components/ItemEntryModal.tsx'), 'utf8');
 const unifiedModal = readFileSync(resolve(process.cwd(), 'src/components/shared/UnifiedModal.tsx'), 'utf8');
@@ -100,4 +101,43 @@ describe('PR-10 unregistered sales product guard and mobile modal positioning', 
     expect(salesModule).toContain("hasPermission('purchases.invoice.create')");
     expect(salesModule).toContain("onNavigateToPurchases={() => onNavigate?.('purchases')}");
   });
+});
+
+describe('below-cost sale guard and FIFO warning', () => {
+  it('blocks a below-cost sale without sales.price.override', () => {
+    expect(assessBelowCostSale(8, 10, false)).toMatchObject({
+      isBelowCost: true, requiresOverride: true, canProceed: false
+    });
+  });
+
+  it('keeps the warning visible but permits an authorized sales.price.override', () => {
+    expect(assessBelowCostSale(8, 10, true)).toMatchObject({
+      isBelowCost: true, requiresOverride: false, canProceed: true
+    });
+  });
+
+  it('does not flag a sale at or above cost or when a reliable cost is absent', () => {
+    expect(assessBelowCostSale(10, 10, false).isBelowCost).toBe(false);
+    expect(assessBelowCostSale(8, null, false).isBelowCost).toBe(false);
+  });
+
+  it('calculates requested unit cost in FIFO receipt order, independently of FEFO expiry', () => {
+    const layers = [
+      { quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01', expiryDate: '2027-12-31' },
+      { quantityRemaining: 4, unitCost: 20, createdAt: '2026-02-01', expiryDate: '2026-12-31' }
+    ];
+    expect(getFifoUnitCostForQuantity(layers, 3)).toBeCloseTo(13.333333, 5);
+    expect(getFifoUnitCostForQuantity(layers.slice(0, 1), 3)).toBeNull();
+  });
+  it('requires a selected product and completed branch-scoped FIFO lookup before a sale can be finalized', () => {
+    const finalizeStart = itemModal.indexOf('const handleFinalize = async () => {');
+    const finalizeEnd = itemModal.indexOf('const handleConfirmRegister = async () => {', finalizeStart);
+    const finalize = itemModal.slice(finalizeStart, finalizeEnd);
+    expect(finalize).toMatch(/existing && mode === 'sale' && !selectedProductId/);
+    expect(finalize).toContain('loadProductIntelligence');
+    expect(finalize).toContain('isLoadingFifoCost');
+    expect(itemModal).toContain('setIsLoadingFifoCost(true)');
+    expect(itemModal).toContain('setFifoCostLayers([])');
+  });
+
 });

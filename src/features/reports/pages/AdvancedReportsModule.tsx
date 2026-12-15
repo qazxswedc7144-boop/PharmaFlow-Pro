@@ -16,6 +16,7 @@ import {
   readReportCollection, resolveInvoiceItemProductId
 } from '../utils/reportCalculations';
 import { isInvoiceCancelled, isInvoiceDraft, isInvoicePosted } from '../utils/invoiceStatus';
+import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 
 type SectionId = 'inventory' | 'item-profits' | 'customer-profits' | 'supplier-profits' | 'account-movements' | 'purchases' | 'expiring';
 type ReportRow = Record<string, any>;
@@ -52,7 +53,7 @@ export function requireFifoData<T>(result: { status: 'ready'; data: T[] } | { st
 
 export function filterAdvancedReportRows(rows: ReportRow[], searchTerm: string): ReportRow[] {
   const query = searchTerm.trim().toLocaleLowerCase();
-  if (!query) return rows;
+  if (!shouldRunAutocompleteSearch(query)) return rows;
   return rows.filter(row => Object.values(row).some(value =>
     String(value ?? '').toLocaleLowerCase().includes(query)
   ));
