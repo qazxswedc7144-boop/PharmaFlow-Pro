@@ -127,7 +127,18 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
         { label: "صافي التغير", value: `${(totals.debit - totals.credit).toLocaleString()} ${currency}`, icon: <Wallet size={16} />, color: "bg-blue-50 text-blue-600" },
         { label: "عدد العمليات", value: filteredData.length, icon: <CreditCard size={16} />, color: "bg-purple-50 text-purple-600" }
       ]}
-      onExportExcel={() => ExportService.exportToCSV(filteredData, "AccountMovementReport")}
+      onExportExcel={() => ExportService.exportToCSV(
+        filteredData.map(m => ({
+          date: m.date,
+          ref: m.ref,
+          type: m.type,
+          description: m.description,
+          accountName: m.accountName,
+          amount: m.amount,
+          balanceAfter: m.balanceAfter
+        })),
+        "AccountMovementReport"
+      )}
       onExportPDF={() => ExportService.exportToPDFFile(
         "تقرير حركة الحسابات",
         ["التاريخ", "المرجع", "النوع", "الحساب", "المبلغ", "الرصيد"],

@@ -120,6 +120,8 @@ describe('real partner and tenant-safe account source regressions', () => {
     expect(code).toContain('resolveJournalAccountName');
     expect(code).toContain('formatJournalSourceTypeLabel');
     expect(code).toContain('extractCanonicalAccountCode');
+    expect(code).toContain('type: m.type');
+    expect(code).not.toContain('exportToCSV(filteredData,');
   });
 });
 describe('react-window RTL direction regression', () => {
