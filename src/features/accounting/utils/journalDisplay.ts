@@ -19,6 +19,7 @@ export function resolveJournalAccountName(accountId: unknown, accounts: JournalD
     const canonicalAccountCode = code && !code.startsWith('ACC-') ? 'ACC-' + code : code;
     return id===canonical || code===canonical || canonicalAccountCode===canonical;
   });
+  if (tenantPrefix && hasTenantMetadata && !match) return 'حساب غير معروف';
   const name=match?.name || match?.account_name || match?.accountName || fallbackName;
   return name && name.trim() && name.trim()!=='حساب محلي' ? name.trim() : 'حساب غير معروف';
 }
@@ -29,7 +30,7 @@ export function formatJournalSourceTypeLabel(sourceType?: unknown): string {
     RETURN_PURCHASE:'مرتجع مشتريات', PURCHASE_RETURN:'مرتجع مشتريات', PAYMENT:'سند صرف',
     VOUCHER_PAYMENT:'سند صرف', RECEIPT:'سند قبض', VOUCHER_RECEIPT:'سند قبض', MANUAL:'قيد يدوي',
     MANUAL_JOURNAL:'قيد يدوي', ADJUSTMENT:'تسوية مخزون', INVENTORY_ADJUSTMENT:'تسوية مخزون',
-    REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي'
+    REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي', AUTO_REVERSAL:'قيد عكسي', RETURN:'مرتجع مبيعات'
   };
   return labels[type] || (type ? String(sourceType) : 'قيد يدوي');
 }

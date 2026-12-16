@@ -223,7 +223,7 @@ describe('PR-15 journal display and printable voucher', () => {
     ];
     expect(resolveJournalAccountName('tenantA::ACC-201', accounts, 'حساب محلي')).toBe('موردون المؤسسة أ');
     expect(resolveJournalAccountName('tenantB::ACC-201', accounts, 'حساب محلي')).toBe('موردون المؤسسة ب');
-    expect(resolveJournalAccountName('tenantC::ACC-201', accounts, 'حساب محلي')).toBe('حساب غير معروف');
+    expect(resolveJournalAccountName('tenantC::ACC-201', accounts, 'اسم حساب أجنبي')).toBe('حساب غير معروف');
   });
   it('localizes all supported source types in Arabic', () => {
     const labels: Record<string, string> = {
@@ -231,7 +231,7 @@ describe('PR-15 journal display and printable voucher', () => {
       RETURN_PURCHASE:'مرتجع مشتريات', PURCHASE_RETURN:'مرتجع مشتريات', PAYMENT:'سند صرف',
       VOUCHER_PAYMENT:'سند صرف', RECEIPT:'سند قبض', VOUCHER_RECEIPT:'سند قبض', MANUAL:'قيد يدوي',
       MANUAL_JOURNAL:'قيد يدوي', ADJUSTMENT:'تسوية مخزون', INVENTORY_ADJUSTMENT:'تسوية مخزون',
-      REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي'
+      REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي', AUTO_REVERSAL:'قيد عكسي', RETURN:'مرتجع مبيعات'
     };
     Object.entries(labels).forEach(([type, label]) => expect(formatJournalSourceTypeLabel(type)).toBe(label));
   });

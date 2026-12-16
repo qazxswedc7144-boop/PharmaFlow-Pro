@@ -801,11 +801,12 @@ export class AccountingEngine {
     const safeAccId = accountId || 'ACC-GENERIC';
     const activeTenantId = getCurrentUserSession()?.tenantId;
     let resolvedAccountName: string | undefined;
-    if (tenantId && activeTenantId === tenantId) {
+    const lookupTenantId = tenantId || activeTenantId;
+    if (lookupTenantId && activeTenantId === lookupTenantId) {
       const tenantAccounts = await db.getAccounts();
       const canonicalId = safeAccId.includes('::') ? safeAccId.slice(safeAccId.lastIndexOf('::') + 2) : safeAccId;
       const account = tenantAccounts.find((candidate: any) =>
-        candidate?.tenantId === tenantId &&
+        candidate?.tenantId === lookupTenantId &&
         (candidate.id === safeAccId || candidate.id === canonicalId ||
           candidate.code === canonicalId || (candidate.code && `ACC-${candidate.code}` === canonicalId))
       );
