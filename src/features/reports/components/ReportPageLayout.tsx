@@ -1,4 +1,4 @@
-import { formatDateTimeEN } from '@/utils/dateFormat';
+import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
@@ -319,7 +319,7 @@ export default function ReportPageLayout({
         </div>
         <h3 className="text-base font-bold">{title}</h3>
         <div className="flex flex-wrap justify-between gap-2 text-xs mt-1">
-          <span>الفترة: {fromDate || "—"} إلى {toDate || "—"}</span>
+          <span>الفترة: {fromDate ? formatDateEN(fromDate) : "—"} إلى {toDate ? formatDateEN(toDate) : "—"}</span>
           <span>الفرع: {printBranchName || branchScope.branchId || "—"}</span>
           <span>وقت الطباعة: {formatDateTimeEN(new Date())}</span>
         </div>
