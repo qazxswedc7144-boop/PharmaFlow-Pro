@@ -351,7 +351,8 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         const paymentMethodTerms = /cash|نقد/i.test(rawPaymentMethod) ? 'نقدي نقداً نقدا cash' : /credit|آجل|اجل/i.test(rawPaymentMethod) ? 'آجل credit' : rawPaymentMethod;
         const paymentStatusTerms = isUnpaid ? 'غير مسدد غير مسددة unpaid' : 'مسدد مسددة paid';
         const searchableText = [invId, partner, amount, formattedAmount, itemNames, documentTerms, returnTerms, paymentMethodTerms, paymentStatusTerms].join(' ').toLocaleLowerCase();
-        return searchableText.includes(term);
+        if (lockedScope) return searchableText.includes(term);
+        return String(invId).toLowerCase().includes(term) || partner.toLowerCase().includes(term) || amount.includes(term) || formattedAmount.includes(term) || itemNames.toLowerCase().includes(term);
       });
     }
 
@@ -1060,7 +1061,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         maxWidth={lockedScope ? 'sm:max-w-sm' : 'sm:max-w-md'}
         positionClass="items-center"
       >
-        <div className="max-h-[80dvh] overflow-y-auto space-y-4 py-2" dir="rtl">
+        <div className={lockedScope ? "max-h-[80dvh] overflow-y-auto space-y-4 py-2" : "space-y-4 py-2"} dir="rtl">
           <div className="space-y-2">
             <p className="text-xs font-black text-slate-600">أساس البحث بالتاريخ</p>
             <div className="grid grid-cols-2 gap-2">
