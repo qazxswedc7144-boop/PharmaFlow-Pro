@@ -210,7 +210,7 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
             No Adjustments Found
           </div>
         ) : (
-          <List
+          <List direction="rtl"
             height={Math.min(500, Math.max(200, filteredAdjustments.length * 75))}
             itemCount={filteredAdjustments.length}
             itemSize={75}
