@@ -96,6 +96,17 @@ describe("report print document", () => {
     expect(html).toContain('colspan="2"');
     expect(html).toContain("<thead>");
   });
+  it('escapes optional pharmacy metadata and prints a footer row in the HTML report', async () => {
+    vi.mocked(db.getSetting).mockResolvedValue({ pharmacyName: 'Default Pharmacy' } as any);
+    const html = await buildReportPrintHtml('Report', ['Name', 'Amount'], [['Item', 10]], 'report', {
+      pharmacyName: '<Trusted Pharmacy>', printedAt: '2026/12/17 10:15', footerRow: ['Total', '10']
+    });
+    expect(html).toContain('&lt;Trusted Pharmacy&gt;');
+    expect(html).toContain('2026/12/17 10:15');
+    expect(html).toContain('<tfoot><tr>');
+    expect(html).toContain('<td>Total</td><td>10</td>');
+  });
+
 });
 
 function stubDownloadEnvironment() {
