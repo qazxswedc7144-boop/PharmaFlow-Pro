@@ -452,13 +452,13 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     });
     const currencyTotals = new Map<string, number>();
     filteredInvoices.forEach(inv => {
-      const code = String(inv.currencyCode || inv.currency_code || inv.currency || currency || 'N/A').toUpperCase();
+      const code = String(inv.currencyCode || inv.currency_code || inv.CurrencyCode || inv.currency || inv.Currency || 'N/A').toUpperCase();
       currencyTotals.set(code, (currencyTotals.get(code) || 0) + getInvoiceTotal(inv));
     });
     const formatAmount = (amount: number, code: string) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${code}`;
     const pdfRows = records.map((record, index) => {
       const inv = filteredInvoices[index];
-      const code = String(inv?.currencyCode || inv?.currency_code || inv?.currency || currency || 'N/A').toUpperCase();
+      const code = String(inv?.currencyCode || inv?.currency_code || inv?.CurrencyCode || inv?.currency || inv?.Currency || 'N/A').toUpperCase();
       return columns.map(column => column === 'المبلغ'
         ? formatAmount(Number((record as Record<string, unknown>)['المبلغ'] || 0), code)
         : (record as Record<string, unknown>)[column]);
