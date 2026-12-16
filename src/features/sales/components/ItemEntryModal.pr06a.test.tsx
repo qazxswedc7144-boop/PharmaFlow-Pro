@@ -2,9 +2,35 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { assessBelowCostSale, getFifoUnitCostForQuantity } from '../utils/belowCostSalePolicy';
+import { FIFOEngine } from '@features/inventory/services/fifoEngine';
 
 const itemModal = readFileSync(resolve(process.cwd(), 'src/features/sales/components/ItemEntryModal.tsx'), 'utf8');
+const fifoEngine = readFileSync(resolve(process.cwd(), 'src/features/inventory/services/fifoEngine.ts'), 'utf8');
+const unifiedInventoryEngine = readFileSync(resolve(process.cwd(), 'src/features/inventory/services/UnifiedInventoryMutationEngine.ts'), 'utf8');
+const salesWorkflow = readFileSync(resolve(process.cwd(), 'src/features/sales/workflows/SalesWorkflow.ts'), 'utf8');
 const unifiedModal = readFileSync(resolve(process.cwd(), 'src/components/shared/UnifiedModal.tsx'), 'utf8');
+
+describe('FIFO branch ownership and below-cost warning contracts', () => {
+  it('persists trusted branch ownership on new FIFO purchase layers', () => {
+    expect(fifoEngine).toContain('branch_id: branchId');
+    expect(fifoEngine).toContain('branchId: branchId');
+    expect(unifiedInventoryEngine).toContain('batchNumber ?? null, branchId ?? null');
+  });
+
+  it('passes the trusted branch into FIFO consumption and requires purchase proof for legacy layers', () => {
+    expect(unifiedInventoryEngine).toContain('tenantId, tx, branchId');
+    expect(fifoEngine).toContain("tx.storeNames");
+    expect(fifoEngine).toContain("tx.table('purchases')");
+    expect(fifoEngine).toContain('purchase?.branchId === branchId || purchase?.branch_id === branchId');
+    expect(salesWorkflow).toContain("'sales', 'purchases', 'settings'");
+  });
+
+  it('uses branch-proven valuation layers while retaining the warning and fail-closed save gate', () => {
+    expect(itemModal).toContain('selectValuationLayersForBranch(activeLayers, purchases, tenantId, branchId)');
+    expect(itemModal).toContain('data-testid="below-cost-warning"');
+    expect(itemModal).toContain('belowCostAssessment.requiresOverride');
+  });
+});
 
 describe('PR-06A ItemEntryModal and UnifiedModal contracts', () => {
   it('defaults sale price override to fail-closed and exposes an explicit permission prop', () => {
@@ -53,6 +79,23 @@ describe('PR-06A ItemEntryModal and UnifiedModal contracts', () => {
   });
 });
 
+
+function makeBranchFifoTable(initial: any[] = []) {
+  const rows = initial.map(row => ({ ...row }));
+  return {
+    rows,
+    toArray: async () => rows,
+    add: async (row: any) => { rows.push({ ...row }); },
+    filter: (predicate: (row: any) => boolean) => ({ toArray: async () => rows.filter(predicate) }),
+    update: async (id: string, patch: any) => {
+      const row = rows.find(item => item.id === id);
+      if (!row) return 0;
+      Object.assign(row, patch);
+      return 1;
+    },
+    bulkAdd: async (items: any[]) => { rows.push(...items); }
+  };
+}
 
 const salesModule = readFileSync(resolve(process.cwd(), 'src/features/sales/pages/SalesModule.tsx'), 'utf8');
 
@@ -140,4 +183,74 @@ describe('below-cost sale guard and FIFO warning', () => {
     expect(itemModal).toContain('setFifoCostLayers([])');
   });
 
+});
+
+describe('FIFOEngine branch-scoped consumption behavior', () => {
+  it('keeps the 1,200 sale below the 1,500 FIFO cost blocked without override and warns when overridden', () => {
+    expect(assessBelowCostSale(1200, 1500, false)).toMatchObject({
+      isBelowCost: true, requiresOverride: true, canProceed: false
+    });
+    expect(assessBelowCostSale(1200, 1500, true)).toMatchObject({
+      isBelowCost: true, requiresOverride: false, canProceed: true
+    });
+  });
+
+  it('persists both branch field aliases on a newly received FIFO layer', async () => {
+    const layers = makeBranchFifoTable();
+    const tx = { table: (name: string) => {
+      if (name !== 'inventory_layers') throw new Error('unexpected table');
+      return layers;
+    } };
+    await FIFOEngine.addPurchaseLayer('product-a', 2, 1500, 'purchase-a', 'tenant-a', tx, '2099-12-31', 'batch-a', 'branch-a');
+    expect(layers.rows[0]).toMatchObject({
+      tenantId: 'tenant-a', tenant_id: 'tenant-a',
+      branchId: 'branch-a', branch_id: 'branch-a',
+      reference_id: 'purchase-a', purchase_id: 'purchase-a'
+    });
+  });
+
+  it('consumes only current-branch tagged layers and legacy layers proven by the same-branch purchase', async () => {
+    const layers = makeBranchFifoTable([
+      { id: 'tagged-a', item_id: 'product-a', quantity_remaining: 1, quantity_initial: 1, unit_cost: 10, expiry_date: '2099-12-31', created_at: '2026-01-01', tenantId: 'tenant-a', branchId: 'branch-a' },
+      { id: 'legacy-a', item_id: 'product-a', quantity_remaining: 1, quantity_initial: 1, unit_cost: 20, expiry_date: '2099-12-31', created_at: '2026-01-02', tenantId: 'tenant-a', reference_id: 'purchase-a' },
+      { id: 'other-branch', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 30, expiry_date: '2099-12-31', created_at: '2026-01-03', tenantId: 'tenant-a', branchId: 'branch-b' },
+      { id: 'unverified', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 40, expiry_date: '2099-12-31', created_at: '2026-01-04', tenantId: 'tenant-a', reference_id: 'missing-purchase' },
+      { id: 'other-tenant', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 50, expiry_date: '2099-12-31', created_at: '2026-01-05', tenantId: 'tenant-b', branchId: 'branch-a' },
+      { id: 'conflicting-tenant-aliases', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 60, expiry_date: '2099-12-31', created_at: '2026-01-06', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a' }
+    ]);
+    const logs = makeBranchFifoTable();
+    const purchases = makeBranchFifoTable([
+      { id: 'purchase-a', tenantId: 'tenant-a', branchId: 'branch-a' }
+    ]);
+    const tx = {
+      storeNames: ['inventory_layers', 'fifo_consumption_log', 'purchases'],
+      table: (name: string) => name === 'inventory_layers' ? layers : name === 'fifo_consumption_log' ? logs : purchases
+    };
+
+    await expect(FIFOEngine.consumeFIFO('sale-a', 'product-a', 2, 'tenant-a', tx, 'branch-a'))
+      .resolves.toMatchObject({ totalCost: 30, unitCost: 15 });
+    expect(layers.rows.find(row => row.id === 'tagged-a')?.quantity_remaining).toBe(0);
+    expect(layers.rows.find(row => row.id === 'legacy-a')?.quantity_remaining).toBe(0);
+    expect(layers.rows.find(row => row.id === 'other-branch')?.quantity_remaining).toBe(5);
+    expect(layers.rows.find(row => row.id === 'unverified')?.quantity_remaining).toBe(5);
+    expect(layers.rows.find(row => row.id === 'other-tenant')?.quantity_remaining).toBe(5);
+    expect(layers.rows.find(row => row.id === 'conflicting-tenant-aliases')?.quantity_remaining).toBe(5);
+    expect(logs.rows).toHaveLength(2);
+    expect(logs.rows.every(row => row.branchId === 'branch-a' && row.branch_id === 'branch-a')).toBe(true);
+  });
+
+  it('fails closed when a legacy layer needs purchase proof but purchases is outside the transaction', async () => {
+    const layers = makeBranchFifoTable([
+      { id: 'legacy', item_id: 'product-a', quantity_remaining: 1, quantity_initial: 1, unit_cost: 10, expiry_date: '2099-12-31', created_at: '2026-01-01', tenantId: 'tenant-a', reference_id: 'purchase-a' }
+    ]);
+    const logs = makeBranchFifoTable();
+    const tx = {
+      storeNames: ['inventory_layers', 'fifo_consumption_log'],
+      table: (name: string) => name === 'inventory_layers' ? layers : logs
+    };
+    await expect(FIFOEngine.consumeFIFO('sale-a', 'product-a', 1, 'tenant-a', tx, 'branch-a'))
+      .rejects.toThrow(/purchases.*transaction/i);
+    expect(layers.rows[0].quantity_remaining).toBe(1);
+    expect(logs.rows).toHaveLength(0);
+  });
 });

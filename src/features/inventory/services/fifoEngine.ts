@@ -1,4 +1,5 @@
 
+import Dexie from 'dexie';
 import { db } from '@/core/db';
 import { Sale, Purchase, UnifiedInvoice } from '@/types';
 import { WorkerClient } from '@features/workers/worker.client';
@@ -24,7 +25,7 @@ export class FIFOEngine {
   /**
    * ON PURCHASE: Create new layer directly in inventory_layers
    */
-  static async addPurchaseLayer(item_id: string, quantity: number, unit_cost: number, reference_id: string, tenantId?: string, tx?: any, expiryDate?: string | null, batchNumber?: string | null): Promise<void> {
+  static async addPurchaseLayer(item_id: string, quantity: number, unit_cost: number, reference_id: string, tenantId?: string, tx?: any, expiryDate?: string | null, batchNumber?: string | null, branchId?: string | null): Promise<void> {
     if (tx && typeof tx.table !== 'function') throw new Error('INVALID_FIFO_TRANSACTION');
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw new Error('FIFO_INVALID_LAYER_QUANTITY: Layer quantity must be finite and greater than zero.');
@@ -48,24 +49,39 @@ export class FIFOEngine {
       batch_number: batchNumber && batchNumber.trim() ? batchNumber : null,
       created_at: new Date().toISOString(),
       lastModified: new Date().toISOString(),
-      ...(tenantId ? { tenant_id: tenantId, tenantId } : {})
+      ...(tenantId ? { tenant_id: tenantId, tenantId } : {}),
+      ...(branchId ? { branch_id: branchId, branchId: branchId } : {})
     });
   }
 
   /**
    * FIFO CONSUMPTION directly on inventory_layers and logging to fifo_consumption_log
    */
-  static async consumeFIFO(sale_id: string, item_id: string, quantity: number, tenantId?: string, tx?: any): Promise<{ totalCost: number, unitCost: number }> {
+  static async consumeFIFO(sale_id: string, item_id: string, quantity: number, tenantId?: string, tx?: any, branchId?: string): Promise<{ totalCost: number, unitCost: number }> {
     if (tx && typeof tx.table !== 'function') throw new Error('INVALID_FIFO_TRANSACTION');
     const inventoryLayers = tx ? tx.table('inventory_layers') : db.inventory_layers;
     const consumptionLogTable = tx ? tx.table('fifo_consumption_log') : db.fifo_consumption_log;
+    if (branchId && (!tenantId || !branchId.trim() || !tenantId.trim() || tenantId === '*' || branchId === '*')) {
+      throw new Error('FAIL_CLOSED: FIFO branch consumption requires trusted tenant and branch context.');
+    }
     const absQty = Math.abs(quantity);
-    const layers = await inventoryLayers
+    const candidateLayers = await inventoryLayers
       .filter((l: any) => {
         const match = (l.item_id === item_id || l.product_id === item_id) && Number(l.quantity_remaining || 0) > 0;
         if (!match) return false;
-        if (tenantId && l.tenant_id && l.tenant_id !== tenantId) return false;
-        if (tenantId && l.tenantId && l.tenantId !== tenantId) return false;
+        if (branchId) {
+          const camelTenant = typeof l.tenantId === 'string' && l.tenantId.trim() ? l.tenantId.trim() : null;
+          const snakeTenant = typeof l.tenant_id === 'string' && l.tenant_id.trim() ? l.tenant_id.trim() : null;
+          if ((!camelTenant && !snakeTenant) || (camelTenant && camelTenant !== tenantId) || (snakeTenant && snakeTenant !== tenantId)) return false;
+          const camelBranch = typeof l.branchId === 'string' && l.branchId.trim() ? l.branchId.trim() : null;
+          const snakeBranch = typeof l.branch_id === 'string' && l.branch_id.trim() ? l.branch_id.trim() : null;
+          if (camelBranch || snakeBranch) {
+            if ((camelBranch && camelBranch !== branchId) || (snakeBranch && snakeBranch !== branchId)) return false;
+          }
+        } else {
+          if (tenantId && l.tenant_id && l.tenant_id !== tenantId) return false;
+          if (tenantId && l.tenantId && l.tenantId !== tenantId) return false;
+        }
         const expiryValue = l.expiry_date ?? l.expiryDate;
         if (expiryValue !== null && expiryValue !== undefined && expiryValue !== '') {
           const expiryTime = new Date(expiryValue).getTime();
@@ -74,6 +90,54 @@ export class FIFOEngine {
         return true;
       })
       .toArray();
+
+    let layers = candidateLayers;
+    if (branchId) {
+      const legacyCandidates = candidateLayers.filter((layer: any) =>
+        !(typeof layer.branchId === 'string' && layer.branchId.trim()) &&
+        !(typeof layer.branch_id === 'string' && layer.branch_id.trim())
+      );
+      let purchases: any[] = [];
+      if (legacyCandidates.length > 0) {
+        if (tx) {
+          const transactionTables = Array.isArray(tx.storeNames) ? tx.storeNames : [];
+          if (!transactionTables.includes('purchases')) {
+            throw new Dexie.NotFoundError("The 'purchases' table is not included in the active FIFO transaction.");
+          }
+          purchases = await tx.table('purchases').toArray();
+        } else {
+          purchases = await db.purchases.toArray();
+        }
+      }
+      const ownedLegacyIds = new Set<string>();
+      for (const layer of legacyCandidates) {
+        const camelTenant = typeof layer.tenantId === 'string' && layer.tenantId.trim() ? layer.tenantId.trim() : null;
+        const snakeTenant = typeof layer.tenant_id === 'string' && layer.tenant_id.trim() ? layer.tenant_id.trim() : null;
+        if ((!camelTenant && !snakeTenant) || (camelTenant && camelTenant !== tenantId) || (snakeTenant && snakeTenant !== tenantId)) continue;
+        const refs = [layer.purchase_id, layer.reference_id]
+          .filter((value: unknown) => typeof value === 'string' && value.trim())
+          .map((value: string) => value.trim());
+        if (!refs.length) continue;
+        const proven = refs.every((ref: string) => {
+          const purchase = purchases.find((candidate: any) =>
+            typeof candidate?.id === 'string' && candidate.id.trim() === ref
+          );
+          return Boolean(purchase) &&
+            (purchase?.tenantId === tenantId || purchase?.tenant_id === tenantId) &&
+            (!purchase?.tenantId || purchase.tenantId === tenantId) &&
+            (!purchase?.tenant_id || purchase.tenant_id === tenantId) &&
+            (purchase?.branchId === branchId || purchase?.branch_id === branchId) &&
+            (!purchase?.branchId || purchase.branchId === branchId) &&
+            (!purchase?.branch_id || purchase.branch_id === branchId);
+        });
+        if (proven) ownedLegacyIds.add(String(layer.id));
+      }
+      layers = candidateLayers.filter((layer: any) => {
+        const tagged = (typeof layer.branchId === 'string' && layer.branchId.trim()) ||
+          (typeof layer.branch_id === 'string' && layer.branch_id.trim());
+        return tagged || ownedLegacyIds.has(String(layer.id));
+      });
+    }
 
     // FEFO: known valid expiry dates first; missing expiry dates are sellable but NULLS LAST.
     // FIFO creation time is the deterministic tie-breaker for equal/missing expiry dates.
@@ -125,7 +189,8 @@ export class FIFOEngine {
         unit_cost: layerCost,
         unit_cost_currency: 'BASE',
         created_at: new Date().toISOString(),
-        ...(tenantId ? { tenant_id: tenantId, tenantId } : {})
+        ...(tenantId ? { tenant_id: tenantId, tenantId } : {}),
+        ...(branchId ? { branch_id: branchId, branchId: branchId } : {})
       });
     }
 

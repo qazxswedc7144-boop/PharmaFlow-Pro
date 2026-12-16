@@ -17,7 +17,7 @@ import { generateEntityUuid } from '@/utils/uuid';
 import { formatProductRegistrationError } from './productRegistrationError';
 import { findTenantProductByNormalizedName } from '@features/inventory/utils/productNameDedup';
 import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
-import { assessBelowCostSale, getFifoUnitCostForQuantity } from '../utils/belowCostSalePolicy';
+import { assessBelowCostSale, getFifoUnitCostForQuantity, selectValuationLayersForBranch } from '../utils/belowCostSalePolicy';
 
 interface ProductItem {
   id: string;
@@ -253,6 +253,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         db.inventory_layers.where('productId').equals(prodId).toArray()
       ]);
       const { tenantId, branchId } = getCurrentUserSession();
+      const purchases = mode === 'sale' && tenantId && branchId ? await db.purchases.toArray() : [];
       const seenLayers = new Map<string, any>();
       [...itemIdLayers, ...productIdLayers].forEach((layer: any) => {
         const layerBranchId = layer.branchId || layer.branch_id;
@@ -270,10 +271,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       });
 
       const valuationLayers = mode === 'sale' && tenantId && branchId
-        ? activeLayers.filter((layer: any) =>
-            (layer.tenantId || layer.tenant_id) === tenantId &&
-            (layer.branchId || layer.branch_id) === branchId
-          )
+        ? selectValuationLayersForBranch(activeLayers, purchases, tenantId, branchId)
         : [];
       setFifoCostLayers(valuationLayers);
       setIsLoadingFifoCost(false);
