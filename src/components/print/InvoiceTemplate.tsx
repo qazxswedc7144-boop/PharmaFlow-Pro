@@ -1,3 +1,4 @@
+import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
 import React from 'react';
 import { sanitizeHTML } from '@/services/print/sanitizeHTML';
 import { CurrencyService } from '@/services/localization/CurrencyService';
@@ -42,13 +43,7 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({
   }
 }) => {
   const refId = data.SaleID || data.invoiceId || data.purchase_id || data.id || 'N/A';
-  const displayDate = new Date(data.date || data.Date || data.timestamp || Date.now()).toLocaleDateString('ar-AE', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  const displayDate = formatDateTimeEN(data.date || data.Date || data.timestamp || Date.now());
   
   const finalItems: InvoiceItem[] = propItems || data.items || [];
   const total = Number(data.finalTotal || data.totalAmount || data.amount || 0);
