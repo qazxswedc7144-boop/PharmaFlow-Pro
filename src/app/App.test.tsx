@@ -211,12 +211,19 @@ describe('Wave 1 shared ModuleHeader UI contract', () => {
 });
 
 describe('Wave 2 shared ModuleHeader UI contract', () => {
+  const salesInvoiceSource = readFileSync(
+    new URL('../features/sales/pages/SalesModule.tsx', import.meta.url),
+    'utf8'
+  );
+  const purchasesInvoiceSource = readFileSync(
+    new URL('../features/purchases/pages/PurchasesInvoice.tsx', import.meta.url),
+    'utf8'
+  );
+
   const waveTwoPages = [
     '../features/inventory/pages/InventoryModule.tsx',
     '../features/inventory/pages/InventoryAuditModule.tsx',
     '../features/inventory/pages/AdjustmentsArchiveModule.tsx',
-    '../features/sales/pages/SalesModule.tsx',
-    '../features/purchases/pages/PurchasesInvoice.tsx',
     '../features/sales/pages/InvoicesArchiveModule.tsx',
     '../features/sales/pages/InvoiceHistoryModule.tsx',
     '../features/branches/pages/BranchesList.tsx',
@@ -228,8 +235,8 @@ describe('Wave 2 shared ModuleHeader UI contract', () => {
     source: readFileSync(new URL(path, import.meta.url), 'utf8'),
   }));
 
-  it('imports and renders the shared ModuleHeader in all 11 Wave 2 pages', () => {
-    expect(waveTwoPages).toHaveLength(11);
+  it('imports and renders the shared ModuleHeader in all 9 non-invoice Wave 2 pages', () => {
+    expect(waveTwoPages).toHaveLength(9);
     for (const page of waveTwoPages) {
       expect(page.source, page.path).toContain("from '@/components/shared/ModuleHeader'");
       expect(page.source, page.path).toContain('<ModuleHeader');
@@ -239,19 +246,35 @@ describe('Wave 2 shared ModuleHeader UI contract', () => {
     }
   });
 
-  it('preserves the requested navigation, sales/purchase controls, and transfer cancellation guard contracts', () => {
+  it('preserves navigation, sales/purchase controls, and transfer cancellation guard contracts', () => {
     const inventoryAudit = waveTwoPages.find(page => page.path.endsWith('/InventoryAuditModule.tsx'))?.source || '';
-    const sales = waveTwoPages.find(page => page.path.endsWith('/SalesModule.tsx'))?.source || '';
-    const purchases = waveTwoPages.find(page => page.path.endsWith('/PurchasesInvoice.tsx'))?.source || '';
     const transfers = waveTwoPages.find(page => page.path.endsWith('/BranchTransfers.tsx'))?.source || '';
 
     expect(inventoryAudit).toContain("from === 'dashboard' ? 'dashboard' : 'inventory'");
-    expect(sales).toContain("setHeader({...header, isReturn: !header.isReturn})");
-    expect(sales).toContain('applySalesItemMutation');
-    expect(sales).toContain('normalizeSalesInvoiceItemForEdit');
-    expect(purchases).toContain('handleSupplierSearch');
-    expect(purchases).toContain('handleAIImport');
+    expect(salesInvoiceSource).toContain("setHeader({...header, isReturn: !header.isReturn})");
+    expect(salesInvoiceSource).toContain('applySalesItemMutation');
+    expect(salesInvoiceSource).toContain('normalizeSalesInvoiceItemForEdit');
+    expect(purchasesInvoiceSource).toContain('handleSupplierSearch');
+    expect(purchasesInvoiceSource).toContain('handleAIImport');
     expect(transfers).toContain('executeTransferCancellation');
     expect(transfers).toContain('transferCancellationGuard');
+  });
+
+  it('keeps compact ArrowRight invoice headers and excludes ModuleHeader from both invoice pages', () => {
+    for (const [path, source] of [
+      ['SalesModule.tsx', salesInvoiceSource],
+      ['PurchasesInvoice.tsx', purchasesInvoiceSource],
+    ] as const) {
+      expect(source, path).not.toContain("from '@/components/shared/ModuleHeader'");
+      expect(source, path).not.toContain('<ModuleHeader');
+      expect(source, path).toContain('ArrowRight');
+      expect(source, path).toContain('<ArrowRight size={16} />');
+      expect(source, path).toContain('header.isReturn');
+    }
+
+    expect(salesInvoiceSource).toContain('applySalesItemMutation');
+    expect(salesInvoiceSource).toContain('normalizeSalesInvoiceItemForEdit');
+    expect(purchasesInvoiceSource).toContain('handleSupplierSearch');
+    expect(purchasesInvoiceSource).toContain('handleAIImport');
   });
 });
