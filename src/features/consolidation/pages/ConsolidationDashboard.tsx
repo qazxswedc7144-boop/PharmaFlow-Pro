@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 // src/modules/consolidation/pages/ConsolidationDashboard.tsx
 
 import { useState, useEffect, startTransition } from "react";
@@ -551,7 +552,7 @@ export default function ConsolidationDashboard({ onNavigate: _onNavigate }: Prop
                             <td className="py-3 font-mono text-slate-400 text-[10px]">{el.id.slice(0, 8)}...</td>
                             <td className="py-3 text-slate-600">{el.description}</td>
                             <td className="py-3 font-mono font-bold text-slate-500">{el.referenceId || "تسوية مجمعة"}</td>
-                            <td className="py-3 text-center text-slate-400">{new Date(el.timestamp).toLocaleDateString()}</td>
+                            <td className="py-3 text-center text-slate-400">{formatDateEN(el.timestamp)}</td>
                             <td className="py-3 text-left font-mono font-black text-red-500">-${el.amount.toLocaleString()}</td>
                           </tr>
                         ))}
