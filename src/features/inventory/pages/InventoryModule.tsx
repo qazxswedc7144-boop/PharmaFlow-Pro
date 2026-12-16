@@ -537,7 +537,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
               </p>
             </div>
           ) : (
-            <List height={containerRef.current?.offsetHeight || 600} itemCount={filteredProducts.length} itemSize={120} width="100%" className="custom-scrollbar" itemKey={(index) => { const p = filteredProducts[index]; return p ? p.id : index.toString(); }}>
+            <List direction="rtl" height={containerRef.current?.offsetHeight || 600} itemCount={filteredProducts.length} itemSize={120} width="100%" className="custom-scrollbar" itemKey={(index) => { const p = filteredProducts[index]; return p ? p.id : index.toString(); }}>
               {({ index, style }) => {
                 const prod = filteredProducts[index];
                 if (!prod) return null;
