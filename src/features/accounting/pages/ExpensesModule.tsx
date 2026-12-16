@@ -1,3 +1,4 @@
+import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
 import React, { useState, useMemo, useEffect } from 'react';
@@ -164,7 +165,7 @@ const ExpensesModule: React.FC<ExpensesModuleProps> = ({ lang, onNavigate }) => 
                     <div>
                       <h4 className="font-black text-[#1E4D4D]">{tx.category}</h4>
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-relaxed">
-                        {new Date(tx.date).toLocaleDateString('ar-SA')} {tx.notes && `• ${tx.notes}`}
+                        {formatDateEN(tx.date)} {tx.notes && `• ${tx.notes}`}
                       </p>
                     </div>
                   </div>
