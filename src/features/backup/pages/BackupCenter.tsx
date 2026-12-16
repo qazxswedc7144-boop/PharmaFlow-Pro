@@ -34,7 +34,9 @@ import {
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { db } from '@/core/db';
 
-export const BackupCenter = () => {
+interface BackupCenterProps { onNavigate?: (view: string) => void; }
+
+export const BackupCenter: React.FC<BackupCenterProps> = ({ onNavigate }) => {
   const { backupPassword } = useSettingsStore();
 
   // Async operational states
@@ -259,7 +261,7 @@ export const BackupCenter = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
           <h1 className="text-2xl font-black text-slate-800 dark:text-slate-100 flex items-center gap-2.5">
-            <ModuleBackButton onClick={() => { window.location.hash = '#/dashboard'; }} />
+            <ModuleBackButton onClick={() => onNavigate ? onNavigate('dashboard') : window.history.back()} />
             <ShieldCheck className="text-[#1E4D4D] dark:text-teal-400" size={28} />
             <span>مركز إدارة وحماية النسخ الاحتياطية</span>
           </h1>
