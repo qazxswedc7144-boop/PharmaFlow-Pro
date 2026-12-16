@@ -1,6 +1,6 @@
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 // src/features/organization/pages/OrganizationModule.tsx
 import React, { useState } from 'react';
-import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { 
   Building2, Users, KeyRound, Grid, Layers
 } from 'lucide-react';
@@ -12,7 +12,7 @@ import { BranchSecurityManager } from '../components/BranchSecurityManager';
 import { OrganizationAuditLog } from '../components/OrganizationAuditLog';
 import { useAuthStore } from '../../../store/authStore';
 
-export const OrganizationModule: React.FC = () => {
+export const OrganizationModule: React.FC<{ onNavigate?: (view: string) => void }> = ({ onNavigate }) => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'roles' | 'matrix' | 'branches' | 'audit'>('dashboard');
   const { tenantId, user } = useAuthStore();
 
@@ -30,7 +30,7 @@ export const OrganizationModule: React.FC = () => {
       {/* Top Header Card */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-100 shadow-sm">
         <div className="flex items-center gap-3.5">
-          <ModuleBackButton onClick={() => { window.location.hash = '#/dashboard'; }} />
+          <ModuleBackButton onClick={() => onNavigate ? onNavigate('dashboard') : window.history.back()} />
           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#1E4D4D] to-[#2E7272] text-white flex items-center justify-center shadow-lg shadow-emerald-950/15">
             <Building2 size={24} />
           </div>
