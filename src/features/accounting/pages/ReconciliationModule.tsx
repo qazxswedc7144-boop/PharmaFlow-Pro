@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
-import { AlertTriangle, CheckCircle2, FileCheck, HelpCircle, Search, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, CheckCircle2, FileCheck, HelpCircle, Search, ShieldCheck } from 'lucide-react';
 import { Modal, Button } from '@/components/shared/SharedUI';
 import { loadReconciliationItems, type ReconciliationItem } from '../utils/reconciliationData';
 
@@ -64,7 +64,7 @@ export const ReconciliationModule: React.FC<ReconciliationModuleProps> = ({ onNa
         <section className="bg-white rounded-2xl border border-slate-100 shadow-sm p-3 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
+              <ModuleBackButton onClick={() => onNavigate?.('dashboard')} label="رجوع" />
               <div>
                 <h1 className="text-lg sm:text-2xl font-black text-[#064e46]">مركز المطابقة والتدقيق</h1>
                 <p className="text-[9px] sm:text-[11px] font-bold text-slate-400">AUDIT & RECONCILIATION CENTER</p>
