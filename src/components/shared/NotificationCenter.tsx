@@ -1,4 +1,4 @@
-import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
+import { formatDateEN } from '@/utils/dateFormat';
 import React, { useState, useEffect, useCallback } from 'react';
 import { db, getCurrentUserSession } from '@/core/db';
 import { alertBotService } from '@features/ai/services/alertBotService';
