@@ -131,7 +131,9 @@ describe('react-window RTL direction regression', () => {
     const actionStart = code.indexOf('className="flex h-8 shrink-0 items-center justify-end gap-1"');
     const actionEnd = code.indexOf('</div>', actionStart);
     const actionBar = code.slice(actionStart, actionEnd);
-    expect((actionBar.match(/<button/g) || [])).toHaveLength(5);
+    expect((actionBar.match(/<button/g) || [])).toHaveLength(6);
+    expect(actionBar).toContain("inv.InvoiceStatus === 'POSTED' || inv.invoiceStatus === 'POSTED' ? <button");
+    expect(actionBar).toContain(': <button type="button" title="تعديل"');
   });
 
   it('keeps AccountingModule and AccountMovementReport explicitly RTL', () => {
