@@ -204,7 +204,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_DB: pharmaflow_test
           POSTGRES_USER: postgres
@@ -217,7 +217,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:7
+        image: public.ecr.aws/docker/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -262,6 +262,7 @@ jobs:
         run: node scripts/diagnostics/verify-rls-restricted-role.mjs
 
       - name: Verify migrated schema
+        id: verify_schema
         run: |
           node --input-type=module <<'NODE'
           import pg from "pg";
@@ -302,39 +303,39 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
       - name: Run PostgreSQL HTTP Sync integration tests
-        if: always()
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/sync.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
       # Return posting acceptance: real PostgreSQL + production Sync HTTP router.
       - name: Run PostgreSQL HTTP Return Sync integration tests
-        if: always()
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/return-sync.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
       - name: Run PostgreSQL HTTP Tenant Isolation + Invoice integration tests
-        if: always()
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/invoice-isolation.integration.test.ts --reporter=verbose --maxWorkers=1
 
       # Phase 3 reconciliation suite — isolated PostgreSQL test database only.
       - name: Run PostgreSQL Phase 3 Financial Reconciliation tests
-        if: always()
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/financial-reconciliation.phase3.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
       # Phase 4A FIFO provenance suite — isolated PostgreSQL test database only.
       - name: Run PostgreSQL Phase 4A FIFO Layer Cost Provenance tests
-        if: always()
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/fifo-layer-cost-provenance.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
       # Phase 4B payment allocation and voucher reversal suite — isolated PostgreSQL only.
       - name: Run PostgreSQL Phase 4B Voucher Allocation Posting tests
-        if: always()
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/voucher-allocation-posting.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
