@@ -1,3 +1,4 @@
+import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { useState, useEffect, useCallback } from 'react';
 import { SettingsCard } from '../../settings/components/shared/SettingsUI';
@@ -330,7 +331,7 @@ export const BackupCenter = ({ onNavigate }: BackupCenterProps) => {
           </div>
           <div className="text-sm font-bold text-slate-800 dark:text-slate-200 truncate">
             {healthSummary?.latestBackupDate 
-              ? new Date(healthSummary.latestBackupDate).toLocaleDateString('ar-EG', { dateStyle: 'medium' }) 
+              ? formatDateEN(healthSummary.latestBackupDate) 
               : 'لا توجد نسخ'}
           </div>
           <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1 truncate">
@@ -581,7 +582,7 @@ export const BackupCenter = ({ onNavigate }: BackupCenterProps) => {
                       <span className="text-[10px] text-slate-400 font-mono">ID: {item.id}</span>
                     </td>
                     <td className="py-3 text-slate-600 dark:text-slate-300">
-                      {new Date(item.createdAt).toLocaleDateString('ar-EG', { dateStyle: 'medium' })}
+                      {formatDateEN(item.createdAt)}
                       <span className="text-[10px] text-slate-400 block">
                         {new Date(item.createdAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                       </span>
@@ -650,7 +651,7 @@ export const BackupCenter = ({ onNavigate }: BackupCenterProps) => {
               <div>
                 <span className="text-slate-400">التاريخ: </span>
                 <span className="text-slate-600 dark:text-slate-300">
-                  {new Date(deleteTarget.createdAt).toLocaleString('ar-EG')}
+                  {formatDateTimeEN(deleteTarget.createdAt)}
                 </span>
               </div>
             </div>
