@@ -18,6 +18,7 @@ vi.mock("@/core/db", () => ({
 import { db } from "@/core/db";
 import { ExportService, buildReportPrintHtml } from "./exportService";
 import html2canvas from "html2canvas";
+import { formatDateEN, formatDateTimeEN } from "@/utils/dateFormat";
 const countPdfPagesFromBytes = (bytes: Uint8Array): number => {
   const source = new TextDecoder("latin1").decode(bytes);
   return (source.match(/\/Type\s*\/Page\b/g) || []).length;
@@ -258,4 +259,10 @@ describe("real PDF file generation and sharing", () => {
     expect(expired).toEqual({ status: "downloaded", reason: "USER_ACTIVATION_EXPIRED" });
     expect(click).toHaveBeenCalledTimes(1);
   });
+  it('formats dates in English using strict calendar validation', () => {
+    expect(formatDateEN('2024-02-29')).toBe('2024/02/29');
+    expect(formatDateEN('2025-02-29')).toBe('—');
+    expect(formatDateTimeEN(new Date(2026, 11, 17, 9, 5))).toBe('2026/12/17 09:05');
+  });
+
 });
