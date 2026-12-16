@@ -22,6 +22,7 @@ describe('English date formatting', () => {
   });
   it('uses ASCII digits and a 24-hour local date-time format', () => {
     expect(formatDateTimeEN(new Date(2026, 10, 5, 7, 4))).toBe('2026/11/05 07:04');
-    expect(formatDateTimeEN('2026-11-05')).toBe('2026/11/05 00:00');
+    expect(formatDateTimeEN('2026-11-05')).toBe('2026/11/05');
+    expect(formatDateTimeEN('2026-02-30T12:00:00Z')).toBe('—');
   });
 });
