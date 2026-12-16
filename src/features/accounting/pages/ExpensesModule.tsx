@@ -70,10 +70,10 @@ const ExpensesModule: React.FC<ExpensesModuleProps> = ({ lang, onNavigate }) => 
     <div className="p-4 md:p-8 space-y-10 animate-in fade-in duration-500" dir={isAr ? 'rtl' : 'ltr'}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
+          <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
           <div className="w-12 h-12 bg-amber-500 text-white rounded-2xl flex items-center justify-center text-2xl shadow-lg">💸</div>
           <h2 className="text-3xl font-black text-[#1E4D4D]">{isAr ? 'التدفق النقدي' : 'Cash Flow Manager'}</h2>
         </div>
-        <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
