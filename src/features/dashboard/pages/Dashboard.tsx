@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import { authService } from '@features/auth/services/authService';
 import { useAuthStore } from '@/store/authStore';
@@ -97,7 +98,7 @@ const Dashboard: React.FC<{ lang?: 'ar', onNavigate?: (view: any, params?: any) 
         const salesTrend = last7Days.map(date => {
           const daySales = transactions.filter(t => t.type === 'sale' && t.date && t.date.startsWith(date));
           return {
-            name: new Date(date || '').toLocaleDateString('ar-SA', { weekday: 'short' }),
+            name: new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(new Date(date || '')),
             amount: daySales.reduce((acc, s) => acc + s.amount, 0)
           };
         });
@@ -155,7 +156,7 @@ const Dashboard: React.FC<{ lang?: 'ar', onNavigate?: (view: any, params?: any) 
             <div className="flex items-center justify-center gap-2 mt-2">
               <div className="flex items-center gap-1.5 px-4 py-1.5 bg-slate-50 dark:bg-slate-900 rounded-full border border-slate-100 dark:border-slate-700 shadow-sm">
                 <Calendar size={14} className="text-slate-400 dark:text-slate-500" />
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{new Date().toLocaleDateString('ar-SA', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{formatDateEN(new Date())}</span>
               </div>
               {stats.riskScore && (
                 <div className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full border shadow-sm ${
