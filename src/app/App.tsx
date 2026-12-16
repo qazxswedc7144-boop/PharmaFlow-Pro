@@ -1134,7 +1134,7 @@ function MainLayout() {
           </motion.div>
         )}
 
-        {!['sales', 'purchases'].includes(currentView) && <Header 
+        {!['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView) && <Header 
           pageTitle={getLabel()} 
           showBackButton={currentView !== 'dashboard'} 
           onBackClick={() => {
@@ -1153,12 +1153,12 @@ function MainLayout() {
         />}
 
         <main ref={mainContentRef} className={`flex-1 min-h-0 relative ${
-          ['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView)
+          ['sales', 'purchases'].includes(currentView)
             ? 'h-full overflow-hidden p-0 w-full max-w-7xl mx-auto flex flex-col bg-white'
             : 'overflow-y-auto overflow-x-hidden bg-[#F8FAFA] custom-scrollbar w-full px-0 py-1 sm:py-2'
         }`}>
           <div className={`w-full mx-auto ${
-            ['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView)
+            ['sales', 'purchases'].includes(currentView)
               ? 'h-full flex-1 flex flex-col overflow-hidden box-border'
               : 'w-full min-h-full box-border overflow-x-hidden'
           }`}>
