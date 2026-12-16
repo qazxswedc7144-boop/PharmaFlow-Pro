@@ -44,7 +44,7 @@ describe('react-window RTL direction regression', () => {
     expect(code).toContain('filteredInvoices.length * 92');
     expect(code).toContain('itemSize={92}');
     expect(code).toContain('className="flex h-full flex-col border-b');
-    expect(code).toMatch(/\{formatArchiveDate\(inv\.date \|\| inv\.Date\)\}<\/div>\s*<div className="flex h-8 shrink-0 items-center justify-end gap-1">/);
+    expect(code).toMatch(/\{formatArchiveDate\(inv\.date \|\| inv\.Date\)\}<\/div>\s*<\/div>\s*<div className="flex h-8 shrink-0 items-center justify-end gap-1">/);
     const actionStart = code.indexOf('className="flex h-8 shrink-0 items-center justify-end gap-1"');
     const actionEnd = code.indexOf('</div>', actionStart);
     const actionBar = code.slice(actionStart, actionEnd);
