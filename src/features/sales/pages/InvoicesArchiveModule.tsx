@@ -402,7 +402,6 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     };
   }, [filteredInvoices, finalTotals, getInvoiceTotal, isReturnInvoice]);
 
-  const activeFilterCount = [Boolean(searchTerm.trim()), quickFilter !== 'ALL', appliedDateFilter !== null].filter(Boolean).length;
   const activeDateFilterCount = appliedDateFilter !== null ? 1 : 0;
   const hasActiveFilters = Boolean(searchTerm.trim()) || (!lockedScope && filterType !== 'ALL') || quickFilter !== 'ALL' || appliedDateFilter !== null;
   const resetFilters = () => {
