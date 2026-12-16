@@ -1017,10 +1017,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
             <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-3 text-[9px] font-black text-slate-500">
               <div className="min-w-0 flex-[1.35]">{lockedScope === 'SALE' ? 'العميل' : 'المورد'}</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
             </div>
-          <div className="overflow-hidden bg-white">
-            <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-3 text-[9px] font-black text-slate-500">
-              <div className="min-w-0 flex-[1.35]">العميل / المورد</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
-            </div>
+
             {filteredInvoices.length === 0 ? <div className="px-4 py-12 text-center text-xs font-bold text-slate-400">لا توجد فواتير مطابقة لهذا الأرشيف</div> : (
               <List height={Math.min(600, Math.max(300, filteredInvoices.length * 84))} itemCount={filteredInvoices.length} itemSize={84} width="100%" className="custom-scrollbar">
                 {({ index, style }) => {
