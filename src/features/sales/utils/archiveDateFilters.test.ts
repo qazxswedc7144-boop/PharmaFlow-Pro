@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { formatDateEN } from '@/utils/dateFormat';
 import { resolveArchivePartnerName } from './archivePartnerDisplay';
 import {
   getArchiveDateValue,
@@ -84,6 +85,12 @@ describe('archive date filters', () => {
   it('normalizes date strings without shifting the calendar day', () => {
     expect(toArchiveDateKey('2026/11/21')).toBe('2026-11-21');
   });
+  it('formats archive-facing dates as YYYY/MM/DD without changing archive date keys', () => {
+    expect(formatDateEN('2026-11-21')).toBe('2026/11/21');
+    expect(toArchiveDateKey('2026-11-21')).toBe('2026-11-21');
+    expect(formatDateEN('2026-02-30')).toBe('—');
+  });
+
 });
 
 describe('archive partner display resolution', () => {
