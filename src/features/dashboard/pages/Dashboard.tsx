@@ -1,5 +1,6 @@
 
 import { authService } from '@features/auth/services/authService';
+import { useAuthStore } from '@/store/authStore';
 import React, { useState, useEffect } from 'react';
 import { useUI } from '@/contexts/AppContext';
 import { AccountingRepository } from '@/database/repositories/AccountingRepository';
@@ -16,7 +17,7 @@ import { motion } from 'motion/react';
 import { 
   PackagePlus, FileText, DollarSign, ShieldCheck, RefreshCw, ArrowUpRight, ShoppingCart,
   Clock, ArrowDownCircle, CreditCard, Wallet2, TrendingUp, Activity, BarChart3, PieChart as PieChartIcon,
-  Calendar, Package as PackageIcon, History
+  Calendar, Package as PackageIcon, Building2
 } from 'lucide-react';
 import { 
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -47,6 +48,7 @@ const Dashboard: React.FC<{ lang?: 'ar', onNavigate?: (view: any, params?: any) 
   const { currency, version } = useUI();
   const { metrics } = useLiveMetrics();
   const { goReports } = useSafeNavigation();
+  const canViewBranches = useAuthStore((state) => state.hasPermission('branches.view'));
   const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
@@ -179,7 +181,7 @@ const Dashboard: React.FC<{ lang?: 'ar', onNavigate?: (view: any, params?: any) 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-5">
           <motion.button 
             whileHover={{ y: -2 }}
-            onClick={() => onNavigate?.('sales')}
+            onClick={() => onNavigate?.('sales-archive')}
             className="group min-h-28 sm:min-h-32 bg-gradient-to-br from-[#10B981] to-[#059669] text-white p-5 sm:p-6 rounded-[26px] flex items-center gap-4 text-right transition-all shadow-lg shadow-emerald-900/10 relative overflow-hidden"
           >
             <div className="w-14 h-14 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-md shrink-0">
@@ -187,14 +189,14 @@ const Dashboard: React.FC<{ lang?: 'ar', onNavigate?: (view: any, params?: any) 
             </div>
             <div>
               <h3 className="text-lg font-black tracking-tight">المبيعات</h3>
-              <p className="text-[11px] font-bold opacity-80 uppercase tracking-widest">فاتورة بيع جديدة</p>
+              <p className="text-[11px] font-bold opacity-80 uppercase tracking-widest">فواتير ومرتجعات المبيعات</p>
             </div>
             <ArrowUpRight size={18} className="absolute top-4 left-4 opacity-40 group-hover:opacity-100 transition-opacity" />
           </motion.button>
 
           <motion.button 
             whileHover={{ y: -2 }}
-            onClick={() => onNavigate?.('purchases')}
+            onClick={() => onNavigate?.('purchases-archive')}
             className="group min-h-28 sm:min-h-32 bg-gradient-to-br from-[#1E4D4D] to-[#0f2a2a] text-white p-5 sm:p-6 rounded-[26px] flex items-center gap-4 text-right transition-all shadow-lg shadow-emerald-900/10 relative overflow-hidden"
           >
             <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-md shrink-0">
@@ -202,7 +204,7 @@ const Dashboard: React.FC<{ lang?: 'ar', onNavigate?: (view: any, params?: any) 
             </div>
             <div>
               <h3 className="text-lg font-black tracking-tight">المشتريات</h3>
-              <p className="text-[11px] font-bold opacity-80 uppercase tracking-widest">توريد بضاعة للمخزن</p>
+              <p className="text-[11px] font-bold opacity-80 uppercase tracking-widest">فواتير ومرتجعات المشتريات</p>
             </div>
             <ArrowUpRight size={18} className="absolute top-4 left-4 opacity-40 group-hover:opacity-100 transition-opacity" />
           </motion.button>
@@ -224,7 +226,7 @@ const Dashboard: React.FC<{ lang?: 'ar', onNavigate?: (view: any, params?: any) 
           <QuickActionBtn icon={<Wallet2 size={24} />} label="المحاسبة" onClick={() => onNavigate?.('accounting')} color="bg-amber-500" />
           <QuickActionBtn icon={<BarChart3 size={24} />} label="التقارير" onClick={goReports} color="bg-indigo-600" />
           <QuickActionBtn icon={<ShieldCheck size={24} />} label="التدقيق" onClick={() => onNavigate?.('audit-history', { from: 'dashboard' })} color="bg-emerald-600" />
-          <QuickActionBtn icon={<History size={24} />} label="الأرشيف" onClick={() => onNavigate?.('invoices-archive')} color="bg-slate-500" />
+          {canViewBranches && <QuickActionBtn icon={<Building2 size={24} />} label="الفروع والصيدليات" onClick={() => onNavigate?.('branches')} color="bg-teal-600" />}
         </div>
 
         {/* 2. Primary Stats Row - Realtime Metrics */}

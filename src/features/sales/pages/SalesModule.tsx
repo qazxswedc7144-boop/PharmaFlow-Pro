@@ -141,7 +141,7 @@ const SalesModule: React.FC<{ onNavigate?: (view: string, params?: Record<string
           {/* Main Toolbar Row */}
           <div className="flex items-center gap-[4px] flex-1">
             <button 
-              onClick={() => onNavigate?.('dashboard')} 
+              onClick={() => onNavigate?.('sales-archive')} 
               className="w-7 h-7 bg-slate-50 border border-slate-100 rounded-lg flex items-center justify-center text-[#1E4D4D] hover:bg-slate-100 transition-all shrink-0"
               title="الرجوع للرئيسية"
             >
