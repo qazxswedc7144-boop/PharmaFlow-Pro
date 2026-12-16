@@ -17,6 +17,7 @@ interface VirtualizedTableProps<T> {
   rowClassName?: string | ((item: T, index: number) => string);
   emptyMessage?: React.ReactNode;
   keyExtractor?: (item: T, index: number) => string | number;
+  direction?: 'rtl' | 'ltr';
 }
 
 export function VirtualizedTable<T>({
@@ -27,7 +28,8 @@ export function VirtualizedTable<T>({
   onRowClick,
   rowClassName = '',
   emptyMessage = 'لا توجد بيانات للعرض',
-  keyExtractor
+  keyExtractor,
+  direction = 'rtl'
 }: VirtualizedTableProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerHeight, setContainerHeight] = useState<number>(height);
@@ -101,6 +103,7 @@ export function VirtualizedTable<T>({
       {/* Body List */}
       <div className="flex-1 min-h-[300px] h-full" ref={containerRef}>
         <List
+          direction={direction}
           height={effectiveHeight}
           itemCount={data.length}
           itemSize={itemHeight}

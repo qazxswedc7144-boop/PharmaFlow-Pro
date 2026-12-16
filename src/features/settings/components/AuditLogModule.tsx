@@ -117,7 +117,7 @@ const AuditLogModule: React.FC<AuditLogModuleProps> = ({ onNavigate }) => {
         
         <div className="flex-1 min-h-0" ref={containerRef}>
           {filteredLogs.length > 0 ? (
-            <List
+            <List direction="rtl"
               height={listHeight}
               itemCount={filteredLogs.length}
               itemSize={70}

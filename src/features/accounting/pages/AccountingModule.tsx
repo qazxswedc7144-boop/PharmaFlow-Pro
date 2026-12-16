@@ -245,7 +245,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
         {/* Journal Entries List */}
         <div className="flex-1 min-h-0 bg-white">
           {filteredLines.length > 0 ? (
-            <List
+            <List direction="rtl"
               height={listHeight}
               itemCount={filteredLines.length}
               itemSize={60}
