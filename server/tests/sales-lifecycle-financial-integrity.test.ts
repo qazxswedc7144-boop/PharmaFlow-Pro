@@ -172,7 +172,7 @@ describe('Sales Lifecycle Integrity Audit & Verification Suite', () => {
     } as any);
 
     // Seed FIFO layer (100 units @ 20 cost)
-    await FIFOEngine.addPurchaseLayer(productId, 100, 20, 'INITIAL-PURCHASE-DOC');
+    await FIFOEngine.addPurchaseLayer(productId, 100, 20, 'INITIAL-PURCHASE-DOC', tenantId, undefined, undefined, undefined, branchId);
 
     // Seed Chart of Accounts
     await db.accounts.bulkPut([
