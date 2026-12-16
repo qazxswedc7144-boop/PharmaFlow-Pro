@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAccounting, useUI } from '@/contexts/AppContext';
@@ -280,7 +281,7 @@ const SupplierPaymentModule: React.FC<{ onNavigate?: (view: string) => void }> =
                                       </div>
                                       <div className="flex items-center gap-2 mt-1">
                                          <Calendar size={10} className="text-slate-300" />
-                                         <span className="text-[10px] text-slate-400 font-bold">{new Date(inv.date || Date.now()).toLocaleDateString('ar-SA')}</span>
+                                         <span className="text-[10px] text-slate-400 font-bold">{formatDateEN(inv.date || Date.now())}</span>
                                       </div>
                                    </div>
                                 </div>
