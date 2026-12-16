@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { db } from '@/core/db';
 import { AuditItem, DailyAuditTask } from '@/types';
 import { NotificationService } from '@/context/NotificationContext';
@@ -235,7 +235,7 @@ const InventoryAuditModule: React.FC<InventoryAuditModuleProps> = ({ lang, onNav
       {/* Dynamic Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="flex items-center gap-6">
-          <ModuleBackButton onClick={() => onNavigate?.(from || 'inventory', null, { replace: true })} label={from === 'dashboard' ? 'العودة للرئيسية' : 'العودة للمخازن'} />
+          <ModuleBackButton onClick={() => onNavigate?.(from === 'dashboard' ? 'dashboard' : 'inventory', null, { replace: true })} label={from === 'dashboard' ? 'العودة للرئيسية' : 'العودة للمخازن'} />
           <div className="space-y-1">
             <h2 className="text-3xl font-black text-[#1E4D4D]">
               {isAr ? 'فحص وجرد اتساق المخزون' : 'Stock Consistency & Auditing'}
