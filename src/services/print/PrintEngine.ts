@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { InvoiceTemplate, InvoiceItem, InvoiceTemplateProps } from '@/components/print/InvoiceTemplate';
@@ -209,7 +210,7 @@ export const PrintEngine = {
     
     doc.setFontSize(10);
     doc.text(`رقم المستند: #${refId}`, 150, 30);
-    doc.text(`التاريخ: ${new Date(data.date || data.Date || Date.now()).toLocaleDateString('ar-AE')}`, 150, 36);
+    doc.text(`التاريخ: ${formatDateEN(data.date || data.Date || Date.now())}`, 150, 36);
     
     // Address detail metadata
     doc.setFontSize(9);
