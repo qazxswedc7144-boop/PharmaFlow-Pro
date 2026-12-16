@@ -12,7 +12,7 @@ import { authService } from '@features/auth/services/authService';
 import { Modal, Badge } from '@/components/shared/SharedUI';
 import { FixedSizeList as List } from 'react-window';
 import { 
-  TrendingUp, Layers, ArrowRight, Plus, 
+  TrendingUp, Layers, Plus, 
   AlertCircle, History, 
   Warehouse as WarehouseIcon, Settings2, ArrowRightLeft, MinusCircle, PlusCircle,
   ChevronRight, Box, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
