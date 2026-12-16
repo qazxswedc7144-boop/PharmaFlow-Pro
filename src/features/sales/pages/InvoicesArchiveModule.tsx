@@ -13,8 +13,10 @@ import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { transactionOrchestrator } from '@/services/transactions/transactionOrchestrator';
 import { 
   Search, Edit3, Tag, History, Filter, Fingerprint,
-  Plus, Banknote, Clock, Lock, Ban, Cloud, RefreshCw, CalendarDays, RotateCcw
+  Plus, Banknote, Clock, Lock, Ban, Cloud, RefreshCw, CalendarDays, RotateCcw,
+  MoreVertical, FileDown, Printer, Share2, FileSpreadsheet
 } from 'lucide-react';
+import { ExportService } from '@/services/data/exportService';
 import { FixedSizeList as List } from 'react-window';
 import type { ArchiveDateFilter } from '@/features/sales/utils/archiveDateFilters';
 import {
@@ -80,6 +82,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const [finalTotals, setFinalTotals] = useState<Record<string, number>>({});
   const [lockedInvoices, setLockedInvoices] = useState<Record<string, boolean>>({});
   const [showFilters, setShowFilters] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const filterPopoverRef = useRef<HTMLDivElement>(null);
   const [filterPopoverPosition, setFilterPopoverPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
@@ -96,6 +99,8 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const paymentFilter: 'ALL' | 'Cash' | 'Credit' = 'ALL';
   const [sortBy, setSortBy] = useState<'date' | 'total' | 'id'>('date');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [draftSortBy, setDraftSortBy] = useState<'date' | 'total' | 'id'>('date');
+  const [draftSortOrder, setDraftSortOrder] = useState<'asc' | 'desc'>('desc');
   
   const [isAdjModalOpen, setIsAdjModalOpen] = useState(false);
   const [isSettlementModalOpen, setIsSettlementModalOpen] = useState(false);
@@ -206,6 +211,41 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     setIsDateModalOpen(false);
   };
 
+  const openAdvancedSearch = () => {
+    setCalendarDateFilter(appliedDateFilter || { basis: 'DOCUMENT', granularity: 'DAY', start: '', end: '' });
+    setDraftSortBy(sortBy);
+    setDraftSortOrder(sortOrder);
+    setIsDateModalOpen(true);
+  };
+
+  const applyAdvancedSearch = () => {
+    const hasDateInput = Boolean(calendarDateFilter.start || calendarDateFilter.end);
+    if (hasDateInput && !resolveArchiveDateRange(calendarDateFilter)) {
+      addToast('يرجى تحديد تاريخ بداية ونهاية صحيحين، والتأكد أن البداية لا تتجاوز النهاية', 'warning');
+      return;
+    }
+    const nextDateFilter = hasDateInput ? calendarDateFilter : null;
+    setAppliedDateFilter(nextDateFilter);
+    setDraftDateFilter(nextDateFilter);
+    setSortBy(draftSortBy);
+    setSortOrder(draftSortOrder);
+    setIsDateModalOpen(false);
+  };
+
+  const resetAdvancedSearch = () => {
+    const emptyDateFilter: ArchiveDateFilter = { basis: 'DOCUMENT', granularity: 'DAY', start: '', end: '' };
+    setCalendarDateFilter(emptyDateFilter);
+    setDraftDateFilter(null);
+    setAppliedDateFilter(null);
+    setDraftSortBy('date');
+    setDraftSortOrder('desc');
+    setSortBy('date');
+    setSortOrder('desc');
+    setDraftFilterType(lockedScope || 'ALL');
+    setDraftQuickFilter('ALL');
+    setQuickFilter('ALL');
+  };
+
   const getSyncBadge = (inv: ArchiveInvoice) => {
     const isSynced = inv.is_synced === 1 || inv.isSynced === true || inv.syncStatus === 'SYNCED';
     if (isSynced) {
@@ -302,7 +342,16 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
           const row = item as Record<string, unknown>;
           return String(row.name || row.productName || row.Name || row.ProductName || '');
         }).join(' ') || '';
-        return String(invId).toLowerCase().includes(term) || partner.toLowerCase().includes(term) || amount.includes(term) || formattedAmount.includes(term) || itemNames.toLowerCase().includes(term);
+        const isUnpaid = String(inv.payment_status || inv.paymentStatus || '').toLowerCase().includes('unpaid')
+          || String(inv.payment_status || inv.paymentStatus || '').includes('غير مسدد')
+          || (getInvoiceTotal(inv) > 0 && Number(inv.paidAmount || 0) < getInvoiceTotal(inv));
+        const documentTerms = inv.entityType === 'SALE' ? 'بيع مبيعات فاتورة sales sale' : 'شراء مشتريات فاتورة purchases purchase';
+        const returnTerms = isReturnInvoice(inv) ? 'مرتجع مرتجعات return returns' : 'فاتورة فواتير invoice invoices';
+        const rawPaymentMethod = String(inv.paymentMethod || inv.payment_method || inv.paymentType || inv.payment_type || inv.paymentStatus || inv.payment_status || '');
+        const paymentMethodTerms = /cash|نقد/i.test(rawPaymentMethod) ? 'نقدي نقداً نقدا cash' : /credit|آجل|اجل/i.test(rawPaymentMethod) ? 'آجل credit' : rawPaymentMethod;
+        const paymentStatusTerms = isUnpaid ? 'غير مسدد غير مسددة unpaid' : 'مسدد مسددة paid';
+        const searchableText = [invId, partner, amount, formattedAmount, itemNames, documentTerms, returnTerms, paymentMethodTerms, paymentStatusTerms].join(' ').toLocaleLowerCase();
+        return searchableText.includes(term);
       });
     }
 
@@ -353,6 +402,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   }, [filteredInvoices, finalTotals, getInvoiceTotal, isReturnInvoice]);
 
   const activeFilterCount = [Boolean(searchTerm.trim()), quickFilter !== 'ALL', appliedDateFilter !== null].filter(Boolean).length;
+  const activeDateFilterCount = appliedDateFilter !== null ? 1 : 0;
   const hasActiveFilters = Boolean(searchTerm.trim()) || (!lockedScope && filterType !== 'ALL') || quickFilter !== 'ALL' || appliedDateFilter !== null;
   const resetFilters = () => {
     setSearchTerm('');
@@ -364,6 +414,68 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     setDraftDateFilter(null);
     setSortBy('date');
     setSortOrder('desc');
+  };
+
+
+  const getArchiveExportPayload = () => {
+    const partnerHeader = lockedScope === 'SALE' ? 'العميل' : 'المورد';
+    const columns = [partnerHeader, 'رقم الفاتورة', 'نوع المستند', 'المبلغ', 'التاريخ', 'حالة الدفع', 'طريقة الدفع'];
+    const records = filteredInvoices.map(inv => {
+      const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+      const partner = inv.entityType === 'SALE'
+        ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
+        : (inv.partnerName || inv.supplierName || inv.partnerId || '—');
+      const total = getInvoiceTotal(inv);
+      const paid = Number(inv.paidAmount || 0);
+      const rawStatus = String(inv.payment_status || inv.paymentStatus || '').toLowerCase();
+      const paymentStatus = rawStatus.includes('unpaid') || rawStatus.includes('غير مسدد') || (total > 0 && paid < total)
+        ? 'غير مسدد'
+        : rawStatus.includes('partial') || rawStatus.includes('جزئي') ? 'مسدد جزئياً' : 'مسدد';
+      const rawMethod = String(inv.paymentMethod || inv.payment_method || inv.paymentType || inv.payment_type || inv.paymentStatus || inv.payment_status || '');
+      const paymentMethod = /cash|نقد/i.test(rawMethod) ? 'نقدي' : /credit|آجل|اجل/i.test(rawMethod) ? 'آجل' : (rawMethod || '—');
+      return {
+        [partnerHeader]: String(partner || ''),
+        'رقم الفاتورة': String(id),
+        'نوع المستند': (inv.entityType === 'SALE' ? 'مبيعات' : 'مشتريات') + (isReturnInvoice(inv) ? ' - مرتجع' : ''),
+        'المبلغ': total,
+        'التاريخ': formatArchiveDate(inv.date || inv.Date),
+        'حالة الدفع': paymentStatus,
+        'طريقة الدفع': paymentMethod
+      };
+    });
+    return { columns, records, rows: records.map(record => columns.map(column => record[column])) };
+  };
+
+  const handleShareArchivePdf = async () => {
+    try {
+      const { columns, rows } = getArchiveExportPayload();
+      const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
+      const filename = lockedScope === 'SALE' ? 'sales-archive.pdf' : 'purchases-archive.pdf';
+      const file = await ExportService.createPDFFile(title, columns, rows, filename);
+      const result = await ExportService.sharePDFFile(file, title);
+      if (result.status === 'shared') addToast('تمت مشاركة ملف PDF بنجاح', 'success');
+      else if (result.status === 'downloaded') addToast('تعذر فتح المشاركة؛ تم تنزيل ملف PDF', 'info');
+    } catch (error) {
+      addToast(error instanceof Error ? 'تعذر إنشاء ملف PDF: ' + error.message : 'تعذر إنشاء ملف PDF', 'error');
+    }
+  };
+
+  const handlePrintArchive = async () => {
+    const { columns, rows } = getArchiveExportPayload();
+    const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
+    const filename = lockedScope === 'SALE' ? 'sales-archive-print' : 'purchases-archive-print';
+    await ExportService.exportToPDFFile(title, columns, rows, filename);
+  };
+
+  const handleExportArchiveCsv = async () => {
+    try {
+      const { columns, records } = getArchiveExportPayload();
+      const filename = lockedScope === 'SALE' ? 'sales-archive' : 'purchases-archive';
+      await ExportService.exportToCSV(records, filename, columns);
+      addToast('تم تصدير جميع النتائج المفلترة إلى CSV', 'success');
+    } catch (error) {
+      addToast(error instanceof Error ? 'تعذر تصدير CSV: ' + error.message : 'تعذر تصدير CSV', 'error');
+    }
   };
 
   const paginatedInvoices = useMemo(() => {
@@ -552,7 +664,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   return (
-    <div className={`p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full ${lockedScope ? 'pb-24' : 'pb-32'} animate-in fade-in`} dir="rtl">
+    <div className={lockedScope ? 'w-full min-h-full bg-white px-[2px] pb-24 animate-in fade-in' : 'p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in'} dir="rtl">
       {!lockedScope && (
       <>
       <div className="space-y-4">
