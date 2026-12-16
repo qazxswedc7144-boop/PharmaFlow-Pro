@@ -230,7 +230,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
             لا توجد نتائج تطابق البحث أو الفلترة المختارة
           </div>
         ) : (
-          <List
+          <List direction="rtl"
             height={Math.min(500, Math.max(200, filteredData.length * 60))}
             itemCount={filteredData.length}
             itemSize={60}
