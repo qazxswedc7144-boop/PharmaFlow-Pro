@@ -61,7 +61,7 @@ export class FIFOEngine {
     if (tx && typeof tx.table !== 'function') throw new Error('INVALID_FIFO_TRANSACTION');
     const inventoryLayers = tx ? tx.table('inventory_layers') : db.inventory_layers;
     const consumptionLogTable = tx ? tx.table('fifo_consumption_log') : db.fifo_consumption_log;
-    if (branchId && (!tenantId || !branchId.trim() || !tenantId.trim())) {
+    if (branchId && (!tenantId || !branchId.trim() || !tenantId.trim() || tenantId === '*' || branchId === '*')) {
       throw new Error('FAIL_CLOSED: FIFO branch consumption requires trusted tenant and branch context.');
     }
     const absQty = Math.abs(quantity);
@@ -70,7 +70,9 @@ export class FIFOEngine {
         const match = (l.item_id === item_id || l.product_id === item_id) && Number(l.quantity_remaining || 0) > 0;
         if (!match) return false;
         if (branchId) {
-          if ((l.tenant_id ?? l.tenantId) !== tenantId) return false;
+          const camelTenant = typeof l.tenantId === 'string' && l.tenantId.trim() ? l.tenantId.trim() : null;
+          const snakeTenant = typeof l.tenant_id === 'string' && l.tenant_id.trim() ? l.tenant_id.trim() : null;
+          if ((!camelTenant && !snakeTenant) || (camelTenant && camelTenant !== tenantId) || (snakeTenant && snakeTenant !== tenantId)) return false;
           const camelBranch = typeof l.branchId === 'string' && l.branchId.trim() ? l.branchId.trim() : null;
           const snakeBranch = typeof l.branch_id === 'string' && l.branch_id.trim() ? l.branch_id.trim() : null;
           if (camelBranch || snakeBranch) {
@@ -109,7 +111,9 @@ export class FIFOEngine {
       }
       const ownedLegacyIds = new Set<string>();
       for (const layer of legacyCandidates) {
-        if ((layer.tenant_id ?? layer.tenantId) !== tenantId) continue;
+        const camelTenant = typeof layer.tenantId === 'string' && layer.tenantId.trim() ? layer.tenantId.trim() : null;
+        const snakeTenant = typeof layer.tenant_id === 'string' && layer.tenant_id.trim() ? layer.tenant_id.trim() : null;
+        if ((!camelTenant && !snakeTenant) || (camelTenant && camelTenant !== tenantId) || (snakeTenant && snakeTenant !== tenantId)) continue;
         const refs = [layer.purchase_id, layer.reference_id]
           .filter((value: unknown) => typeof value === 'string' && value.trim())
           .map((value: string) => value.trim());
@@ -119,8 +123,12 @@ export class FIFOEngine {
             typeof candidate?.id === 'string' && candidate.id.trim() === ref
           );
           return Boolean(purchase) &&
-            (purchase?.tenantId ?? purchase?.tenant_id) === tenantId &&
-            (purchase?.branchId ?? purchase?.branch_id) === branchId;
+            (purchase?.tenantId === tenantId || purchase?.tenant_id === tenantId) &&
+            (!purchase?.tenantId || purchase.tenantId === tenantId) &&
+            (!purchase?.tenant_id || purchase.tenant_id === tenantId) &&
+            (purchase?.branchId === branchId || purchase?.branch_id === branchId) &&
+            (!purchase?.branchId || purchase.branchId === branchId) &&
+            (!purchase?.branch_id || purchase.branch_id === branchId);
         });
         if (proven) ownedLegacyIds.add(String(layer.id));
       }

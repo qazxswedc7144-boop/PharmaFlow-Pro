@@ -215,7 +215,8 @@ describe('FIFOEngine branch-scoped consumption behavior', () => {
       { id: 'legacy-a', item_id: 'product-a', quantity_remaining: 1, quantity_initial: 1, unit_cost: 20, expiry_date: '2099-12-31', created_at: '2026-01-02', tenantId: 'tenant-a', reference_id: 'purchase-a' },
       { id: 'other-branch', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 30, expiry_date: '2099-12-31', created_at: '2026-01-03', tenantId: 'tenant-a', branchId: 'branch-b' },
       { id: 'unverified', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 40, expiry_date: '2099-12-31', created_at: '2026-01-04', tenantId: 'tenant-a', reference_id: 'missing-purchase' },
-      { id: 'other-tenant', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 50, expiry_date: '2099-12-31', created_at: '2026-01-05', tenantId: 'tenant-b', branchId: 'branch-a' }
+      { id: 'other-tenant', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 50, expiry_date: '2099-12-31', created_at: '2026-01-05', tenantId: 'tenant-b', branchId: 'branch-a' },
+      { id: 'conflicting-tenant-aliases', item_id: 'product-a', quantity_remaining: 5, quantity_initial: 5, unit_cost: 60, expiry_date: '2099-12-31', created_at: '2026-01-06', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a' }
     ]);
     const logs = makeBranchFifoTable();
     const purchases = makeBranchFifoTable([
@@ -233,6 +234,7 @@ describe('FIFOEngine branch-scoped consumption behavior', () => {
     expect(layers.rows.find(row => row.id === 'other-branch')?.quantity_remaining).toBe(5);
     expect(layers.rows.find(row => row.id === 'unverified')?.quantity_remaining).toBe(5);
     expect(layers.rows.find(row => row.id === 'other-tenant')?.quantity_remaining).toBe(5);
+    expect(layers.rows.find(row => row.id === 'conflicting-tenant-aliases')?.quantity_remaining).toBe(5);
     expect(logs.rows).toHaveLength(2);
     expect(logs.rows.every(row => row.branchId === 'branch-a' && row.branch_id === 'branch-a')).toBe(true);
   });

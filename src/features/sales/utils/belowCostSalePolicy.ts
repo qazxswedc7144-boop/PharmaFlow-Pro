@@ -49,7 +49,9 @@ export function selectValuationLayersForBranch<T extends FifoCostLayer>(
     if (id) purchaseById.set(id, purchase);
   }
   return (layers || []).filter((layer) => {
-    if ((layer.tenantId ?? layer.tenant_id) !== tenantId) return false;
+    const camelTenant = typeof layer.tenantId === 'string' && layer.tenantId.trim() ? layer.tenantId.trim() : null;
+    const snakeTenant = typeof layer.tenant_id === 'string' && layer.tenant_id.trim() ? layer.tenant_id.trim() : null;
+    if ((!camelTenant && !snakeTenant) || (camelTenant && camelTenant !== tenantId) || (snakeTenant && snakeTenant !== tenantId)) return false;
     const camelBranch = typeof layer.branchId === 'string' && layer.branchId.trim() ? layer.branchId.trim() : null;
     const snakeBranch = typeof layer.branch_id === 'string' && layer.branch_id.trim() ? layer.branch_id.trim() : null;
     if (camelBranch || snakeBranch) {
@@ -62,8 +64,12 @@ export function selectValuationLayersForBranch<T extends FifoCostLayer>(
     return refs.every(ref => {
       const purchase = purchaseById.get(ref);
       return Boolean(purchase) &&
-        (purchase!.tenantId ?? purchase!.tenant_id) === tenantId &&
-        (purchase!.branchId ?? purchase!.branch_id) === branchId;
+        (purchase!.tenantId === tenantId || purchase!.tenant_id === tenantId) &&
+        (!purchase!.tenantId || purchase!.tenantId === tenantId) &&
+        (!purchase!.tenant_id || purchase!.tenant_id === tenantId) &&
+        (purchase!.branchId === branchId || purchase!.branch_id === branchId) &&
+        (!purchase!.branchId || purchase!.branchId === branchId) &&
+        (!purchase!.branch_id || purchase!.branch_id === branchId);
     });
   });
 }

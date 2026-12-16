@@ -50,7 +50,8 @@ describe('below-cost sale policy', () => {
     const layers = [
       { id: 'current', tenantId: 'tenant-a', branchId: 'branch-a', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' },
       { id: 'other-branch', tenantId: 'tenant-a', branchId: 'branch-b', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' },
-      { id: 'other-tenant', tenantId: 'tenant-b', branchId: 'branch-a', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' }
+      { id: 'other-tenant', tenantId: 'tenant-b', branchId: 'branch-a', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' },
+      { id: 'conflicting-tenant-aliases', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' }
     ];
     expect(selectValuationLayersForBranch(layers, [], 'tenant-a', 'branch-a').map(layer => layer.id)).toEqual(['current']);
   });
@@ -63,7 +64,8 @@ describe('below-cost sale policy', () => {
     ];
     const purchases = [
       { id: 'purchase-a', tenantId: 'tenant-a', branchId: 'branch-a' },
-      { id: 'purchase-b', tenantId: 'tenant-a', branchId: 'branch-b' }
+      { id: 'purchase-b', tenantId: 'tenant-a', branchId: 'branch-b' },
+      { id: 'purchase-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a' }
     ];
     expect(selectValuationLayersForBranch(legacy, purchases, 'tenant-a', 'branch-a').map(layer => layer.id)).toEqual(['owned']);
   });
