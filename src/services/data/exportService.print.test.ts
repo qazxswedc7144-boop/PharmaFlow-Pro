@@ -265,4 +265,17 @@ describe("real PDF file generation and sharing", () => {
     expect(formatDateTimeEN(new Date(2026, 11, 17, 9, 5))).toBe('2026/12/17 09:05');
   });
 
+  it('renders the archive footer row on the final actual PDF page only', async () => {
+    stubPdfDomEnvironment();
+    vi.mocked(html2canvas).mockClear();
+    const rows = Array.from({ length: 29 }, (_, index) => [`row-${index + 1}`]);
+    await ExportService.createPDFFile('Archive', ['Name'], rows, 'archive-footer', { footerRow: ['TOTAL'] });
+    const renderedPages = vi.mocked(html2canvas).mock.calls.map(([element]) => (element as any).innerHTML as string);
+    expect(renderedPages.length).toBe(3);
+    expect(renderedPages.filter(html => html.includes('<tfoot>'))).toHaveLength(1);
+    expect(renderedPages[renderedPages.length - 1]).toContain('<tfoot>');
+    expect(renderedPages[0]).not.toContain('<tfoot>');
+    expect(renderedPages[1]).not.toContain('<tfoot>');
+  });
+
 });
