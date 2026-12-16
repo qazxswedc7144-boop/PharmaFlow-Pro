@@ -4,6 +4,7 @@ import { PrintTemplateEngine } from '@/services/integrity/shared/templateEngineS
 import { authService } from '@features/auth/services/authService';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
+import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
 
 /**
  * دالة تنظيف النصوص لمنع ثغرات XSS
@@ -53,7 +54,7 @@ export async function buildReportPrintHtml(
         `<td>${sanitizeHTML(row?.[columnIndex] ?? "")}</td>`
       ).join("")}</tr>`).join("")
     : `<tr class="empty-row"><td colspan="${Math.max(columns.length, 1)}">لا توجد بيانات مسجلة</td></tr>`;
-  const printedAt = sanitizeHTML(new Date().toLocaleString("ar-EG"));
+  const printedAt = sanitizeHTML(formatDateTimeEN(new Date()));
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -115,6 +116,9 @@ export interface ReportPdfMeta {
   branchName?: string;
   currency?: string;
   summaryRows?: Array<[string, string]>;
+  pharmacyName?: string;
+  printedAt?: string;
+  footerRow?: string[];
 }
 
 export type PdfShareResult =
@@ -288,15 +292,16 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
     else for (let i = 0; i < sourceRows.length; i += initialChunkSize) chunks.push(sourceRows.slice(i, i + initialChunkSize));
     let pageCount = 0;
 
-    const renderChunk = async (chunk: any[][]): Promise<void> => {
+    const renderChunk = async (chunk: any[][], isFinalChunk = false): Promise<void> => {
       const root = document.createElement("section");
       root.setAttribute("dir", "rtl");
       root.lang = "ar";
       root.style.cssText = "position:fixed;left:-10000px;top:0;width:900px;max-width:900px;background:#fff;color:#17212b;padding:34px;box-sizing:border-box;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;";
       const header = '<header style="border-bottom:3px solid #1e4d4d;padding-bottom:16px;margin-bottom:18px;text-align:center">' +
+        (meta.pharmacyName ? '<div style="font-size:22px;font-weight:700;margin-bottom:8px">' + sanitizeHTML(meta.pharmacyName) + '</div>' : '') +
         '<h1 style="font-size:30px;margin:0 0 12px;font-weight:700">' + sanitizeHTML(title) + '</h1>' +
         '<div style="font-size:16px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px 24px">' +
-        ((meta.startDate || meta.endDate) ? '<span>الفترة: ' + sanitizeHTML(meta.startDate || "—") + ' إلى ' + sanitizeHTML(meta.endDate || "—") + '</span>' : '') +
+        ((meta.startDate || meta.endDate) ? '<span>الفترة: ' + sanitizeHTML(meta.startDate ? formatDateEN(meta.startDate) : "—") + ' إلى ' + sanitizeHTML(meta.endDate ? formatDateEN(meta.endDate) : "—") + '</span>' : '') +
         (meta.branchName ? '<span>الفرع: ' + sanitizeHTML(meta.branchName) + '</span>' : '') +
         (meta.currency ? '<span>العملة: ' + sanitizeHTML(meta.currency) + '</span>' : '') +
         '</div></header>';
@@ -309,9 +314,13 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
       const body = chunk.length
         ? '<tbody>' + chunk.map(row => '<tr>' + columns.map((_, index) => '<td>' + sanitizeHTML(row?.[index] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody>'
         : '<tbody><tr><td colspan="' + Math.max(columns.length,1) + '" style="text-align:center;padding:30px">لا توجد بيانات مسجلة</td></tr></tbody>';
-      root.innerHTML = header + summary + '<table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + '</table>';
+      const footer = isFinalChunk && meta.footerRow?.length
+        ? '<tfoot><tr class="summary-row">' + columns.map((_, index) => '<td>' + sanitizeHTML(meta.footerRow?.[index] ?? '') + '</td>').join('') + '</tr></tfoot>'
+        : '';
+      const printedAt = meta.printedAt || formatDateTimeEN(new Date());
+      root.innerHTML = header + summary + '<div style="font-size:11px;text-align:left;margin:0 0 8px">تاريخ الطباعة: ' + sanitizeHTML(printedAt) + '</div>' + '<table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + footer + '</table>';
       const style = document.createElement("style");
-      style.textContent = '*{box-sizing:border-box}th,td{border:1px solid #cbd5e1;padding:9px 7px;text-align:right;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}th{background:#e8eeee;font-weight:700}tbody tr:nth-child(even){background:#f8fafc}';
+      style.textContent = '*{box-sizing:border-box}th,td{border:1px solid #cbd5e1;padding:9px 7px;text-align:right;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}th{background:#1E4D4D;color:#fff;font-weight:700}tbody tr:nth-child(even){background:#f8fafc}tfoot .summary-row{background:#e8eeee;font-weight:700}tfoot td{border-top:2px solid #1E4D4D}';
       root.appendChild(style);
       document.body.appendChild(root);
       try {
@@ -321,8 +330,8 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
           root.remove();
           if (chunk.length > 1) {
             const middle = Math.ceil(chunk.length / 2);
-            await renderChunk(chunk.slice(0, middle));
-            await renderChunk(chunk.slice(middle));
+            await renderChunk(chunk.slice(0, middle), false);
+            await renderChunk(chunk.slice(middle), isFinalChunk);
             return;
           }
 
@@ -340,8 +349,8 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
             secondHalf[index] = characters.slice(middle).join("");
           });
           if (!didSplit) throw new Error("PDF_ROW_EXCEEDS_CANVAS_LIMIT");
-          await renderChunk([firstHalf]);
-          await renderChunk([secondHalf]);
+          await renderChunk([firstHalf], false);
+          await renderChunk([secondHalf], isFinalChunk);
           return;
         }
         const canvas = await html2canvas(root, {
@@ -365,7 +374,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
       }
     };
 
-    for (const chunk of chunks) await renderChunk(chunk);
+    for (let index = 0; index < chunks.length; index += 1) await renderChunk(chunks[index], index === chunks.length - 1);
     const output = pdf.output("arraybuffer");
     const fileName = (filename.replace(/\.pdf$/i, "") || "report") + ".pdf";
     const file = new File([new Uint8Array(output)], fileName, { type: "application/pdf" });
@@ -526,7 +535,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
     });
     
     const refId = data.SaleID || data.invoiceId || data.purchase_id || data.id || 'N/A';
-    const date = new Date(data.date || data.Date || Date.now()).toLocaleDateString('ar-SA');
+    const date = formatDateEN(data.date || data.Date || Date.now());
     const total = data.finalTotal || data.totalAmount || data.amount || 0;
     const currency = data.currency || CurrencyService.getCurrentCurrencyCode();
     const user = authService.getCurrentUser();
