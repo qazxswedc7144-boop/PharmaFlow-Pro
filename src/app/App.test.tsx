@@ -378,9 +378,10 @@ describe('ModuleBackButton restore contract', () => {
   });
 
   it('sets both date inputs to LTR English while retaining native date, month, and year types', () => {
-    const startInput = archiveSource.slice(archiveSource.indexOf('value={calendarDateFilter.start}'), archiveSource.indexOf('value={calendarDateFilter.end}'));
-    const endStart = archiveSource.indexOf('value={calendarDateFilter.end}');
-    const endInput = archiveSource.slice(endStart, archiveSource.indexOf('{lockedScope && (', endStart));
+    const startValueIdx = archiveSource.indexOf('value={calendarDateFilter.start}');
+    const startInput = archiveSource.slice(archiveSource.lastIndexOf('<input', startValueIdx), archiveSource.indexOf('/>', startValueIdx));
+    const endValueIdx = archiveSource.indexOf('value={calendarDateFilter.end}');
+    const endInput = archiveSource.slice(archiveSource.lastIndexOf('<input', endValueIdx), archiveSource.indexOf('/>', endValueIdx));
     for (const input of [startInput, endInput]) {
       expect(input).toContain('dir="ltr"');
       expect(input).toContain('lang="en"');
