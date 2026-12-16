@@ -21,7 +21,7 @@ describe('FIFO branch ownership and below-cost warning contracts', () => {
     expect(unifiedInventoryEngine).toContain('tenantId, tx, branchId');
     expect(fifoEngine).toContain("tx.storeNames");
     expect(fifoEngine).toContain("tx.table('purchases')");
-    expect(fifoEngine).toContain('purchase?.branchId ?? purchase?.branch_id');
+    expect(fifoEngine).toContain('purchase?.branchId === branchId || purchase?.branch_id === branchId');
     expect(salesWorkflow).toContain("'sales', 'purchases', 'settings'");
   });
 
