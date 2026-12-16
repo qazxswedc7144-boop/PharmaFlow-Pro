@@ -1,3 +1,4 @@
+import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { db } from '@/core/db';
@@ -212,7 +213,7 @@ const InvoiceModule: React.FC<InvoiceModuleProps> = ({ lang, onNavigate }) => {
                  <p className="text-sm font-black text-slate-500 truncate mb-6">{item.displayPartner}</p>
                  
                  <div className="flex items-center justify-between border-t border-slate-100 pt-5 mt-2">
-                    <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5"><Clock size={12} /> {new Date(item.date || item.Date || Date.now()).toLocaleDateString('ar-SA')}</span>
+                    <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5"><Clock size={12} /> {formatDateEN(item.date || item.Date || Date.now())}</span>
                     <span className={`text-[11px] font-black px-3 py-1 rounded-full ${
                       (item.InvoiceStatus === 'CANCELLED' || item.invoiceStatus === 'CANCELLED') ? 'bg-red-100 text-red-700' :
                       item.InvoiceStatus === 'PENDING' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'
@@ -238,7 +239,7 @@ const InvoiceModule: React.FC<InvoiceModuleProps> = ({ lang, onNavigate }) => {
                         <div className="bg-[#F8FAFA] p-6 rounded-[32px] border border-slate-100 shadow-sm hover:shadow-xl transition-all group">
                            <div className="flex justify-between items-start mb-3">
                               <Badge variant={entry.action === 'POSTED' ? 'success' : 'info'}>{entry.action === 'POSTED' ? (isAr ? 'ترحيل نهائي' : 'Posted') : (isAr ? 'تعديل' : 'Updated')}</Badge>
-                              <span className="text-[11px] font-black text-slate-300">{new Date(entry.timestamp).toLocaleString('ar-SA')}</span>
+                              <span className="text-[11px] font-black text-slate-300">{formatDateTimeEN(entry.timestamp)}</span>
                            </div>
                            <p className="text-[11px] font-bold text-[#1E4D4D] leading-relaxed mb-4">{entry.details}</p>
                            <div className="flex items-center gap-3 pt-4 border-t border-white"><div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center border border-slate-100 shadow-inner"><User size={14} className="text-slate-400" /></div><div><p className="text-[11px] font-black text-slate-500">{entry.userName}</p><p className="text-[11px] font-bold text-slate-300 uppercase tracking-tighter">Authorized User</p></div></div>
