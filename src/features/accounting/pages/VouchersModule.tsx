@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+import React, { useState, useMemo, useEffect } from 'react';
 import { db } from '@/core/db';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
 import { generateEntityUuid } from '@/utils/uuid';
@@ -7,7 +7,7 @@ import { voucherService } from '@features/accounting/services/voucherService';
 import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Receipt, Payment, Supplier } from '@/types';
-import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
@@ -178,9 +178,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
     <div className="p-2 sm:p-4 space-y-1 pb-24 font-cairo bg-[#F8FAFA] min-h-full w-full" dir="rtl">
       <header className="bg-[#1E4D4D] text-white p-3 sm:p-5 md:p-6 rounded-2xl sm:rounded-3xl border border-[#1E4D4D] shadow-sm relative z-20 w-full overflow-hidden">
         <div className="flex items-center justify-between gap-2 sm:gap-3 w-full">
-          {onNavigate && (
-            <ModuleBackButton variant="dark" onClick={() => onNavigate('dashboard')} />
-          )}
+          {onNavigate && <ModuleBackButton onClick={() => onNavigate('dashboard')} />}
           <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 text-center px-1">
             <div className="w-10 h-10 sm:w-11 sm:h-11 bg-white/10 text-white border border-white/10 rounded-xl flex items-center justify-center shadow-md shadow-black/10 font-black shrink-0"><CreditCard size={20} /></div>
             <div className="w-full min-w-0 flex flex-col items-center text-center">
