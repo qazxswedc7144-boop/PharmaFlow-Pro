@@ -804,7 +804,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
             ) : null}
           </div>
         ) : (
-          <List
+          <List direction="rtl"
             height={Math.min(600, Math.max(300, filteredInvoices.length * 170))}
             itemCount={filteredInvoices.length}
             itemSize={170}
@@ -897,7 +897,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
             {hasActiveFilters && <button onClick={resetFilters} className="mt-3 px-4 py-2 rounded-xl bg-slate-100 text-[#1E4D4D] text-[10px]">إعادة تعيين الفلاتر</button>}
           </div>
         ) : (
-          <List
+          <List direction="rtl"
             height={Math.min(550, Math.max(250, filteredInvoices.length * 68))}
             itemCount={filteredInvoices.length}
             itemSize={68}
@@ -1052,7 +1052,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
             </div>
 
             {filteredInvoices.length === 0 ? <div className="px-4 py-12 text-center text-xs font-bold text-slate-400">لا توجد فواتير مطابقة لهذا الأرشيف</div> : (
-              <List height={Math.min(600, Math.max(300, filteredInvoices.length * 84))} itemCount={filteredInvoices.length} itemSize={84} width="100%" className="custom-scrollbar">
+              <List direction="rtl" height={Math.min(600, Math.max(300, filteredInvoices.length * 92))} itemCount={filteredInvoices.length} itemSize={92} width="100%" className="custom-scrollbar">
                 {({ index, style }) => {
                   const inv = filteredInvoices[index];
                   if (!inv) return null;
@@ -1062,19 +1062,19 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                   const isReturn = isReturnInvoice(inv);
                   const isPeriodLocked = lockedInvoices[id] || false;
                   return (
-                    <div key={id} style={style} onClick={() => handleOpenInvoice(inv)} className="flex h-full items-center gap-2 border-b border-slate-50 px-3 text-[9px] hover:bg-slate-50 cursor-pointer">
-                      <div className="min-w-0 flex-[1.35] truncate font-black text-slate-700">{String(partner || '')}</div>
-                      <div className="min-w-0 flex-1 truncate font-black text-[#1E4D4D]"><span>{id}</span>{isReturn && <span className="mr-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[8px] font-black text-amber-700">مرتجع</span>}{isPeriodLocked && <Lock size={10} className="mr-1 inline text-amber-500" />}</div>
-                      <div className="min-w-0 flex-1 text-center font-black tabular-nums text-[#1E4D4D]">{total.toLocaleString('ar')}</div>
-                      <div className="min-w-0 flex-1 text-left text-slate-500">
-                        <div>{formatArchiveDate(inv.date || inv.Date)}</div>
-                        <div className="mt-1 flex justify-end gap-1">
-                          {inv.InvoiceStatus === 'POSTED' || inv.invoiceStatus === 'POSTED' ? <button type="button" title="إلغاء الترحيل والتعديل" onClick={event => handleUnpostAndEdit(event, inv)} className="rounded-md bg-indigo-50 p-1 text-indigo-600"><Edit3 size={11} /></button> : <button type="button" title="تعديل" onClick={event => { event.stopPropagation(); handleOpenInvoice(inv); }} className="rounded-md bg-emerald-50 p-1 text-emerald-600"><Edit3 size={11} /></button>}
-                          <button type="button" title="تعديل مالي" onClick={event => { event.stopPropagation(); setTargetInvoice(inv); setIsAdjModalOpen(true); }} className="rounded-md bg-amber-50 p-1 text-amber-600"><Tag size={11} /></button>
-                          <button type="button" title="إلغاء الفاتورة" onClick={event => handleCancelInvoice(event, inv)} className="rounded-md bg-red-50 p-1 text-red-500"><Ban size={11} /></button>
-                          <button type="button" title="سجل الدفعات" onClick={event => handleOpenSettlements(event, inv)} className="rounded-md bg-blue-50 p-1 text-blue-500"><History size={11} /></button>
-                          <button type="button" title="تاريخ التدقيق" onClick={event => handleViewAudit(event, inv)} className="rounded-md bg-slate-100 p-1 text-slate-600"><Fingerprint size={11} /></button>
-                        </div>
+                    <div key={id} style={style} onClick={() => handleOpenInvoice(inv)} dir="rtl" className="flex h-full flex-col border-b border-slate-50 px-3 text-[9px] hover:bg-slate-50 cursor-pointer">
+                      <div className="flex min-h-0 flex-1 items-center gap-2">
+                        <div className="min-w-0 flex-[1.35] truncate font-black text-slate-700">{String(partner || '')}</div>
+                        <div className="min-w-0 flex-1 truncate font-black text-[#1E4D4D]"><span>{id}</span>{isReturn && <span className="mr-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[8px] font-black text-amber-700">مرتجع</span>}{isPeriodLocked && <Lock size={10} className="mr-1 inline text-amber-500" />}</div>
+                        <div className="min-w-0 flex-1 text-center font-black tabular-nums text-[#1E4D4D]">{total.toLocaleString('ar')}</div>
+                        <div className="min-w-0 flex-1 text-left text-slate-500">{formatArchiveDate(inv.date || inv.Date)}</div>
+                      </div>
+                      <div className="flex h-8 shrink-0 items-center justify-end gap-1">
+                        {inv.InvoiceStatus === 'POSTED' || inv.invoiceStatus === 'POSTED' ? <button type="button" title="إلغاء الترحيل والتعديل" onClick={event => handleUnpostAndEdit(event, inv)} className="rounded-md bg-indigo-50 p-1 text-indigo-600"><Edit3 size={11} /></button> : <button type="button" title="تعديل" onClick={event => { event.stopPropagation(); handleOpenInvoice(inv); }} className="rounded-md bg-emerald-50 p-1 text-emerald-600"><Edit3 size={11} /></button>}
+                        <button type="button" title="تعديل مالي" onClick={event => { event.stopPropagation(); setTargetInvoice(inv); setIsAdjModalOpen(true); }} className="rounded-md bg-amber-50 p-1 text-amber-600"><Tag size={11} /></button>
+                        <button type="button" title="إلغاء الفاتورة" onClick={event => handleCancelInvoice(event, inv)} className="rounded-md bg-red-50 p-1 text-red-500"><Ban size={11} /></button>
+                        <button type="button" title="سجل الدفعات" onClick={event => handleOpenSettlements(event, inv)} className="rounded-md bg-blue-50 p-1 text-blue-500"><History size={11} /></button>
+                        <button type="button" title="تاريخ التدقيق" onClick={event => handleViewAudit(event, inv)} className="rounded-md bg-slate-100 p-1 text-slate-600"><Fingerprint size={11} /></button>
                       </div>
                     </div>
                   );
