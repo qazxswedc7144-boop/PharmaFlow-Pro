@@ -328,10 +328,13 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
         body: { invoiceId: created.body.invoice.id }
       });
       expect(posted.status, JSON.stringify(posted.body)).toBe(200);
-      return created.body.invoice.id as string;
+      return {
+        id: created.body.invoice.id as string,
+        totalAmount: Number(created.body.invoice.totalAmount),
+      };
     };
 
-    const purchaseId = await createAndPost({
+    const { id: purchaseId } = await createAndPost({
       type: "PURCHASE", partnerId: supplier.id, partnerType: "SUPPLIER",
       paymentStatus: "UNPAID", invoiceNumber: `BALANCE-PUR-CREDIT-${ctx.suffix}`, price: 2400
     });
@@ -376,14 +379,15 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     });
     expect(Number(supplierRow?.balance)).toBe(0);
 
-    const saleId = await createAndPost({
+    const creditSale = await createAndPost({
       type: "SALE", partnerId: customer.id, partnerType: "CUSTOMER",
       paymentStatus: "UNPAID", invoiceNumber: `BALANCE-SALE-CREDIT-${ctx.suffix}`, price: 10
     });
+    expect(creditSale.totalAmount).toBe(11.5);
     let customerRow = await prisma.customer.findFirst({
       where: { id: customer.id, tenantId: ctx.tenantAId }, select: { balance: true }
     });
-    expect(Number(customerRow?.balance)).toBe(10);
+    expect(Number(customerRow?.balance)).toBe(creditSale.totalAmount);
 
     await createAndPost({
       type: "SALE", partnerId: customer.id, partnerType: "CUSTOMER",
@@ -392,11 +396,11 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     customerRow = await prisma.customer.findFirst({
       where: { id: customer.id, tenantId: ctx.tenantAId }, select: { balance: true }
     });
-    expect(Number(customerRow?.balance)).toBe(10);
+    expect(Number(customerRow?.balance)).toBe(creditSale.totalAmount);
 
     await prisma.$transaction(tx => InvoiceCancellationService.cancel(
       { tx, tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, userRole: "ADMIN" },
-      { invoiceId: saleId, reason: "CI partner balance reversal" }
+      { invoiceId: creditSale.id, reason: "CI partner balance reversal" }
     ));
     customerRow = await prisma.customer.findFirst({
       where: { id: customer.id, tenantId: ctx.tenantAId }, select: { balance: true }
