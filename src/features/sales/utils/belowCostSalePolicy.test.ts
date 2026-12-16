@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assessBelowCostSale, getFifoUnitCostForQuantity } from './belowCostSalePolicy';
+import { assessBelowCostSale, getFifoUnitCostForQuantity, selectValuationLayersForBranch } from './belowCostSalePolicy';
 
 describe('below-cost sale policy', () => {
   it('detects a positive sale price below the FIFO valuation cost', () => {
@@ -37,4 +37,32 @@ describe('below-cost sale policy', () => {
       { quantityRemaining: 1, unitCost: 10, createdAt: '2026-01-01' }
     ], 2)).toBeNull();
   });
+  it('selects explicitly tagged layers only for the requested tenant and branch', () => {
+    const layers = [
+      { id: 'current', tenantId: 'tenant-a', branchId: 'branch-a', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' },
+      { id: 'other-branch', tenantId: 'tenant-a', branchId: 'branch-b', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' },
+      { id: 'other-tenant', tenantId: 'tenant-b', branchId: 'branch-a', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' }
+    ];
+    expect(selectValuationLayersForBranch(layers, [], 'tenant-a', 'branch-a').map(layer => layer.id)).toEqual(['current']);
+  });
+
+  it('accepts an untagged legacy layer only when its purchase proves tenant and branch ownership', () => {
+    const legacy = [
+      { id: 'owned', tenantId: 'tenant-a', reference_id: 'purchase-a', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' },
+      { id: 'wrong-branch', tenantId: 'tenant-a', reference_id: 'purchase-b', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' },
+      { id: 'unverified', tenantId: 'tenant-a', reference_id: 'missing', quantityRemaining: 2, unitCost: 10, createdAt: '2026-01-01' }
+    ];
+    const purchases = [
+      { id: 'purchase-a', tenantId: 'tenant-a', branchId: 'branch-a' },
+      { id: 'purchase-b', tenantId: 'tenant-a', branchId: 'branch-b' }
+    ];
+    expect(selectValuationLayersForBranch(legacy, purchases, 'tenant-a', 'branch-a').map(layer => layer.id)).toEqual(['owned']);
+  });
+
+  it('fails closed for missing or wildcard tenant and branch context', () => {
+    const layers = [{ id: 'layer', tenantId: 'tenant-a', branchId: 'branch-a' }];
+    expect(selectValuationLayersForBranch(layers, [], '', 'branch-a')).toEqual([]);
+    expect(selectValuationLayersForBranch(layers, [], 'tenant-a', '*')).toEqual([]);
+  });
+
 });

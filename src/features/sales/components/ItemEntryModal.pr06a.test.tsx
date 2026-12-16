@@ -4,7 +4,32 @@ import { resolve } from 'node:path';
 import { assessBelowCostSale, getFifoUnitCostForQuantity } from '../utils/belowCostSalePolicy';
 
 const itemModal = readFileSync(resolve(process.cwd(), 'src/features/sales/components/ItemEntryModal.tsx'), 'utf8');
+const fifoEngine = readFileSync(resolve(process.cwd(), 'src/features/inventory/services/fifoEngine.ts'), 'utf8');
+const unifiedInventoryEngine = readFileSync(resolve(process.cwd(), 'src/features/inventory/services/UnifiedInventoryMutationEngine.ts'), 'utf8');
+const salesWorkflow = readFileSync(resolve(process.cwd(), 'src/features/sales/workflows/SalesWorkflow.ts'), 'utf8');
 const unifiedModal = readFileSync(resolve(process.cwd(), 'src/components/shared/UnifiedModal.tsx'), 'utf8');
+
+describe('FIFO branch ownership and below-cost warning contracts', () => {
+  it('persists trusted branch ownership on new FIFO purchase layers', () => {
+    expect(fifoEngine).toContain('branch_id: branchId');
+    expect(fifoEngine).toContain('branchId: branchId');
+    expect(unifiedInventoryEngine).toContain('batchNumber ?? null, branchId ?? null');
+  });
+
+  it('passes the trusted branch into FIFO consumption and requires purchase proof for legacy layers', () => {
+    expect(unifiedInventoryEngine).toContain('tenantId, tx, branchId');
+    expect(fifoEngine).toContain("tx.storeNames");
+    expect(fifoEngine).toContain("tx.table('purchases')");
+    expect(fifoEngine).toContain('purchase?.branchId ?? purchase?.branch_id');
+    expect(salesWorkflow).toContain("'sales', 'purchases', 'settings'");
+  });
+
+  it('uses branch-proven valuation layers while retaining the warning and fail-closed save gate', () => {
+    expect(itemModal).toContain('selectValuationLayersForBranch(activeLayers, purchases, tenantId, branchId)');
+    expect(itemModal).toContain('data-testid="below-cost-warning"');
+    expect(itemModal).toContain('belowCostAssessment.requiresOverride');
+  });
+});
 
 describe('PR-06A ItemEntryModal and UnifiedModal contracts', () => {
   it('defaults sale price override to fail-closed and exposes an explicit permission prop', () => {
