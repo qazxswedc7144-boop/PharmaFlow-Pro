@@ -443,7 +443,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         'طريقة الدفع': paymentMethod
       };
     });
-    return { columns, records, rows: records.map(record => columns.map(column => record[column])) };
+    return { columns, records, rows: records.map(record => columns.map(column => (record as Record<string, unknown>)[column])) };
   };
 
   const handleShareArchivePdf = async () => {
@@ -976,50 +976,48 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       )}
       {lockedScope && (
         <section className="space-y-4 pb-24">
-          <div className="flex items-center gap-2 rounded-2xl border border-slate-100 bg-white p-2 shadow-sm min-w-0">
+          <div className="flex min-w-0 items-center gap-2 border-b border-slate-100 pb-2">
             <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
             <div className="relative min-w-0 flex-1">
-              <input type="text" placeholder={lockedScope === 'SALE' ? 'ابحث برقم الفاتورة، العميل، الصنف...' : 'ابحث برقم الفاتورة، المورد، الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="w-full min-w-0 rounded-xl border-2 border-transparent bg-slate-50 px-3 py-3 text-[10px] font-black outline-none focus:border-[#1E4D4D] focus:bg-white" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" />
+              <input type="text" placeholder={lockedScope === 'SALE' ? 'رقم الفاتورة أو العميل أو الصنف...' : 'رقم الفاتورة أو المورد أو الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-3 pl-9 text-[11px] font-bold outline-none focus:border-[#1E4D4D]" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
+              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             </div>
-            <button ref={filterButtonRef} type="button" onClick={toggleArchiveFilters} aria-expanded={showFilters} aria-haspopup="dialog" className={`relative shrink-0 rounded-xl border px-3 py-3 text-[10px] font-black ${showFilters ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-100 bg-slate-50 text-slate-600'}`}>
-              <span className="flex items-center gap-1"><Filter size={14} /> فلترة</span>
-              {activeFilterCount > 0 && <span className="absolute -top-1.5 -left-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] text-white">{activeFilterCount}</span>}
-            </button>
-          </div>
-          {showFilters && (
-            <>
-              <div className="fixed inset-0 z-40" role="presentation" onClick={() => setShowFilters(false)} />
-              <div ref={filterPopoverRef} className="fixed z-50 w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-2xl border border-slate-100 bg-white p-3 shadow-2xl" style={{ top: filterPopoverPosition?.top ?? 12, left: filterPopoverPosition?.left ?? 12, maxHeight: filterPopoverPosition?.maxHeight ?? 'calc(100dvh - 24px)', visibility: filterPopoverPosition ? 'visible' : 'hidden' }} dir="rtl" role="dialog" aria-label="الفلترة المتقدمة للأرشيف">
-                <button type="button" onClick={openDatePicker} className="w-full rounded-xl bg-slate-50 px-3 py-3 text-sm font-black text-[#1E4D4D]"><span className="flex items-center justify-center gap-2">التاريخ <CalendarDays size={18} /></span></button>
-                <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-center text-[10px] font-bold text-slate-500">{draftDateFilter ? `من ${draftDateFilter.start} إلى ${draftDateFilter.end}` : 'بدون نطاق محدد: من بداية السنة إلى اليوم'}</div>
-                <div className="mt-3 space-y-2">
-                  <p className="text-[10px] font-black text-slate-500">ترتيب حسب</p>
-                  <div className="flex rounded-xl bg-slate-50 p-1">
-                    {(['date', 'total', 'id'] as const).map(option => <button key={option} type="button" onClick={() => { if (sortBy === option) setSortOrder(current => current === 'asc' ? 'desc' : 'asc'); else { setSortBy(option); setSortOrder('desc'); } }} className={`flex-1 rounded-lg py-2 text-[9px] font-black ${sortBy === option ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-500'}`}>{option === 'date' ? 'التاريخ' : option === 'total' ? 'الإجمالي' : 'المرجع'}</button>)}
+            <button type="button" aria-label="تصدير PDF أو Excel" title="تصدير PDF أو Excel" onClick={handleShareArchivePdf} className="flex h-12 w-10 shrink-0 items-center justify-center border-b border-slate-200 text-[#1E4D4D] hover:bg-slate-50"><FileDown size={19} /></button>
+            <div className="relative shrink-0">
+              <button type="button" aria-label="المزيد من الخيارات" aria-expanded={isMoreMenuOpen} aria-haspopup="menu" onClick={() => setIsMoreMenuOpen(current => !current)} className="relative flex h-12 w-10 items-center justify-center border-b border-slate-200 text-slate-600 hover:bg-slate-50"><MoreVertical size={19} />
+                {activeDateFilterCount > 0 && <span className="absolute -left-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] text-white">{activeDateFilterCount}</span>}
+              </button>
+              {isMoreMenuOpen && (
+                <>
+                  <button type="button" aria-label="إغلاق القائمة" className="fixed inset-0 z-40 cursor-default" onClick={() => setIsMoreMenuOpen(false)} />
+                  <div role="menu" aria-label="خيارات الأرشيف" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden border border-slate-100 bg-white py-1 shadow-xl">
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); openAdvancedSearch(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Search size={15} /> بحث متقدم</button>
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handlePrintArchive(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Printer size={15} /> طباعة</button>
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handleShareArchivePdf(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Share2 size={15} /> مشاركة PDF</button>
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handleExportArchiveCsv(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><FileSpreadsheet size={15} /> تصدير Excel (CSV)</button>
                   </div>
-                </div>
-                <div className="mt-3 flex gap-2 border-t border-slate-100 pt-3">
-                  <button type="button" onClick={resetDraftArchiveFilters} className="flex-1 rounded-xl bg-slate-100 px-3 py-3 text-[10px] font-black text-slate-600">إعادة تعيين</button>
-                  <button type="button" onClick={applyArchiveFilters} className="flex-[1.4] rounded-xl bg-[#1E4D4D] px-3 py-3 text-[10px] font-black text-white">تطبيق الفلترة</button>
-                </div>
-              </div>
-            </>
-          )}
+                </>
+              )}
+            </div>
+          </div>
           <div className="flex w-full items-center gap-2 overflow-x-auto whitespace-nowrap">
             {([{ value: 'ALL', label: 'الكل' }, { value: 'INVOICES', label: 'فواتير' }, { value: 'RETURNS', label: 'مرتجعات' }, { value: 'UNPAID', label: 'غير مسدد' }] as const).map(option => (
               <button key={option.value} type="button" aria-pressed={quickFilter === option.value} onClick={() => setQuickFilter(option.value)} className={`shrink-0 rounded-full border px-4 py-2 text-[10px] font-black ${quickFilter === option.value ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-white text-slate-500'}`}>{option.label}</button>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-0 border-y border-slate-100">
             {[
               { label: lockedScope === 'SALE' ? 'إجمالي المبيعات' : 'إجمالي المشتريات', value: archiveStats.amount.toLocaleString('ar') + ' ' + currency },
               { label: 'عدد الفواتير', value: archiveStats.invoices.toLocaleString('ar') },
               { label: 'عدد المرتجعات', value: archiveStats.returns.toLocaleString('ar') },
               { label: 'إجمالي غير المسدد', value: archiveStats.unpaidAmount.toLocaleString('ar') + ' ' + currency }
-            ].map(stat => <div key={stat.label} className="min-w-0 rounded-xl border border-slate-100 bg-white px-3 py-3 shadow-sm"><p className="truncate text-[9px] font-bold text-slate-400">{stat.label}</p><p className="mt-1 truncate text-sm font-black tabular-nums text-[#1E4D4D]">{stat.value}</p></div>)}
+            ].map((stat, index) => <div key={stat.label} className={`min-w-0 border-b border-slate-100 px-3 py-3 ${index % 2 === 0 ? 'border-l border-slate-100' : ''}`}><p className="truncate text-[9px] font-bold text-slate-400">{stat.label}</p><p className="mt-1 truncate text-sm font-black tabular-nums text-[#1E4D4D]">{stat.value}</p></div>)}
           </div>
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+          <div className="overflow-hidden bg-white">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-3 text-[9px] font-black text-slate-500">
+              <div className="min-w-0 flex-[1.35]">{lockedScope === 'SALE' ? 'العميل' : 'المورد'}</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
+            </div>
+          <div className="overflow-hidden bg-white">
             <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-3 text-[9px] font-black text-slate-500">
               <div className="min-w-0 flex-[1.35]">العميل / المورد</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
             </div>
@@ -1061,11 +1059,11 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       <Modal
         isOpen={isDateModalOpen}
         onClose={() => setIsDateModalOpen(false)}
-        title="تحديد فترة الأرشيف"
-        maxWidth="sm:max-w-md"
+        title={lockedScope ? 'بحث متقدم في الأرشيف' : 'تحديد فترة الأرشيف'}
+        maxWidth={lockedScope ? 'sm:max-w-sm' : 'sm:max-w-md'}
         positionClass="items-center"
       >
-        <div className="space-y-4 py-2" dir="rtl">
+        <div className="max-h-[80dvh] overflow-y-auto space-y-4 py-2" dir="rtl">
           <div className="space-y-2">
             <p className="text-xs font-black text-slate-600">أساس البحث بالتاريخ</p>
             <div className="grid grid-cols-2 gap-2">
@@ -1122,13 +1120,30 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               />
             </label>
           </div>
+          {lockedScope && (
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+              <p className="text-xs font-black text-slate-600">ترتيب النتائج</p>
+              <div className="grid grid-cols-3 gap-2">
+                {(['date', 'total', 'id'] as const).map(option => (
+                  <button key={option} type="button" aria-pressed={draftSortBy === option} onClick={() => { if (draftSortBy === option) setDraftSortOrder(current => current === 'asc' ? 'desc' : 'asc'); else { setDraftSortBy(option); setDraftSortOrder('desc'); } }} className={`rounded-lg px-2 py-2.5 text-[10px] font-black ${draftSortBy === option ? 'bg-[#1E4D4D] text-white' : 'bg-slate-100 text-slate-600'}`}>
+                    {option === 'date' ? 'التاريخ' : option === 'total' ? 'الإجمالي' : 'المرجع'}{draftSortBy === option ? (draftSortOrder === 'asc' ? ' ↑' : ' ↓') : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex gap-2 border-t border-slate-100 pt-3">
-            <button type="button" onClick={() => setIsDateModalOpen(false)} className="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-xs font-black text-slate-600">
-              إلغاء
-            </button>
-            <button type="button" onClick={confirmCalendarRange} className="flex-1 rounded-xl bg-[#1E4D4D] px-4 py-3 text-xs font-black text-white shadow-md">
-              اعتماد الفترة
-            </button>
+            {lockedScope ? (
+              <>
+                <button type="button" onClick={resetAdvancedSearch} className="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-xs font-black text-slate-600">إعادة تعيين</button>
+                <button type="button" onClick={applyAdvancedSearch} className="flex-1 rounded-xl bg-[#1E4D4D] px-4 py-3 text-xs font-black text-white shadow-md">تطبيق الفلترة</button>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={() => setIsDateModalOpen(false)} className="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-xs font-black text-slate-600">إلغاء</button>
+                <button type="button" onClick={confirmCalendarRange} className="flex-1 rounded-xl bg-[#1E4D4D] px-4 py-3 text-xs font-black text-white shadow-md">اعتماد الفترة</button>
+              </>
+            )}
           </div>
         </div>
       </Modal>
