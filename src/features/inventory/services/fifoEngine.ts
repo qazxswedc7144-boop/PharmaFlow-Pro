@@ -50,7 +50,7 @@ export class FIFOEngine {
       created_at: new Date().toISOString(),
       lastModified: new Date().toISOString(),
       ...(tenantId ? { tenant_id: tenantId, tenantId } : {}),
-      ...(branchId ? { branch_id: branchId, branchId } : {})
+      ...(branchId ? { branch_id: branchId, branchId: branchId } : {})
     });
   }
 
@@ -190,7 +190,7 @@ export class FIFOEngine {
         unit_cost_currency: 'BASE',
         created_at: new Date().toISOString(),
         ...(tenantId ? { tenant_id: tenantId, tenantId } : {}),
-        ...(branchId ? { branch_id: branchId, branchId } : {})
+        ...(branchId ? { branch_id: branchId, branchId: branchId } : {})
       });
     }
 
