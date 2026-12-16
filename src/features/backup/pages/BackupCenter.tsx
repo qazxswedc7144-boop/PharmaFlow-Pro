@@ -36,7 +36,7 @@ import { db } from '@/core/db';
 
 interface BackupCenterProps { onNavigate?: (view: string) => void; }
 
-export const BackupCenter: React.FC<BackupCenterProps> = ({ onNavigate }) => {
+export const BackupCenter = ({ onNavigate }: BackupCenterProps) => {
   const { backupPassword } = useSettingsStore();
 
   // Async operational states
