@@ -11,7 +11,7 @@ import { authService } from '@features/auth/services/authService';
 import { Modal, Badge } from '@/components/shared/SharedUI';
 import { FixedSizeList as List } from 'react-window';
 import { 
-  TrendingUp, Layers, Plus, 
+  TrendingUp, Layers, ArrowRight, Plus, 
   AlertCircle, History, 
   Warehouse as WarehouseIcon, Settings2, ArrowRightLeft, MinusCircle, PlusCircle,
   ChevronRight, Box, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
-import ModuleHeader from '@/components/shared/ModuleHeader';
 
 import { AutoReorderModal } from '../components/AutoReorderModal';
 import { ProductDrillDownModal } from '../components/ProductDrillDownModal';
@@ -387,31 +386,21 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
   return (
     <div className="flex flex-col min-h-full h-full bg-[#F8FAFA] font-cairo w-full relative" dir="rtl">
       <header className="p-3 sm:p-8 pb-3 sm:pb-5 shrink-0 bg-white border-b border-slate-100 z-20">
-<ModuleHeader
-          title="المستودع الرقمي"
-          subtitle="Digital Inventory System"
-          icon={<Layers size={18} />}
-          onBack={() => onNavigate?.('dashboard')}
-          actions={<div className="grid grid-cols-3 gap-1 sm:gap-2 min-w-0">
-            {can('inventory.product.create') && (
-            <button onClick={() => { 
-              const newId = db.generateId('PROD');
-              setEditingProduct({ id: newId, name: '', Name: '', DefaultUnit: 'حبة', LastPurchasePrice: 0, TaxDefault: 15, price: 0, CostPrice: 0, stock: 0, StockQuantity: 0, ExpiryDate: '', MinLevel: 5, categoryName: 'أدوية', categoryId: 'CAT-MED' } as any); 
-              setActiveTab('details'); 
-            }} className="min-w-0 h-14 sm:h-16 bg-[#1E4D4D] text-white rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-xl shadow-emerald-900/20 hover:scale-[1.02] active:scale-95 transition-all px-2 sm:px-4">
-              <Plus size={19} /><span className="truncate">إضافة</span>
-            </button>
-            )}
-            <button onClick={() => onNavigate?.('inventory-audit')} className="min-w-0 h-14 sm:h-16 bg-white border-2 border-slate-50 text-[#1E4D4D] rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm hover:bg-slate-50 active:scale-95 transition-all px-2 sm:px-4">
-              <ClipboardCheck size={19} /><span className="truncate">جرد</span>
-            </button>
-            <button onClick={handleAutoReorderClick} className={`min-w-0 h-14 sm:h-16 border-2 rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm active:scale-95 transition-all px-2 sm:px-4 relative group ${lowStockProducts.length > 0 ? 'bg-emerald-50 text-[#1E4D4D] border-emerald-200 hover:bg-[#1E4D4D] hover:text-white' : 'bg-white border-slate-50 text-slate-500 hover:bg-slate-50'}`} title="إنشاء مسودة طلب شراء تلقائي بناءً على الحد الأدنى للرصيد">
-              <ShoppingCart size={18} className={lowStockProducts.length > 0 ? 'text-emerald-700 group-hover:text-white transition-colors shrink-0' : 'text-slate-400 shrink-0'} />
-              <span className="truncate">طلب</span>
-              {lowStockProducts.length > 0 && <span className="bg-red-500 text-white text-[9px] sm:text-[10px] font-black px-1.5 sm:px-2 py-0.5 rounded-full shadow-md animate-pulse shrink-0">{lowStockProducts.length}</span>}
-            </button>
-          </div>}
-        />
+        <div className="flex items-center w-full mb-3 sm:mb-5 relative">
+          <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
+          <div className="w-[8%] sm:w-[15%] shrink-0" />
+          <div className="flex-1 flex items-center justify-center gap-2 sm:gap-4 min-w-0">
+            <div className="w-11 h-11 sm:w-14 sm:h-14 shrink-0 bg-[#1E4D4D] text-white rounded-2xl sm:rounded-[24px] flex items-center justify-center shadow-2xl shadow-emerald-900/30">
+              <Layers size={24} />
+            </div>
+            <div className="flex min-w-0 flex-col items-start pb-2">
+              <h2 className="text-base sm:text-2xl font-black text-[#1E4D4D] tracking-tight leading-tight whitespace-nowrap">المستودع الرقمي</h2>
+              <p className="text-[9px] sm:text-[11px] text-slate-300 font-bold uppercase tracking-widest mt-1.5 sm:mt-2 truncate">Digital Inventory System</p>
+            </div>
+          </div>
+          <div className="w-[8%] sm:w-[15%] shrink-0" />
+          <div className="w-11 sm:w-14 shrink-0" />
+        </div>
 
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap lg:flex-nowrap">
           <div className="basis-full lg:basis-[45%] relative group">
@@ -432,7 +421,25 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
               <ScanBarcode size={18} />
             </button>
           </div>
-
+          <div className="grid grid-cols-3 gap-2 sm:gap-3 flex-1 w-full lg:w-auto min-w-0">
+            {can('inventory.product.create') && (
+            <button onClick={() => { 
+              const newId = db.generateId('PROD');
+              setEditingProduct({ id: newId, name: '', Name: '', DefaultUnit: 'حبة', LastPurchasePrice: 0, TaxDefault: 15, price: 0, CostPrice: 0, stock: 0, StockQuantity: 0, ExpiryDate: '', MinLevel: 5, categoryName: 'أدوية', categoryId: 'CAT-MED' } as any); 
+              setActiveTab('details'); 
+            }} className="min-w-0 h-14 sm:h-16 bg-[#1E4D4D] text-white rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-xl shadow-emerald-900/20 hover:scale-[1.02] active:scale-95 transition-all px-2 sm:px-4">
+              <Plus size={19} /><span className="truncate">إضافة</span>
+            </button>
+            )}
+            <button onClick={() => onNavigate?.('inventory-audit')} className="min-w-0 h-14 sm:h-16 bg-white border-2 border-slate-50 text-[#1E4D4D] rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm hover:bg-slate-50 active:scale-95 transition-all px-2 sm:px-4">
+              <ClipboardCheck size={19} /><span className="truncate">جرد</span>
+            </button>
+            <button onClick={handleAutoReorderClick} className={`min-w-0 h-14 sm:h-16 border-2 rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm active:scale-95 transition-all px-2 sm:px-4 relative group ${lowStockProducts.length > 0 ? 'bg-emerald-50 text-[#1E4D4D] border-emerald-200 hover:bg-[#1E4D4D] hover:text-white' : 'bg-white border-slate-50 text-slate-500 hover:bg-slate-50'}`} title="إنشاء مسودة طلب شراء تلقائي بناءً على الحد الأدنى للرصيد">
+              <ShoppingCart size={18} className={lowStockProducts.length > 0 ? 'text-emerald-700 group-hover:text-white transition-colors shrink-0' : 'text-slate-400 shrink-0'} />
+              <span className="truncate">طلب</span>
+              {lowStockProducts.length > 0 && <span className="bg-red-500 text-white text-[9px] sm:text-[10px] font-black px-1.5 sm:px-2 py-0.5 rounded-full shadow-md animate-pulse shrink-0">{lowStockProducts.length}</span>}
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 sm:mt-5 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">

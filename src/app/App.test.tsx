@@ -8,7 +8,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { configurationService } from '@/services/config/configurationService';
 import { AUTHENTICATION_CONFIG_KEY } from '@/features/auth/hooks/useAuth';
 import { CONFIG_REGISTRY } from '@/core/config/configKeys';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -149,68 +149,40 @@ describe('PartnersModule mobile UI regression contract', () => {
 });
 
 
-describe('Wave 1 shared ModuleHeader UI contract', () => {
-  const moduleHeaderSource = readFileSync(
-    new URL('../components/shared/ModuleHeader.tsx', import.meta.url),
+describe('ModuleBackButton restore contract', () => {
+  const moduleBackButtonSource = readFileSync(
+    new URL('../components/shared/ModuleBackButton.tsx', import.meta.url),
     'utf8'
   );
+  const moduleHeaderPath = new URL('../components/shared/ModuleHeader.tsx', import.meta.url);
 
-  const waveOnePages = [
-    '../features/backup/pages/BackupCenter.tsx',
-    '../features/organization/pages/OrganizationModule.tsx',
-    '../features/dashboard/pages/FinancialDashboard.tsx',
-    '../features/saas/pages/SaaSModule.tsx',
-    '../features/accounting/pages/AccountingModule.tsx',
+  const restoredPages = [
     '../features/accounting/pages/AccountManagement.tsx',
+    '../features/accounting/pages/AccountingModule.tsx',
     '../features/accounting/pages/CashboxesModule.tsx',
-    '../features/accounting/pages/VouchersModule.tsx',
-    '../features/accounting/pages/ExpensesModule.tsx',
     '../features/accounting/pages/CustomerReceiptModule.tsx',
-    '../features/accounting/pages/SupplierPaymentModule.tsx',
+    '../features/accounting/pages/ExpensesModule.tsx',
     '../features/accounting/pages/ReconciliationModule.tsx',
+    '../features/accounting/pages/SupplierPaymentModule.tsx',
+    '../features/accounting/pages/VouchersModule.tsx',
+    '../features/backup/pages/BackupCenter.tsx',
+    '../features/dashboard/pages/FinancialDashboard.tsx',
+    '../features/organization/pages/OrganizationModule.tsx',
+    '../features/saas/pages/SaaSModule.tsx',
+    '../features/branches/pages/BranchReports.tsx',
+    '../features/branches/pages/BranchTransfers.tsx',
+    '../features/branches/pages/BranchesList.tsx',
+    '../features/inventory/pages/AdjustmentsArchiveModule.tsx',
+    '../features/inventory/pages/InventoryAuditModule.tsx',
+    '../features/inventory/pages/InventoryModule.tsx',
+    '../features/sales/pages/InvoiceHistoryModule.tsx',
+    '../features/sales/pages/InvoicesArchiveModule.tsx',
+    '../features/settings/pages/HelpModule.tsx',
   ].map((path) => ({
     path,
     source: readFileSync(new URL(path, import.meta.url), 'utf8'),
   }));
 
-  it('implements the unified RTL Reports Center header and right-side back-button contract', () => {
-    expect(moduleHeaderSource).toContain('dir="rtl"');
-    expect(moduleHeaderSource).toContain('bg-white rounded-2xl p-3 shadow-2xs border border-slate-100');
-    expect(moduleHeaderSource).toContain('flex items-center justify-between gap-2');
-    expect(moduleHeaderSource).toContain('flex items-center gap-2 min-w-0');
-    expect(moduleHeaderSource).toContain("aria-label={backLabel || 'الرجوع للرئيسية'}");
-    expect(moduleHeaderSource).toContain('onClick={onBack}');
-    expect(moduleHeaderSource).toContain('<ArrowRight className="w-4 h-4" />');
-    expect(moduleHeaderSource).toContain('w-8 h-8 bg-[#064e46] text-white');
-    expect(moduleHeaderSource.indexOf('onClick={onBack}')).toBeLessThan(
-      moduleHeaderSource.indexOf('w-8 h-8 bg-[#064e46] text-white')
-    );
-    expect(moduleHeaderSource).toContain('text-sm font-bold text-slate-900 leading-relaxed truncate');
-    expect(moduleHeaderSource).toContain('flex items-center gap-2 shrink-0');
-  });
-
-  it('imports and renders ModuleHeader in all 12 Wave 1 pages without legacy absolute back buttons', () => {
-    expect(waveOnePages).toHaveLength(12);
-    for (const page of waveOnePages) {
-      expect(page.source, page.path).toContain("from '@/components/shared/ModuleHeader'");
-      expect(page.source, page.path).toContain('<ModuleHeader');
-      expect(page.source, page.path).not.toContain('absolute top-4 left-4');
-      expect(page.source, page.path).not.toContain('BackButton');
-    }
-  });
-
-  it('keeps PR-15 partner search contracts in voucher and customer/supplier payment pages', () => {
-    const vouchers = waveOnePages.find(page => page.path.endsWith('/VouchersModule.tsx'))?.source || '';
-    const customerReceipt = waveOnePages.find(page => page.path.endsWith('/CustomerReceiptModule.tsx'))?.source || '';
-    const supplierPayment = waveOnePages.find(page => page.path.endsWith('/SupplierPaymentModule.tsx'))?.source || '';
-    expect(vouchers).toContain("../utils/partnerSearch");
-    expect(vouchers).toContain('partnerSearch');
-    expect(customerReceipt).toContain("../utils/partnerSearch");
-    expect(supplierPayment).toContain("../utils/partnerSearch");
-  });
-});
-
-describe('Wave 2 shared ModuleHeader UI contract', () => {
   const salesInvoiceSource = readFileSync(
     new URL('../features/sales/pages/SalesModule.tsx', import.meta.url),
     'utf8'
@@ -220,47 +192,35 @@ describe('Wave 2 shared ModuleHeader UI contract', () => {
     'utf8'
   );
 
-  const waveTwoPages = [
-    '../features/inventory/pages/InventoryModule.tsx',
-    '../features/inventory/pages/InventoryAuditModule.tsx',
-    '../features/inventory/pages/AdjustmentsArchiveModule.tsx',
-    '../features/sales/pages/InvoicesArchiveModule.tsx',
-    '../features/sales/pages/InvoiceHistoryModule.tsx',
-    '../features/branches/pages/BranchesList.tsx',
-    '../features/branches/pages/BranchTransfers.tsx',
-    '../features/branches/pages/BranchReports.tsx',
-    '../features/settings/pages/HelpModule.tsx',
-  ].map((path) => ({
-    path,
-    source: readFileSync(new URL(path, import.meta.url), 'utf8'),
-  }));
+  it('defines a button-only component with light and dark variants and a compact ArrowRight icon', () => {
+    expect(moduleBackButtonSource).toContain("variant?: 'light' | 'dark'");
+    expect(moduleBackButtonSource).toContain("variant = 'light'");
+    expect(moduleBackButtonSource).toContain("label = 'الرجوع للرئيسية'");
+    expect(moduleBackButtonSource).toContain("'aria-label': ariaLabel");
+    expect(moduleBackButtonSource).toContain('aria-label={ariaLabel ?? label}');
+    expect(moduleBackButtonSource).toContain('<ArrowRight className="w-4 h-4" />');
+    expect(moduleBackButtonSource).toContain('text-slate-600 hover:bg-slate-100');
+    expect(moduleBackButtonSource).toContain('text-white hover:bg-white/10');
+    expect(moduleBackButtonSource).not.toContain('bg-white rounded-2xl');
+    expect(moduleBackButtonSource).not.toContain('<h1');
+    expect(moduleBackButtonSource).not.toContain('<h2');
+  });
 
-  it('imports and renders the shared ModuleHeader in all 9 non-invoice Wave 2 pages', () => {
-    expect(waveTwoPages).toHaveLength(9);
-    for (const page of waveTwoPages) {
-      expect(page.source, page.path).toContain("from '@/components/shared/ModuleHeader'");
-      expect(page.source, page.path).toContain('<ModuleHeader');
-      expect(page.source, page.path).not.toContain('BackButton');
-      expect(page.source, page.path).not.toMatch(/className=["'][^"']*absolute[^"']*left-4[^"']*["'][^>]*>\s*<(?:ArrowRight|ChevronRight)/s);
+  it('restores all 21 M5 pages and uses only ModuleBackButton for their back navigation', () => {
+    expect(restoredPages).toHaveLength(21);
+    for (const page of restoredPages) {
+      expect(page.source, page.path).toContain("from '@/components/shared/ModuleBackButton'");
+      expect(page.source, page.path).toContain('<ModuleBackButton');
+      expect(page.source, page.path).not.toContain("from '@/components/shared/ModuleHeader'");
+      expect(page.source, page.path).not.toContain('<ModuleHeader');
+      expect(page.source, page.path).not.toContain("from '@/components/shared/BackButton'");
+      expect(page.source, page.path).not.toContain('<BackButton');
       expect(page.source, page.path).not.toContain('absolute top-4 left-4');
     }
+    expect(existsSync(moduleHeaderPath)).toBe(false);
   });
 
-  it('preserves navigation, sales/purchase controls, and transfer cancellation guard contracts', () => {
-    const inventoryAudit = waveTwoPages.find(page => page.path.endsWith('/InventoryAuditModule.tsx'))?.source || '';
-    const transfers = waveTwoPages.find(page => page.path.endsWith('/BranchTransfers.tsx'))?.source || '';
-
-    expect(inventoryAudit).toContain("from === 'dashboard' ? 'dashboard' : 'inventory'");
-    expect(salesInvoiceSource).toContain("setHeader({...header, isReturn: !header.isReturn})");
-    expect(salesInvoiceSource).toContain('applySalesItemMutation');
-    expect(salesInvoiceSource).toContain('normalizeSalesInvoiceItemForEdit');
-    expect(purchasesInvoiceSource).toContain('handleSupplierSearch');
-    expect(purchasesInvoiceSource).toContain('handleAIImport');
-    expect(transfers).toContain('executeTransferCancellation');
-    expect(transfers).toContain('transferCancellationGuard');
-  });
-
-  it('keeps compact ArrowRight invoice headers and excludes ModuleHeader from both invoice pages', () => {
+  it('keeps SalesModule and PurchasesInvoice on their original integrated ArrowRight headers', () => {
     for (const [path, source] of [
       ['SalesModule.tsx', salesInvoiceSource],
       ['PurchasesInvoice.tsx', purchasesInvoiceSource],
@@ -271,7 +231,32 @@ describe('Wave 2 shared ModuleHeader UI contract', () => {
       expect(source, path).toContain('<ArrowRight size={16} />');
       expect(source, path).toContain('header.isReturn');
     }
+  });
 
+  it('preserves partnerSearch and journalDisplay contracts from M5', () => {
+    const vouchers = restoredPages.find(page => page.path.endsWith('/VouchersModule.tsx'))?.source || '';
+    const customerReceipt = restoredPages.find(page => page.path.endsWith('/CustomerReceiptModule.tsx'))?.source || '';
+    const supplierPayment = restoredPages.find(page => page.path.endsWith('/SupplierPaymentModule.tsx'))?.source || '';
+    const accounting = restoredPages.find(page => page.path.endsWith('/AccountingModule.tsx'))?.source || '';
+
+    expect(vouchers).toContain('../utils/partnerSearch');
+    expect(vouchers).toContain('partnerSearch');
+    expect(customerReceipt).toContain('../utils/partnerSearch');
+    expect(supplierPayment).toContain('../utils/partnerSearch');
+    expect(accounting).toContain('../utils/journalDisplay');
+    expect(accounting).toContain('resolveJournalAccountName');
+  });
+
+  it('preserves inventory audit navigation, transfer cancellation guard, and invoice controls', () => {
+    const inventoryAudit = restoredPages.find(page => page.path.endsWith('/InventoryAuditModule.tsx'))?.source || '';
+    const transfers = restoredPages.find(page => page.path.endsWith('/BranchTransfers.tsx'))?.source || '';
+
+    expect(inventoryAudit).toContain("from || 'dashboard'");
+    expect(inventoryAudit).toContain("from || 'inventory'");
+    expect(inventoryAudit).toContain("from === 'dashboard' ? 'العودة للرئيسية' : 'العودة للمخازن'");
+    expect(transfers).toContain('executeTransferCancellation');
+    expect(transfers).toContain('transferCancellationGuard');
+    expect(salesInvoiceSource).toContain("setHeader({...header, isReturn: !header.isReturn})");
     expect(salesInvoiceSource).toContain('applySalesItemMutation');
     expect(salesInvoiceSource).toContain('normalizeSalesInvoiceItemForEdit');
     expect(purchasesInvoiceSource).toContain('handleSupplierSearch');

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getLiveMetrics } from '@/services/integrity/shared/liveDashboard';
 import { accountingService } from '@features/accounting/services/accountingService';
@@ -17,7 +18,6 @@ import {
   Filler 
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
-import { ModuleHeader } from '@/components/shared/ModuleHeader';
 import { 
   TrendingUp, TrendingDown, Users, Truck, Activity, 
   ArrowUpRight, BarChart3, ShieldCheck, Lock, Info,
@@ -104,18 +104,23 @@ const FinancialDashboard: React.FC<{ onNavigate?: (view: any) => void }> = ({ on
 
   return (
     <div className="space-y-8 pb-32 animate-in fade-in" dir="rtl">
-      <ModuleHeader
-        title="لوحة الرقابة المالية اللحظية (Reactive Dashboard)"
-        subtitle="تحديث تلقائي عبر Dexie LiveQuery"
-        icon={<BarChart3 className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
-        actions={(
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-emerald-50 border border-emerald-100 rounded-full">
-            <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span>
-            <span className="text-[9px] font-black text-emerald-700 uppercase">Realtime Active</span>
-          </div>
-        )}
-      />
+      {/* Realtime Banner */}
+      <div className="bg-slate-900 text-white p-4 rounded-[28px] flex items-center justify-between shadow-xl">
+         <div className="flex items-center gap-4">
+            <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center text-emerald-400">
+               <ModuleBackButton variant="dark" onClick={() => onNavigate?.('dashboard')} />
+               <ShieldCheck size={24} />
+            </div>
+            <div>
+               <h2 className="text-sm font-black tracking-tight">لوحة الرقابة المالية اللحظية (Reactive Dashboard)</h2>
+               <p className="text-[10px] opacity-60 font-bold uppercase tracking-widest">تحديث تلقائي عبر Dexie LiveQuery</p>
+            </div>
+         </div>
+         <div className="flex items-center gap-2 px-4 py-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-full">
+            <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
+            <span className="text-[9px] font-black text-emerald-400 uppercase">Realtime Active</span>
+         </div>
+      </div>
 
       {/* KPI Section - Reactive Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

@@ -12,7 +12,6 @@ import {
   Users, ListOrdered, Globe, Server, Award
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ModuleHeader } from '@/components/shared/ModuleHeader';
 import { db, getCurrentUserSession } from '@/core/db';
 import { TenantSecurityService } from '../security/tenantSecurity';
 import { FHIRService } from '../integrations/fhirService';
@@ -520,18 +519,29 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
 
   return (
     <div className="space-y-7 text-right" dir="rtl">
-      <ModuleHeader
-        title="بوابة المؤسسات والهيكل الهجين (SaaS SaaS Hub)"
-        subtitle="النظام المركزي لحوكمة عزل متعدد المستأجرين (Multi-Tenant SaaS)، تتبع قيود رخصة التشغيل، مراقبة الاستخدام، وتوليد حسابات الفروع والمؤسسات الشريكة."
-        icon={<Building className="w-4 h-4 text-emerald-300" />}
-        onBack={() => onNavigate?.('dashboard')}
-        actions={(
-          <div className="flex flex-col sm:flex-row gap-1.5 items-end sm:items-center">
-            <span className="text-[10px] bg-indigo-50 text-indigo-700 font-bold px-2.5 py-1.5 rounded-xl border border-indigo-100">بيانات المؤسسة المرتبطة بالجلسة</span>
-            <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-2.5 py-1.5 rounded-xl border border-emerald-100">Tenant: {tenantId}</span>
+      {/* SaaS Hub Header */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-l from-slate-900 via-indigo-950 to-indigo-900 p-6 rounded-[24px] shadow-lg border border-indigo-500/20 text-white">
+        <div>
+          <div className="flex items-center gap-3">
+            <ModuleBackButton variant="dark" onClick={() => onNavigate?.('dashboard')} />
+            <span className="p-2 bg-indigo-500/20 text-indigo-400 rounded-xl">
+              <Building size={28} />
+            </span>
+            <h1 className="text-2xl font-black tracking-tight font-sans">بوابة المؤسسات والهيكل الهجين (SaaS SaaS Hub)</h1>
           </div>
-        )}
-      />
+          <p className="text-slate-400 text-xs mt-1.5 leading-relaxed">
+            النظام المركزي لحوكمة عزل متعدد المستأجرين (Multi-Tenant SaaS)، تتبع قيود رخصة التشغيل، مراقبة الاستخدام، وتوليد حسابات الفروع والمؤسسات الشريكة.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <span className="text-xs bg-indigo-500/15 text-indigo-300 font-bold px-3 py-1.5 rounded-xl border border-indigo-500/30">
+            بيانات المؤسسة المرتبطة بالجلسة
+          </span>
+          <span className="text-xs bg-emerald-500/15 text-emerald-300 font-bold px-3 py-1.5 rounded-xl border border-emerald-500/30">
+            Tenant: {tenantId}
+          </span>
+        </div>
+      </div>
 
       {/* Tabs Switcher */}
       <div className="flex gap-4 border-b border-slate-100 dark:border-gray-800 pb-1">

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileCheck, HelpCircle, Search, ShieldCheck } from 'lucide-react';
-import { ModuleHeader } from '@/components/shared/ModuleHeader';
+import { AlertTriangle, ArrowRight, CheckCircle2, FileCheck, HelpCircle, Search, ShieldCheck } from 'lucide-react';
 import { Modal, Button } from '@/components/shared/SharedUI';
 import { loadReconciliationItems, type ReconciliationItem } from '../utils/reconciliationData';
 
@@ -61,35 +60,38 @@ export const ReconciliationModule: React.FC<ReconciliationModuleProps> = ({ onNa
   return (
     <div dir="rtl" className="min-h-screen w-full bg-[#f7f9f9] text-slate-800 px-1 pb-8 font-sans">
       <div className="w-full max-w-6xl mx-auto space-y-3">
-        <ModuleHeader
-          title="مركز المطابقة والتدقيق"
-          subtitle="AUDIT & RECONCILIATION CENTER"
-          icon={<ShieldCheck className="w-4 h-4 text-emerald-300" />}
-          onBack={() => onNavigate?.('dashboard')}
-        />
         <section className="bg-white rounded-2xl border border-slate-100 shadow-sm p-3 sm:p-5">
-      <div className="mt-4 space-y-2.5">
-        <div className="relative">
-          <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#064e46]" />
-          <input type="search" value={search} onChange={event => setSearch(event.target.value)}
-            placeholder="ابحث باسم العملية أو رقم السجل..."
-            className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl pr-10 pl-3 text-xs font-bold" />
-        </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
-          {[
-            { id: 'ALL', label: 'الكل' },
-            { id: 'DISCREPANCY', label: 'فروقات موثقة' },
-            { id: 'PENDING', label: 'قيد المتابعة' },
-            { id: 'MATCHED', label: 'مطابق' },
-          ].map(status => (
-            <button key={status.id} type="button" onClick={() => setFilterStatus(status.id as any)}
-              className={`px-3 py-1.5 rounded-lg font-bold shrink-0 ${filterStatus === status.id ? 'bg-[#064e46] text-white' : 'bg-slate-100 text-slate-600'}`}>
-              {status.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
+              <div>
+                <h1 className="text-lg sm:text-2xl font-black text-[#064e46]">مركز المطابقة والتدقيق</h1>
+                <p className="text-[9px] sm:text-[11px] font-bold text-slate-400">AUDIT & RECONCILIATION CENTER</p>
+              </div>
+            </div>
+            <ShieldCheck className="hidden sm:block w-7 h-7 text-[#064e46]" />
+          </div>
+          <div className="mt-4 space-y-2.5">
+            <div className="relative">
+              <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#064e46]" />
+              <input type="search" value={search} onChange={event => setSearch(event.target.value)}
+                placeholder="ابحث باسم العملية أو رقم السجل..."
+                className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl pr-10 pl-3 text-xs font-bold" />
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+              {[
+                { id: 'ALL', label: 'الكل' },
+                { id: 'DISCREPANCY', label: 'فروقات موثقة' },
+                { id: 'PENDING', label: 'قيد المتابعة' },
+                { id: 'MATCHED', label: 'مطابق' },
+              ].map(status => (
+                <button key={status.id} type="button" onClick={() => setFilterStatus(status.id as any)}
+                  className={`px-3 py-1.5 rounded-lg font-bold shrink-0 ${filterStatus === status.id ? 'bg-[#064e46] text-white' : 'bg-slate-100 text-slate-600'}`}>
+                  {status.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </section>
 
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 sm:gap-2">

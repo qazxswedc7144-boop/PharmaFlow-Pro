@@ -6,7 +6,6 @@ import { useUI } from '@/contexts/AppContext';
 import { useAppStore } from '@/hooks/useAppStore';
 import { Card } from '@/components/shared/SharedUI';
 import { Search, History, User, Clock, ChevronRight } from 'lucide-react';
-import ModuleHeader from '@/components/shared/ModuleHeader';
 
 interface InvoiceHistoryModuleProps {
   onNavigate?: (view: string) => void;
@@ -78,12 +77,17 @@ const InvoiceHistoryModule: React.FC<InvoiceHistoryModuleProps> = ({ onNavigate 
 
   return (
     <div className="p-4 md:p-8 space-y-8 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in duration-500" dir="rtl">
-      <ModuleHeader
-        title="سجل تاريخ العمليات"
-        subtitle="مراجعة تعديلات وتغييرات الفواتير"
-        icon={<History size={18} />}
-        onBack={() => onNavigate?.('dashboard')}
-      />
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="flex items-center gap-4">
+          <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
+          <div className="w-16 h-16 bg-white text-blue-600 border-2 border-slate-100 rounded-[24px] flex items-center justify-center text-3xl shadow-sm"><History size={32} /></div>
+          <div>
+            <h2 className="text-2xl md:text-3xl font-black text-[#1E4D4D] tracking-tight">سجل تاريخ العمليات</h2>
+            <p className="text-slate-400 text-sm font-bold uppercase tracking-widest">مراجعة تعديلات وتغييرات الفواتير</p>
+          </div>
+        </div>
+        
+      </div>
 
       <div className="flex flex-col md:flex-row gap-4 justify-between items-start md:items-center bg-white p-3 rounded-[32px] border border-slate-100 shadow-sm">
         <div className="flex bg-slate-50 p-1 rounded-2xl border border-slate-100 shadow-inner">

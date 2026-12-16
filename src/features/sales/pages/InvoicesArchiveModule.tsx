@@ -11,12 +11,11 @@ import { authService } from '@features/auth/services/authService';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { transactionOrchestrator } from '@/services/transactions/transactionOrchestrator';
 import { 
-  Search, Edit3, Tag, History, Filter, Fingerprint,
+  Search, Edit3, ArrowRight, Tag, History, Filter, Fingerprint,
   Plus, Banknote, Clock, Lock, Ban, Cloud, RefreshCw, CalendarDays, RotateCcw
 } from 'lucide-react';
 import { FixedSizeList as List } from 'react-window';
 import type { ArchiveDateFilter } from '@/features/sales/utils/archiveDateFilters';
-import ModuleHeader from '@/components/shared/ModuleHeader';
 import {
   getArchiveDateValue,
   getCurrentYearArchiveRange,
@@ -515,16 +514,20 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
 
   return (
     <div className="p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in" dir="rtl">
-      <ModuleHeader
-        title="أرشيف المستندات"
-        subtitle="إدارة سجلات العمليات والربط المالي"
-        icon={<History size={18} />}
-        onBack={() => onNavigate?.('dashboard')}
-        actions={<div className="flex items-center gap-2">
-          <button onClick={() => onNavigate?.('sales')} className="min-w-0 bg-[#10B981] text-white px-3 sm:px-5 py-2.5 rounded-xl font-black text-[10px] shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"><Plus size={14} /> مبيعات جديدة</button>
-          <button onClick={() => onNavigate?.('purchases')} className="min-w-0 bg-[#1E4D4D] text-white px-3 sm:px-5 py-2.5 rounded-xl font-black text-[10px] shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"><Plus size={14} /> مشتريات جديدة</button>
-        </div>}
-      />
+      <div className="space-y-4">
+        <div className="flex items-center gap-2.5 min-w-0 w-full">
+          <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
+          <div className="w-12 h-12 sm:w-14 sm:h-14 bg-[#1E4D4D] text-white rounded-[20px] flex items-center justify-center text-2xl shadow-lg shrink-0" aria-hidden="true">📦</div>
+          <div className="flex items-baseline gap-2 min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+            <h2 className="text-base sm:text-xl md:text-2xl font-black text-[#1E4D4D] shrink-0">أرشيف المستندات</h2>
+            <p className="hidden sm:block text-slate-400 text-[10px] font-bold truncate min-w-0">إدارة سجلات العمليات والربط المالي</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 w-full">
+          <button onClick={() => onNavigate?.('sales')} className="flex-1 min-w-0 bg-[#10B981] text-white px-3 sm:px-5 py-2.5 rounded-xl font-black text-[10px] shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"><Plus size={14} /> مبيعات جديدة</button>
+          <button onClick={() => onNavigate?.('purchases')} className="flex-1 min-w-0 bg-[#1E4D4D] text-white px-3 sm:px-5 py-2.5 rounded-xl font-black text-[10px] shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"><Plus size={14} /> مشتريات جديدة</button>
+        </div>
+      </div>
 
       <div className="flex items-center gap-2 bg-white p-2 rounded-[20px] border border-slate-100 shadow-sm relative">
         <div className="relative flex-1 min-w-0 group">
