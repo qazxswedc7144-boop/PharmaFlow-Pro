@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import React, { useState, useEffect } from 'react';
 import {
@@ -635,8 +636,8 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">اسم المؤسسة</span><strong>{subLimitData.tenantName || 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">الباقة</span><strong>{subLimitData.planName || subLimitData.plan || 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حالة الاشتراك</span><strong>{subLimitData.subscriptionStatus || 'غير متحقق منها'}</strong></div>
-                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ البداية</span><strong>{subLimitData.startsAt ? new Date(subLimitData.startsAt).toLocaleDateString('ar') : 'غير محدد'}</strong></div>
-                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ الانتهاء</span><strong>{subLimitData.expiresAt ? new Date(subLimitData.expiresAt).toLocaleDateString('ar') : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ البداية</span><strong>{subLimitData.startsAt ? formatDateEN(subLimitData.startsAt) : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ الانتهاء</span><strong>{subLimitData.expiresAt ? formatDateEN(subLimitData.expiresAt) : 'غير محدد'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد الفروع</span><strong>{typeof subLimitData.maxBranches === 'number' ? (subLimitData.maxBranches === -1 ? 'غير محدود' : subLimitData.maxBranches) : 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد المستخدمين</span><strong>{typeof subLimitData.maxUsers === 'number' ? (subLimitData.maxUsers === -1 ? 'غير محدود' : subLimitData.maxUsers) : 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد العمليات</span><strong>{subLimitData.transactionLimit === -1 ? 'غير محدود' : subLimitData.transactionLimit}</strong></div>
