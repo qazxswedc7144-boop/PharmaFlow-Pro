@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 
 import React, { useState, useEffect } from 'react';
 import { db } from '@/core/db';
@@ -652,7 +653,7 @@ const BackupManagement: React.FC = () => {
                       <div className="text-right">
                         <div className="font-bold text-[#1E4D4D]">{file.name}</div>
                         <div className="text-[10px] text-slate-400 font-bold mt-0.5">
-                          📅 {new Date(file.createdTime).toLocaleString('ar-SA')} | 📦 {Math.round(parseInt(file.size || '0') / 1024)} KB
+                          📅 {formatDateTimeEN(file.createdTime)} | 📦 {Math.round(parseInt(file.size || '0') / 1024)} KB
                         </div>
                       </div>
                     </div>
@@ -725,7 +726,7 @@ const BackupManagement: React.FC = () => {
                       {backup.isIncremental && <Badge variant="info">Incremental</Badge>}
                     </div>
                     <div className="flex items-center gap-3 mt-1">
-                      <span className="text-[10px] font-bold text-slate-400">📅 {new Date(backup.createdAt).toLocaleString('ar-SA')}</span>
+                      <span className="text-[10px] font-bold text-slate-400">📅 {formatDateTimeEN(backup.createdAt)}</span>
                       <span className="text-[10px] font-bold text-slate-400">👤 {backup.createdBy}</span>
                       <span className="text-[10px] font-bold text-slate-400">📦 {backup.sizeInKB} KB</span>
                     </div>
