@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useMemo, useRef, useDeferredValue, useEffect } from 'react';
 import { useAccounting, useUI } from '@/contexts/AppContext';
@@ -114,7 +115,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
     }
     printWindow.document.open();
     printWindow.document.write(buildJournalEntryPrintHtml({
-      date: new Date(selectedEntry.date).toLocaleDateString('ar-SA'),
+      date: formatDateEN(selectedEntry.date),
       sourceType: selectedEntry.sourceType,
       sourceId: selectedEntry.sourceId,
       description: selectedEntry.description,
@@ -144,7 +145,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
           onClick={findEntry}
         >
           <div className="w-[16%] md:w-[15%] px-4 text-right truncate">
-            <p className="text-[11px] font-black text-[#1E4D4D]">{new Date(line.date).toLocaleDateString('ar-SA')}</p>
+            <p className="text-[11px] font-black text-[#1E4D4D]">{formatDateEN(line.date)}</p>
             <p className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mt-0.5 truncate">{formatJournalReference(line.sourceType, line.sourceId)}</p>
           </div>
 
@@ -305,7 +306,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100 space-y-1">
                     <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">تاريخ القيد</p>
-                    <p className="text-sm font-black text-[#1E4D4D]">{new Date(selectedEntry.date).toLocaleDateString('ar-SA')}</p>
+                    <p className="text-sm font-black text-[#1E4D4D]">{formatDateEN(selectedEntry.date)}</p>
                   </div>
                   <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100 space-y-1">
                     <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">المرجع / المصدر</p>
