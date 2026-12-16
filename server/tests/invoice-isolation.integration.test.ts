@@ -138,6 +138,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
   it("posts SALE tax separately to the tenant tax-payable account without changing FIFO behavior", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
+    const customer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Tax Sale Customer ${ctx.suffix}` }
+    });
 
     await prisma.tenantSalesPolicy.upsert({
       where: { tenantId: ctx.tenantAId },
@@ -161,6 +164,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
       body: {
         invoiceNumber: `TAX-SALE-${ctx.suffix}`,
         type: "SALE",
+        partnerId: customer.id,
+        partnerType: "CUSTOMER",
         totalAmount: 1,
         paymentStatus: "UNPAID",
         discountPercent: 10,
@@ -199,6 +204,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     const { prisma } = await import("../database/prisma.js");
     const supplier = await prisma.supplier.create({
       data: { tenantId: ctx.tenantAId, name: `CI Trial Balance Supplier ${ctx.suffix}` }
+    });
+    const customer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Trial Balance Customer ${ctx.suffix}` }
     });
     const openingSupplierAccount = await prisma.account.findFirst({
       where: { tenantId: ctx.tenantAId, code: "201001" },
@@ -243,6 +251,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
       body: {
         invoiceNumber: `TB-SALE-${ctx.suffix}`,
         type: "SALE",
+        partnerId: customer.id,
+        partnerType: "CUSTOMER",
         totalAmount: 10,
         paymentStatus: "UNPAID",
         items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
@@ -287,6 +297,114 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     expect(report.body.summary.totalCredits).toBeGreaterThan(0);
   });
 
+  it("persists credit partner balances atomically, preserves cash balances, supports cancellation and sync pull", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const { InvoiceCancellationService } = await import("../modules/accounting/services/invoiceCancellation.service.js");
+    const supplier = await prisma.supplier.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Balance Supplier ${ctx.suffix}` }
+    });
+    const customer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Balance Customer ${ctx.suffix}` }
+    });
+
+    const createAndPost = async (input: {
+      type: "PURCHASE" | "SALE"; partnerId: string;
+      partnerType: "SUPPLIER" | "CUSTOMER"; paymentStatus: "UNPAID" | "PAID";
+      invoiceNumber: string; price: number;
+    }) => {
+      const created = await request(ctx, "/api/invoices/create", {
+        method: "POST", token: ctx.tokenA, branchId: ctx.branchAId,
+        body: {
+          invoiceNumber: input.invoiceNumber, type: input.type,
+          partnerId: input.partnerId, partnerType: input.partnerType,
+          totalAmount: input.price, paymentStatus: input.paymentStatus,
+          paidAmount: input.paymentStatus === "PAID" ? input.price : 0,
+          items: [{ productId: ctx.productAId, qty: 1, price: input.price }]
+        }
+      });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const posted = await request(ctx, "/api/invoices/post", {
+        method: "POST", token: ctx.tokenA, branchId: ctx.branchAId,
+        body: { invoiceId: created.body.invoice.id }
+      });
+      expect(posted.status, JSON.stringify(posted.body)).toBe(200);
+      return created.body.invoice.id as string;
+    };
+
+    const purchaseId = await createAndPost({
+      type: "PURCHASE", partnerId: supplier.id, partnerType: "SUPPLIER",
+      paymentStatus: "UNPAID", invoiceNumber: `BALANCE-PUR-CREDIT-${ctx.suffix}`, price: 2400
+    });
+    let supplierRow = await prisma.supplier.findFirst({
+      where: { id: supplier.id, tenantId: ctx.tenantAId }, select: { balance: true }
+    });
+    expect(Number(supplierRow?.balance)).toBe(2400);
+
+    const pull = await request(ctx, "/api/v1/sync/pull", {
+      method: "POST", token: ctx.tokenA, body: { cursor: 0, batchSize: 100 }
+    });
+    expect(pull.status, JSON.stringify(pull.body)).toBe(200);
+    expect(pull.body.delta.suppliers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: supplier.id, tenantId: ctx.tenantAId, balance: "2400" })
+    ]));
+
+    const duplicatePost = await request(ctx, "/api/invoices/post", {
+      method: "POST", token: ctx.tokenA, branchId: ctx.branchAId,
+      body: { invoiceId: purchaseId }
+    });
+    expect(duplicatePost.status).toBe(400);
+    supplierRow = await prisma.supplier.findFirst({
+      where: { id: supplier.id, tenantId: ctx.tenantAId }, select: { balance: true }
+    });
+    expect(Number(supplierRow?.balance)).toBe(2400);
+
+    await prisma.$transaction(tx => InvoiceCancellationService.cancel(
+      { tx, tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, userRole: "ADMIN" },
+      { invoiceId: purchaseId, reason: "CI partner balance reversal" }
+    ));
+    supplierRow = await prisma.supplier.findFirst({
+      where: { id: supplier.id, tenantId: ctx.tenantAId }, select: { balance: true }
+    });
+    expect(Number(supplierRow?.balance)).toBe(0);
+
+    await createAndPost({
+      type: "PURCHASE", partnerId: supplier.id, partnerType: "SUPPLIER",
+      paymentStatus: "PAID", invoiceNumber: `BALANCE-PUR-CASH-${ctx.suffix}`, price: 2400
+    });
+    supplierRow = await prisma.supplier.findFirst({
+      where: { id: supplier.id, tenantId: ctx.tenantAId }, select: { balance: true }
+    });
+    expect(Number(supplierRow?.balance)).toBe(0);
+
+    const saleId = await createAndPost({
+      type: "SALE", partnerId: customer.id, partnerType: "CUSTOMER",
+      paymentStatus: "UNPAID", invoiceNumber: `BALANCE-SALE-CREDIT-${ctx.suffix}`, price: 10
+    });
+    let customerRow = await prisma.customer.findFirst({
+      where: { id: customer.id, tenantId: ctx.tenantAId }, select: { balance: true }
+    });
+    expect(Number(customerRow?.balance)).toBe(10);
+
+    await createAndPost({
+      type: "SALE", partnerId: customer.id, partnerType: "CUSTOMER",
+      paymentStatus: "PAID", invoiceNumber: `BALANCE-SALE-CASH-${ctx.suffix}`, price: 10
+    });
+    customerRow = await prisma.customer.findFirst({
+      where: { id: customer.id, tenantId: ctx.tenantAId }, select: { balance: true }
+    });
+    expect(Number(customerRow?.balance)).toBe(10);
+
+    await prisma.$transaction(tx => InvoiceCancellationService.cancel(
+      { tx, tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, userRole: "ADMIN" },
+      { invoiceId: saleId, reason: "CI partner balance reversal" }
+    ));
+    customerRow = await prisma.customer.findFirst({
+      where: { id: customer.id, tenantId: ctx.tenantAId }, select: { balance: true }
+    });
+    expect(Number(customerRow?.balance)).toBe(0);
+  });
+
   it("blocks posting in a locked tenant period before inventory or ledger writes", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
@@ -300,6 +418,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
       where: { tenantId: ctx.tenantAId, productId: ctx.productAId },
     });
 
+    const periodCustomer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Period Customer ${ctx.suffix}` }
+    });
     const created = await request(ctx, "/api/invoices/create", {
       method: "POST",
       token: ctx.tokenA,
@@ -307,6 +428,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
       body: {
         invoiceNumber: `PERIOD-CLOSED-${ctx.suffix}`,
         type: "SALE",
+        partnerId: periodCustomer.id,
+        partnerType: "CUSTOMER",
         totalAmount: 10,
         paymentStatus: "UNPAID",
         items: [{ productId: ctx.productAId, qty: 1, price: 10 }],
@@ -571,6 +694,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
     const idempotencyKey = `post-locked-retry-${ctx.suffix}`;
+    const retryCustomer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Retry Customer ${ctx.suffix}` }
+    });
 
     const beforeProduct = await prisma.product.findUnique({ where: { id: ctx.productAId } });
     const created = await request(ctx, "/api/invoices/create", {
@@ -580,6 +706,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
       body: {
         invoiceNumber: `PERIOD-IDEM-RETRY-${ctx.suffix}`,
         type: "SALE",
+        partnerId: retryCustomer.id,
+        partnerType: "CUSTOMER",
         totalAmount: 10,
         paymentStatus: "UNPAID",
         items: [{ productId: ctx.productAId, qty: 1, price: 10 }],
@@ -647,6 +775,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
   it("rejects posting an invoice whose active branch has no membership for the caller", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
+    const branchCustomer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Branch Customer ${ctx.suffix}` }
+    });
     const unauthorizedBranch = await prisma.branch.create({
       data: {
         tenantId: ctx.tenantAId,
@@ -663,6 +794,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
       body: {
         invoiceNumber: `UNAUTHORIZED-BRANCH-${ctx.suffix}`,
         type: "SALE",
+        partnerId: branchCustomer.id,
+        partnerType: "CUSTOMER",
         totalAmount: 10,
         paymentStatus: "UNPAID",
         items: [{ productId: ctx.productAId, qty: 1, price: 10 }]
@@ -957,4 +1090,4 @@ it("scopes invoice list, count, and detail to the authenticated branch despite a
     expect(listed.body.error).toMatch(/BRANCH|INVOICE|PERMISSION/);
   });
 
-}, { includeInvoiceRoutes: true, includeAccountingRoutes: true });
+}, { includeInvoiceRoutes: true, includeAccountingRoutes: true, includeSyncRoutes: true });

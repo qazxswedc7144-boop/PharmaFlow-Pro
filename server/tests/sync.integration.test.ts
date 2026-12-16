@@ -126,6 +126,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     const partialInvoiceId = randomUUID();
     const partialMutationId = randomUUID();
     const partialIdempotencyKey = randomUUID();
+    const transferInvoiceId = randomUUID();
+    const transferMutationId = randomUUID();
+    const transferIdempotencyKey = randomUUID();
     const mutationId = randomUUID();
     const idempotencyKey = randomUUID();
     const batchNumber = `PURCHASE-BATCH-${ctx.suffix}`;
@@ -222,9 +225,30 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
         idempotencyKey: partialIdempotencyKey,
         timestamp: Date.now(),
         version: 1
+      }, {
+        id: transferMutationId, entity: "PURCHASE", entityId: transferInvoiceId,
+        operation: "CREATE" as const,
+        payload: {
+          id: transferInvoiceId, tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+          purchase: {
+            id: transferInvoiceId, invoiceNumber: `PUR-PARTIAL-TRANSFER-${ctx.suffix}`,
+            date: new Date().toISOString(), type: "PURCHASE", status: "CONFIRMED",
+            documentStatus: "POSTED", partnerId: supplier.id, partnerType: "SUPPLIER",
+            paymentStatus: "PARTIALLY_PAID", paidAmount: 900, paymentMethod: "TRANSFER",
+            subtotal: 2400, totalAmount: 2400, isReturn: false,
+            tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+            items: [{
+              productId: ctx.productAId, quantity: 1, qty: 1, unitPrice: 2400,
+              unitCost: 3, total: 2400,
+              batchNumber: `PURCHASE-PARTIAL-TRANSFER-${ctx.suffix}`, expiryDate
+            }]
+          }
+        },
+        idempotencyKey: transferIdempotencyKey, timestamp: Date.now(), version: 1
       }]
     };
 
+    const supplierBalanceBefore = Number((await prisma.supplier.findUnique({ where: { id: supplier.id } }))?.balance ?? 0);
     const beforeProduct = await prisma.product.findUnique({ where: { id: ctx.productAId } });
     const beforeBranchInventory = await prisma.branchInventory.findUnique({
       where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } }
@@ -242,6 +266,10 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect(first.results[0]?.status, JSON.stringify(first.results[0])).toBe("SUCCESS");
     expect(first.results[1]?.status, JSON.stringify(first.results[1])).toBe("REJECTED");
     expect(first.results[1]?.errorCode).toBe("PURCHASE_PAYMENT_METHOD_REQUIRED");
+    expect(first.results[2]?.status, JSON.stringify(first.results[2])).toBe("SUCCESS");
+    const supplierBalanceAfter = Number((await prisma.supplier.findUnique({ where: { id: supplier.id } }))?.balance ?? 0);
+    expect(supplierBalanceAfter - supplierBalanceBefore).toBe(1515);
+    expect(supplierBalanceAfter).toBeGreaterThanOrEqual(0);
     expect(await prisma.invoice.count({
       where: { tenantId: ctx.tenantAId, invoiceNumber: `PUR-PARTIAL-NO-METHOD-${ctx.suffix}` }
     })).toBe(0);

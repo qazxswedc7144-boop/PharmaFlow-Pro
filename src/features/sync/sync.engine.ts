@@ -1398,7 +1398,7 @@ export class DistributedSyncEngine {
                   const rows = validSuppliers.map((row: any, index: number) => {
                     const existing = existingRows[index] as any;
                     if (existing && ['PENDING', 'RETRY_PENDING', 'PROCESSING'].includes(existing.syncStatus)) return existing;
-                    return { ...(existing || {}), ...row, id: row.id, Supplier_ID: row.id, Customer_ID: row.id, Supplier_Name: row.name, Customer_Name: row.name, Name: row.name, Phone: row.phone || '', Email: row.email || '', balance: Number(row.balance ?? existing?.balance ?? 0), Is_Active: row.isActive !== false, isActive: row.isActive !== false, tenantId, is_synced: 1, isSynced: true, syncStatus: 'SYNCED' };
+                    return { ...(existing || {}), ...row, id: row.id, Supplier_ID: row.id, Customer_ID: row.id, Supplier_Name: row.name, Customer_Name: row.name, Name: row.name, Phone: row.phone || '', Email: row.email || '', balance: Number(row.balance ?? existing?.balance ?? 0), Balance: Number(row.balance ?? existing?.balance ?? 0), Is_Active: row.isActive !== false, isActive: row.isActive !== false, tenantId, is_synced: 1, isSynced: true, syncStatus: 'SYNCED' };
                   });
                   await (this.db as any).suppliers.bulkPut(rows);
                 }
