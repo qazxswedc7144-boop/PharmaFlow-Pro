@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 // src/features/branches/pages/BranchTransfers.tsx
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
@@ -657,7 +658,7 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
                       <span className="font-bold text-sm text-slate-800">طلب #{transfer.id}</span>
                       {getStatusBadge(transfer.status)}
                       <span className="text-[11px] text-slate-400">
-                        {new Date(transfer.createdAt).toLocaleDateString('ar-SA')}
+                        {formatDateEN(transfer.createdAt)}
                       </span>
                     </div>
 
