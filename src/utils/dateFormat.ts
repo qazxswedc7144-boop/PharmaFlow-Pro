@@ -21,6 +21,8 @@ const asDate = (value: unknown): Date | null => {
     if (!validDateParts(year, month, day)) return null;
     return new Date(year, month - 1, day);
   }
+  const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})T/.exec(text);
+  if (isoDateTime && !validDateParts(Number(isoDateTime[1]), Number(isoDateTime[2]), Number(isoDateTime[3]))) return null;
   if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(text)) return null;
   const parsed = new Date(text);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
@@ -30,6 +32,9 @@ export const formatDateEN = (value: unknown, fallback = DASH): string => {
   return date ? formatParts(date.getFullYear(), date.getMonth() + 1, date.getDate()) : fallback;
 };
 export const formatDateTimeEN = (value: unknown, fallback = DASH): string => {
+  if (typeof value === 'string' && /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.test(value.trim())) {
+    return formatDateEN(value, fallback);
+  }
   const date = asDate(value);
   return date ? `${formatParts(date.getFullYear(), date.getMonth() + 1, date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}` : fallback;
 };
