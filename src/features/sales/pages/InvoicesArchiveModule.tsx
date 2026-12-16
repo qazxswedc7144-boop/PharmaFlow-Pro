@@ -917,9 +917,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               const isFinancialLocked = inv.payment_status && inv.payment_status !== 'Unpaid';
               const invDate = inv.date || inv.Date;
               const isPeriodLocked = lockedInvoices[id] || false;
-              const partner = inv.entityType === 'SALE'
-                ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
-                : (inv.partnerName || inv.supplierName || inv.partnerId);
+              const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
 
               return (
                 <div 
