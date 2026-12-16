@@ -14,7 +14,7 @@ import { transactionOrchestrator } from '@/services/transactions/transactionOrch
 import { 
   Search, Edit3, Tag, History, Filter, Fingerprint,
   Plus, Banknote, Clock, Lock, Ban, Cloud, RefreshCw, CalendarDays, RotateCcw,
-  MoreVertical, FileDown, Printer, Share2, FileSpreadsheet
+  MoreVertical, Printer, Share2, FileSpreadsheet
 } from 'lucide-react';
 import { ExportService } from '@/services/data/exportService';
 import { FixedSizeList as List } from 'react-window';
@@ -664,7 +664,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   return (
-    <div className={lockedScope ? 'w-full min-h-full bg-white px-[2px] pb-24 animate-in fade-in' : 'p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in'} dir="rtl">
+    <div className={lockedScope ? 'w-full min-h-dvh bg-white px-[2px] pb-24 animate-in fade-in' : 'p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in'} dir="rtl">
       {!lockedScope && (
       <>
       <div className="space-y-4">
@@ -975,16 +975,16 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       </>
       )}
       {lockedScope && (
-        <section className="space-y-4 pb-24">
-          <div className="flex min-w-0 items-center gap-2 border-b border-slate-100 pb-2">
+        <section className="space-y-0 pb-24">
+          <div className="flex min-w-0 items-center gap-2 border-b border-slate-100 py-1">
             <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
             <div className="relative min-w-0 flex-1">
               <input type="text" placeholder={lockedScope === 'SALE' ? 'رقم الفاتورة أو العميل أو الصنف...' : 'رقم الفاتورة أو المورد أو الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-3 pl-9 text-[11px] font-bold outline-none focus:border-[#1E4D4D]" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
               <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             </div>
-            <button type="button" aria-label="تصدير PDF أو Excel" title="تصدير PDF أو Excel" onClick={handleShareArchivePdf} className="flex h-12 w-10 shrink-0 items-center justify-center border-b border-slate-200 text-[#1E4D4D] hover:bg-slate-50"><FileDown size={19} /></button>
+            <button type="button" aria-label="تصدير PDF أو Excel" title="تصدير PDF أو Excel" onClick={handleShareArchivePdf} className="flex h-12 w-10 shrink-0 items-center justify-center text-[#1E4D4D] hover:bg-slate-50"><svg viewBox="0 0 40 40" className="h-9 w-9" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="18.5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" /><rect x="3.5" y="10.5" width="21" height="24" rx="3" fill="#059669" /><path d="M8 15.5h12M8 18.5h12M8 21.5h12M12 14v10M16 14v10" fill="none" stroke="#FFFFFF" strokeWidth="0.8" strokeLinecap="round" /><text x="5.3" y="29.4" fill="#FFFFFF" fontSize="6.2" fontWeight="800" letterSpacing="0.1">XLS</text><rect x="17" y="5.5" width="18.5" height="28" rx="3" fill="#DC2626" stroke="#FFFFFF" strokeWidth="1" /><path d="M29.5 5.5v6h6" fill="#B91C1C" stroke="#FFFFFF" strokeWidth="0.8" strokeLinejoin="round" /><text x="18.4" y="25.2" fill="#FFFFFF" fontSize="6.1" fontWeight="800" letterSpacing="0.05">PDF</text></svg></button>
             <div className="relative shrink-0">
-              <button type="button" aria-label="المزيد من الخيارات" aria-expanded={isMoreMenuOpen} aria-haspopup="menu" onClick={() => setIsMoreMenuOpen(current => !current)} className="relative flex h-12 w-10 items-center justify-center border-b border-slate-200 text-slate-600 hover:bg-slate-50"><MoreVertical size={19} />
+              <button type="button" aria-label="المزيد من الخيارات" aria-expanded={isMoreMenuOpen} aria-haspopup="menu" onClick={() => setIsMoreMenuOpen(current => !current)} className="relative flex h-12 w-10 items-center justify-center text-slate-600 hover:bg-slate-50"><MoreVertical size={19} />
                 {activeDateFilterCount > 0 && <span className="absolute -left-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] text-white">{activeDateFilterCount}</span>}
               </button>
               {isMoreMenuOpen && (
@@ -1000,7 +1000,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               )}
             </div>
           </div>
-          <div className="flex w-full items-center gap-2 overflow-x-auto whitespace-nowrap">
+          <div className="flex w-full items-center gap-2 overflow-x-auto whitespace-nowrap px-1 py-1.5">
             {([{ value: 'ALL', label: 'الكل' }, { value: 'INVOICES', label: 'فواتير' }, { value: 'RETURNS', label: 'مرتجعات' }, { value: 'UNPAID', label: 'غير مسدد' }] as const).map(option => (
               <button key={option.value} type="button" aria-pressed={quickFilter === option.value} onClick={() => setQuickFilter(option.value)} className={`shrink-0 rounded-full border px-4 py-2 text-[10px] font-black ${quickFilter === option.value ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-white text-slate-500'}`}>{option.label}</button>
             ))}
@@ -1011,10 +1011,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               { label: 'عدد الفواتير', value: archiveStats.invoices.toLocaleString('ar') },
               { label: 'عدد المرتجعات', value: archiveStats.returns.toLocaleString('ar') },
               { label: 'إجمالي غير المسدد', value: archiveStats.unpaidAmount.toLocaleString('ar') + ' ' + currency }
-            ].map((stat, index) => <div key={stat.label} className={`min-w-0 border-b border-slate-100 px-3 py-3 ${index % 2 === 0 ? 'border-l border-slate-100' : ''}`}><p className="truncate text-[9px] font-bold text-slate-400">{stat.label}</p><p className="mt-1 truncate text-sm font-black tabular-nums text-[#1E4D4D]">{stat.value}</p></div>)}
+            ].map((stat, index) => <div key={stat.label} className={`min-w-0 border-b border-slate-100 px-3 py-2 ${index % 2 === 0 ? 'border-l border-slate-100' : ''}`}><p className="truncate text-[9px] font-bold text-slate-400">{stat.label}</p><p className="mt-1 truncate text-sm font-black tabular-nums text-[#1E4D4D]">{stat.value}</p></div>)}
           </div>
           <div className="overflow-hidden bg-white">
-            <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-3 text-[9px] font-black text-slate-500">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-[9px] font-black text-slate-500">
               <div className="min-w-0 flex-[1.35]">{lockedScope === 'SALE' ? 'العميل' : 'المورد'}</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
             </div>
 

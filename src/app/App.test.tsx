@@ -303,7 +303,20 @@ describe('ModuleBackButton restore contract', () => {
   });
   
   it('keeps locked invoice archives flat, scoped, searchable, and exportable', () => {
-    expect(archiveSource).toContain("lockedScope ? 'w-full min-h-full bg-white px-[2px] pb-24 animate-in fade-in'");
+    const lockedSectionStart = archiveSource.indexOf('{lockedScope && (');
+    const lockedSectionEnd = archiveSource.indexOf('</section>', lockedSectionStart);
+    const lockedSectionSource = archiveSource.slice(lockedSectionStart, lockedSectionEnd);
+
+    expect(archiveSource).toContain("lockedScope ? 'w-full min-h-dvh bg-white px-[2px] pb-24 animate-in fade-in'");
+    expect(lockedSectionSource).toContain('<section className="space-y-0 pb-24">');
+    expect(lockedSectionSource).not.toContain('space-y-4');
+    expect(archiveSource).toContain('<circle cx="20" cy="20" r="18.5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" />');
+    expect(archiveSource).toContain('>XLS</text>');
+    expect(archiveSource).toContain('>PDF</text>');
+    expect(archiveSource).toContain('className="h-9 w-9"');
+    expect(archiveSource).not.toContain('FileDown');
+    expect(archiveSource).toContain('className="flex h-12 w-10 shrink-0 items-center justify-center text-[#1E4D4D] hover:bg-slate-50"');
+    expect(archiveSource).toContain('className="relative flex h-12 w-10 items-center justify-center text-slate-600 hover:bg-slate-50"');
     expect(archiveSource).toContain('h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-3 pl-9');
     expect(archiveSource).toContain('pointer-events-none absolute left-3');
     expect(archiveSource).toContain("const documentTerms = inv.entityType === 'SALE'");
@@ -320,6 +333,8 @@ describe('ModuleBackButton restore contract', () => {
     expect(archiveSource).toContain('positionClass="items-center"');
     expect(archiveSource).toContain("maxWidth={lockedScope ? 'sm:max-w-sm' : 'sm:max-w-md'}");
     expect(archiveSource).toContain('fixed bottom-6 right-5 z-40');
+    expect(appSource).toContain("['sales-archive', 'purchases-archive'].includes(currentView)");
+    expect(appSource).toContain("'bg-white p-0 overflow-y-auto overflow-x-hidden custom-scrollbar w-full'");
   });
 
 });
