@@ -50,7 +50,9 @@ export const VIEW_PERMISSION_REQUIREMENTS: Record<string, string[]> = {
   reconciliation: ['accounting.reconcile'],
   cashboxes: ['accounting.voucher.view'],
   'system-health': ['settings.security.view'],
-  'invoices-archive': ['sales.invoice.view'],
+  'sales-archive': ['sales.invoice.view'],
+  'purchases-archive': ['purchases.invoice.view'],
+  'invoices-archive': ['sales.invoice.view', 'purchases.invoice.view'],
   'invoice-history': ['sales.invoice.view'],
   'adjustments-archive': ['inventory.audit.view'],
   'adjustments-registry': ['inventory.audit.view'],
@@ -86,6 +88,15 @@ export const DASHBOARD_PERMISSION_REQUIREMENTS = [
   'sales.invoice.view', 'purchases.invoice.view', 'inventory.product.view',
   'accounting.journal.view', 'reports.view', 'partners.view', 'branches.view', 'settings.view'
 ];
+
+export function resolveLegacyInvoicesArchiveRoute(hasPermission: PermissionCheck): string {
+  const canViewSales = hasPermission('sales.invoice.view');
+  const canViewPurchases = hasPermission('purchases.invoice.view');
+  if (canViewSales && canViewPurchases) return 'invoices-archive';
+  if (canViewSales) return 'sales-archive';
+  if (canViewPurchases) return 'purchases-archive';
+  return 'invoices-archive';
+}
 
 export function hasNavigationPermission(
   view: string,

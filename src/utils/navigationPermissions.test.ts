@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveNavigationTarget, VIEW_PERMISSION_REQUIREMENTS } from './navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, hasNavigationPermission, isSubscriptionRecoveryRoute, resolveLegacyInvoicesArchiveRoute, resolveNavigationTarget, VIEW_PERMISSION_REQUIREMENTS } from './navigationPermissions';
 import { REPORT_CARDS } from '../features/reports/pages/ReportsModule';
 
 describe('navigation authorization', () => {
@@ -134,5 +134,37 @@ describe('reports center navigation authorization', () => {
     expect(attemptNavigation(route, () => false, () => false, () => toast('لا توجد صلاحية'))).toBe(false);
     expect(toast).toHaveBeenCalledOnce();
     expect(toast).toHaveBeenCalledWith('لا توجد صلاحية');
+  });
+});
+
+describe('sales and purchases archive authorization boundary', () => {
+  const saleOnly = (permission: string) => permission === 'sales.invoice.view';
+  const purchaseOnly = (permission: string) => permission === 'purchases.invoice.view';
+  const both = (permission: string) => saleOnly(permission) || purchaseOnly(permission);
+  const none = () => false;
+
+  it('requires the matching section permission for each separated archive', () => {
+    expect(VIEW_PERMISSION_REQUIREMENTS['sales-archive']).toEqual(['sales.invoice.view']);
+    expect(VIEW_PERMISSION_REQUIREMENTS['purchases-archive']).toEqual(['purchases.invoice.view']);
+    expect(hasNavigationPermission('sales-archive', saleOnly, () => false)).toBe(true);
+    expect(hasNavigationPermission('sales-archive', purchaseOnly, () => false)).toBe(false);
+    expect(hasNavigationPermission('purchases-archive', purchaseOnly, () => false)).toBe(true);
+    expect(hasNavigationPermission('purchases-archive', saleOnly, () => false)).toBe(false);
+  });
+
+  it('locks legacy archive routes to the only permitted section and reserves mixed access for both', () => {
+    expect(resolveLegacyInvoicesArchiveRoute(saleOnly)).toBe('sales-archive');
+    expect(resolveLegacyInvoicesArchiveRoute(purchaseOnly)).toBe('purchases-archive');
+    expect(resolveLegacyInvoicesArchiveRoute(both)).toBe('invoices-archive');
+    expect(resolveLegacyInvoicesArchiveRoute(none)).toBe('invoices-archive');
+    expect(hasNavigationPermission('invoices-archive', none, () => false)).toBe(false);
+    expect(hasNavigationPermission('invoices-archive', both, () => false)).toBe(true);
+  });
+
+  it('denies users with only the opposite section permission or no archive permission', () => {
+    expect(attemptNavigation('sales-archive', purchaseOnly, () => false, vi.fn())).toBe(false);
+    expect(attemptNavigation('purchases-archive', saleOnly, () => false, vi.fn())).toBe(false);
+    expect(attemptNavigation('sales-archive', none, () => false, vi.fn())).toBe(false);
+    expect(attemptNavigation('purchases-archive', none, () => false, vi.fn())).toBe(false);
   });
 });

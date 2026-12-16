@@ -348,7 +348,7 @@ const existingItemIndex = items.findIndex(i =>
           <div className="flex items-center gap-2 flex-1 min-w-0">
             {/* Back Button */}
             <button 
-              onClick={() => safeNavigate('dashboard')} 
+              onClick={() => safeNavigate('purchases-archive')} 
               className="w-7 h-7 bg-slate-50 border border-slate-100 rounded-lg flex items-center justify-center text-[#1E4D4D] hover:bg-slate-100 transition-all shrink-0"
               title="الرجوع للرئيسية"
             >

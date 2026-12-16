@@ -150,6 +150,9 @@ describe('PartnersModule mobile UI regression contract', () => {
 
 
 describe('ModuleBackButton restore contract', () => {
+  const appSource = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
+  const dashboardSource = readFileSync(new URL('../features/dashboard/pages/Dashboard.tsx', import.meta.url), 'utf8');
+  const archiveSource = readFileSync(new URL('../features/sales/pages/InvoicesArchiveModule.tsx', import.meta.url), 'utf8');
   const moduleBackButtonSource = readFileSync(
     new URL('../components/shared/ModuleBackButton.tsx', import.meta.url),
     'utf8'
@@ -231,6 +234,42 @@ describe('ModuleBackButton restore contract', () => {
       expect(source, path).toContain('<ArrowRight size={16} />');
       expect(source, path).toContain('header.isReturn');
     }
+  });
+
+
+  it('routes dashboard cards to scoped archives and suppresses the duplicate app header', () => {
+    expect(appSource).toContain("case 'sales-archive': return <InvoicesArchiveModule");
+    expect(appSource).toContain('lockedScope="SALE"');
+    expect(appSource).toContain("case 'purchases-archive': return <InvoicesArchiveModule");
+    expect(appSource).toContain('lockedScope="PURCHASE"');
+    expect(dashboardSource).toContain("onNavigate?.('sales-archive')");
+    expect(dashboardSource).toContain("onNavigate?.('purchases-archive')");
+    expect(appSource).toContain("['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView)");
+  });
+
+  it('keeps legacy archive access scoped and prevents resetFilters from unlocking lockedScope', () => {
+    expect(appSource).toContain('resolveLegacyInvoicesArchiveRoute(hasPermission)');
+    expect(archiveSource).toContain("quickFilter === 'INVOICES'");
+    expect(archiveSource).toContain("setFilterType(lockedScope || 'ALL')");
+    expect(archiveSource).toContain("setDraftFilterType(lockedScope || 'ALL')");
+    expect(archiveSource).toContain("value: 'INVOICES'");
+    expect(archiveSource).toContain('fixed bottom-6 right-5 z-40');
+  });
+
+  it('shows the branches dashboard action only with branches.view and removes its sidebar section', () => {
+    expect(dashboardSource).toContain("state.hasPermission('branches.view')");
+    expect(dashboardSource).toContain('{canViewBranches && <QuickActionBtn');
+    expect(dashboardSource).toContain('label="الفروع والصيدليات"');
+    expect(appSource).not.toContain('قسم إدارة الفروع والإمداد');
+    expect(appSource).not.toContain("onClick={() => handleNav('branches')}");
+    expect(appSource).not.toContain('Building2');
+  });
+
+  it('preserves integrated invoice headers while returning to the corresponding archive', () => {
+    expect(salesInvoiceSource).toContain("onNavigate?.('sales-archive')");
+    expect(purchasesInvoiceSource).toContain("safeNavigate('purchases-archive')");
+    expect(salesInvoiceSource).toContain('<ArrowRight size={16} />');
+    expect(purchasesInvoiceSource).toContain('<ArrowRight size={16} />');
   });
 
   it('preserves partnerSearch and journalDisplay contracts from M5', () => {

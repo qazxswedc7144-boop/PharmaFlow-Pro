@@ -23,7 +23,7 @@ import { FinancialDefenseSystem } from '@/services/integrity/FinancialDefenseSys
 import { RealtimeReplicationService } from '@features/replication/services/RealtimeReplicationService';
 import { IS_PREVIEW } from '@/constants';
 import { 
-  X, AlertTriangle, RefreshCw, LogOut, ShieldCheck, Building2,
+  X, AlertTriangle, RefreshCw, LogOut, ShieldCheck,
   Users, BarChart2, ArrowRightLeft,
   Landmark, Sliders, Settings, Wallet
 } from 'lucide-react';
@@ -211,7 +211,7 @@ import { useAuth } from '@features/auth/hooks/useAuth';
 import LoginPage from '@features/auth/pages/LoginPage';
 import { completeLoginNavigation, hasAuthenticatedSessionChangedSinceBoot, shouldDeferAuthenticatedNavigation } from '@features/auth/utils/loginNavigation';
 import { useAuthStore } from '@/store/authStore';
-import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, isSubscriptionRecoveryRoute, resolveNavigationTarget } from '@/utils/navigationPermissions';
+import { attemptNavigation, canNavigateToSubscriptionRecovery, createSubscriptionUpgradeHandler, isSubscriptionRecoveryRoute, resolveLegacyInvoicesArchiveRoute, resolveNavigationTarget } from '@/utils/navigationPermissions';
 import { isPlatformOwnerUser } from '@/utils/permissions';
 import { MODULES } from '@/constants/navigation';
 import { LockScreen } from '@/layouts/LockScreen';
@@ -636,11 +636,13 @@ function MainLayout() {
         id = parts[1];
     }
 
+    if (view === 'invoices-archive') view = resolveLegacyInvoicesArchiveRoute(hasPermission);
+
     // List of valid views (based on the lazy loaded components)
     const validViews = [
       'dashboard', 'purchases', 'sales', 'inventory', 'inventory-audit',
       'suppliers', 'logs', 'audit-history', 'settings', 'accounting',
-      'reconciliation', 'cashboxes', 'system-health', 'invoices-archive', 'invoice-history',
+      'reconciliation', 'cashboxes', 'system-health', 'invoices-archive', 'sales-archive', 'purchases-archive', 'invoice-history',
       'adjustments-archive', 'supplier-payment', 'customer-receipt', 'vouchers',
       'aging-report', 'partners', 'privacy', 'terms', 'reports', 'advanced-reports',
       'login', '403', 'backup', 'saas-portal', 'security-audit', 'fifo-audit-temp',
@@ -833,18 +835,19 @@ function MainLayout() {
   }, [bgSyncInterval]);
 
   const handleNav = useCallback((view: string, params: any = null, options?: { replace?: boolean; allowSubscriptionRecovery?: boolean }) => {
-    const isRecoveryNavigation = canNavigateToSubscriptionRecovery(view, params, options?.allowSubscriptionRecovery === true, isPlatformOwner);
-    if (!permissionsLoaded && !['login', 'privacy', 'terms', '403'].includes(view) && !isRecoveryNavigation) return;
-    if (!isRecoveryNavigation && !attemptNavigation(view, hasPermission, hasAnyPermission, () => addToast('لا توجد صلاحية', 'error'))) {
+    const targetView = view === 'invoices-archive' ? resolveLegacyInvoicesArchiveRoute(hasPermission) : view;
+    const isRecoveryNavigation = canNavigateToSubscriptionRecovery(targetView, params, options?.allowSubscriptionRecovery === true, isPlatformOwner);
+    if (!permissionsLoaded && !['login', 'privacy', 'terms', '403'].includes(targetView) && !isRecoveryNavigation) return;
+    if (!isRecoveryNavigation && !attemptNavigation(targetView, hasPermission, hasAnyPermission, () => addToast('لا توجد صلاحية', 'error'))) {
       return;
     }
-    if ((view === 'sales' || view === 'purchases') && !params?.id) {
+    if ((targetView === 'sales' || targetView === 'purchases') && !params?.id) {
        setEditingInvoiceId(null);
     }
     startTransition(() => { 
-      setCurrentView(view); 
+      setCurrentView(targetView); 
       setViewParams(params);
-      const url = params?.id ? `#/${view}/${params.id}` : `#/${view}`;
+      const url = params?.id ? `#/${targetView}/${params.id}` : `#/${targetView}`;
       if (options?.replace) {
         window.history.replaceState(null, '', url);
       } else {
@@ -869,6 +872,8 @@ function MainLayout() {
     if (m) return m.label;
     if (currentView === 'sales') return 'كاشير المبيعات';
     if (currentView === 'purchases') return 'توريد مشتريات';
+    if (currentView === 'sales-archive') return 'أرشيف المبيعات';
+    if (currentView === 'purchases-archive') return 'أرشيف المشتريات';
     if (currentView === 'partners') return 'الموردون والعملاء';
     if (currentView === 'inventory') return 'المخازن والأصناف';
     if (currentView === 'supplier-payment') return 'سداد موردين';
@@ -974,27 +979,6 @@ function MainLayout() {
                       <span>العملاء والموردون والشركاء</span>
                     </div>
                     {currentView === 'partners' && <motion.div layoutId="active-nav-part" className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* 2. قسم إدارة الفروع والإمداد */}
-            <div>
-              <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
-                قسم إدارة الفروع والإمداد
-              </p>
-              <div className="space-y-1">
-                {(
-                  <button 
-                    onClick={() => handleNav('branches')}
-                    className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-[11px] font-black transition-all group ${currentView === 'branches' ? 'bg-[#1E4D4D] text-white shadow-lg shadow-emerald-950/10' : 'text-slate-500 hover:bg-slate-50 hover:text-[#1E4D4D]'}`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className={`${currentView === 'branches' ? 'text-emerald-400' : 'text-slate-400 group-hover:text-[#1E4D4D]'}`}><Building2 size={15} /></span>
-                      <span>إدارة الفروع والصيدليات</span>
-                    </div>
-                    {currentView === 'branches' && <motion.div layoutId="active-nav-branches" className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />}
                   </button>
                 )}
               </div>
@@ -1150,7 +1134,7 @@ function MainLayout() {
           </motion.div>
         )}
 
-        <Header 
+        {!['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView) && <Header 
           pageTitle={getLabel()} 
           showBackButton={currentView !== 'dashboard'} 
           onBackClick={() => {
@@ -1166,15 +1150,15 @@ function MainLayout() {
           onMenuClick={() => setIsSidebarOpen(true)}
           onNavigate={handleNav}
           currentView={currentView}
-        />
+        />}
 
         <main ref={mainContentRef} className={`flex-1 min-h-0 relative ${
-          ['sales', 'purchases'].includes(currentView)
+          ['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView)
             ? 'h-full overflow-hidden p-0 w-full max-w-7xl mx-auto flex flex-col bg-white'
             : 'overflow-y-auto overflow-x-hidden bg-[#F8FAFA] custom-scrollbar w-full px-0 py-1 sm:py-2'
         }`}>
           <div className={`w-full mx-auto ${
-            ['sales', 'purchases'].includes(currentView)
+            ['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView)
               ? 'h-full flex-1 flex flex-col overflow-hidden box-border'
               : 'w-full min-h-full box-border overflow-x-hidden'
           }`}>
@@ -1194,6 +1178,8 @@ function MainLayout() {
                   case 'audit-history': return <AuditHistoryModule onNavigate={handleNav} recordId={viewParams?.id} tableName={viewParams?.tableName} initialFilter={viewParams?.filter} from={viewParams?.from} />;
                   case 'reconciliation': return <ReconciliationModule onNavigate={handleNav} />;
                   case 'system-health': return <SystemHealthModule onNavigate={handleNav} />;
+                  case 'sales-archive': return <InvoicesArchiveModule onNavigate={handleNav} lockedScope="SALE" initialSearch={viewParams?.id || viewParams?.search} />;
+                  case 'purchases-archive': return <InvoicesArchiveModule onNavigate={handleNav} lockedScope="PURCHASE" initialSearch={viewParams?.id || viewParams?.search} />;
                   case 'invoices-archive': return <InvoicesArchiveModule onNavigate={handleNav} initialFilter={viewParams?.filter} initialSearch={viewParams?.id || viewParams?.search} />;
                   case 'invoice-history': return <InvoiceHistoryModule onNavigate={handleNav} />;
                   case 'adjustments-registry': return <AdjustmentsArchiveModule onNavigate={handleNav} />;

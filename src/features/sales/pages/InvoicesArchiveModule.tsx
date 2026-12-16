@@ -60,13 +60,15 @@ interface InvoicesArchiveModuleProps {
   initialFilter?: 'ALL' | 'SALE' | 'PURCHASE';
   initialSearch?: string;
   initialId?: string;
+  lockedScope?: 'SALE' | 'PURCHASE';
 }
 
 const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({ 
   onNavigate, 
   initialFilter = 'ALL',
   initialSearch = '',
-  initialId = ''
+  initialId = '',
+  lockedScope
 }) => {
   const { currency, version, refreshGlobal, addToast } = useUI();
   const { setEditingInvoiceId } = useAppStore();
@@ -82,10 +84,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const filterPopoverRef = useRef<HTMLDivElement>(null);
   const [filterPopoverPosition, setFilterPopoverPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
-  const [filterType, setFilterType] = useState<'ALL' | 'SALE' | 'PURCHASE'>(initialFilter);
-  const [quickFilter, setQuickFilter] = useState<'ALL' | 'UNPAID' | 'RETURNS'>('ALL');
-  const [draftFilterType, setDraftFilterType] = useState<'ALL' | 'SALE' | 'PURCHASE'>(initialFilter);
-  const [draftQuickFilter, setDraftQuickFilter] = useState<'ALL' | 'UNPAID' | 'RETURNS'>('ALL');
+  const [filterType, setFilterType] = useState<'ALL' | 'SALE' | 'PURCHASE'>(lockedScope || initialFilter);
+  const [quickFilter, setQuickFilter] = useState<'ALL' | 'INVOICES' | 'UNPAID' | 'RETURNS'>('ALL');
+  const [draftFilterType, setDraftFilterType] = useState<'ALL' | 'SALE' | 'PURCHASE'>(lockedScope || initialFilter);
+  const [draftQuickFilter, setDraftQuickFilter] = useState<'ALL' | 'INVOICES' | 'UNPAID' | 'RETURNS'>('ALL');
   const [appliedDateFilter, setAppliedDateFilter] = useState<ArchiveDateFilter | null>(null);
   const [draftDateFilter, setDraftDateFilter] = useState<ArchiveDateFilter | null>(null);
   const [calendarDateFilter, setCalendarDateFilter] = useState<ArchiveDateFilter>({
@@ -174,7 +176,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
 
   const toggleArchiveFilters = () => {
     if (!showFilters) {
-      setDraftFilterType(filterType);
+      setDraftFilterType(lockedScope || filterType);
       setDraftQuickFilter(quickFilter);
       setDraftDateFilter(appliedDateFilter);
     }
@@ -182,14 +184,14 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   const applyArchiveFilters = () => {
-    setFilterType(draftFilterType);
+    setFilterType(lockedScope || draftFilterType);
     setQuickFilter(draftQuickFilter);
     setAppliedDateFilter(draftDateFilter);
     setShowFilters(false);
   };
 
   const resetDraftArchiveFilters = () => {
-    setDraftFilterType('ALL');
+    setDraftFilterType(lockedScope || 'ALL');
     setDraftQuickFilter('ALL');
     setDraftDateFilter(null);
   };
@@ -223,8 +225,14 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   useEffect(() => {
-    if (initialFilter) setFilterType(initialFilter);
-  }, [initialFilter]);
+    if (lockedScope) {
+      setFilterType(lockedScope);
+      setDraftFilterType(lockedScope);
+    } else if (initialFilter) {
+      setFilterType(initialFilter);
+      setDraftFilterType(initialFilter);
+    }
+  }, [initialFilter, lockedScope]);
 
   useEffect(() => {
     setPage(1);
@@ -238,9 +246,19 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     loadArchive();
   }, [version]);
 
+  const isReturnInvoice = (inv: ArchiveInvoice) => inv.isReturn === true || String(inv.invoiceType || '').toLowerCase().includes('return') || String(inv.invoiceType || '').includes('مرتجع');
+  const getInvoiceTotal = (inv: ArchiveInvoice) => {
+    const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+    const calculated = finalTotals[id];
+    if (Number.isFinite(calculated)) return Number(calculated);
+    const subtotal = Number(inv.finalTotal || inv.FinalTotal || inv.totalAmount || inv.finalAmount || 0);
+    return subtotal + Number(inv.tax || 0);
+  };
+
   const filteredInvoices = useMemo(() => {
     let list = [...invoices];
-    if (filterType !== 'ALL') list = list.filter(inv => inv.entityType === filterType);
+    const activeScope = lockedScope || filterType;
+    if (activeScope !== 'ALL') list = list.filter(inv => inv.entityType === activeScope);
 
     // The archive defaults to the current calendar year using the invoice's visible document date.
     // A user-selected creation-date range uses the immutable record timestamp instead.
@@ -259,7 +277,9 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         return status.includes('unpaid') || status.includes('غير مسدد') || (total > 0 && paid < total);
       });
     } else if (quickFilter === 'RETURNS') {
-      list = list.filter(inv => inv.isReturn === true || String(inv.invoiceType || '').toLowerCase().includes('return') || String(inv.invoiceType || '').includes('مرتجع'));
+      list = list.filter(isReturnInvoice);
+    } else if (quickFilter === 'INVOICES') {
+      list = list.filter(inv => !isReturnInvoice(inv));
     }
     if (paymentFilter !== 'ALL') {
       list = list.filter(inv => {
@@ -274,7 +294,15 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         const partner = String(inv.entityType === 'SALE'
           ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
           : (inv.partnerName || inv.supplierName || inv.partnerId || ''));
-        return invId.toLowerCase().includes(term) || partner.toLowerCase().includes(term);
+        const amount = String(getInvoiceTotal(inv));
+        const formattedAmount = getInvoiceTotal(inv).toLocaleString();
+        const itemRows = [inv.items, inv.Items, inv.invoiceItems, inv.InvoiceItems].find(Array.isArray) as unknown[] | undefined;
+        const itemNames = itemRows?.map(item => {
+          if (!item || typeof item !== 'object') return '';
+          const row = item as Record<string, unknown>;
+          return String(row.name || row.productName || row.Name || row.ProductName || '');
+        }).join(' ') || '';
+        return String(invId).toLowerCase().includes(term) || partner.toLowerCase().includes(term) || amount.includes(term) || formattedAmount.includes(term) || itemNames.toLowerCase().includes(term);
       });
     }
 
@@ -301,27 +329,37 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     });
 
     return list;
-  }, [invoices, searchTerm, filterType, quickFilter, paymentFilter, sortBy, sortOrder, finalTotals, appliedDateFilter]);
+  }, [invoices, searchTerm, filterType, lockedScope, quickFilter, paymentFilter, sortBy, sortOrder, finalTotals, appliedDateFilter, getInvoiceTotal, isReturnInvoice]);
 
-  const archiveStats = useMemo(() => ({
-    total: filteredInvoices.length,
-    sales: filteredInvoices.filter(inv => inv.entityType === 'SALE').length,
-    purchases: filteredInvoices.filter(inv => inv.entityType === 'PURCHASE').length,
-    unpaid: filteredInvoices.filter(inv => {
+  const archiveStats = useMemo(() => {
+    const returns = filteredInvoices.filter(isReturnInvoice);
+    const invoicesOnly = filteredInvoices.filter(inv => !isReturnInvoice(inv));
+    const unpaidInvoices = filteredInvoices.filter(inv => {
       const paid = Number(inv.paidAmount || 0);
-      const total = Number(inv.finalTotal || inv.FinalTotal || inv.totalAmount || inv.finalAmount || 0);
+      const total = getInvoiceTotal(inv);
       const status = String(inv.payment_status || inv.paymentStatus || '').toLowerCase();
       return status.includes('unpaid') || status.includes('غير مسدد') || (total > 0 && paid < total);
-    }).length
-  }), [filteredInvoices]);
+    });
+    return {
+      total: filteredInvoices.length,
+      sales: filteredInvoices.filter(inv => inv.entityType === 'SALE').length,
+      purchases: filteredInvoices.filter(inv => inv.entityType === 'PURCHASE').length,
+      unpaid: unpaidInvoices.length,
+      amount: filteredInvoices.reduce((sum, inv) => sum + getInvoiceTotal(inv), 0),
+      invoices: invoicesOnly.length,
+      returns: returns.length,
+      unpaidAmount: unpaidInvoices.reduce((sum, inv) => sum + Math.max(0, getInvoiceTotal(inv) - Number(inv.paidAmount || 0)), 0)
+    };
+  }, [filteredInvoices, finalTotals, getInvoiceTotal, isReturnInvoice]);
 
-  const hasActiveFilters = Boolean(searchTerm.trim()) || filterType !== 'ALL' || quickFilter !== 'ALL' || appliedDateFilter !== null;
+  const activeFilterCount = [Boolean(searchTerm.trim()), quickFilter !== 'ALL', appliedDateFilter !== null].filter(Boolean).length;
+  const hasActiveFilters = Boolean(searchTerm.trim()) || (!lockedScope && filterType !== 'ALL') || quickFilter !== 'ALL' || appliedDateFilter !== null;
   const resetFilters = () => {
     setSearchTerm('');
-    setFilterType('ALL');
+    setFilterType(lockedScope || 'ALL');
     setQuickFilter('ALL');
     setAppliedDateFilter(null);
-    setDraftFilterType('ALL');
+    setDraftFilterType(lockedScope || 'ALL');
     setDraftQuickFilter('ALL');
     setDraftDateFilter(null);
     setSortBy('date');
@@ -514,7 +552,9 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   return (
-    <div className="p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in" dir="rtl">
+    <div className={`p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full ${lockedScope ? 'pb-24' : 'pb-32'} animate-in fade-in`} dir="rtl">
+      {!lockedScope && (
+      <>
       <div className="space-y-4">
         <div className="flex items-center gap-2.5 min-w-0 w-full">
           <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
@@ -548,13 +588,16 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                   <CalendarDays size={18} />
                 </span>
               </button>
+              {!lockedScope && (
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <button type="button" onClick={() => { setDraftFilterType('ALL'); setDraftQuickFilter('ALL'); }} aria-pressed={draftFilterType === 'ALL' && draftQuickFilter === 'ALL'} className={`col-span-2 rounded-xl px-3 py-2.5 text-xs font-black transition-colors ${draftFilterType === 'ALL' && draftQuickFilter === 'ALL' ? 'bg-[#1E4D4D] text-white shadow-sm' : 'bg-slate-100 text-slate-600'}`}>الكل</button>
                 <button type="button" onClick={() => { setDraftFilterType('SALE'); setDraftQuickFilter('ALL'); }} aria-pressed={draftFilterType === 'SALE' && draftQuickFilter === 'ALL'} className={`rounded-xl px-3 py-2.5 text-xs font-black transition-colors ${draftFilterType === 'SALE' && draftQuickFilter === 'ALL' ? 'bg-[#1E4D4D] text-white shadow-sm' : 'bg-slate-100 text-slate-600'}`}>مبيعات</button>
                 <button type="button" onClick={() => { setDraftFilterType('PURCHASE'); setDraftQuickFilter('ALL'); }} aria-pressed={draftFilterType === 'PURCHASE' && draftQuickFilter === 'ALL'} className={`rounded-xl px-3 py-2.5 text-xs font-black transition-colors ${draftFilterType === 'PURCHASE' && draftQuickFilter === 'ALL' ? 'bg-[#1E4D4D] text-white shadow-sm' : 'bg-slate-100 text-slate-600'}`}>مشتريات</button>
+                <button type="button" onClick={() => { setDraftFilterType('ALL'); setDraftQuickFilter('INVOICES'); }} aria-pressed={draftQuickFilter === 'INVOICES'} className={`rounded-xl px-3 py-2.5 text-xs font-black transition-colors ${draftQuickFilter === 'INVOICES' ? 'bg-[#1E4D4D] text-white shadow-sm' : 'bg-slate-100 text-slate-600'}`}>فواتير</button>
                 <button type="button" onClick={() => { setDraftFilterType('ALL'); setDraftQuickFilter('RETURNS'); }} aria-pressed={draftQuickFilter === 'RETURNS'} className={`rounded-xl px-3 py-2.5 text-xs font-black transition-colors ${draftQuickFilter === 'RETURNS' ? 'bg-[#1E4D4D] text-white shadow-sm' : 'bg-slate-100 text-slate-600'}`}>مرتجعات</button>
                 <button type="button" onClick={() => { setDraftFilterType('ALL'); setDraftQuickFilter('UNPAID'); }} aria-pressed={draftQuickFilter === 'UNPAID'} className={`rounded-xl px-3 py-2.5 text-xs font-black transition-colors ${draftQuickFilter === 'UNPAID' ? 'bg-[#1E4D4D] text-white shadow-sm' : 'bg-slate-100 text-slate-600'}`}>غير مسددة</button>
               </div>
+              )}
               <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-center text-[10px] font-bold text-slate-500">
                 {draftDateFilter
                   ? `من ${draftDateFilter.start} إلى ${draftDateFilter.end} · ${draftDateFilter.basis === 'DOCUMENT' ? 'تاريخ الفاتورة' : 'تاريخ الإنشاء'}`
@@ -816,6 +859,93 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         </div>
       )}
 
+
+      </>
+      )}
+      {lockedScope && (
+        <section className="space-y-4 pb-24">
+          <div className="flex items-center gap-2 rounded-2xl border border-slate-100 bg-white p-2 shadow-sm min-w-0">
+            <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
+            <div className="relative min-w-0 flex-1">
+              <input type="text" placeholder={lockedScope === 'SALE' ? 'ابحث برقم الفاتورة، العميل، الصنف...' : 'ابحث برقم الفاتورة، المورد، الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="w-full min-w-0 rounded-xl border-2 border-transparent bg-slate-50 px-3 py-3 text-[10px] font-black outline-none focus:border-[#1E4D4D] focus:bg-white" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" />
+            </div>
+            <button ref={filterButtonRef} type="button" onClick={toggleArchiveFilters} aria-expanded={showFilters} aria-haspopup="dialog" className={`relative shrink-0 rounded-xl border px-3 py-3 text-[10px] font-black ${showFilters ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-100 bg-slate-50 text-slate-600'}`}>
+              <span className="flex items-center gap-1"><Filter size={14} /> فلترة</span>
+              {activeFilterCount > 0 && <span className="absolute -top-1.5 -left-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] text-white">{activeFilterCount}</span>}
+            </button>
+          </div>
+          {showFilters && (
+            <>
+              <div className="fixed inset-0 z-40" role="presentation" onClick={() => setShowFilters(false)} />
+              <div ref={filterPopoverRef} className="fixed z-50 w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-2xl border border-slate-100 bg-white p-3 shadow-2xl" style={{ top: filterPopoverPosition?.top ?? 12, left: filterPopoverPosition?.left ?? 12, maxHeight: filterPopoverPosition?.maxHeight ?? 'calc(100dvh - 24px)', visibility: filterPopoverPosition ? 'visible' : 'hidden' }} dir="rtl" role="dialog" aria-label="الفلترة المتقدمة للأرشيف">
+                <button type="button" onClick={openDatePicker} className="w-full rounded-xl bg-slate-50 px-3 py-3 text-sm font-black text-[#1E4D4D]"><span className="flex items-center justify-center gap-2">التاريخ <CalendarDays size={18} /></span></button>
+                <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-center text-[10px] font-bold text-slate-500">{draftDateFilter ? `من ${draftDateFilter.start} إلى ${draftDateFilter.end}` : 'بدون نطاق محدد: من بداية السنة إلى اليوم'}</div>
+                <div className="mt-3 space-y-2">
+                  <p className="text-[10px] font-black text-slate-500">ترتيب حسب</p>
+                  <div className="flex rounded-xl bg-slate-50 p-1">
+                    {(['date', 'total', 'id'] as const).map(option => <button key={option} type="button" onClick={() => { if (sortBy === option) setSortOrder(current => current === 'asc' ? 'desc' : 'asc'); else { setSortBy(option); setSortOrder('desc'); } }} className={`flex-1 rounded-lg py-2 text-[9px] font-black ${sortBy === option ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-500'}`}>{option === 'date' ? 'التاريخ' : option === 'total' ? 'الإجمالي' : 'المرجع'}</button>)}
+                  </div>
+                </div>
+                <div className="mt-3 flex gap-2 border-t border-slate-100 pt-3">
+                  <button type="button" onClick={resetDraftArchiveFilters} className="flex-1 rounded-xl bg-slate-100 px-3 py-3 text-[10px] font-black text-slate-600">إعادة تعيين</button>
+                  <button type="button" onClick={applyArchiveFilters} className="flex-[1.4] rounded-xl bg-[#1E4D4D] px-3 py-3 text-[10px] font-black text-white">تطبيق الفلترة</button>
+                </div>
+              </div>
+            </>
+          )}
+          <div className="flex w-full items-center gap-2 overflow-x-auto whitespace-nowrap">
+            {([{ value: 'ALL', label: 'الكل' }, { value: 'INVOICES', label: 'فواتير' }, { value: 'RETURNS', label: 'مرتجعات' }, { value: 'UNPAID', label: 'غير مسدد' }] as const).map(option => (
+              <button key={option.value} type="button" aria-pressed={quickFilter === option.value} onClick={() => setQuickFilter(option.value)} className={`shrink-0 rounded-full border px-4 py-2 text-[10px] font-black ${quickFilter === option.value ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-white text-slate-500'}`}>{option.label}</button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { label: lockedScope === 'SALE' ? 'إجمالي المبيعات' : 'إجمالي المشتريات', value: archiveStats.amount.toLocaleString('ar') + ' ' + currency },
+              { label: 'عدد الفواتير', value: archiveStats.invoices.toLocaleString('ar') },
+              { label: 'عدد المرتجعات', value: archiveStats.returns.toLocaleString('ar') },
+              { label: 'إجمالي غير المسدد', value: archiveStats.unpaidAmount.toLocaleString('ar') + ' ' + currency }
+            ].map(stat => <div key={stat.label} className="min-w-0 rounded-xl border border-slate-100 bg-white px-3 py-3 shadow-sm"><p className="truncate text-[9px] font-bold text-slate-400">{stat.label}</p><p className="mt-1 truncate text-sm font-black tabular-nums text-[#1E4D4D]">{stat.value}</p></div>)}
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+            <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-3 text-[9px] font-black text-slate-500">
+              <div className="min-w-0 flex-[1.35]">العميل / المورد</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
+            </div>
+            {filteredInvoices.length === 0 ? <div className="px-4 py-12 text-center text-xs font-bold text-slate-400">لا توجد فواتير مطابقة لهذا الأرشيف</div> : (
+              <List height={Math.min(600, Math.max(300, filteredInvoices.length * 84))} itemCount={filteredInvoices.length} itemSize={84} width="100%" className="custom-scrollbar">
+                {({ index, style }) => {
+                  const inv = filteredInvoices[index];
+                  if (!inv) return null;
+                  const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+                  const partner = inv.entityType === 'SALE' ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي') : (inv.partnerName || inv.supplierName || inv.partnerId || '—');
+                  const total = getInvoiceTotal(inv);
+                  const isReturn = isReturnInvoice(inv);
+                  const isPeriodLocked = lockedInvoices[id] || false;
+                  return (
+                    <div key={id} style={style} onClick={() => handleOpenInvoice(inv)} className="flex h-full items-center gap-2 border-b border-slate-50 px-3 text-[9px] hover:bg-slate-50 cursor-pointer">
+                      <div className="min-w-0 flex-[1.35] truncate font-black text-slate-700">{String(partner || '')}</div>
+                      <div className="min-w-0 flex-1 truncate font-black text-[#1E4D4D]"><span>{id}</span>{isReturn && <span className="mr-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[8px] font-black text-amber-700">مرتجع</span>}{isPeriodLocked && <Lock size={10} className="mr-1 inline text-amber-500" />}</div>
+                      <div className="min-w-0 flex-1 text-center font-black tabular-nums text-[#1E4D4D]">{total.toLocaleString('ar')}</div>
+                      <div className="min-w-0 flex-1 text-left text-slate-500">
+                        <div>{formatArchiveDate(inv.date || inv.Date)}</div>
+                        <div className="mt-1 flex justify-end gap-1">
+                          {inv.InvoiceStatus === 'POSTED' || inv.invoiceStatus === 'POSTED' ? <button type="button" title="إلغاء الترحيل والتعديل" onClick={event => handleUnpostAndEdit(event, inv)} className="rounded-md bg-indigo-50 p-1 text-indigo-600"><Edit3 size={11} /></button> : <button type="button" title="تعديل" onClick={event => { event.stopPropagation(); handleOpenInvoice(inv); }} className="rounded-md bg-emerald-50 p-1 text-emerald-600"><Edit3 size={11} /></button>}
+                          <button type="button" title="تعديل مالي" onClick={event => { event.stopPropagation(); setTargetInvoice(inv); setIsAdjModalOpen(true); }} className="rounded-md bg-amber-50 p-1 text-amber-600"><Tag size={11} /></button>
+                          <button type="button" title="إلغاء الفاتورة" onClick={event => handleCancelInvoice(event, inv)} className="rounded-md bg-red-50 p-1 text-red-500"><Ban size={11} /></button>
+                          <button type="button" title="سجل الدفعات" onClick={event => handleOpenSettlements(event, inv)} className="rounded-md bg-blue-50 p-1 text-blue-500"><History size={11} /></button>
+                          <button type="button" title="تاريخ التدقيق" onClick={event => handleViewAudit(event, inv)} className="rounded-md bg-slate-100 p-1 text-slate-600"><Fingerprint size={11} /></button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }}
+              </List>
+            )}
+          </div>
+          {hasActiveFilters && filteredInvoices.length === 0 && <button type="button" onClick={resetFilters} className="w-full rounded-xl bg-slate-100 px-3 py-3 text-[10px] font-black text-[#1E4D4D]">إعادة تعيين الفلاتر</button>}
+        </section>
+      )}
+      <button type="button" aria-label={lockedScope === 'SALE' ? 'إنشاء فاتورة مبيعات' : 'إنشاء فاتورة مشتريات'} onClick={() => onNavigate?.(lockedScope === 'SALE' ? 'sales' : 'purchases')} className="fixed bottom-6 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[#10B981] text-white shadow-xl shadow-emerald-900/20 active:scale-95"><Plus size={25} /></button>
       <Modal
         isOpen={isDateModalOpen}
         onClose={() => setIsDateModalOpen(false)}
