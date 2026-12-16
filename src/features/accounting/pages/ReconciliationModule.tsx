@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, FileCheck, HelpCircle, Search, ShieldCheck } from 'lucide-react';
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+import { AlertTriangle, CheckCircle2, FileCheck, HelpCircle, Search, ShieldCheck } from 'lucide-react';
 import { Modal, Button } from '@/components/shared/SharedUI';
 import { loadReconciliationItems, type ReconciliationItem } from '../utils/reconciliationData';
 

@@ -1,5 +1,6 @@
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import { AdjustmentRepository } from '@/database/repositories/AdjustmentRepository';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
@@ -11,7 +12,7 @@ import { authService } from '@features/auth/services/authService';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { transactionOrchestrator } from '@/services/transactions/transactionOrchestrator';
 import { 
-  Search, Edit3, ArrowRight, Tag, History, Filter, Fingerprint,
+  Search, Edit3, Tag, History, Filter, Fingerprint,
   Plus, Banknote, Clock, Lock, Ban, Cloud, RefreshCw, CalendarDays, RotateCcw
 } from 'lucide-react';
 import { FixedSizeList as List } from 'react-window';

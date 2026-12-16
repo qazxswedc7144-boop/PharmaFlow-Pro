@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { db } from '@/core/db';
 import { AuditItem, DailyAuditTask } from '@/types';
 import { NotificationService } from '@/context/NotificationContext';

@@ -1,3 +1,4 @@
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { useState, useEffect, useCallback } from 'react';
 import { SettingsCard } from '../../settings/components/shared/SettingsUI';
 import { 

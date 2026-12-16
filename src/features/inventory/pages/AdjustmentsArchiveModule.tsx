@@ -1,5 +1,6 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { AdjustmentRepository } from '@/database/repositories/AdjustmentRepository';
 import { useUI } from '@/contexts/AppContext';
 import { useAppStore } from '@/hooks/useAppStore';

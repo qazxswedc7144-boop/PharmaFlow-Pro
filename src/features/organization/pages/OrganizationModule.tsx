@@ -1,5 +1,6 @@
 // src/features/organization/pages/OrganizationModule.tsx
 import React, { useState } from 'react';
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { 
   Building2, Users, KeyRound, Grid, Layers
 } from 'lucide-react';
