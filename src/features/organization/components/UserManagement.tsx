@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 // src/features/organization/components/UserManagement.tsx
 import React, { useState, useEffect } from 'react';
 import { 
@@ -272,7 +273,7 @@ export const UserManagement: React.FC = () => {
   const formatLastLogin = (val?: string | Date | null) => {
     if (!val) return 'لم يسجل دخول بعد';
     try {
-      return new Date(val).toLocaleString('ar-YE', { dateStyle: 'medium', timeStyle: 'short' });
+      return formatDateTimeEN(val);
     } catch {
       return String(val);
     }
