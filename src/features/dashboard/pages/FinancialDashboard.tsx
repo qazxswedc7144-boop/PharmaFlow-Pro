@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getLiveMetrics } from '@/services/integrity/shared/liveDashboard';
 import { accountingService } from '@features/accounting/services/accountingService';
@@ -107,8 +107,8 @@ const FinancialDashboard: React.FC<{ onNavigate?: (view: any) => void }> = ({ on
       {/* Realtime Banner */}
       <div className="bg-slate-900 text-white p-4 rounded-[28px] flex items-center justify-between shadow-xl">
          <div className="flex items-center gap-4">
+            <ModuleBackButton onClick={() => onNavigate ? onNavigate('dashboard') : window.history.back()} variant="dark" />
             <div className="w-10 h-10 bg-white/10 rounded-xl flex items-center justify-center text-emerald-400">
-               <ModuleBackButton variant="dark" onClick={() => onNavigate?.('dashboard')} />
                <ShieldCheck size={24} />
             </div>
             <div>
