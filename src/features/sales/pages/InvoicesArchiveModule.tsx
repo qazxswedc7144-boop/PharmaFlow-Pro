@@ -976,13 +976,22 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       )}
       {lockedScope && (
         <section className="space-y-0 pb-24">
-          <div className="flex min-w-0 items-center gap-2 border-b border-slate-100 py-1">
+          <div className="flex min-w-0 items-center gap-1 border-b border-slate-100 py-1">
             <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
             <div className="relative min-w-0 flex-1">
-              <input type="text" placeholder={lockedScope === 'SALE' ? 'رقم الفاتورة أو العميل أو الصنف...' : 'رقم الفاتورة أو المورد أو الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-3 pl-9 text-[11px] font-bold outline-none focus:border-[#1E4D4D]" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
-              <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input type="text" placeholder={lockedScope === 'SALE' ? 'رقم الفاتورة، العميل، الصنف...' : 'رقم الفاتورة، المورد، الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-1.5 pl-7 text-[10px] placeholder:text-[10px] font-bold outline-none focus:border-[#1E4D4D]" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
+              <Search size={14} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
             </div>
-            <button type="button" aria-label="تصدير PDF أو Excel" title="تصدير PDF أو Excel" onClick={handleShareArchivePdf} className="flex h-12 w-10 shrink-0 items-center justify-center text-[#1E4D4D] hover:bg-slate-50"><svg viewBox="0 0 40 40" className="h-9 w-9" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="18.5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" /><rect x="3.5" y="10.5" width="21" height="24" rx="3" fill="#059669" /><path d="M8 15.5h12M8 18.5h12M8 21.5h12M12 14v10M16 14v10" fill="none" stroke="#FFFFFF" strokeWidth="0.8" strokeLinecap="round" /><text x="5.3" y="29.4" fill="#FFFFFF" fontSize="6.2" fontWeight="800" letterSpacing="0.1">XLS</text><rect x="17" y="5.5" width="18.5" height="28" rx="3" fill="#DC2626" stroke="#FFFFFF" strokeWidth="1" /><path d="M29.5 5.5v6h6" fill="#B91C1C" stroke="#FFFFFF" strokeWidth="0.8" strokeLinejoin="round" /><text x="18.4" y="25.2" fill="#FFFFFF" fontSize="6.1" fontWeight="800" letterSpacing="0.05">PDF</text></svg></button>
+            <button type="button" aria-label="تصدير PDF أو Excel" title="تصدير PDF أو Excel" onClick={handleShareArchivePdf} className="flex h-12 w-10 shrink-0 items-center justify-center text-[#1E4D4D] hover:bg-slate-50"><svg viewBox="0 0 40 40" className="h-9 w-9" direction="ltr" aria-hidden="true" focusable="false">
+                  <circle cx="20" cy="20" r="18.5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" />
+                  <rect x="8" y="14" width="13" height="16" rx="2.5" fill="#059669" />
+                  <rect x="10.2" y="16.2" width="5" height="4" rx="0.6" fill="none" stroke="#FFFFFF" strokeWidth="0.7" />
+                  <path d="M10.2 18.2h5M12.7 16.2v4" stroke="#FFFFFF" strokeWidth="0.6" />
+                  <text x="14.5" y="26.5" textAnchor="middle" fill="#FFFFFF" fontSize="5.2" fontWeight="800" fontFamily="sans-serif">XLS</text>
+                  <path d="M21 10h7.5L32 13.5V23.5A2.5 2.5 0 0 1 29.5 26h-8.5A2.5 2.5 0 0 1 18.5 23.5v-11A2.5 2.5 0 0 1 21 10Z" fill="#DC2626" stroke="#FFFFFF" strokeWidth="1.2" />
+                  <path d="M28.5 10v3.5H32" fill="#FCA5A5" />
+                  <text x="25.2" y="21.2" textAnchor="middle" fill="#FFFFFF" fontSize="5.3" fontWeight="800" fontFamily="sans-serif">PDF</text>
+                </svg></button>
             <div className="relative shrink-0">
               <button type="button" aria-label="المزيد من الخيارات" aria-expanded={isMoreMenuOpen} aria-haspopup="menu" onClick={() => setIsMoreMenuOpen(current => !current)} className="relative flex h-12 w-10 items-center justify-center text-slate-600 hover:bg-slate-50"><MoreVertical size={19} />
                 {activeDateFilterCount > 0 && <span className="absolute -left-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] text-white">{activeDateFilterCount}</span>}
