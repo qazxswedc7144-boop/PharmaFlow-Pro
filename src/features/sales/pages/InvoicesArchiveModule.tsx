@@ -515,7 +515,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     const { columns, rows } = getArchiveExportPayload();
     const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
     const filename = lockedScope === 'SALE' ? 'sales-archive-print' : 'purchases-archive-print';
-    await ExportService.exportToPDFFile(title, columns, rows, filename);
+    await ExportService.exportToPDFFile(title, columns, rows, filename, { footerRow });
   };
 
   const handleExportArchiveCsv = async () => {
