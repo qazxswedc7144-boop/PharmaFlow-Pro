@@ -6,6 +6,25 @@ import { configurationService } from '@/services/config/configurationService';
 import { normalizeRole } from '@/utils/permissions';
 import { persistPartnerWithOutbox } from '@/features/partners/services/partnerSyncPersistence';
 
+function getVerifiedPartnerDisplayName(partner: any, fallback: string): string {
+  const candidates = [partner?.name, partner?.Customer_Name, partner?.Supplier_Name, partner?.customerName, partner?.supplierName];
+  const name = candidates.find(value => typeof value === 'string' && value.trim() &&
+    !['customer', 'supplier'].includes(value.trim().toLowerCase()));
+  return typeof name === 'string' ? name.trim() : fallback;
+}
+async function resolvePartnerNameInTransaction(transaction: any, tableName: 'customers' | 'suppliers',
+  partnerId: string, tenantId: string, fallback: string): Promise<string> {
+  if (!partnerId || !transaction || !Array.isArray(transaction.storeNames) ||
+      !transaction.storeNames.includes(tableName) || typeof transaction.table !== 'function') return fallback;
+  const table = transaction.table(tableName);
+  if (!table?.where) return fallback;
+  const partners = await table.where('tenantId').equals(tenantId).toArray();
+  const partner = partners.find((record: any) =>
+    [record?.id, record?.Customer_ID, record?.Supplier_ID, record?.Partner_ID]
+      .some(value => typeof value === 'string' && value === partnerId));
+  return partner?.tenantId === tenantId ? getVerifiedPartnerDisplayName(partner, fallback) : fallback;
+}
+
 function ensureItemPrimaryKey(table: any, item: any) {
   if (!item || typeof item !== 'object') return item;
   try {
@@ -1623,6 +1642,9 @@ export class PharmaFlowDB extends Dexie {
     const effectiveBranchId = branchId || userSession?.branchId || 'main';
     const calculatedPaid = isCash ? (total || 0) : 0;
     const calculatedRemaining = Math.max(0, Math.round(((total || 0) - calculatedPaid) * 100) / 100);
+    const partnerName = await resolvePartnerNameInTransaction(
+      (Dexie as any).currentTransaction, 'customers', customerId, effectiveTenantId, 'عميل نقدي'
+    );
 
     const sale: any = {
       id: saleId,
@@ -1633,7 +1655,7 @@ export class PharmaFlowDB extends Dexie {
       Date: docDate,
       partnerId: customerId || 'CUST-GEN',
       partner_id: customerId || 'CUST-GEN',
-      partnerName: 'Customer',
+      partnerName,
       type: 'SALE',
       currencyCode: _currency || 'USD',
       totalAmount: total || 0,
@@ -1740,6 +1762,9 @@ export class PharmaFlowDB extends Dexie {
 
     const calculatedPaid = isCash ? (finalTotal || 0) : 0;
     const calculatedRemaining = Math.max(0, Math.round(((finalTotal || 0) - calculatedPaid) * 100) / 100);
+    const partnerName = await resolvePartnerNameInTransaction(
+      adjustments?.tx, 'suppliers', supplierId, effectiveTenantId, 'مورد نقدي'
+    );
 
     const purchase: any = {
       id: purId,
@@ -1750,7 +1775,7 @@ export class PharmaFlowDB extends Dexie {
       Date: docDate, // Compatibility
       partnerId: supplierId || 'SUPP-GEN',
       partner_id: supplierId || 'SUPP-GEN',
-      partnerName: 'Supplier',
+      partnerName,
       type: isReturn ? 'RETURN_PURCHASE' : 'PURCHASE',
       subtotal: subtotal,
       discountPercent: discountPercent,

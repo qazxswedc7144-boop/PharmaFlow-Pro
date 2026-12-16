@@ -2,6 +2,8 @@ import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
+import { db } from '@/core/db';
+import { resolveArchivePartnerName } from '@/features/sales/utils/archivePartnerDisplay';
 import { AdjustmentRepository } from '@/database/repositories/AdjustmentRepository';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
 import { useUI } from '@/contexts/AppContext';
@@ -79,6 +81,8 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   
   const [searchTerm, setSearchTerm] = useState(initialSearch || initialId || '');
   const [invoices, setInvoices] = useState<ArchiveInvoice[]>([]);
+  const [archiveSuppliers, setArchiveSuppliers] = useState<any[]>([]);
+  const [archiveCustomers, setArchiveCustomers] = useState<any[]>([]);
   const [finalTotals, setFinalTotals] = useState<Record<string, number>>({});
   const [lockedInvoices, setLockedInvoices] = useState<Record<string, boolean>>({});
   const [showFilters, setShowFilters] = useState(false);
@@ -280,10 +284,16 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
 
   useEffect(() => {
     const loadArchive = async () => {
-      const data = await InvoiceRepository.getInvoicesArchive();
+      const [data, suppliers, customers] = await Promise.all([
+        InvoiceRepository.getInvoicesArchive(),
+        db.suppliers.toArray().catch(() => []),
+        db.customers.toArray().catch(() => [])
+      ]);
       setInvoices(data as unknown as ArchiveInvoice[]);
+      setArchiveSuppliers(suppliers as any[]);
+      setArchiveCustomers(customers as any[]);
     };
-    loadArchive();
+    void loadArchive();
   }, [version]);
 
   const isReturnInvoice = (inv: ArchiveInvoice) => inv.isReturn === true || String(inv.invoiceType || '').toLowerCase().includes('return') || String(inv.invoiceType || '').includes('مرتجع');
@@ -331,9 +341,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       const term = searchTerm.toLowerCase();
       list = list.filter(inv => {
         const invId = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
-        const partner = String(inv.entityType === 'SALE'
-          ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
-          : (inv.partnerName || inv.supplierName || inv.partnerId || ''));
+        const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
         const amount = String(getInvoiceTotal(inv));
         const formattedAmount = getInvoiceTotal(inv).toLocaleString();
         const itemRows = [inv.items, inv.Items, inv.invoiceItems, inv.InvoiceItems].find(Array.isArray) as unknown[] | undefined;
@@ -422,9 +430,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     const columns = [partnerHeader, 'رقم الفاتورة', 'نوع المستند', 'المبلغ', 'التاريخ', 'حالة الدفع', 'طريقة الدفع'];
     const records = filteredInvoices.map(inv => {
       const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
-      const partner = inv.entityType === 'SALE'
-        ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
-        : (inv.partnerName || inv.supplierName || inv.partnerId || '—');
+      const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
       const total = getInvoiceTotal(inv);
       const paid = Number(inv.paidAmount || 0);
       const rawStatus = String(inv.payment_status || inv.paymentStatus || '').toLowerCase();
@@ -820,9 +826,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               const isFinancialLocked = inv.payment_status && inv.payment_status !== 'Unpaid';
               const invDate = inv.date || inv.Date;
               const isPeriodLocked = lockedInvoices[id] || false;
-              const partner = inv.entityType === 'SALE'
-                ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
-                : (inv.partnerName || inv.supplierName || inv.partnerId);
+              const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
 
               return (
                 <div style={style} className="pb-3 px-1" key={id}>
@@ -913,9 +917,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               const isFinancialLocked = inv.payment_status && inv.payment_status !== 'Unpaid';
               const invDate = inv.date || inv.Date;
               const isPeriodLocked = lockedInvoices[id] || false;
-              const partner = inv.entityType === 'SALE'
-                ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
-                : (inv.partnerName || inv.supplierName || inv.partnerId);
+              const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
 
               return (
                 <div 
@@ -1057,7 +1059,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                   const inv = filteredInvoices[index];
                   if (!inv) return null;
                   const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
-                  const partner = inv.entityType === 'SALE' ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي') : (inv.partnerName || inv.supplierName || inv.partnerId || '—');
+                  const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
                   const total = getInvoiceTotal(inv);
                   const isReturn = isReturnInvoice(inv);
                   const isPeriodLocked = lockedInvoices[id] || false;

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { resolveArchivePartnerName } from './archivePartnerDisplay';
 import {
   getArchiveDateValue,
   getCurrentYearArchiveRange,
@@ -85,6 +86,44 @@ describe('archive date filters', () => {
   });
 });
 
+describe('archive partner display resolution', () => {
+  const suppliers = [{ id: 'SUP-1', tenantId: 'tenant-a', Supplier_Name: 'شركة الأدوية' }];
+  const customers = [{ id: 'CUS-1', tenantId: 'tenant-a', Customer_Name: 'صيدلية النور' }];
+  it('keeps real stored partner names for new invoices', () => {
+    expect(resolveArchivePartnerName({ entityType: 'PURCHASE', tenantId: 'tenant-a', partnerId: 'SUP-1', partnerName: 'شركة حديثة' }, suppliers, customers)).toBe('شركة حديثة');
+  });
+  it('resolves legacy Supplier and Customer placeholders by same-tenant partner ID', () => {
+    expect(resolveArchivePartnerName({ entityType: 'PURCHASE', tenantId: 'tenant-a', partnerId: 'SUP-1', partnerName: 'Supplier' }, suppliers, customers)).toBe('شركة الأدوية');
+    expect(resolveArchivePartnerName({ entityType: 'SALE', tenantId: 'tenant-a', partnerId: 'CUS-1', partnerName: 'Customer' }, suppliers, customers)).toBe('صيدلية النور');
+    expect(resolveArchivePartnerName({ entityType: 'SALE', tenantId: 'tenant-a', partnerId: 'CUS-1', partnerName: '' }, suppliers, customers)).toBe('صيدلية النور');
+  });
+  it('supports Customer_Name, Supplier_Name and name while rejecting foreign-tenant records', () => {
+    expect(resolveArchivePartnerName({ entityType: 'SALE', tenantId: 'tenant-a', customerId: 'CUS-2', customerName: 'Customer' }, [], [{ id: 'CUS-2', tenantId: 'tenant-a', name: 'عميل بالاسم' }])).toBe('عميل بالاسم');
+    expect(resolveArchivePartnerName({ entityType: 'PURCHASE', tenantId: 'tenant-a', supplierId: 'SUP-2', partnerName: 'Supplier' }, [{ id: 'SUP-2', tenantId: 'tenant-a', Supplier_Name: 'مورد قديم' }], [])).toBe('مورد قديم');
+    expect(resolveArchivePartnerName({ entityType: 'PURCHASE', tenantId: 'tenant-a', supplierId: 'SUP-2', partnerName: 'Supplier' }, [{ id: 'SUP-2', tenantId: 'tenant-b', Supplier_Name: 'مورد مؤسسة أخرى' }], [])).toBe('مورد نقدي');
+  });
+});
+describe('real partner and tenant-safe account source regressions', () => {
+  const source = (file: string) => readFileSync(resolve(process.cwd(), file), 'utf8');
+  it('does not persist generic English Customer or Supplier partner placeholders', () => {
+    const code = source('src/core/db.ts');
+    expect(code).not.toContain("partnerName: 'Customer'");
+    expect(code).not.toContain("partnerName: 'Supplier'");
+    expect(code).toContain('transaction.storeNames');
+  });
+  it('uses partner display resolution in all five archive locations', () => {
+    const code = source('src/features/sales/pages/InvoicesArchiveModule.tsx');
+    expect(code.match(/resolveArchivePartnerName\(inv, archiveSuppliers, archiveCustomers\)/g)?.length).toBe(5);
+  });
+  it('uses the account and source label helpers in AccountMovementReport', () => {
+    const code = source('src/features/reports/pages/AccountMovementReport.tsx');
+    expect(code).toContain('resolveJournalAccountName');
+    expect(code).toContain('formatJournalSourceTypeLabel');
+    expect(code).toContain('extractCanonicalAccountCode');
+    expect(code).toContain('type: m.type');
+    expect(code).not.toContain('exportToCSV(filteredData,');
+  });
+});
 describe('react-window RTL direction regression', () => {
   const source = (file: string) => readFileSync(resolve(process.cwd(), file), 'utf8');
 
