@@ -9,6 +9,7 @@ interface VirtualizedListProps<T> {
   emptyMessage?: React.ReactNode;
   className?: string;
   gridCols?: number;
+  direction?: 'rtl' | 'ltr';
 }
 
 export function VirtualizedList<T>({
@@ -17,7 +18,8 @@ export function VirtualizedList<T>({
   itemHeight = 120,
   height = 500,
   emptyMessage = 'لا توجد عناصر للعرض',
-  className = ''
+  className = '',
+  direction = 'rtl'
 }: VirtualizedListProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerHeight, setContainerHeight] = useState<number>(height);
@@ -60,6 +62,7 @@ export function VirtualizedList<T>({
   return (
     <div className={`w-full flex-1 min-h-[300px] ${className}`} ref={containerRef}>
       <List
+        direction={direction}
         height={effectiveHeight}
         itemCount={data.length}
         itemSize={itemHeight}
