@@ -32,7 +32,7 @@ describe('react-window RTL direction regression', () => {
     const counts = [3, 1, 1, 1, 1, 1, 1];
     paths.forEach((file, index) => {
       const tags = [...source(file).matchAll(/<List\b[^>]*>/gs)].map(match => match[0]);
-      expect(tags).toHaveLength(counts[index]);
+      expect(tags).toHaveLength(counts[index]!);
       tags.forEach(tag => expect(tag).toContain('direction="rtl"'));
     });
     expect(source('src/components/shared/VirtualizedTable.tsx')).toMatch(/<List\b[^>]*direction=\{direction\}/s);
