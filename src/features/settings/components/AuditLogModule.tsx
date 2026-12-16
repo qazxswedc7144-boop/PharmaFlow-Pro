@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '@/core/db';
@@ -61,7 +62,7 @@ const AuditLogModule: React.FC<AuditLogModuleProps> = ({ onNavigate }) => {
       <div style={style} className="flex border-b border-slate-50 hover:bg-slate-50/50 transition-colors items-center">
         <div className="w-1/4 px-8 py-3">
           <p className="text-xs font-black text-[#1E4D4D]">{new Date(log.timestamp).toLocaleTimeString('ar-SA')}</p>
-          <p className="text-[10px] font-bold text-slate-400">{new Date(log.timestamp).toLocaleDateString('ar-SA')}</p>
+          <p className="text-[10px] font-bold text-slate-400">{formatDateEN(log.timestamp)}</p>
         </div>
         <div className="w-1/4 px-8 py-3">
           <div className="flex items-center gap-2">
