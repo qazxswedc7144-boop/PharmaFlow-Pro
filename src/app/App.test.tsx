@@ -310,13 +310,15 @@ describe('ModuleBackButton restore contract', () => {
     expect(archiveSource).toContain("lockedScope ? 'w-full min-h-dvh bg-white px-[2px] pb-24 animate-in fade-in'");
     expect(lockedSectionSource).toContain('<section className="space-y-0 pb-24">');
     expect(lockedSectionSource).not.toContain('space-y-4');
-    expect(archiveSource).toContain('<circle cx="20" cy="20" r="18.5" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="1.5" />');
+    expect(archiveSource).toContain('<circle cx="20" cy="20" r="18.2" fill="#FFFFFF" stroke="#DC2626" strokeWidth="1.6" />');
     expect(archiveSource).toContain('direction="ltr" aria-hidden="true" focusable="false"');
     expect(archiveSource).toContain('textAnchor="middle"');
-    expect(archiveSource).toContain('<rect x="8" y="14" width="13" height="16" rx="2.5" fill="#059669" />');
-    expect(archiveSource).toContain('<path d="M21 10h7.5L32 13.5V23.5A2.5 2.5 0 0 1 29.5 26h-8.5A2.5 2.5 0 0 1 18.5 23.5v-11A2.5 2.5 0 0 1 21 10Z"');
-    expect(archiveSource).toContain('>XLS</text>');
+    expect(archiveSource).toContain('<path d="M13.5 9.5h8.5l4.5 4.5v16.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" fill="#DC2626" />');
     expect(archiveSource).toContain('>PDF</text>');
+    expect(archiveSource).not.toContain('>XLS</text>');
+    expect(archiveSource).toContain('aria-label="فتح ملف PDF"');
+    expect(archiveSource).toContain('title="فتح ملف PDF"');
+    expect(archiveSource).toContain('onClick={handleOpenArchivePdf}');
     expect(archiveSource).toContain('className="h-9 w-9"');
     expect(archiveSource).not.toContain('FileDown');
     expect(archiveSource).toContain('className="flex h-12 w-10 shrink-0 items-center justify-center text-[#1E4D4D] hover:bg-slate-50"');
@@ -342,6 +344,60 @@ describe('ModuleBackButton restore contract', () => {
     expect(archiveSource).toContain('fixed bottom-6 right-5 z-40');
     expect(appSource).toContain("['sales-archive', 'purchases-archive'].includes(currentView)");
     expect(appSource).toContain("'bg-white p-0 overflow-y-auto overflow-x-hidden custom-scrollbar w-full'");
+  });
+
+  it('uses all filtered invoices for direct PDF opening and keeps sharing separate', () => {
+    expect(archiveSource).toContain("const pdfWindow = window.open('', '_blank');");
+    expect(archiveSource).toContain('const { columns, rows } = getArchiveExportPayload();');
+    expect(archiveSource).toContain('const file = await ExportService.createPDFFile(title, columns, rows, filename);');
+    expect(archiveSource).toContain('const url = URL.createObjectURL(file);');
+    expect(archiveSource).toContain('pdfWindow.opener = null;');
+    expect(archiveSource).toContain('pdfWindow.location.href = url;');
+    expect(archiveSource).toContain('window.setTimeout(() => URL.revokeObjectURL(url), 60000);');
+    expect(archiveSource).toContain('const records = filteredInvoices.map(inv => {');
+    expect(archiveSource).toContain('const paginatedInvoices = useMemo(() => {');
+    const directOpen = archiveSource.slice(archiveSource.indexOf('const handleOpenArchivePdf'), archiveSource.indexOf('const handleShareArchivePdf'));
+    expect(directOpen).not.toContain('sharePDFFile');
+    expect(directOpen).toContain('link.download = filename;');
+    expect(directOpen).toContain('link.click();');
+    expect(directOpen).toContain('link.remove();');
+    expect(archiveSource).toContain('void handleShareArchivePdf();');
+    expect(archiveSource).toContain('ExportService.sharePDFFile(file, title)');
+    expect(directOpen).toContain('if (pdfWindow && !pdfWindow.closed) pdfWindow.close();');
+  });
+
+  it('keeps advanced-search date filters empty until changed and reset clears applied filters', () => {
+    const openSearch = archiveSource.slice(archiveSource.indexOf('const openAdvancedSearch'), archiveSource.indexOf('const applyAdvancedSearch'));
+    expect(openSearch).toContain("start: '', end: ''");
+    expect(openSearch).toContain('appliedDateFilter ||');
+    expect(archiveSource).toContain('const hasDateInput = Boolean(calendarDateFilter.start || calendarDateFilter.end);');
+    expect(archiveSource).toContain('const nextDateFilter = hasDateInput ? calendarDateFilter : null;');
+    expect(archiveSource).toContain('setAppliedDateFilter(nextDateFilter);');
+    expect(archiveSource).toContain('setAppliedDateFilter(null);');
+    expect(archiveSource).toContain('onClick={resetAdvancedSearch}');
+  });
+
+  it('sets both date inputs to LTR English while retaining native date, month, and year types', () => {
+    const startInput = archiveSource.slice(archiveSource.indexOf('value={calendarDateFilter.start}'), archiveSource.indexOf('value={calendarDateFilter.end}'));
+    const endStart = archiveSource.indexOf('value={calendarDateFilter.end}');
+    const endInput = archiveSource.slice(endStart, archiveSource.indexOf('{lockedScope && (', endStart));
+    for (const input of [startInput, endInput]) {
+      expect(input).toContain('dir="ltr"');
+      expect(input).toContain('lang="en"');
+      expect(input).toContain('text-center');
+      expect(input).toContain("calendarDateFilter.granularity === 'DAY' ? 'date' : calendarDateFilter.granularity === 'MONTH' ? 'month' : 'number'");
+    }
+  });
+
+  it('scopes compact advanced-search spacing to lockedScope and preserves legacy spacing', () => {
+    expect(archiveSource).toContain('lockedScope ? "max-h-[80dvh] overflow-y-auto space-y-2 py-0" : "space-y-4 py-2"');
+    expect(archiveSource).toContain("lockedScope ? 'space-y-1' : 'space-y-2'");
+    expect(archiveSource).toContain("lockedScope ? 'gap-1.5' : 'gap-2'");
+    expect(archiveSource).toContain("lockedScope ? 'gap-1.5' : 'gap-3'");
+    expect(archiveSource).toContain('{!lockedScope && <p className="text-[10px] leading-5 text-slate-400">');
+    expect(archiveSource).toContain("lockedScope ? 'space-y-1 border-t border-slate-100 pt-2' : 'space-y-2 border-t border-slate-100 pt-3'");
+    expect(archiveSource).toContain("lockedScope ? 'flex gap-1.5 border-t border-slate-100 pt-2' : 'flex gap-2 border-t border-slate-100 pt-3'");
+    expect(archiveSource).toContain("lockedScope ? 'py-2' : 'py-3'");
   });
 
 });
