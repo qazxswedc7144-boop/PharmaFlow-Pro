@@ -32,7 +32,8 @@ export async function buildReportPrintHtml(
   title: string,
   columns: string[],
   rows: any[][],
-  filename = "report_document"
+  filename = "report_document",
+  meta: ReportPdfMeta = {}
 ): Promise<string> {
   const configured = await db.getSetting("invoice_config", {
     pharmacyName: "PharmaFlow",
@@ -48,13 +49,17 @@ export async function buildReportPrintHtml(
     taxNumber: configured?.taxNumber || "",
     footerNote: configured?.footerNote || ""
   };
+  const pharmacyName = meta.pharmacyName || invoice.pharmacyName;
   const headerCells = columns.map(column => `<th scope="col">${sanitizeHTML(column)}</th>`).join("");
   const bodyRows = rows.length
     ? rows.map((row, rowIndex) => `<tr class="${rowIndex % 2 ? "even" : "odd"}">${columns.map((_, columnIndex) =>
         `<td>${sanitizeHTML(row?.[columnIndex] ?? "")}</td>`
       ).join("")}</tr>`).join("")
     : `<tr class="empty-row"><td colspan="${Math.max(columns.length, 1)}">لا توجد بيانات مسجلة</td></tr>`;
-  const printedAt = sanitizeHTML(formatDateTimeEN(new Date()));
+  const footerCells = meta.footerRow?.length
+    ? `<tfoot><tr>${columns.map((_, index) => `<td>${sanitizeHTML(meta.footerRow?.[index] ?? "")}</td>`).join("")}</tr></tfoot>`
+    : "";
+  const printedAt = sanitizeHTML(meta.printedAt || formatDateTimeEN(new Date()));
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -97,14 +102,14 @@ tr.even { background: #f8fafc; }
 </head>
 <body>
 <header class="pharmacy-header">
-<h1>${sanitizeHTML(invoice.pharmacyName)}</h1>
+<h1>${sanitizeHTML(pharmacyName)}</h1>
 ${invoice.address ? `<p>${sanitizeHTML(invoice.address)}</p>` : ""}
 ${invoice.phone ? `<p>الهاتف: ${sanitizeHTML(invoice.phone)}</p>` : ""}
 ${invoice.taxNumber ? `<p>الرقم الضريبي: ${sanitizeHTML(invoice.taxNumber)}</p>` : ""}
 </header>
 <h2 class="report-title">${sanitizeHTML(title)}</h2>
 <div class="print-meta"><span>تاريخ الطباعة: ${printedAt}</span></div>
-<table dir="rtl"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>
+<table dir="rtl"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody>${footerCells}</table>
 ${invoice.footerNote ? `<footer class="report-footer">${sanitizeHTML(invoice.footerNote)}</footer>` : ""}
 </body></html>`;
 }
@@ -424,14 +429,15 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
   /**
    * تصدير PDF للعناصر الرسومية
    */
-  exportToPDFFile: async (titleOrElement: string | HTMLElement, columnsOrFilename: string[] | string, rows?: any[][], filename?: string) => {
+  exportToPDFFile: async (titleOrElement: string | HTMLElement, columnsOrFilename: string[] | string, rows?: any[][], filename?: string, meta: ReportPdfMeta = {}) => {
     try {
       if (typeof titleOrElement === "string" && Array.isArray(columnsOrFilename)) {
         const html = await buildReportPrintHtml(
           titleOrElement,
           columnsOrFilename,
           Array.isArray(rows) ? rows : [],
-          filename || "report_document"
+          filename || "report_document",
+          meta
         );
         const frame = document.createElement("iframe");
         frame.setAttribute("title", "Report print document");
