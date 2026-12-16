@@ -272,7 +272,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     if (quickFilter === 'UNPAID') {
       list = list.filter(inv => {
         const paid = Number(inv.paidAmount || 0);
-        const total = Number(inv.finalTotal || inv.FinalTotal || inv.totalAmount || inv.finalAmount || 0);
+        const total = getInvoiceTotal(inv);
         const status = String(inv.payment_status || inv.paymentStatus || '').toLowerCase();
         return status.includes('unpaid') || status.includes('غير مسدد') || (total > 0 && paid < total);
       });
@@ -945,7 +945,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
           {hasActiveFilters && filteredInvoices.length === 0 && <button type="button" onClick={resetFilters} className="w-full rounded-xl bg-slate-100 px-3 py-3 text-[10px] font-black text-[#1E4D4D]">إعادة تعيين الفلاتر</button>}
         </section>
       )}
-      <button type="button" aria-label={lockedScope === 'SALE' ? 'إنشاء فاتورة مبيعات' : 'إنشاء فاتورة مشتريات'} onClick={() => onNavigate?.(lockedScope === 'SALE' ? 'sales' : 'purchases')} className="fixed bottom-6 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[#10B981] text-white shadow-xl shadow-emerald-900/20 active:scale-95"><Plus size={25} /></button>
+      {lockedScope && <button type="button" aria-label={lockedScope === 'SALE' ? 'إنشاء فاتورة مبيعات' : 'إنشاء فاتورة مشتريات'} onClick={() => onNavigate?.(lockedScope === 'SALE' ? 'sales' : 'purchases')} className="fixed bottom-6 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[#10B981] text-white shadow-xl shadow-emerald-900/20 active:scale-95"><Plus size={25} /></button>}
       <Modal
         isOpen={isDateModalOpen}
         onClose={() => setIsDateModalOpen(false)}

@@ -104,6 +104,9 @@ export function hasNavigationPermission(
   _hasAnyPermission: AnyPermissionCheck
 ): boolean {
   if (['login', 'privacy', 'terms', 'dashboard'].includes(view)) return true;
+  if (view === 'invoices-archive') {
+    return hasPermission('sales.invoice.view') && hasPermission('purchases.invoice.view');
+  }
   const required = VIEW_PERMISSION_REQUIREMENTS[view];
   return Array.isArray(required) && required.length > 0 && required.some(hasPermission);
 }

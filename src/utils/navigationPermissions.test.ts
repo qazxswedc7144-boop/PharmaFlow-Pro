@@ -158,6 +158,8 @@ describe('sales and purchases archive authorization boundary', () => {
     expect(resolveLegacyInvoicesArchiveRoute(both)).toBe('invoices-archive');
     expect(resolveLegacyInvoicesArchiveRoute(none)).toBe('invoices-archive');
     expect(hasNavigationPermission('invoices-archive', none, () => false)).toBe(false);
+    expect(hasNavigationPermission('invoices-archive', saleOnly, () => false)).toBe(false);
+    expect(hasNavigationPermission('invoices-archive', purchaseOnly, () => false)).toBe(false);
     expect(hasNavigationPermission('invoices-archive', both, () => false)).toBe(true);
   });
 

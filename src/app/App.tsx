@@ -1134,7 +1134,7 @@ function MainLayout() {
           </motion.div>
         )}
 
-        {!['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView) && <Header 
+        {!['sales', 'purchases'].includes(currentView) && <Header 
           pageTitle={getLabel()} 
           showBackButton={currentView !== 'dashboard'} 
           onBackClick={() => {

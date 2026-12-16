@@ -244,7 +244,7 @@ describe('ModuleBackButton restore contract', () => {
     expect(appSource).toContain('lockedScope="PURCHASE"');
     expect(dashboardSource).toContain("onNavigate?.('sales-archive')");
     expect(dashboardSource).toContain("onNavigate?.('purchases-archive')");
-    expect(appSource).toContain("['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView)");
+    expect(appSource).toContain("!['sales', 'purchases', 'sales-archive', 'purchases-archive'].includes(currentView) && <Header");
   });
 
   it('keeps legacy archive access scoped and prevents resetFilters from unlocking lockedScope', () => {
