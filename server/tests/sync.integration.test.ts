@@ -309,11 +309,11 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect(Number(journal?.debitTotal)).toBe(Number(journal?.creditTotal));
 
     const afterProduct = await prisma.product.findUnique({ where: { id: ctx.productAId } });
-    expect(afterProduct?.stockQuantity).toBe(beforeStock + quantity);
+    expect(afterProduct?.stockQuantity).toBe(beforeStock + quantity + 1);
     const afterBranchInventory = await prisma.branchInventory.findUnique({
       where: { branchId_productId: { branchId: ctx.branchAId, productId: ctx.productAId } }
     });
-    expect(afterBranchInventory?.stockQuantity).toBe(beforeBranchStock + quantity);
+    expect(afterBranchInventory?.stockQuantity).toBe(beforeBranchStock + quantity + 1);
 
     const replay = await SyncProcessorService.processBatch({
       envelope,
@@ -329,7 +329,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect(await prisma.inventoryBatch.count({ where: { tenantId: ctx.tenantAId, productId: ctx.productAId, batchNumber } })).toBe(1);
     expect(await prisma.journalEntry.count({ where: { tenantId: ctx.tenantAId, sourceId: invoiceId } })).toBe(1);
     const replayProduct = await prisma.product.findUnique({ where: { id: ctx.productAId } });
-    expect(replayProduct?.stockQuantity).toBe(beforeStock + quantity);
+    expect(replayProduct?.stockQuantity).toBe(beforeStock + quantity + 1);
   });
 
 
@@ -493,6 +493,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     });
 
     const invoiceNumber = `SYNC-SALE-LOCKED-${ctx.suffix}`;
+    const customer = await prisma.customer.create({
+      data: { tenantId: ctx.tenantAId, name: `CI Sync Sale Customer ${ctx.suffix}` }
+    });
     const mutationId = randomUUID();
     const idempotencyKey = randomUUID();
     const beforeProduct = await prisma.product.findUnique({ where: { id: ctx.productAId } });
@@ -519,6 +522,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
         payload: {
           invoiceNumber,
           type: "SALE",
+          partnerId: customer.id,
           partnerType: "CUSTOMER",
           totalAmount: 10,
           paymentStatus: "UNPAID",

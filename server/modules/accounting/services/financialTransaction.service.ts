@@ -558,6 +558,11 @@ export class FinancialTransactionService {
           error.code = "INVOICE_PAID_AMOUNT_INVALID";
           throw error;
         }
+        if (!paidAmount.isZero()) {
+          const error: any = new Error("INVOICE_PAYMENT_STATUS_UNSUPPORTED");
+          error.code = "INVOICE_PAYMENT_STATUS_UNSUPPORTED";
+          throw error;
+        }
         partnerBalanceDelta = totalInvoiceAmount;
       }
     }

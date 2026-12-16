@@ -319,7 +319,6 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
           invoiceNumber: input.invoiceNumber, type: input.type,
           partnerId: input.partnerId, partnerType: input.partnerType,
           totalAmount: input.price, paymentStatus: input.paymentStatus,
-          paidAmount: input.paymentStatus === "PAID" ? input.price : 0,
           items: [{ productId: ctx.productAId, qty: 1, price: input.price }]
         }
       });
