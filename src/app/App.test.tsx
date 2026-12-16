@@ -301,4 +301,25 @@ describe('ModuleBackButton restore contract', () => {
     expect(purchasesInvoiceSource).toContain('handleSupplierSearch');
     expect(purchasesInvoiceSource).toContain('handleAIImport');
   });
+  
+  it('keeps locked invoice archives flat, scoped, searchable, and exportable', () => {
+    expect(archiveSource).toContain("lockedScope ? 'w-full min-h-full bg-white px-[2px] pb-24 animate-in fade-in'");
+    expect(archiveSource).toContain('h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-3 pl-9');
+    expect(archiveSource).toContain('pointer-events-none absolute left-3');
+    expect(archiveSource).toContain("const documentTerms = inv.entityType === 'SALE'");
+    expect(archiveSource).toContain("const activeScope = lockedScope || filterType");
+    expect(archiveSource).toContain('if (activeScope !== \'ALL\') list = list.filter(inv => inv.entityType === activeScope)');
+    expect(archiveSource).toContain('MoreVertical');
+    expect(archiveSource).toContain('activeDateFilterCount = appliedDateFilter !== null ? 1 : 0');
+    expect(archiveSource).toContain('ExportService.createPDFFile');
+    expect(archiveSource).toContain('ExportService.sharePDFFile');
+    expect(archiveSource).toContain('ExportService.exportToPDFFile');
+    expect(archiveSource).toContain('ExportService.exportToCSV(records, filename, columns)');
+    expect(archiveSource).toContain("lockedScope === 'SALE' ? 'العميل' : 'المورد'");
+    expect(archiveSource).toContain('border-l border-slate-100');
+    expect(archiveSource).toContain('positionClass="items-center"');
+    expect(archiveSource).toContain("maxWidth={lockedScope ? 'sm:max-w-sm' : 'sm:max-w-md'}");
+    expect(archiveSource).toContain('fixed bottom-6 right-5 z-40');
+  });
+
 });
