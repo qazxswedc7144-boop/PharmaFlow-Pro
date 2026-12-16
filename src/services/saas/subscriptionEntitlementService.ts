@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 /**
  * PharmaFlow PRO ERP — Subscription Entitlement Service (Phase 3.2A)
  * 
@@ -344,7 +345,7 @@ export function isSubscriptionUiVisible(
 
 export function getSubscriptionBlockMessage(entitlement: SubscriptionEntitlement, operationName?: string): string {
   const expiry = entitlement.expiresAt
-    ? new Date(entitlement.expiresAt).toLocaleDateString('ar')
+    ? formatDateEN(entitlement.expiresAt)
     : null;
   switch (entitlement.blockReason) {
     case 'TRIAL_LIMIT_REACHED':
