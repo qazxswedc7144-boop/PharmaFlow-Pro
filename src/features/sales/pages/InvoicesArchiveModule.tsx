@@ -13,8 +13,10 @@ import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { transactionOrchestrator } from '@/services/transactions/transactionOrchestrator';
 import { 
   Search, Edit3, Tag, History, Filter, Fingerprint,
-  Plus, Banknote, Clock, Lock, Ban, Cloud, RefreshCw, CalendarDays, RotateCcw
+  Plus, Banknote, Clock, Lock, Ban, Cloud, RefreshCw, CalendarDays, RotateCcw,
+  MoreVertical, Printer, Share2, FileSpreadsheet
 } from 'lucide-react';
+import { ExportService } from '@/services/data/exportService';
 import { FixedSizeList as List } from 'react-window';
 import type { ArchiveDateFilter } from '@/features/sales/utils/archiveDateFilters';
 import {
@@ -80,6 +82,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const [finalTotals, setFinalTotals] = useState<Record<string, number>>({});
   const [lockedInvoices, setLockedInvoices] = useState<Record<string, boolean>>({});
   const [showFilters, setShowFilters] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const filterPopoverRef = useRef<HTMLDivElement>(null);
   const [filterPopoverPosition, setFilterPopoverPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
@@ -96,6 +99,8 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const paymentFilter: 'ALL' | 'Cash' | 'Credit' = 'ALL';
   const [sortBy, setSortBy] = useState<'date' | 'total' | 'id'>('date');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [draftSortBy, setDraftSortBy] = useState<'date' | 'total' | 'id'>('date');
+  const [draftSortOrder, setDraftSortOrder] = useState<'asc' | 'desc'>('desc');
   
   const [isAdjModalOpen, setIsAdjModalOpen] = useState(false);
   const [isSettlementModalOpen, setIsSettlementModalOpen] = useState(false);
@@ -206,6 +211,41 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     setIsDateModalOpen(false);
   };
 
+  const openAdvancedSearch = () => {
+    setCalendarDateFilter(appliedDateFilter || { basis: 'DOCUMENT', granularity: 'DAY', start: '', end: '' });
+    setDraftSortBy(sortBy);
+    setDraftSortOrder(sortOrder);
+    setIsDateModalOpen(true);
+  };
+
+  const applyAdvancedSearch = () => {
+    const hasDateInput = Boolean(calendarDateFilter.start || calendarDateFilter.end);
+    if (hasDateInput && !resolveArchiveDateRange(calendarDateFilter)) {
+      addToast('يرجى تحديد تاريخ بداية ونهاية صحيحين، والتأكد أن البداية لا تتجاوز النهاية', 'warning');
+      return;
+    }
+    const nextDateFilter = hasDateInput ? calendarDateFilter : null;
+    setAppliedDateFilter(nextDateFilter);
+    setDraftDateFilter(nextDateFilter);
+    setSortBy(draftSortBy);
+    setSortOrder(draftSortOrder);
+    setIsDateModalOpen(false);
+  };
+
+  const resetAdvancedSearch = () => {
+    const emptyDateFilter: ArchiveDateFilter = { basis: 'DOCUMENT', granularity: 'DAY', start: '', end: '' };
+    setCalendarDateFilter(emptyDateFilter);
+    setDraftDateFilter(null);
+    setAppliedDateFilter(null);
+    setDraftSortBy('date');
+    setDraftSortOrder('desc');
+    setSortBy('date');
+    setSortOrder('desc');
+    setDraftFilterType(lockedScope || 'ALL');
+    setDraftQuickFilter('ALL');
+    setQuickFilter('ALL');
+  };
+
   const getSyncBadge = (inv: ArchiveInvoice) => {
     const isSynced = inv.is_synced === 1 || inv.isSynced === true || inv.syncStatus === 'SYNCED';
     if (isSynced) {
@@ -302,6 +342,16 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
           const row = item as Record<string, unknown>;
           return String(row.name || row.productName || row.Name || row.ProductName || '');
         }).join(' ') || '';
+        const isUnpaid = String(inv.payment_status || inv.paymentStatus || '').toLowerCase().includes('unpaid')
+          || String(inv.payment_status || inv.paymentStatus || '').includes('غير مسدد')
+          || (getInvoiceTotal(inv) > 0 && Number(inv.paidAmount || 0) < getInvoiceTotal(inv));
+        const documentTerms = inv.entityType === 'SALE' ? 'بيع مبيعات فاتورة sales sale' : 'شراء مشتريات فاتورة purchases purchase';
+        const returnTerms = isReturnInvoice(inv) ? 'مرتجع مرتجعات return returns' : 'فاتورة فواتير invoice invoices';
+        const rawPaymentMethod = String(inv.paymentMethod || inv.payment_method || inv.paymentType || inv.payment_type || inv.paymentStatus || inv.payment_status || '');
+        const paymentMethodTerms = /cash|نقد/i.test(rawPaymentMethod) ? 'نقدي نقداً نقدا cash' : /credit|آجل|اجل/i.test(rawPaymentMethod) ? 'آجل credit' : rawPaymentMethod;
+        const paymentStatusTerms = isUnpaid ? 'غير مسدد غير مسددة unpaid' : 'مسدد مسددة paid';
+        const searchableText = [invId, partner, amount, formattedAmount, itemNames, documentTerms, returnTerms, paymentMethodTerms, paymentStatusTerms].join(' ').toLocaleLowerCase();
+        if (lockedScope) return searchableText.includes(term);
         return String(invId).toLowerCase().includes(term) || partner.toLowerCase().includes(term) || amount.includes(term) || formattedAmount.includes(term) || itemNames.toLowerCase().includes(term);
       });
     }
@@ -352,7 +402,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     };
   }, [filteredInvoices, finalTotals, getInvoiceTotal, isReturnInvoice]);
 
-  const activeFilterCount = [Boolean(searchTerm.trim()), quickFilter !== 'ALL', appliedDateFilter !== null].filter(Boolean).length;
+  const activeDateFilterCount = appliedDateFilter !== null ? 1 : 0;
   const hasActiveFilters = Boolean(searchTerm.trim()) || (!lockedScope && filterType !== 'ALL') || quickFilter !== 'ALL' || appliedDateFilter !== null;
   const resetFilters = () => {
     setSearchTerm('');
@@ -364,6 +414,95 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     setDraftDateFilter(null);
     setSortBy('date');
     setSortOrder('desc');
+  };
+
+
+  const getArchiveExportPayload = () => {
+    const partnerHeader = lockedScope === 'SALE' ? 'العميل' : 'المورد';
+    const columns = [partnerHeader, 'رقم الفاتورة', 'نوع المستند', 'المبلغ', 'التاريخ', 'حالة الدفع', 'طريقة الدفع'];
+    const records = filteredInvoices.map(inv => {
+      const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+      const partner = inv.entityType === 'SALE'
+        ? (inv.customerName || inv.CustomerName || inv.customerId || 'عميل نقدي')
+        : (inv.partnerName || inv.supplierName || inv.partnerId || '—');
+      const total = getInvoiceTotal(inv);
+      const paid = Number(inv.paidAmount || 0);
+      const rawStatus = String(inv.payment_status || inv.paymentStatus || '').toLowerCase();
+      const paymentStatus = rawStatus.includes('unpaid') || rawStatus.includes('غير مسدد') || (total > 0 && paid < total)
+        ? 'غير مسدد'
+        : rawStatus.includes('partial') || rawStatus.includes('جزئي') ? 'مسدد جزئياً' : 'مسدد';
+      const rawMethod = String(inv.paymentMethod || inv.payment_method || inv.paymentType || inv.payment_type || inv.paymentStatus || inv.payment_status || '');
+      const paymentMethod = /cash|نقد/i.test(rawMethod) ? 'نقدي' : /credit|آجل|اجل/i.test(rawMethod) ? 'آجل' : (rawMethod || '—');
+      return {
+        [partnerHeader]: String(partner || ''),
+        'رقم الفاتورة': String(id),
+        'نوع المستند': (inv.entityType === 'SALE' ? 'مبيعات' : 'مشتريات') + (isReturnInvoice(inv) ? ' - مرتجع' : ''),
+        'المبلغ': total,
+        'التاريخ': formatArchiveDate(inv.date || inv.Date),
+        'حالة الدفع': paymentStatus,
+        'طريقة الدفع': paymentMethod
+      };
+    });
+    return { columns, records, rows: records.map(record => columns.map(column => (record as Record<string, unknown>)[column])) };
+  };
+
+  const handleOpenArchivePdf = async () => {
+    const pdfWindow = window.open('', '_blank');
+    try {
+      const { columns, rows } = getArchiveExportPayload();
+      const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
+      const filename = lockedScope === 'SALE' ? 'sales-archive.pdf' : 'purchases-archive.pdf';
+      const file = await ExportService.createPDFFile(title, columns, rows, filename);
+      const url = URL.createObjectURL(file);
+      if (pdfWindow) {
+        pdfWindow.opener = null;
+        pdfWindow.location.href = url;
+      } else {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      if (pdfWindow && !pdfWindow.closed) pdfWindow.close();
+      addToast(error instanceof Error ? 'تعذر إنشاء ملف PDF: ' + error.message : 'تعذر إنشاء ملف PDF', 'error');
+    }
+  };
+
+  const handleShareArchivePdf = async () => {
+    try {
+      const { columns, rows } = getArchiveExportPayload();
+      const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
+      const filename = lockedScope === 'SALE' ? 'sales-archive.pdf' : 'purchases-archive.pdf';
+      const file = await ExportService.createPDFFile(title, columns, rows, filename);
+      const result = await ExportService.sharePDFFile(file, title);
+      if (result.status === 'shared') addToast('تمت مشاركة ملف PDF بنجاح', 'success');
+      else if (result.status === 'downloaded') addToast('تعذر فتح المشاركة؛ تم تنزيل ملف PDF', 'info');
+    } catch (error) {
+      addToast(error instanceof Error ? 'تعذر إنشاء ملف PDF: ' + error.message : 'تعذر إنشاء ملف PDF', 'error');
+    }
+  };
+
+  const handlePrintArchive = async () => {
+    const { columns, rows } = getArchiveExportPayload();
+    const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
+    const filename = lockedScope === 'SALE' ? 'sales-archive-print' : 'purchases-archive-print';
+    await ExportService.exportToPDFFile(title, columns, rows, filename);
+  };
+
+  const handleExportArchiveCsv = async () => {
+    try {
+      const { columns, records } = getArchiveExportPayload();
+      const filename = lockedScope === 'SALE' ? 'sales-archive' : 'purchases-archive';
+      await ExportService.exportToCSV(records, filename, columns);
+      addToast('تم تصدير جميع النتائج المفلترة إلى CSV', 'success');
+    } catch (error) {
+      addToast(error instanceof Error ? 'تعذر تصدير CSV: ' + error.message : 'تعذر تصدير CSV', 'error');
+    }
   };
 
   const paginatedInvoices = useMemo(() => {
@@ -552,7 +691,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   return (
-    <div className={`p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full ${lockedScope ? 'pb-24' : 'pb-32'} animate-in fade-in`} dir="rtl">
+    <div className={lockedScope ? 'w-full min-h-dvh bg-white px-[2px] pb-24 animate-in fade-in' : 'p-4 md:p-8 space-y-6 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in'} dir="rtl">
       {!lockedScope && (
       <>
       <div className="space-y-4">
@@ -863,54 +1002,55 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       </>
       )}
       {lockedScope && (
-        <section className="space-y-4 pb-24">
-          <div className="flex items-center gap-2 rounded-2xl border border-slate-100 bg-white p-2 shadow-sm min-w-0">
+        <section className="space-y-0 pb-24">
+          <div className="flex min-w-0 items-center gap-1 border-b border-slate-100 py-1">
             <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
             <div className="relative min-w-0 flex-1">
-              <input type="text" placeholder={lockedScope === 'SALE' ? 'ابحث برقم الفاتورة، العميل، الصنف...' : 'ابحث برقم الفاتورة، المورد، الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="w-full min-w-0 rounded-xl border-2 border-transparent bg-slate-50 px-3 py-3 text-[10px] font-black outline-none focus:border-[#1E4D4D] focus:bg-white" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300" />
+              <input type="text" placeholder={lockedScope === 'SALE' ? 'رقم الفاتورة، العميل، الصنف...' : 'رقم الفاتورة، المورد، الصنف...'} aria-label={lockedScope === 'SALE' ? 'البحث في أرشيف المبيعات' : 'البحث في أرشيف المشتريات'} className="h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-1.5 pl-7 text-[10px] placeholder:text-[10px] font-bold outline-none focus:border-[#1E4D4D]" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
+              <Search size={14} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
             </div>
-            <button ref={filterButtonRef} type="button" onClick={toggleArchiveFilters} aria-expanded={showFilters} aria-haspopup="dialog" className={`relative shrink-0 rounded-xl border px-3 py-3 text-[10px] font-black ${showFilters ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-100 bg-slate-50 text-slate-600'}`}>
-              <span className="flex items-center gap-1"><Filter size={14} /> فلترة</span>
-              {activeFilterCount > 0 && <span className="absolute -top-1.5 -left-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] text-white">{activeFilterCount}</span>}
-            </button>
-          </div>
-          {showFilters && (
-            <>
-              <div className="fixed inset-0 z-40" role="presentation" onClick={() => setShowFilters(false)} />
-              <div ref={filterPopoverRef} className="fixed z-50 w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-2xl border border-slate-100 bg-white p-3 shadow-2xl" style={{ top: filterPopoverPosition?.top ?? 12, left: filterPopoverPosition?.left ?? 12, maxHeight: filterPopoverPosition?.maxHeight ?? 'calc(100dvh - 24px)', visibility: filterPopoverPosition ? 'visible' : 'hidden' }} dir="rtl" role="dialog" aria-label="الفلترة المتقدمة للأرشيف">
-                <button type="button" onClick={openDatePicker} className="w-full rounded-xl bg-slate-50 px-3 py-3 text-sm font-black text-[#1E4D4D]"><span className="flex items-center justify-center gap-2">التاريخ <CalendarDays size={18} /></span></button>
-                <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-center text-[10px] font-bold text-slate-500">{draftDateFilter ? `من ${draftDateFilter.start} إلى ${draftDateFilter.end}` : 'بدون نطاق محدد: من بداية السنة إلى اليوم'}</div>
-                <div className="mt-3 space-y-2">
-                  <p className="text-[10px] font-black text-slate-500">ترتيب حسب</p>
-                  <div className="flex rounded-xl bg-slate-50 p-1">
-                    {(['date', 'total', 'id'] as const).map(option => <button key={option} type="button" onClick={() => { if (sortBy === option) setSortOrder(current => current === 'asc' ? 'desc' : 'asc'); else { setSortBy(option); setSortOrder('desc'); } }} className={`flex-1 rounded-lg py-2 text-[9px] font-black ${sortBy === option ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-500'}`}>{option === 'date' ? 'التاريخ' : option === 'total' ? 'الإجمالي' : 'المرجع'}</button>)}
+            <button type="button" aria-label="فتح ملف PDF" title="فتح ملف PDF" onClick={handleOpenArchivePdf} className="flex h-12 w-10 shrink-0 items-center justify-center text-[#1E4D4D] hover:bg-slate-50"><svg viewBox="0 0 40 40" className="h-9 w-9" direction="ltr" aria-hidden="true" focusable="false">
+                  <circle cx="20" cy="20" r="18.2" fill="#FFFFFF" stroke="#DC2626" strokeWidth="1.6" />
+                  <path d="M13.5 9.5h8.5l4.5 4.5v16.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" fill="#DC2626" />
+                  <path d="M22 9.5v4.5h4.5z" fill="#FCA5A5" />
+                  <rect x="11.5" y="19.5" width="17" height="7.5" rx="1.5" fill="#FFFFFF" />
+                  <text x="20" y="25.2" textAnchor="middle" fill="#DC2626" fontSize="6.2" fontWeight="900" fontFamily="sans-serif">PDF</text>
+                </svg></button>
+            <div className="relative shrink-0">
+              <button type="button" aria-label="المزيد من الخيارات" aria-expanded={isMoreMenuOpen} aria-haspopup="menu" onClick={() => setIsMoreMenuOpen(current => !current)} className="relative flex h-12 w-10 items-center justify-center text-slate-600 hover:bg-slate-50"><MoreVertical size={19} />
+                {activeDateFilterCount > 0 && <span className="absolute -left-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] text-white">{activeDateFilterCount}</span>}
+              </button>
+              {isMoreMenuOpen && (
+                <>
+                  <button type="button" aria-label="إغلاق القائمة" className="fixed inset-0 z-40 cursor-default" onClick={() => setIsMoreMenuOpen(false)} />
+                  <div role="menu" aria-label="خيارات الأرشيف" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden border border-slate-100 bg-white py-1 shadow-xl">
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); openAdvancedSearch(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Search size={15} /> بحث متقدم</button>
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handlePrintArchive(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Printer size={15} /> طباعة</button>
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handleShareArchivePdf(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Share2 size={15} /> مشاركة PDF</button>
+                    <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handleExportArchiveCsv(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><FileSpreadsheet size={15} /> تصدير Excel (CSV)</button>
                   </div>
-                </div>
-                <div className="mt-3 flex gap-2 border-t border-slate-100 pt-3">
-                  <button type="button" onClick={resetDraftArchiveFilters} className="flex-1 rounded-xl bg-slate-100 px-3 py-3 text-[10px] font-black text-slate-600">إعادة تعيين</button>
-                  <button type="button" onClick={applyArchiveFilters} className="flex-[1.4] rounded-xl bg-[#1E4D4D] px-3 py-3 text-[10px] font-black text-white">تطبيق الفلترة</button>
-                </div>
-              </div>
-            </>
-          )}
-          <div className="flex w-full items-center gap-2 overflow-x-auto whitespace-nowrap">
+                </>
+              )}
+            </div>
+          </div>
+          <div className="flex w-full items-center gap-2 overflow-x-auto whitespace-nowrap px-1 py-1.5">
             {([{ value: 'ALL', label: 'الكل' }, { value: 'INVOICES', label: 'فواتير' }, { value: 'RETURNS', label: 'مرتجعات' }, { value: 'UNPAID', label: 'غير مسدد' }] as const).map(option => (
               <button key={option.value} type="button" aria-pressed={quickFilter === option.value} onClick={() => setQuickFilter(option.value)} className={`shrink-0 rounded-full border px-4 py-2 text-[10px] font-black ${quickFilter === option.value ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-white text-slate-500'}`}>{option.label}</button>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-0 border-y border-slate-100">
             {[
               { label: lockedScope === 'SALE' ? 'إجمالي المبيعات' : 'إجمالي المشتريات', value: archiveStats.amount.toLocaleString('ar') + ' ' + currency },
               { label: 'عدد الفواتير', value: archiveStats.invoices.toLocaleString('ar') },
               { label: 'عدد المرتجعات', value: archiveStats.returns.toLocaleString('ar') },
               { label: 'إجمالي غير المسدد', value: archiveStats.unpaidAmount.toLocaleString('ar') + ' ' + currency }
-            ].map(stat => <div key={stat.label} className="min-w-0 rounded-xl border border-slate-100 bg-white px-3 py-3 shadow-sm"><p className="truncate text-[9px] font-bold text-slate-400">{stat.label}</p><p className="mt-1 truncate text-sm font-black tabular-nums text-[#1E4D4D]">{stat.value}</p></div>)}
+            ].map((stat, index) => <div key={stat.label} className={`min-w-0 border-b border-slate-100 px-3 py-2 ${index % 2 === 0 ? 'border-l border-slate-100' : ''}`}><p className="truncate text-[9px] font-bold text-slate-400">{stat.label}</p><p className="mt-1 truncate text-sm font-black tabular-nums text-[#1E4D4D]">{stat.value}</p></div>)}
           </div>
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
-            <div className="flex items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-3 text-[9px] font-black text-slate-500">
-              <div className="min-w-0 flex-[1.35]">العميل / المورد</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
+          <div className="overflow-hidden bg-white">
+            <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-[9px] font-black text-slate-500">
+              <div className="min-w-0 flex-[1.35]">{lockedScope === 'SALE' ? 'العميل' : 'المورد'}</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
             </div>
+
             {filteredInvoices.length === 0 ? <div className="px-4 py-12 text-center text-xs font-bold text-slate-400">لا توجد فواتير مطابقة لهذا الأرشيف</div> : (
               <List height={Math.min(600, Math.max(300, filteredInvoices.length * 84))} itemCount={filteredInvoices.length} itemSize={84} width="100%" className="custom-scrollbar">
                 {({ index, style }) => {
@@ -949,41 +1089,41 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       <Modal
         isOpen={isDateModalOpen}
         onClose={() => setIsDateModalOpen(false)}
-        title="تحديد فترة الأرشيف"
-        maxWidth="sm:max-w-md"
+        title={lockedScope ? 'بحث متقدم في الأرشيف' : 'تحديد فترة الأرشيف'}
+        maxWidth={lockedScope ? 'sm:max-w-sm' : 'sm:max-w-md'}
         positionClass="items-center"
       >
-        <div className="space-y-4 py-2" dir="rtl">
-          <div className="space-y-2">
+        <div className={lockedScope ? "max-h-[80dvh] overflow-y-auto space-y-2 py-0" : "space-y-4 py-2"} dir="rtl">
+          <div className={lockedScope ? 'space-y-1' : 'space-y-2'}>
             <p className="text-xs font-black text-slate-600">أساس البحث بالتاريخ</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => setCalendarDateFilter(current => ({ ...current, basis: 'DOCUMENT' }))} aria-pressed={calendarDateFilter.basis === 'DOCUMENT'} className={`rounded-xl border px-3 py-3 text-xs font-black ${calendarDateFilter.basis === 'DOCUMENT' ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+            <div className={`grid grid-cols-2 ${lockedScope ? 'gap-1.5' : 'gap-2'}`}>
+              <button type="button" onClick={() => setCalendarDateFilter(current => ({ ...current, basis: 'DOCUMENT' }))} aria-pressed={calendarDateFilter.basis === 'DOCUMENT'} className={`rounded-xl border px-3 ${lockedScope ? 'py-2' : 'py-3'} text-xs font-black ${calendarDateFilter.basis === 'DOCUMENT' ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
                 تاريخ الفاتورة
               </button>
-              <button type="button" onClick={() => setCalendarDateFilter(current => ({ ...current, basis: 'CREATED' }))} aria-pressed={calendarDateFilter.basis === 'CREATED'} className={`rounded-xl border px-3 py-3 text-xs font-black ${calendarDateFilter.basis === 'CREATED' ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+              <button type="button" onClick={() => setCalendarDateFilter(current => ({ ...current, basis: 'CREATED' }))} aria-pressed={calendarDateFilter.basis === 'CREATED'} className={`rounded-xl border px-3 ${lockedScope ? 'py-2' : 'py-3'} text-xs font-black ${calendarDateFilter.basis === 'CREATED' ? 'border-[#1E4D4D] bg-[#1E4D4D] text-white' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
                 تاريخ الإنشاء
               </button>
             </div>
-            <p className="text-[10px] leading-5 text-slate-400">
+            {!lockedScope && <p className="text-[10px] leading-5 text-slate-400">
               تاريخ الفاتورة هو التاريخ الظاهر في الأرشيف. تاريخ الإنشاء هو وقت إدخال السجل ولا يتغير عند تعديل تاريخ الفاتورة.
-            </p>
+            </p>}
           </div>
-          <div className="space-y-2">
+          <div className={lockedScope ? 'space-y-1' : 'space-y-2'}>
             <p className="text-xs font-black text-slate-600">نوع الفترة</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className={`grid grid-cols-3 ${lockedScope ? 'gap-1.5' : 'gap-2'}`}>
               {([
                 { value: 'DAY', label: 'يومي' },
                 { value: 'MONTH', label: 'شهري' },
                 { value: 'YEAR', label: 'سنوي' }
               ] as const).map(option => (
-                <button key={option.value} type="button" onClick={() => setCalendarDateFilter(current => ({ ...current, granularity: option.value, start: '', end: '' }))} aria-pressed={calendarDateFilter.granularity === option.value} className={`rounded-xl border px-2 py-2.5 text-xs font-black ${calendarDateFilter.granularity === option.value ? 'border-[#1E4D4D] bg-emerald-50 text-[#1E4D4D]' : 'border-slate-200 bg-white text-slate-500'}`}>
+                <button key={option.value} type="button" onClick={() => setCalendarDateFilter(current => ({ ...current, granularity: option.value, start: '', end: '' }))} aria-pressed={calendarDateFilter.granularity === option.value} className={`rounded-xl border px-2 ${lockedScope ? 'py-2' : 'py-2.5'} text-xs font-black ${calendarDateFilter.granularity === option.value ? 'border-[#1E4D4D] bg-emerald-50 text-[#1E4D4D]' : 'border-slate-200 bg-white text-slate-500'}`}>
                   {option.label}
                 </button>
               ))}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-2">
+          <div className={`grid grid-cols-2 ${lockedScope ? 'gap-1.5' : 'gap-3'}`}>
+            <label className={lockedScope ? 'space-y-1' : 'space-y-2'}>
               <span className="block text-xs font-black text-slate-600">{calendarDateFilter.granularity === 'DAY' ? 'من تاريخ' : calendarDateFilter.granularity === 'MONTH' ? 'من شهر' : 'من سنة'}</span>
               <input
                 type={calendarDateFilter.granularity === 'DAY' ? 'date' : calendarDateFilter.granularity === 'MONTH' ? 'month' : 'number'}
@@ -992,11 +1132,13 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                 step={calendarDateFilter.granularity === 'YEAR' ? '1' : undefined}
                 inputMode={calendarDateFilter.granularity === 'YEAR' ? 'numeric' : undefined}
                 value={calendarDateFilter.start}
+                dir="ltr"
+                lang="en"
                 onChange={event => setCalendarDateFilter(current => ({ ...current, start: event.target.value }))}
-                className="w-full min-w-0 rounded-xl border-2 border-slate-200 bg-white px-2 py-3 text-center text-xs font-bold text-slate-700 outline-none focus:border-[#1E4D4D]"
+                className={`w-full min-w-0 rounded-xl border-2 border-slate-200 bg-white px-2 ${lockedScope ? 'py-2' : 'py-3'} text-center text-xs font-bold text-slate-700 outline-none focus:border-[#1E4D4D]`}
               />
             </label>
-            <label className="space-y-2">
+            <label className={lockedScope ? 'space-y-1' : 'space-y-2'}>
               <span className="block text-xs font-black text-slate-600">{calendarDateFilter.granularity === 'DAY' ? 'إلى تاريخ' : calendarDateFilter.granularity === 'MONTH' ? 'إلى شهر' : 'إلى سنة'}</span>
               <input
                 type={calendarDateFilter.granularity === 'DAY' ? 'date' : calendarDateFilter.granularity === 'MONTH' ? 'month' : 'number'}
@@ -1005,18 +1147,37 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                 step={calendarDateFilter.granularity === 'YEAR' ? '1' : undefined}
                 inputMode={calendarDateFilter.granularity === 'YEAR' ? 'numeric' : undefined}
                 value={calendarDateFilter.end}
+                dir="ltr"
+                lang="en"
                 onChange={event => setCalendarDateFilter(current => ({ ...current, end: event.target.value }))}
-                className="w-full min-w-0 rounded-xl border-2 border-slate-200 bg-white px-2 py-3 text-center text-xs font-bold text-slate-700 outline-none focus:border-[#1E4D4D]"
+                className={`w-full min-w-0 rounded-xl border-2 border-slate-200 bg-white px-2 ${lockedScope ? 'py-2' : 'py-3'} text-center text-xs font-bold text-slate-700 outline-none focus:border-[#1E4D4D]`}
               />
             </label>
           </div>
-          <div className="flex gap-2 border-t border-slate-100 pt-3">
-            <button type="button" onClick={() => setIsDateModalOpen(false)} className="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-xs font-black text-slate-600">
-              إلغاء
-            </button>
-            <button type="button" onClick={confirmCalendarRange} className="flex-1 rounded-xl bg-[#1E4D4D] px-4 py-3 text-xs font-black text-white shadow-md">
-              اعتماد الفترة
-            </button>
+          {lockedScope && (
+            <div className={lockedScope ? 'space-y-1 border-t border-slate-100 pt-2' : 'space-y-2 border-t border-slate-100 pt-3'}>
+              <p className="text-xs font-black text-slate-600">ترتيب النتائج</p>
+              <div className={`grid grid-cols-3 ${lockedScope ? 'gap-1.5' : 'gap-2'}`}>
+                {(['date', 'total', 'id'] as const).map(option => (
+                  <button key={option} type="button" aria-pressed={draftSortBy === option} onClick={() => { if (draftSortBy === option) setDraftSortOrder(current => current === 'asc' ? 'desc' : 'asc'); else { setDraftSortBy(option); setDraftSortOrder('desc'); } }} className={`rounded-lg px-2 ${lockedScope ? 'py-2' : 'py-2.5'} text-[10px] font-black ${draftSortBy === option ? 'bg-[#1E4D4D] text-white' : 'bg-slate-100 text-slate-600'}`}>
+                    {option === 'date' ? 'التاريخ' : option === 'total' ? 'الإجمالي' : 'المرجع'}{draftSortBy === option ? (draftSortOrder === 'asc' ? ' ↑' : ' ↓') : ''}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className={lockedScope ? 'flex gap-1.5 border-t border-slate-100 pt-2' : 'flex gap-2 border-t border-slate-100 pt-3'}>
+            {lockedScope ? (
+              <>
+                <button type="button" onClick={resetAdvancedSearch} className={`flex-1 rounded-xl bg-slate-100 px-4 ${lockedScope ? 'py-2' : 'py-3'} text-xs font-black text-slate-600`}>إعادة تعيين</button>
+                <button type="button" onClick={applyAdvancedSearch} className={`flex-1 rounded-xl bg-[#1E4D4D] px-4 ${lockedScope ? 'py-2' : 'py-3'} text-xs font-black text-white shadow-md`}>تطبيق الفلترة</button>
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={() => setIsDateModalOpen(false)} className="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-xs font-black text-slate-600">إلغاء</button>
+                <button type="button" onClick={confirmCalendarRange} className="flex-1 rounded-xl bg-[#1E4D4D] px-4 py-3 text-xs font-black text-white shadow-md">اعتماد الفترة</button>
+              </>
+            )}
           </div>
         </div>
       </Modal>

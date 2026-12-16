@@ -301,4 +301,104 @@ describe('ModuleBackButton restore contract', () => {
     expect(purchasesInvoiceSource).toContain('handleSupplierSearch');
     expect(purchasesInvoiceSource).toContain('handleAIImport');
   });
+  
+  it('keeps locked invoice archives flat, scoped, searchable, and exportable', () => {
+    const lockedSectionStart = archiveSource.indexOf('{lockedScope && (');
+    const lockedSectionEnd = archiveSource.indexOf('</section>', lockedSectionStart);
+    const lockedSectionSource = archiveSource.slice(lockedSectionStart, lockedSectionEnd);
+
+    expect(archiveSource).toContain("lockedScope ? 'w-full min-h-dvh bg-white px-[2px] pb-24 animate-in fade-in'");
+    expect(lockedSectionSource).toContain('<section className="space-y-0 pb-24">');
+    expect(lockedSectionSource).not.toContain('space-y-4');
+    expect(archiveSource).toContain('<circle cx="20" cy="20" r="18.2" fill="#FFFFFF" stroke="#DC2626" strokeWidth="1.6" />');
+    expect(archiveSource).toContain('direction="ltr" aria-hidden="true" focusable="false"');
+    expect(archiveSource).toContain('textAnchor="middle"');
+    expect(archiveSource).toContain('<path d="M13.5 9.5h8.5l4.5 4.5v16.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" fill="#DC2626" />');
+    expect(archiveSource).toContain('>PDF</text>');
+    expect(archiveSource).not.toContain('>XLS</text>');
+    expect(archiveSource).toContain('aria-label="فتح ملف PDF"');
+    expect(archiveSource).toContain('title="فتح ملف PDF"');
+    expect(archiveSource).toContain('onClick={handleOpenArchivePdf}');
+    expect(archiveSource).toContain('className="h-9 w-9"');
+    expect(archiveSource).not.toContain('FileDown');
+    expect(archiveSource).toContain('className="flex h-12 w-10 shrink-0 items-center justify-center text-[#1E4D4D] hover:bg-slate-50"');
+    expect(archiveSource).toContain('className="relative flex h-12 w-10 items-center justify-center text-slate-600 hover:bg-slate-50"');
+    expect(archiveSource).toContain('h-12 w-full min-w-0 border-0 border-b border-slate-200 bg-white pr-1.5 pl-7 text-[10px] placeholder:text-[10px] font-bold');
+    expect(archiveSource).toContain('pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-slate-400');
+    expect(archiveSource).toContain('<Search size={14}');
+    expect(archiveSource).toContain("placeholder={lockedScope === 'SALE' ? 'رقم الفاتورة، العميل، الصنف...' : 'رقم الفاتورة، المورد، الصنف...'}");
+    expect(archiveSource).toContain('items-center gap-1 border-b border-slate-100 py-1');
+    expect(archiveSource).toContain("const documentTerms = inv.entityType === 'SALE'");
+    expect(archiveSource).toContain("const activeScope = lockedScope || filterType");
+    expect(archiveSource).toContain('if (activeScope !== \'ALL\') list = list.filter(inv => inv.entityType === activeScope)');
+    expect(archiveSource).toContain('MoreVertical');
+    expect(archiveSource).toContain('activeDateFilterCount = appliedDateFilter !== null ? 1 : 0');
+    expect(archiveSource).toContain('ExportService.createPDFFile');
+    expect(archiveSource).toContain('ExportService.sharePDFFile');
+    expect(archiveSource).toContain('ExportService.exportToPDFFile');
+    expect(archiveSource).toContain('ExportService.exportToCSV(records, filename, columns)');
+    expect(archiveSource).toContain("lockedScope === 'SALE' ? 'العميل' : 'المورد'");
+    expect(archiveSource).toContain('border-l border-slate-100');
+    expect(archiveSource).toContain('positionClass="items-center"');
+    expect(archiveSource).toContain("maxWidth={lockedScope ? 'sm:max-w-sm' : 'sm:max-w-md'}");
+    expect(archiveSource).toContain('fixed bottom-6 right-5 z-40');
+    expect(appSource).toContain("['sales-archive', 'purchases-archive'].includes(currentView)");
+    expect(appSource).toContain("'bg-white p-0 overflow-y-auto overflow-x-hidden custom-scrollbar w-full'");
+  });
+
+  it('uses all filtered invoices for direct PDF opening and keeps sharing separate', () => {
+    expect(archiveSource).toContain("const pdfWindow = window.open('', '_blank');");
+    expect(archiveSource).toContain('const { columns, rows } = getArchiveExportPayload();');
+    expect(archiveSource).toContain('const file = await ExportService.createPDFFile(title, columns, rows, filename);');
+    expect(archiveSource).toContain('const url = URL.createObjectURL(file);');
+    expect(archiveSource).toContain('pdfWindow.opener = null;');
+    expect(archiveSource).toContain('pdfWindow.location.href = url;');
+    expect(archiveSource).toContain('window.setTimeout(() => URL.revokeObjectURL(url), 60000);');
+    expect(archiveSource).toContain('const records = filteredInvoices.map(inv => {');
+    expect(archiveSource).toContain('const paginatedInvoices = useMemo(() => {');
+    const directOpen = archiveSource.slice(archiveSource.indexOf('const handleOpenArchivePdf'), archiveSource.indexOf('const handleShareArchivePdf'));
+    expect(directOpen).not.toContain('sharePDFFile');
+    expect(directOpen).toContain('link.download = filename;');
+    expect(directOpen).toContain('link.click();');
+    expect(directOpen).toContain('link.remove();');
+    expect(archiveSource).toContain('void handleShareArchivePdf();');
+    expect(archiveSource).toContain('ExportService.sharePDFFile(file, title)');
+    expect(directOpen).toContain('if (pdfWindow && !pdfWindow.closed) pdfWindow.close();');
+  });
+
+  it('keeps advanced-search date filters empty until changed and reset clears applied filters', () => {
+    const openSearch = archiveSource.slice(archiveSource.indexOf('const openAdvancedSearch'), archiveSource.indexOf('const applyAdvancedSearch'));
+    expect(openSearch).toContain("start: '', end: ''");
+    expect(openSearch).toContain('appliedDateFilter ||');
+    expect(archiveSource).toContain('const hasDateInput = Boolean(calendarDateFilter.start || calendarDateFilter.end);');
+    expect(archiveSource).toContain('const nextDateFilter = hasDateInput ? calendarDateFilter : null;');
+    expect(archiveSource).toContain('setAppliedDateFilter(nextDateFilter);');
+    expect(archiveSource).toContain('setAppliedDateFilter(null);');
+    expect(archiveSource).toContain('onClick={resetAdvancedSearch}');
+  });
+
+  it('sets both date inputs to LTR English while retaining native date, month, and year types', () => {
+    const startValueIdx = archiveSource.indexOf('value={calendarDateFilter.start}');
+    const startInput = archiveSource.slice(archiveSource.lastIndexOf('<input', startValueIdx), archiveSource.indexOf('/>', startValueIdx));
+    const endValueIdx = archiveSource.indexOf('value={calendarDateFilter.end}');
+    const endInput = archiveSource.slice(archiveSource.lastIndexOf('<input', endValueIdx), archiveSource.indexOf('/>', endValueIdx));
+    for (const input of [startInput, endInput]) {
+      expect(input).toContain('dir="ltr"');
+      expect(input).toContain('lang="en"');
+      expect(input).toContain('text-center');
+      expect(input).toContain("calendarDateFilter.granularity === 'DAY' ? 'date' : calendarDateFilter.granularity === 'MONTH' ? 'month' : 'number'");
+    }
+  });
+
+  it('scopes compact advanced-search spacing to lockedScope and preserves legacy spacing', () => {
+    expect(archiveSource).toContain('lockedScope ? "max-h-[80dvh] overflow-y-auto space-y-2 py-0" : "space-y-4 py-2"');
+    expect(archiveSource).toContain("lockedScope ? 'space-y-1' : 'space-y-2'");
+    expect(archiveSource).toContain("lockedScope ? 'gap-1.5' : 'gap-2'");
+    expect(archiveSource).toContain("lockedScope ? 'gap-1.5' : 'gap-3'");
+    expect(archiveSource).toContain('{!lockedScope && <p className="text-[10px] leading-5 text-slate-400">');
+    expect(archiveSource).toContain("lockedScope ? 'space-y-1 border-t border-slate-100 pt-2' : 'space-y-2 border-t border-slate-100 pt-3'");
+    expect(archiveSource).toContain("lockedScope ? 'flex gap-1.5 border-t border-slate-100 pt-2' : 'flex gap-2 border-t border-slate-100 pt-3'");
+    expect(archiveSource).toContain("lockedScope ? 'py-2' : 'py-3'");
+  });
+
 });
