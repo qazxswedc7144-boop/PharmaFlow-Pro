@@ -8,7 +8,7 @@ import {
   PieChart as PieChartIcon, TrendingUp, Sparkles, AlertTriangle, 
   Package, DollarSign, Wallet2, RefreshCw, Zap, MoreVertical, Printer, FileText, FileSpreadsheet
 } from 'lucide-react';
-import ModuleHeader from '@/components/shared/ModuleHeader';
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend
@@ -107,14 +107,17 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
 
   return (
     <div className="px-[1px] pt-[1px] space-y-[1px] w-full" dir="rtl">
-      <ModuleHeader
-        title="لوحة تحليلات تقارير الفروع"
-        subtitle="تقارير إحصائية، قوائم تقييم المخازن، وتنبؤات كفاءة الطلب على الأدوية"
-        icon={<PieChartIcon size={18} />}
-        onBack={() => onNavigate?.('dashboard')}
-      />
-      {/* Report filters and actions */}
-      <div className="bg-white rounded-[32px] p-5 sm:p-6 border border-slate-100 shadow-md flex flex-col md:flex-row justify-end items-start md:items-center gap-4 w-full relative">
+      {/* Scope Filtering header action row */}
+      <div className="bg-white rounded-[32px] p-5 sm:p-6 border border-slate-100 shadow-md flex flex-col md:flex-row justify-between items-start md:items-center gap-4 w-full relative">
+        <div className="flex items-center gap-3">
+          {onNavigate && (
+            <ModuleBackButton onClick={() => onNavigate('dashboard')} />
+          )}
+          <div>
+            <h1 className="text-xl font-black text-[#0B4B45]">لوحة التحليلات تقارير الفروع الفروع</h1>
+            <p className="text-xs text-slate-400 font-bold mt-0.5">تقارير إحصائية، قوائم تقييم المخازن، وتنبؤات كفاءة الطلب على الأدوية</p>
+          </div>
+        </div>
 
         <div className="flex items-center gap-3 w-full md:w-auto flex-wrap md:flex-nowrap">
           <label className="text-xs font-black text-slate-400 shrink-0">نطاق التقرير:</label>

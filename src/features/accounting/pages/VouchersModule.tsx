@@ -1,3 +1,4 @@
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import React, { useState, useMemo, useEffect } from 'react';
 import { db } from '@/core/db';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
@@ -7,7 +8,6 @@ import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Receipt, Payment, Supplier } from '@/types';
 import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft } from 'lucide-react';
-import { ModuleHeader } from '@/components/shared/ModuleHeader';
 import { motion, AnimatePresence } from 'motion/react';
 import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 
@@ -176,12 +176,19 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
   return (
     <div className="p-2 sm:p-4 space-y-1 pb-24 font-cairo bg-[#F8FAFA] min-h-full w-full" dir="rtl">
-      <ModuleHeader
-        title="سندات القبض والصرف"
-        subtitle="Voucher Management System"
-        icon={<CreditCard className="w-4 h-4 text-emerald-300" />}
-        onBack={onNavigate ? () => onNavigate('dashboard') : undefined}
-      />
+      <header className="bg-[#1E4D4D] text-white p-3 sm:p-5 md:p-6 rounded-2xl sm:rounded-3xl border border-[#1E4D4D] shadow-sm relative z-20 w-full overflow-hidden">
+        <div className="flex items-center justify-between gap-2 sm:gap-3 w-full">
+          {onNavigate && <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />}
+          <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 text-center px-1">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 bg-white/10 text-white border border-white/10 rounded-xl flex items-center justify-center shadow-md shadow-black/10 font-black shrink-0"><CreditCard size={20} /></div>
+            <div className="w-full min-w-0 flex flex-col items-center text-center">
+              <h2 className="w-full text-lg sm:text-xl font-black text-white tracking-tight leading-snug text-center whitespace-normal break-words">سندات القبض والصرف</h2>
+              <p className="w-full text-[9px] sm:text-[10px] font-bold text-white/65 uppercase tracking-wider text-center leading-tight">Voucher Management System</p>
+            </div>
+          </div>
+          <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 invisible" aria-hidden="true" />
+        </div>
+      </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-1">
         <div className="lg:col-span-1 bg-white rounded-[40px] px-5 sm:px-6 md:px-8 py-5 shadow-sm border border-slate-100 space-y-6 h-fit lg:sticky lg:top-8">
