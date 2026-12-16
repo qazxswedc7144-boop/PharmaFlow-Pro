@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { Supplier } from '@/types';
@@ -314,7 +315,7 @@ const SupplierManagement: React.FC<SupplierManagementProps> = ({ lang, onNavigat
                                 <tbody className="divide-y divide-slate-50">
                                   {ledgerData.length > 0 ? ledgerData.map((entry, idx) => (
                                     <tr key={entry.id || idx} className="hover:bg-slate-50/50 transition-all group">
-                                      <td className="py-6 px-10 text-[11px] font-bold text-slate-400 whitespace-nowrap">{new Date(entry.date).toLocaleDateString(isAr ? 'ar-SA' : 'en-GB')}</td>
+                                      <td className="py-6 px-10 text-[11px] font-bold text-slate-400 whitespace-nowrap">{formatDateEN(entry.date)}</td>
                                       <td className="py-6 px-10 min-w-[300px]">
                                          <p className="text-[11px] font-black text-[#1E4D4D]">{entry.description}</p>
                                          <div className="flex items-center gap-3 mt-2 flex-nowrap">
