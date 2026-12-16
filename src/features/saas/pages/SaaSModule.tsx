@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+import React, { useState, useEffect } from 'react';
 import {
   calculateTenantSubscriptionDaysRemaining,
   getTenantSubscriptionStatus,
@@ -524,7 +524,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-l from-slate-900 via-indigo-950 to-indigo-900 p-6 rounded-[24px] shadow-lg border border-indigo-500/20 text-white">
         <div>
           <div className="flex items-center gap-3">
-            <ModuleBackButton variant="dark" onClick={() => onNavigate?.('dashboard')} />
+            <ModuleBackButton onClick={() => onNavigate ? onNavigate('dashboard') : window.history.back()} variant="dark" />
             <span className="p-2 bg-indigo-500/20 text-indigo-400 rounded-xl">
               <Building size={28} />
             </span>
