@@ -59,7 +59,7 @@ export function selectValuationLayersForBranch<T extends FifoCostLayer>(
       .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
       .map(value => value.trim());
     if (!refs.length) return false;
-    return refs.some(ref => {
+    return refs.every(ref => {
       const purchase = purchaseById.get(ref);
       return Boolean(purchase) &&
         (purchase!.tenantId ?? purchase!.tenant_id) === tenantId &&

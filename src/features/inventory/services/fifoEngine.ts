@@ -114,9 +114,11 @@ export class FIFOEngine {
           .filter((value: unknown) => typeof value === 'string' && value.trim())
           .map((value: string) => value.trim());
         if (!refs.length) continue;
-        const proven = purchases.some((purchase: any) => {
-          const purchaseId = typeof purchase?.id === 'string' ? purchase.id.trim() : '';
-          return refs.includes(purchaseId) &&
+        const proven = refs.every((ref: string) => {
+          const purchase = purchases.find((candidate: any) =>
+            typeof candidate?.id === 'string' && candidate.id.trim() === ref
+          );
+          return Boolean(purchase) &&
             (purchase?.tenantId ?? purchase?.tenant_id) === tenantId &&
             (purchase?.branchId ?? purchase?.branch_id) === branchId;
         });

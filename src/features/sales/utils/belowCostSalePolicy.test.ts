@@ -19,6 +19,15 @@ describe('below-cost sale policy', () => {
     expect(assessBelowCostSale(12, 10, false).canProceed).toBe(true);
   });
 
+  it('blocks a 1,200 sale against a 1,500 FIFO cost unless override is authorized', () => {
+    expect(assessBelowCostSale(1200, 1500, false)).toMatchObject({
+      isBelowCost: true, requiresOverride: true, canProceed: false
+    });
+    expect(assessBelowCostSale(1200, 1500, true)).toMatchObject({
+      isBelowCost: true, requiresOverride: false, canProceed: true
+    });
+  });
+
   it('does not infer a below-cost violation when price or cost is unavailable', () => {
     expect(assessBelowCostSale(0, 10, false).isBelowCost).toBe(false);
     expect(assessBelowCostSale(8, null, false).isBelowCost).toBe(false);
