@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -1044,7 +1045,7 @@ service cloud.firestore {
 {`========================================================================================
                       PHARMAFLOW ERP - PRIVILEGE ACCESS & RBAC SECURITY MATRIX
 ========================================================================================
-Generated At : ${new Date().toLocaleDateString('ar-EG')} ${new Date().toLocaleTimeString('ar-EG')}
+Generated At : ${formatDateEN(new Date())} ${new Date().toLocaleTimeString('en-US', { hour12: false })}
 Auditing Agency: PharmaFlow Internal Sovereignty Panel (PISP)
 Target Host : Cloud Containers Sovereign Deployment
 Compliance  : GxP Medical Regulations & GAAP Solid double-accounting rules.
