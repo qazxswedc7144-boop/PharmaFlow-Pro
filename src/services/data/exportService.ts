@@ -379,7 +379,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
       }
     };
 
-    for (let index = 0; index < chunks.length; index += 1) await renderChunk(chunks[index], index === chunks.length - 1);
+    for (let index = 0; index < chunks.length; index += 1) await renderChunk(chunks[index]!, index === chunks.length - 1);
     const output = pdf.output("arraybuffer");
     const fileName = (filename.replace(/\.pdf$/i, "") || "report") + ".pdf";
     const file = new File([new Uint8Array(output)], fileName, { type: "application/pdf" });
