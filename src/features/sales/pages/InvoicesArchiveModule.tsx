@@ -464,7 +464,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         : (record as Record<string, unknown>)[column]);
     });
     const amountColumn = columns.indexOf('المبلغ');
-    const footerRow = columns.map((column, index) => index === 0 ? 'الإجمالي حسب العملة' : index === amountColumn
+    const footerRow = columns.map((_, index) => index === 0 ? 'الإجمالي حسب العملة' : index === amountColumn
       ? Array.from(currencyTotals.entries()).map(([code, total]) => formatAmount(total, code)).join(' | ')
       : '');
     return { columns, records, rows: pdfRows, footerRow };
