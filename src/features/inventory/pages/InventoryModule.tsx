@@ -1,3 +1,4 @@
+import { formatDateEN, formatDateTimeEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
@@ -635,7 +636,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                         <div key={mv.TransactionID} className="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm space-y-3">
                           <div className="flex items-center justify-between gap-3">
                             <Badge variant={mv.TransactionType === 'SALE' ? 'warning' : mv.TransactionType === 'PURCHASE' ? 'success' : 'info'} className="!rounded-full px-3 py-1 text-[10px] font-black">{mv.TransactionType}</Badge>
-                            <span className="text-xs font-bold text-slate-500">{new Date(mv.TransactionDate).toLocaleDateString()}</span>
+                            <span className="text-xs font-bold text-slate-500">{formatDateEN(mv.TransactionDate)}</span>
                           </div>
                           <div className="flex items-center justify-between border-t border-slate-50 pt-3">
                             <span className="text-xs font-bold text-slate-400">الكمية</span>
@@ -647,7 +648,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                     <div className="hidden md:block bg-white border border-slate-100 rounded-[32px] overflow-x-auto custom-scrollbar shadow-sm">
                       <table className="w-full text-right min-w-[450px]"><thead className="bg-slate-50 text-[11px] font-black text-slate-400 uppercase tracking-widest"><tr><th className="px-8 py-5">التاريخ</th><th className="px-8 py-5">النوع</th><th className="px-8 py-5 text-center">الكمية</th><th className="px-8 py-5">المستند</th></tr></thead>
                         <tbody className="divide-y divide-slate-50">
-                          {movements.map(mv => (<tr key={mv.TransactionID} className="hover:bg-slate-50 transition-colors"><td className="px-8 py-5 text-xs font-bold text-slate-500">{new Date(mv.TransactionDate).toLocaleDateString()}</td><td className="px-8 py-5"><Badge variant={mv.TransactionType === 'SALE' ? 'warning' : mv.TransactionType === 'PURCHASE' ? 'success' : 'info'} className="!rounded-full px-3 py-0.5 text-[9px] font-black">{mv.TransactionType}</Badge></td><td className={`px-8 py-5 text-center text-sm font-black ${mv.QuantityChange > 0 ? 'text-emerald-600' : 'text-red-500'}`}>{mv.QuantityChange > 0 ? '+' : ''}{mv.QuantityChange}</td><td className="px-8 py-5 text-[11px] font-bold text-slate-400">{mv.SourceDocumentID}</td></tr>))}
+                          {movements.map(mv => (<tr key={mv.TransactionID} className="hover:bg-slate-50 transition-colors"><td className="px-8 py-5 text-xs font-bold text-slate-500">{formatDateEN(mv.TransactionDate)}</td><td className="px-8 py-5"><Badge variant={mv.TransactionType === 'SALE' ? 'warning' : mv.TransactionType === 'PURCHASE' ? 'success' : 'info'} className="!rounded-full px-3 py-0.5 text-[9px] font-black">{mv.TransactionType}</Badge></td><td className={`px-8 py-5 text-center text-sm font-black ${mv.QuantityChange > 0 ? 'text-emerald-600' : 'text-red-500'}`}>{mv.QuantityChange > 0 ? '+' : ''}{mv.QuantityChange}</td><td className="px-8 py-5 text-[11px] font-bold text-slate-400">{mv.SourceDocumentID}</td></tr>))}
                         </tbody></table>
                     </div>
                       </>
@@ -659,7 +660,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                   <div className="space-y-6">
                     <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-[3px]">توزيع المخزون</h4>
                     <div className="grid grid-cols-1 gap-4">
-                      {warehouseStocks.map(ws => (<div key={ws.id} className="bg-white p-8 rounded-[32px] border border-slate-100 flex justify-between items-center shadow-sm"><div className="flex items-center gap-6"><div className="w-14 h-14 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center shadow-inner"><WarehouseIcon size={24} /></div><div><p className="text-sm font-black text-[#1E4D4D]">{ws.warehouseId === 'WH-MAIN' ? 'المستودع الرئيسي' : ws.warehouseId}</p><p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-1">آخر تحديث: {new Date(ws.lastUpdated).toLocaleDateString()}</p></div></div><div className="text-left"><p className="text-3xl font-black text-[#1E4D4D]">{ws.quantity}</p><p className="text-[11px] text-slate-300 uppercase font-bold tracking-widest mt-1">Available Units</p></div></div>))}
+                      {warehouseStocks.map(ws => (<div key={ws.id} className="bg-white p-8 rounded-[32px] border border-slate-100 flex justify-between items-center shadow-sm"><div className="flex items-center gap-6"><div className="w-14 h-14 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center shadow-inner"><WarehouseIcon size={24} /></div><div><p className="text-sm font-black text-[#1E4D4D]">{ws.warehouseId === 'WH-MAIN' ? 'المستودع الرئيسي' : ws.warehouseId}</p><p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-1">آخر تحديث: {formatDateEN(ws.lastUpdated)}</p></div></div><div className="text-left"><p className="text-3xl font-black text-[#1E4D4D]">{ws.quantity}</p><p className="text-[11px] text-slate-300 uppercase font-bold tracking-widest mt-1">Available Units</p></div></div>))}
                       {warehouseStocks.length === 0 && <div className="min-h-[220px] flex items-center justify-center rounded-2xl border border-dashed border-slate-200 text-sm font-bold text-slate-400 text-center px-4">لا توجد بيانات مستودعات متاحة</div>}
                     </div>
                   </div>
