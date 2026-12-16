@@ -1,4 +1,4 @@
-export interface JournalDisplayAccount { id?: string; code?: string; name?: string; accountName?: string; }
+export interface JournalDisplayAccount { id?: string; code?: string; name?: string; accountName?: string; tenantId?: string; account_name?: string; }
 export interface JournalDisplayLine { accountId: string; accountName?: string; debit: number; credit: number; }
 export interface JournalPrintInput {
   date:string; sourceType?:string; sourceId?:string; description?:string;
@@ -9,14 +9,29 @@ export function extractCanonicalAccountCode(accountId: unknown): string {
   return separator>=0 ? raw.slice(separator+2).trim() : raw;
 }
 export function resolveJournalAccountName(accountId: unknown, accounts: JournalDisplayAccount[] = [], fallbackName?: string): string {
-  const canonical=extractCanonicalAccountCode(accountId);
+  const rawId = String(accountId ?? '').trim(), separator = rawId.lastIndexOf('::');
+  const tenantPrefix = separator >= 0 ? rawId.slice(0, separator).trim() : '';
+  const canonical = extractCanonicalAccountCode(rawId);
+  const hasTenantMetadata = accounts.some(account => typeof account.tenantId === 'string' && account.tenantId.trim());
   const match=accounts.find(account=>{
+    if (tenantPrefix && hasTenantMetadata && account.tenantId !== tenantPrefix) return false;
     const id=extractCanonicalAccountCode(account.id), code=extractCanonicalAccountCode(account.code);
     const canonicalAccountCode = code && !code.startsWith('ACC-') ? 'ACC-' + code : code;
     return id===canonical || code===canonical || canonicalAccountCode===canonical;
   });
-  const name=match?.name || match?.accountName || fallbackName;
-  return name && name!=='حساب محلي' ? name : 'حساب غير معروف';
+  const name=match?.name || match?.account_name || match?.accountName || fallbackName;
+  return name && name.trim() && name.trim()!=='حساب محلي' ? name.trim() : 'حساب غير معروف';
+}
+export function formatJournalSourceTypeLabel(sourceType?: unknown): string {
+  const type = String(sourceType ?? '').trim().toUpperCase();
+  const labels: Record<string, string> = {
+    SALE:'مبيعات', PURCHASE:'مشتريات', RETURN_SALE:'مرتجع مبيعات', SALES_RETURN:'مرتجع مبيعات',
+    RETURN_PURCHASE:'مرتجع مشتريات', PURCHASE_RETURN:'مرتجع مشتريات', PAYMENT:'سند صرف',
+    VOUCHER_PAYMENT:'سند صرف', RECEIPT:'سند قبض', VOUCHER_RECEIPT:'سند قبض', MANUAL:'قيد يدوي',
+    MANUAL_JOURNAL:'قيد يدوي', ADJUSTMENT:'تسوية مخزون', INVENTORY_ADJUSTMENT:'تسوية مخزون',
+    REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي'
+  };
+  return labels[type] || (type ? String(sourceType) : 'قيد يدوي');
 }
 export function formatJournalReference(sourceType?:string,sourceId?:string):string {
   const type=String(sourceType||'').trim().toUpperCase();

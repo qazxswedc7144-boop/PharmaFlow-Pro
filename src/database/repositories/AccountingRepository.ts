@@ -9,7 +9,7 @@ const MAX_ACCOUNTING_SLICE = 200;
 export const AccountingRepository = {
   // --- دليل الحسابات ---
   getAccounts: async (): Promise<Account[]> => {
-    return await db.accounts.toArray();
+    return await db.getAccounts();
   },
 
   getAccountById: async (id: string): Promise<Account | undefined> => {

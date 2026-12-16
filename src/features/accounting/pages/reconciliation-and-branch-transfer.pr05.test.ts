@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildReconciliationItems } from '../utils/reconciliationData';
 import { executeTransferCancellation } from '../../branches/utils/transferCancellationGuard';
 import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, filterPartnersForSearch, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
-import { buildJournalEntryPrintHtml, extractCanonicalAccountCode, formatJournalReference, resolveJournalAccountName } from '../utils/journalDisplay';
+import { buildJournalEntryPrintHtml, extractCanonicalAccountCode, formatJournalReference, formatJournalSourceTypeLabel, resolveJournalAccountName } from '../utils/journalDisplay';
 
 const readSource = (relativePath: string) =>
   readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8');
@@ -216,11 +216,34 @@ describe('PR-15 journal display and printable voucher', () => {
     expect(resolveJournalAccountName('11111111-1111::ACC-102', [{ code: 'ACC-102', name: 'الصندوق' }])).toBe('الصندوق');
   });
 
+  it('isolates identical canonical account codes by tenant prefix', () => {
+    const accounts = [
+      { id: 'ACC-201', code: '201', name: 'موردون المؤسسة أ', tenantId: 'tenantA' },
+      { id: 'ACC-201', code: '201', name: 'موردون المؤسسة ب', tenantId: 'tenantB' }
+    ];
+    expect(resolveJournalAccountName('tenantA::ACC-201', accounts, 'حساب محلي')).toBe('موردون المؤسسة أ');
+    expect(resolveJournalAccountName('tenantB::ACC-201', accounts, 'حساب محلي')).toBe('موردون المؤسسة ب');
+    expect(resolveJournalAccountName('tenantC::ACC-201', accounts, 'حساب محلي')).toBe('حساب غير معروف');
+  });
+  it('localizes all supported source types in Arabic', () => {
+    const labels: Record<string, string> = {
+      SALE:'مبيعات', PURCHASE:'مشتريات', RETURN_SALE:'مرتجع مبيعات', SALES_RETURN:'مرتجع مبيعات',
+      RETURN_PURCHASE:'مرتجع مشتريات', PURCHASE_RETURN:'مرتجع مشتريات', PAYMENT:'سند صرف',
+      VOUCHER_PAYMENT:'سند صرف', RECEIPT:'سند قبض', VOUCHER_RECEIPT:'سند قبض', MANUAL:'قيد يدوي',
+      MANUAL_JOURNAL:'قيد يدوي', ADJUSTMENT:'تسوية مخزون', INVENTORY_ADJUSTMENT:'تسوية مخزون',
+      REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي'
+    };
+    Object.entries(labels).forEach(([type, label]) => expect(formatJournalSourceTypeLabel(type)).toBe(label));
+  });
   it('removes duplicated source type prefixes', () => {
     expect(formatJournalReference('PURCHASE', 'PUR-PURCHASE-20261215-001')).toBe('PURCHASE #20261215-001');
     expect(formatJournalReference('SALE', 'SALE-SALE-20261215-001')).toBe('SALE #20261215-001');
   });
 
+  it('preserves existing SALE and PURCHASE reference expectations', () => {
+    expect(formatJournalReference('PURCHASE', 'PUR-PURCHASE-20261215-001')).toBe('PURCHASE #20261215-001');
+    expect(formatJournalReference('SALE', 'SALE-SALE-20261215-001')).toBe('SALE #20261215-001');
+  });
   it('builds a standalone RTL A4 voucher with all debit and credit columns and no raw tenant IDs', () => {
     const html = buildJournalEntryPrintHtml({
       date: '2026-12-15', sourceType: 'SALE', sourceId: 'SALE-SALE-001', description: 'فاتورة مبيعات',

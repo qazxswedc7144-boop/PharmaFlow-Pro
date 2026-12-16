@@ -799,7 +799,19 @@ export class AccountingEngine {
   ): Promise<JournalLine> {
     const id = generateTransactionUuid('JL');
     const safeAccId = accountId || 'ACC-GENERIC';
-    
+    const activeTenantId = getCurrentUserSession()?.tenantId;
+    let resolvedAccountName: string | undefined;
+    if (tenantId && activeTenantId === tenantId) {
+      const tenantAccounts = await db.getAccounts();
+      const canonicalId = safeAccId.includes('::') ? safeAccId.slice(safeAccId.lastIndexOf('::') + 2) : safeAccId;
+      const account = tenantAccounts.find((candidate: any) =>
+        candidate?.tenantId === tenantId &&
+        (candidate.id === safeAccId || candidate.id === canonicalId ||
+          candidate.code === canonicalId || (candidate.code && `ACC-${candidate.code}` === canonicalId))
+      );
+      resolvedAccountName = account?.name || account?.account_name || account?.accountName;
+    }
+
     return {
       id,
       lineId: id,
@@ -807,7 +819,7 @@ export class AccountingEngine {
       entry_id: entryId,
       accountId: safeAccId,
       account_id: safeAccId,
-      accountName: 'حساب محلي',
+      accountName: resolvedAccountName || 'حساب محلي',
       debit,
       credit,
       type: debit > 0 ? 'DEBIT' : 'CREDIT',

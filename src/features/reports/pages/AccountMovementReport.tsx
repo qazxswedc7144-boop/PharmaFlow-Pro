@@ -9,6 +9,7 @@ import { Hash, ArrowUpRight, ArrowDownLeft, Wallet, CreditCard } from 'lucide-re
 import { ExportService } from '@/services/data/exportService';
 import { FixedSizeList as List } from 'react-window';
 import { getReportBranchScope, matchesReportBranch } from '../utils/reportBranchScope';
+import { extractCanonicalAccountCode, formatJournalSourceTypeLabel, resolveJournalAccountName } from '@/features/accounting/utils/journalDisplay';
 
 
 const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onNavigate }) => {
@@ -44,7 +45,7 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
               accountId: accId,
               date: entry.date,
               ref: entry.reference_id || entry.id,
-              type: entry.sourceType || 'قيد يدوي',
+              sourceType: entry.sourceType || 'MANUAL',
               description: entry.description || 'لا يوجد وصف',
               accountName: line.accountName,
               amount: line.debit > 0 ? line.debit : -line.credit,
@@ -64,17 +65,29 @@ const AccountMovementReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
     fetchData();
   }, [branchScope.tenantId, branchScope.branchId, branchScope.canViewCrossBranch]);
 
+  const resolvedData = useMemo(() => data.map(m => ({
+    ...m,
+    accountName: resolveJournalAccountName(m.accountId, accounts as any[], m.accountName),
+    type: formatJournalSourceTypeLabel(m.sourceType)
+  })), [data, accounts]);
+
   const filteredData = useMemo(() => {
-    return data.filter(m => {
+    return resolvedData.filter(m => {
       const matchesSearch = (m.accountName?.toLowerCase() || "").includes(searchTerm.toLowerCase()) || 
                             (m.description?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
                             (m.ref?.toLowerCase() || "").includes(searchTerm.toLowerCase());
       const matchesFrom = !dateFilter.from || m.date >= dateFilter.from;
       const matchesTo = !dateFilter.to || m.date <= dateFilter.to;
-      const matchesAccount = !dateFilter.accountId || m.accountId === dateFilter.accountId;
+      const selectedAccount = accounts.find((account: any) =>
+        String(account.id || account.account_id || '') === dateFilter.accountId
+      ) as any;
+      const matchesCanonicalAccount = Boolean(selectedAccount &&
+        selectedAccount.tenantId === branchScope.tenantId &&
+        extractCanonicalAccountCode(m.accountId) === extractCanonicalAccountCode(dateFilter.accountId));
+      const matchesAccount = !dateFilter.accountId || m.accountId === dateFilter.accountId || matchesCanonicalAccount;
       return matchesSearch && matchesFrom && matchesTo && matchesAccount;
     });
-  }, [data, searchTerm, dateFilter]);
+  }, [resolvedData, searchTerm, dateFilter, accounts, branchScope.tenantId]);
 
   const totals = useMemo(() => {
     return filteredData.reduce((acc, curr) => {
