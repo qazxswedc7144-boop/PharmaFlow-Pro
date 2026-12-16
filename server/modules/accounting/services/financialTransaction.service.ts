@@ -525,6 +525,101 @@ export class FinancialTransactionService {
       throw err;
     }
 
+    // 7A. Persist the open partner balance atomically with the posted invoice.
+    // Purchase sync posts its invoice as UNPAID, then posts the paid portion as a
+    // voucher in this same transaction; the voucher decrement leaves the residual.
+    let partnerBalanceDelta = ZERO;
+    if (!isCash) {
+      const paymentStatus = String(invoice.paymentStatus);
+      if (!totalInvoiceAmount.isFinite() || totalInvoiceAmount.isNegative()) {
+        const error: any = new Error("INVOICE_TOTAL_AMOUNT_INVALID");
+        error.code = "INVOICE_TOTAL_AMOUNT_INVALID";
+        throw error;
+      }
+      if (paymentStatus === "PARTIAL" || paymentStatus === "PARTIALLY_PAID") {
+        if (invoice.paidAmount === null || invoice.paidAmount === undefined) {
+          const error: any = new Error("INVOICE_PARTIAL_PAID_AMOUNT_REQUIRED");
+          error.code = "INVOICE_PARTIAL_PAID_AMOUNT_REQUIRED";
+          throw error;
+        }
+        const paidAmount = new Prisma.Decimal(invoice.paidAmount.toString());
+        if (!paidAmount.isFinite() || paidAmount.isNegative() || paidAmount.greaterThan(totalInvoiceAmount)) {
+          const error: any = new Error("INVOICE_PARTIAL_PAID_AMOUNT_INVALID");
+          error.code = "INVOICE_PARTIAL_PAID_AMOUNT_INVALID";
+          throw error;
+        }
+        partnerBalanceDelta = totalInvoiceAmount.minus(paidAmount);
+      } else {
+        const paidAmount = invoice.paidAmount === null || invoice.paidAmount === undefined
+          ? ZERO
+          : new Prisma.Decimal(invoice.paidAmount.toString());
+        if (!paidAmount.isFinite() || paidAmount.isNegative() || paidAmount.greaterThan(totalInvoiceAmount)) {
+          const error: any = new Error("INVOICE_PAID_AMOUNT_INVALID");
+          error.code = "INVOICE_PAID_AMOUNT_INVALID";
+          throw error;
+        }
+        if (!paidAmount.isZero()) {
+          const error: any = new Error("INVOICE_PAYMENT_STATUS_UNSUPPORTED");
+          error.code = "INVOICE_PAYMENT_STATUS_UNSUPPORTED";
+          throw error;
+        }
+        partnerBalanceDelta = totalInvoiceAmount;
+      }
+    }
+
+    if (!isCash && partnerBalanceDelta.greaterThan(ZERO)) {
+      if (!invoice.partnerId || !String(invoice.partnerId).trim()) {
+        const error: any = new Error("INVOICE_PARTNER_REQUIRED");
+        error.code = "INVOICE_PARTNER_REQUIRED";
+        throw error;
+      }
+      if (invoice.type === InvoiceType.SALE) {
+        if (invoice.partnerType && invoice.partnerType !== "CUSTOMER") {
+          const error: any = new Error("INVOICE_PARTNER_TYPE_MISMATCH");
+          error.code = "INVOICE_PARTNER_TYPE_MISMATCH";
+          throw error;
+        }
+        const lockedCustomers = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT id FROM "customers"
+            WHERE id = ${invoice.partnerId} AND "tenantId" = ${tenantId}
+            FOR UPDATE`
+        );
+        if (lockedCustomers.length !== 1) {
+          const error: any = new Error("INVOICE_PARTNER_NOT_FOUND_OR_FORBIDDEN");
+          error.code = "INVOICE_PARTNER_NOT_FOUND_OR_FORBIDDEN";
+          throw error;
+        }
+        await tx.customer.update({
+          where: { id: invoice.partnerId, tenantId },
+          data: { balance: { increment: partnerBalanceDelta } }
+        });
+      } else if (invoice.type === InvoiceType.PURCHASE) {
+        if (invoice.partnerType && invoice.partnerType !== "SUPPLIER") {
+          const error: any = new Error("INVOICE_PARTNER_TYPE_MISMATCH");
+          error.code = "INVOICE_PARTNER_TYPE_MISMATCH";
+          throw error;
+        }
+        const lockedSuppliers = await tx.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT id FROM "suppliers"
+            WHERE id = ${invoice.partnerId} AND "tenantId" = ${tenantId}
+            FOR UPDATE`
+        );
+        if (lockedSuppliers.length !== 1) {
+          const error: any = new Error("INVOICE_PARTNER_NOT_FOUND_OR_FORBIDDEN");
+          error.code = "INVOICE_PARTNER_NOT_FOUND_OR_FORBIDDEN";
+          throw error;
+        }
+        await tx.supplier.update({
+          where: { id: invoice.partnerId, tenantId },
+          data: { balance: { increment: partnerBalanceDelta } }
+        });
+      } else {
+        const error: any = new Error("INVOICE_TYPE_UNSUPPORTED_FOR_PARTNER_BALANCE");
+        error.code = "INVOICE_TYPE_UNSUPPORTED_FOR_PARTNER_BALANCE";
+        throw error;
+      }
+    }
+
     // 8. Capture immutable Audit Trail
     await tx.auditLog.create({
       data: {

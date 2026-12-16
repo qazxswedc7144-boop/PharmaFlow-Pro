@@ -355,6 +355,7 @@ async function cleanup(ctx: PostgresHttpContext): Promise<void> {
           await tx.journalLine.deleteMany({ where: tenantScope });
           await tx.journalEntry.deleteMany({ where: tenantScope });
 
+          await tx.invoicePaymentAllocation.deleteMany({ where: tenantScope });
           await tx.invoiceItem.deleteMany({ where: tenantScope });
           await tx.invoice.deleteMany({ where: tenantScope });
 

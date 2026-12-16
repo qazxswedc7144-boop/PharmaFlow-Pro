@@ -86,7 +86,8 @@ function createPurchasePostingTx() {
         status: "DRAFT",
         date: new Date("2026-11-23T00:00:00.000Z")
       }])
-      .mockResolvedValueOnce([{ id: "period-1", isLocked: false }]),
+      .mockResolvedValueOnce([{ id: "period-1", isLocked: false }])
+      .mockResolvedValueOnce([{ id: "supplier-purchase-1" }]),
     $executeRaw: vi.fn().mockResolvedValue(1),
     account: {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -100,6 +101,7 @@ function createPurchasePostingTx() {
     },
     journalEntry: { create: vi.fn().mockResolvedValue({ id: "journal-purchase-1" }) },
     invoice: { update: vi.fn().mockResolvedValue({ id: "invoice-purchase-1", documentStatus: "POSTED" }) },
+    supplier: { update: vi.fn().mockResolvedValue({ id: "supplier-purchase-1" }) },
     auditLog: { create: vi.fn().mockResolvedValue({ id: "audit-post-1" }) }
   } as any;
 }
@@ -114,7 +116,8 @@ function createSalesPostingTx() {
         status: "DRAFT",
         date: new Date("2026-11-23T00:00:00.000Z")
       }])
-      .mockResolvedValueOnce([{ id: "period-1", isLocked: false }]),
+      .mockResolvedValueOnce([{ id: "period-1", isLocked: false }])
+      .mockResolvedValueOnce([{ id: "customer-sale-1" }]),
     $executeRaw: vi.fn().mockResolvedValue(1),
     tenantSalesPolicy: {
       findUnique: vi.fn().mockResolvedValue({
@@ -139,6 +142,7 @@ function createSalesPostingTx() {
       lines: data.lines.create
     })) },
     invoice: { update: vi.fn().mockResolvedValue({ id: "invoice-sale-1", documentStatus: "POSTED" }) },
+    customer: { update: vi.fn().mockResolvedValue({ id: "customer-sale-1" }) },
     auditLog: { create: vi.fn().mockResolvedValue({ id: "audit-sale-1" }) }
   } as any;
 }
@@ -319,6 +323,8 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
           id: "invoice-purchase-1",
           invoiceNumber: "PUR-P0-01-POSTED",
           type: "PURCHASE",
+          partnerId: "supplier-purchase-1",
+          partnerType: "SUPPLIER",
           date: new Date("2026-11-23T00:00:00.000Z"),
           documentStatus: "ACTIVE",
           status: "DRAFT",
@@ -341,6 +347,10 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
         null,
         TENANT_ID
       );
+      expect(postingTx.supplier.update).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: "supplier-purchase-1", tenantId: TENANT_ID },
+        data: { balance: { increment: expect.any(Prisma.Decimal) } }
+      }));
       expect(addStockSpy).toHaveBeenCalledWith(
         postingTx,
         PRODUCT_ID,
@@ -438,6 +448,8 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
           id: "invoice-sale-1",
           invoiceNumber: "SALE-P0-01-001",
           type: "SALE",
+          partnerId: "customer-sale-1",
+          partnerType: "CUSTOMER",
           date: new Date("2026-11-23T00:00:00.000Z"),
           documentStatus: "ACTIVE",
           status: "DRAFT",
@@ -467,6 +479,10 @@ describe("P0-01 purchase-to-FIFO cost chain", () => {
       );
 
       expect(result.cogs).toBe(250);
+      expect(tx.customer.update).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: "customer-sale-1", tenantId: TENANT_ID },
+        data: { balance: { increment: expect.any(Prisma.Decimal) } }
+      }));
       expect(depleteSpy).toHaveBeenCalledTimes(1);
       const journalLines = tx.journalEntry.create.mock.calls[0][0].data.lines.create;
       const cogsLine = journalLines.find((line: any) => line.description.includes("تكلفة مبيعات"));
