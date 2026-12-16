@@ -84,6 +84,7 @@ function makeBranchFifoTable(initial: any[] = []) {
   const rows = initial.map(row => ({ ...row }));
   return {
     rows,
+    toArray: async () => rows,
     add: async (row: any) => { rows.push({ ...row }); },
     filter: (predicate: (row: any) => boolean) => ({ toArray: async () => rows.filter(predicate) }),
     update: async (id: string, patch: any) => {
@@ -185,6 +186,15 @@ describe('below-cost sale guard and FIFO warning', () => {
 });
 
 describe('FIFOEngine branch-scoped consumption behavior', () => {
+  it('keeps the 1,200 sale below the 1,500 FIFO cost blocked without override and warns when overridden', () => {
+    expect(assessBelowCostSale(1200, 1500, false)).toMatchObject({
+      isBelowCost: true, requiresOverride: true, canProceed: false
+    });
+    expect(assessBelowCostSale(1200, 1500, true)).toMatchObject({
+      isBelowCost: true, requiresOverride: false, canProceed: true
+    });
+  });
+
   it('persists both branch field aliases on a newly received FIFO layer', async () => {
     const layers = makeBranchFifoTable();
     const tx = { table: (name: string) => {
