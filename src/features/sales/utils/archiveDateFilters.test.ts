@@ -92,14 +92,14 @@ describe('react-window RTL direction regression', () => {
     const code = source('src/components/shared/VirtualizedTable.tsx');
     expect(code).toContain("direction?: 'rtl' | 'ltr'");
     expect(code).toContain("direction = 'rtl'");
-    expect(code).toContain('<List\\n          direction={direction}');
+    expect(code).toContain('<List\n          direction={direction}');
   });
 
   it('defaults VirtualizedList to RTL and supports an explicit LTR override', () => {
     const code = source('src/components/shared/VirtualizedList.tsx');
     expect(code).toContain("direction?: 'rtl' | 'ltr'");
     expect(code).toContain("direction = 'rtl'");
-    expect(code).toContain('<List\\n        direction={direction}');
+    expect(code).toContain('<List\n        direction={direction}');
   });
 
   it('passes RTL to all eleven react-window List instances across the nine source files', () => {
@@ -114,12 +114,12 @@ describe('react-window RTL direction regression', () => {
     ];
     const counts = [3, 1, 1, 1, 1, 1, 1];
     paths.forEach((file, index) => {
-      const tags = [...source(file).matchAll(/<List\\b[^>]*>/gs)].map(match => match[0]);
+      const tags = [...source(file).matchAll(/<List\b[^>]*>/gs)].map(match => match[0]);
       expect(tags).toHaveLength(counts[index]!);
       tags.forEach(tag => expect(tag).toContain('direction="rtl"'));
     });
-    expect(source('src/components/shared/VirtualizedTable.tsx')).toMatch(/<List\\b[^>]*direction=\\{direction\\}/s);
-    expect(source('src/components/shared/VirtualizedList.tsx')).toMatch(/<List\\b[^>]*direction=\\{direction\\}/s);
+    expect(source('src/components/shared/VirtualizedTable.tsx')).toMatch(/<List\b[^>]*direction=\{direction\}/s);
+    expect(source('src/components/shared/VirtualizedList.tsx')).toMatch(/<List\b[^>]*direction=\{direction\}/s);
   });
 
   it('keeps four archive data columns separate from the five action buttons in a 92px row', () => {
@@ -127,7 +127,7 @@ describe('react-window RTL direction regression', () => {
     expect(code).toContain('filteredInvoices.length * 92');
     expect(code).toContain('itemSize={92}');
     expect(code).toContain('className="flex h-full flex-col border-b');
-    expect(code).toMatch(/\\{formatArchiveDate\\(inv\\.date \\|\\| inv\\.Date\\)\\}<\\/div>\\s*<\\/div>\\s*<div className="flex h-8 shrink-0 items-center justify-end gap-1">/);
+    expect(code).toMatch(/\{formatArchiveDate\(inv\.date \|\| inv\.Date\)\}<\/div>\s*<\/div>\s*<div className="flex h-8 shrink-0 items-center justify-end gap-1">/);
     const actionStart = code.indexOf('className="flex h-8 shrink-0 items-center justify-end gap-1"');
     const actionEnd = code.indexOf('</div>', actionStart);
     const actionBar = code.slice(actionStart, actionEnd);
@@ -139,7 +139,7 @@ describe('react-window RTL direction regression', () => {
       'src/features/accounting/pages/AccountingModule.tsx',
       'src/features/reports/pages/AccountMovementReport.tsx'
     ]) {
-      expect(source(file)).toMatch(/<List\\b[^>]*direction="rtl"/s);
+      expect(source(file)).toMatch(/<List\b[^>]*direction="rtl"/s);
     }
   });
 
