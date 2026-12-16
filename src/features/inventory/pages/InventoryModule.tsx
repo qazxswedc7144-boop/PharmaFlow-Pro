@@ -1,6 +1,6 @@
+import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { useInventory, useUI, useAccounting } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Product, PriceHistory, Purchase, InventoryTransaction, WarehouseStock } from '@/types';
@@ -12,7 +12,7 @@ import { authService } from '@features/auth/services/authService';
 import { Modal, Badge } from '@/components/shared/SharedUI';
 import { FixedSizeList as List } from 'react-window';
 import { 
-  TrendingUp, Layers, Plus, 
+  TrendingUp, Layers, ArrowRight, Plus, 
   AlertCircle, History, 
   Warehouse as WarehouseIcon, Settings2, ArrowRightLeft, MinusCircle, PlusCircle,
   ChevronRight, Box, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
