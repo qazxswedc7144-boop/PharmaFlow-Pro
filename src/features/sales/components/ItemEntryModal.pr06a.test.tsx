@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { assessBelowCostSale, getFifoUnitCostForQuantity } from '../utils/belowCostSalePolicy';
 import { FIFOEngine } from '@features/inventory/services/fifoEngine';
+import { deduplicateTenantAutocompleteProducts } from '@features/inventory/utils/productNameDedup';
 
 const itemModal = readFileSync(resolve(process.cwd(), 'src/features/sales/components/ItemEntryModal.tsx'), 'utf8');
 const fifoEngine = readFileSync(resolve(process.cwd(), 'src/features/inventory/services/fifoEngine.ts'), 'utf8');
@@ -252,5 +253,62 @@ describe('FIFOEngine branch-scoped consumption behavior', () => {
       .rejects.toThrow(/purchases.*transaction/i);
     expect(layers.rows[0].quantity_remaining).toBe(1);
     expect(logs.rows).toHaveLength(0);
+  });
+});
+
+
+describe('P0 pharmaceutical autocomplete identity deduplication', () => {
+  it('chooses the highest live-stock record among true same-product duplicates', () => {
+    const products = [
+      { id: 'zero', Name: 'Abidone', tenantId: 'tenant-a', barcode: '123', sku: 'AB-1' },
+      { id: 'stocked', Name: 'abidone', tenantId: 'tenant-a', barcode: '123', sku: 'AB-1' }
+    ];
+    expect(deduplicateTenantAutocompleteProducts(products, { zero: 0, stocked: 2 }, 'tenant-a').map(p => p.id))
+      .toEqual(['stocked']);
+  });
+
+  it('keeps same-name pharmaceutical products distinct when barcode, SKU, strength or form conflicts', () => {
+    const products = [
+      { id: 'a', Name: 'Abidone', tenantId: 'tenant-a', barcode: '123', strength: '10mg', dosageForm: 'tablet' },
+      { id: 'b', Name: 'Abidone', tenantId: 'tenant-a', barcode: '456', strength: '10mg', dosageForm: 'tablet' },
+      { id: 'c', Name: 'Abidone', tenantId: 'tenant-a', barcode: '123', strength: '20mg', dosageForm: 'tablet' },
+      { id: 'd', Name: 'Abidone', tenantId: 'tenant-a', barcode: '123', strength: '10mg', dosageForm: 'syrup' }
+    ];
+    expect(deduplicateTenantAutocompleteProducts(products, { a: 1, b: 1, c: 1, d: 1 }, 'tenant-a').map(p => p.id))
+      .toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('fails closed for cross-tenant, missing-tenant and deleted records', () => {
+    const products = [
+      { id: 'owned', Name: 'Medicine', tenantId: 'tenant-a' },
+      { id: 'foreign', Name: 'Medicine', tenantId: 'tenant-b' },
+      { id: 'missing', Name: 'Medicine' },
+      { id: 'deleted', Name: 'Medicine', tenantId: 'tenant-a', deletedAt: '2026-01-01' }
+    ];
+    expect(deduplicateTenantAutocompleteProducts(products, { owned: 1, foreign: 100, missing: 100, deleted: 100 }, 'tenant-a').map(p => p.id))
+      .toEqual(['owned']);
+  });
+
+  it('breaks equal-stock ties by sync state then catalog completeness', () => {
+    const products = [
+      { id: 'local', Name: 'Medicine', tenantId: 'tenant-a', categoryName: 'Pain', categoryId: 'c1' },
+      { id: 'synced', Name: 'Medicine', tenantId: 'tenant-a', isSynced: true },
+      { id: 'complete', Name: 'Medicine', tenantId: 'tenant-a', isSynced: true, categoryName: 'Pain', categoryId: 'c1', DefaultUnit: 'box', MinLevel: 2 }
+    ];
+    expect(deduplicateTenantAutocompleteProducts(products, { local: 3, synced: 3, complete: 3 }, 'tenant-a').map(p => p.id))
+      .toEqual(['complete']);
+  });
+});
+
+
+describe('P0 autocomplete duplicate grouping resists identity transitivity', () => {
+  it('does not merge two conflicting barcodes through an intermediate record with no barcode', () => {
+    const products = [
+      { id: 'barcode-a', Name: 'Medicine', tenantId: 'tenant-a', barcode: '111' },
+      { id: 'unknown', Name: 'Medicine', tenantId: 'tenant-a' },
+      { id: 'barcode-b', Name: 'Medicine', tenantId: 'tenant-a', barcode: '222' }
+    ];
+    expect(deduplicateTenantAutocompleteProducts(products, { 'barcode-a': 1, unknown: 5, 'barcode-b': 2 }, 'tenant-a').map(p => p.id))
+      .toEqual(['unknown', 'barcode-b']);
   });
 });

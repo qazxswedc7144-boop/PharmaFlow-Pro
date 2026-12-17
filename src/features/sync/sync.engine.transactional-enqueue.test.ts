@@ -33,6 +33,8 @@ vi.mock('@/core/db', () => ({
 
 import { DistributedSyncEngine, sortSyncMutationsByDependency } from './sync.engine';
 import { persistPartnerWithOutbox } from '@/features/partners/services/partnerSyncPersistence';
+import { mergePulledProduct, projectBranchStockToProducts, runProjectionBeforeCursor } from './productStockProjection';
+import { hasScrolledInnerContainer } from '@/components/shared/PullToRefresh';
 
 describe('DistributedSyncEngine transactional sale enqueue', () => {
   let localDb: Dexie;
@@ -202,4 +204,118 @@ describe('DistributedSyncEngine transactional sale enqueue', () => {
     expect(sorted.map(item => item.entityType)).toEqual(['SUPPLIER', 'CUSTOMER', 'INVOICE']);
   });
 
+});
+
+
+describe('P0 product pull metadata and branch stock projection', () => {
+  it('preserves local catalog metadata and stock when the server product omits them', () => {
+    const merged = mergePulledProduct(
+      { id: 'p1', tenantId: 'tenant-test', categoryName: 'Antibiotics', categoryId: 'cat-1', DefaultUnit: 'box', MinLevel: 4, ExpiryDate: '2027-01-01', stock: 7, StockQuantity: 7, price: 12, cost: 8 },
+      { id: 'p1', name: 'Amoxicillin', tenantId: 'tenant-test' },
+      'tenant-test'
+    );
+    expect(merged).toMatchObject({
+      Name: 'Amoxicillin', name: 'Amoxicillin',
+      categoryName: 'Antibiotics', categoryId: 'cat-1', DefaultUnit: 'box', MinLevel: 4,
+      ExpiryDate: '2027-01-01', stock: 7, StockQuantity: 7, UnitPrice: 12, price: 12, CostPrice: 8, cost: 8
+    });
+  });
+
+  it('normalizes dual-case product values and respects an authoritative explicit zero', () => {
+    const merged = mergePulledProduct(
+      { id: 'p1', tenantId: 'tenant-test', stock: 9, StockQuantity: 9, price: 10, cost: 6 },
+      { id: 'p1', Name: 'Zero Stock', UnitPrice: 0, CostPrice: 0, stockQuantity: 0 },
+      'tenant-test'
+    );
+    expect(merged).toMatchObject({ Name: 'Zero Stock', name: 'Zero Stock', UnitPrice: 0, price: 0, CostPrice: 0, cost: 0, stock: 0, StockQuantity: 0 });
+  });
+
+  it('projects from the complete persisted branch layer set, not just newly received delta rows', async () => {
+    const productRows = [{ id: 'p1', tenantId: 'tenant-test', stock: 99, StockQuantity: 99 }];
+    const layerRows = [
+      { id: 'old-layer', productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-test', quantityRemaining: 3 },
+      { id: 'new-delta-layer', productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-test', quantityRemaining: 2 },
+      { id: 'foreign-tenant', productId: 'p1', tenantId: 'tenant-other', branchId: 'branch-test', quantityRemaining: 100 },
+      { id: 'foreign-branch', productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-other', quantityRemaining: 80 }
+    ];
+    const productsTable = {
+      toArray: async () => productRows,
+      bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
+    };
+    const inventoryLayersTable = { toArray: async () => layerRows };
+    await projectBranchStockToProducts({
+      productsTable, inventoryLayersTable, branchInventoryRows: [],
+      tenantId: 'tenant-test', branchId: 'branch-test'
+    });
+    expect(productRows[0]).toMatchObject({ stock: 5, StockQuantity: 5 });
+  });
+
+  it('treats branch inventory zero as authoritative and excludes foreign-owned product rows', async () => {
+    const productRows = [
+      { id: 'p1', tenantId: 'tenant-test', stock: 9, StockQuantity: 9 },
+      { id: 'p2', tenantId: 'tenant-other', stock: 88, StockQuantity: 88 }
+    ];
+    const productsTable = {
+      toArray: async () => productRows,
+      bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
+    };
+    await projectBranchStockToProducts({
+      productsTable,
+      inventoryLayersTable: { toArray: async () => [{ id: 'layer', productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-test', quantityRemaining: 9 }] },
+      branchInventoryRows: [{ productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-test', stockQuantity: 0 }],
+      tenantId: 'tenant-test', branchId: 'branch-test'
+    });
+    expect(productRows[0]).toMatchObject({ stock: 0, StockQuantity: 0 });
+    expect(productRows[1]).toMatchObject({ stock: 88, StockQuantity: 88 });
+  });
+
+  it('does not advance the pull cursor when product stock projection fails', async () => {
+    let cursor = 12;
+    await expect(runProjectionBeforeCursor(
+      async () => { throw new Error('PRODUCT_PROJECTION_FAILED'); },
+      () => { cursor = 99; }
+    )).rejects.toThrow('PRODUCT_PROJECTION_FAILED');
+    expect(cursor).toBe(12);
+  });
+});
+
+describe('PullToRefresh nested scrolling guard', () => {
+  const container = { scrollTop: 0 } as unknown as HTMLElement;
+  it('detects a scrolled inner container but permits the top position', () => {
+    const parent = { scrollTop: 0, parentElement: container } as unknown as HTMLElement;
+    const inner = { scrollTop: 18, parentElement: parent } as unknown as HTMLElement;
+    expect(hasScrolledInnerContainer(inner, container, 0)).toBe(true);
+    (inner as any).scrollTop = 5;
+    expect(hasScrolledInnerContainer(inner, container, 0)).toBe(false);
+  });
+  it('detects window scrolling independently of the nested element', () => {
+    const target = { scrollTop: 0, parentElement: container } as unknown as HTMLElement;
+    expect(hasScrolledInnerContainer(target, container, 6)).toBe(true);
+    expect(hasScrolledInnerContainer(target, container, 5)).toBe(false);
+  });
+});
+
+
+describe('P0 branch-scoped product stock cache reset', () => {
+  it('clears previous-branch product stock when the active branch has no inventory rows', async () => {
+    const productRows = [
+      { id: 'stocked-elsewhere', tenantId: 'tenant-test', stock: 11, StockQuantity: 11 },
+      { id: 'current-branch', tenantId: 'tenant-test', stock: 3, StockQuantity: 3 },
+      { id: 'other-tenant', tenantId: 'tenant-other', stock: 50, StockQuantity: 50 }
+    ];
+    const productsTable = {
+      toArray: async () => productRows,
+      bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
+    };
+    await projectBranchStockToProducts({
+      productsTable,
+      inventoryLayersTable: { toArray: async () => [{ id: 'current-layer', productId: 'current-branch', tenantId: 'tenant-test', branchId: 'branch-test', quantityRemaining: 3 }] },
+      branchInventoryRows: [],
+      tenantId: 'tenant-test',
+      branchId: 'branch-test'
+    });
+    expect(productRows[0]).toMatchObject({ stock: 0, StockQuantity: 0 });
+    expect(productRows[1]).toMatchObject({ stock: 3, StockQuantity: 3 });
+    expect(productRows[2]).toMatchObject({ stock: 50, StockQuantity: 50 });
+  });
 });
