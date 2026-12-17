@@ -3,11 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const tx = {
-    user: { updateMany: vi.fn() },
+    user: {
+      updateMany: vi.fn(),
+      count: vi.fn(async () => 0),
+      create: vi.fn(async ({ data }: any) => ({ id: "created-user-1", ...data, createdAt: new Date("2026-12-17T00:00:00.000Z") }))
+    },
     tenantUser: {
       findFirst: vi.fn(async () => ({ role: "CASHIER", isActive: true })),
       count: vi.fn(async () => 2),
-      updateMany: vi.fn()
+      updateMany: vi.fn(),
+      create: vi.fn()
     },
     branch: { findFirst: vi.fn(async () => ({ id: "branch-new" })) },
     branchUser: { deleteMany: vi.fn(), create: vi.fn() },
@@ -30,7 +35,8 @@ const mocks = vi.hoisted(() => {
     actorBranchId: "branch-admin" as string | undefined,
     can: vi.fn(),
     auditLogFindMany: vi.fn(),
-    auditLogCreate: vi.fn()
+    auditLogCreate: vi.fn(),
+    getTenantPlanLimits: vi.fn(async () => ({ allowed: true, maxUsers: -1, planCode: "TEST" }))
   };
 });
 
@@ -68,7 +74,7 @@ vi.mock("../middleware/permission.middleware.js", () => ({
 vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: () => true,
-    $transaction: (callback: (tx: any) => Promise<any>) => mocks.transaction(callback),
+    $transaction: (callback: (tx: any) => Promise<any>, options?: any) => mocks.transaction(callback, options),
     user: { findFirst: mocks.userFindFirst },
     branch: { findFirst: mocks.branchFindFirst },
     tenantUser: {},
@@ -94,8 +100,146 @@ vi.mock("../services/rbac/permission.service.js", () => ({
 vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: { can: mocks.can }
 }));
+vi.mock("../modules/saas/saas.service.js", () => ({
+  SaasService: { getTenantPlanLimits: mocks.getTenantPlanLimits }
+}));
+vi.mock("../services/rbac/rbac-audit.helper.js", () => ({
+  recordRbacAuditLog: vi.fn()
+}));
 
 import organizationRouter from "../routes/organization.routes.js";
+
+describe("POST /api/organization/users timeout and error handling", () => {
+  let server: ReturnType<typeof appListen> | undefined;
+  let baseUrl = "";
+
+  function appListen() {
+    const app = express();
+    app.use(express.json());
+    app.use("/api/organization", organizationRouter);
+    return app.listen(0);
+  }
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
+    mocks.can.mockResolvedValue(true);
+    mocks.getTenantPlanLimits.mockResolvedValue({ allowed: true, maxUsers: -1, planCode: "TEST" });
+    server = appListen();
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    const address = server!.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  });
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
+      server = undefined;
+    }
+  });
+
+  it("uses Serializable with explicit wait and transaction timeouts when creating a user", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "new-cashier",
+        password: "valid-password",
+        role: "CASHIER",
+        branchId: "branch-new",
+        isActive: true
+      })
+    });
+    const body = await response.json();
+
+    expect(response.status, JSON.stringify(body)).toBe(201);
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: "Serializable",
+      maxWait: 10000,
+      timeout: 15000
+    });
+  });
+
+  it("returns a sanitized 503 for Prisma transaction timeout errors", async () => {
+    const prismaTimeout = Object.assign(new Error("Transaction already closed: expired transaction"), { code: "P2028" });
+    mocks.transaction.mockRejectedValueOnce(prismaTimeout);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "timeout-user",
+        password: "valid-password",
+        role: "CASHIER",
+        branchId: "branch-new",
+        isActive: true
+      })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      success: false,
+      error: "استغرقت العملية وقتاً أطول من المعتاد بسبب ضغط الخادم. يرجى المحاولة مرة أخرى."
+    });
+    expect(JSON.stringify(body)).not.toContain("P2028");
+    expect(errorSpy).toHaveBeenCalledWith("[organization/users] User creation transaction timed out:", prismaTimeout);
+    errorSpy.mockRestore();
+  });
+
+  it("sanitizes unexpected Prisma errors from the user profile endpoint", async () => {
+    const prismaError = new Error("Invalid prisma.user.findFirst invocation: SELECT failed");
+    mocks.userFindFirst.mockRejectedValueOnce(prismaError);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/profile`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "renamed-user" })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(body).toEqual({
+      success: false,
+      error: "تعذر تحديث بيانات الموظف حالياً. يرجى المحاولة مرة أخرى."
+    });
+    expect(JSON.stringify(body)).not.toContain("prisma.user.findFirst");
+    expect(errorSpy).toHaveBeenCalledWith("[organization/users/:id/profile] Unexpected profile update error:", prismaError);
+    errorSpy.mockRestore();
+  });
+
+  it("never exposes raw Prisma invocation text for unexpected user creation errors", async () => {
+    const prismaError = new Error("Invalid prisma.user.create invocation: SELECT failed");
+    mocks.transaction.mockRejectedValueOnce(prismaError);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: "unexpected-error-user",
+        password: "valid-password",
+        role: "CASHIER",
+        branchId: "branch-new",
+        isActive: true
+      })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(body).toEqual({
+      success: false,
+      error: "تعذر إنشاء المستخدم حالياً. يرجى المحاولة مرة أخرى."
+    });
+    expect(JSON.stringify(body)).not.toContain("prisma.user.create");
+    expect(errorSpy).toHaveBeenCalledWith("[organization/users] Unexpected user creation error:", prismaError);
+    errorSpy.mockRestore();
+  });
+
+});
 
 describe("PUT /api/organization/users/:id/manage", () => {
   let server: ReturnType<typeof appListen> | undefined;

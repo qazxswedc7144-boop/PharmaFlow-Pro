@@ -683,6 +683,9 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
+    if (cleanCashboxId) {
+      await validateCashboxForBranch(tenantId, branchId, cleanCashboxId);
+    }
     const createdUser = await (prisma as any).$transaction(async (tx: any) => {
       const limits = await SaasService.getTenantPlanLimits(tenantId, tx, authReq.user?.userId);
       if (!limits.allowed) throw new Error(`SUBSCRIPTION_LIMIT:${limits.reason || "الاشتراك غير صالح."}`);
@@ -695,10 +698,6 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
         select: { id: true }
       });
       if (!branch) throw new Error("BRANCH_NOT_FOUND");
-
-      if (cleanCashboxId) {
-        await validateCashboxForBranch(tenantId, branchId, cleanCashboxId);
-      }
 
       const user = await tx.user.create({
         data: { username: username.trim(), passwordHash, role: role as any, isActive: true }
@@ -719,7 +718,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
         });
       }
       return user;
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable", maxWait: 10000, timeout: 15000 });
 
     PermissionService.invalidateUserCache(tenantId, createdUser.id);
     await recordRbacAuditLog({
@@ -776,7 +775,20 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       res.status(error.status).json({ success: false, error: error.message });
       return;
     }
-    res.status(500).json({ success: false, error: error.message });
+    if (error?.code === "P2028" || error?.code === "P2024" ||
+      /Transaction already closed|expired transaction|timed?\s*out/i.test(message)) {
+      console.error("[organization/users] User creation transaction timed out:", error);
+      res.status(503).json({
+        success: false,
+        error: "استغرقت العملية وقتاً أطول من المعتاد بسبب ضغط الخادم. يرجى المحاولة مرة أخرى."
+      });
+      return;
+    }
+    console.error("[organization/users] Unexpected user creation error:", error);
+    res.status(500).json({
+      success: false,
+      error: "تعذر إنشاء المستخدم حالياً. يرجى المحاولة مرة أخرى."
+    });
   }
 });
 
@@ -813,7 +825,13 @@ router.put("/users/:id/profile", requirePermission("users.update"), async (req, 
     return res.json({ success: true, data: { id, username }, message: "تم تحديث بيانات الموظف" });
   } catch (error: any) {
     const status = error?.code === "P2002" ? 409 : 500;
-    return res.status(status).json({ success: false, error: status === 409 ? "اسم المستخدم مستخدم بالفعل" : error.message });
+    if (status === 500) {
+      console.error("[organization/users/:id/profile] Unexpected profile update error:", error);
+    }
+    return res.status(status).json({
+      success: false,
+      error: status === 409 ? "اسم المستخدم مستخدم بالفعل" : "تعذر تحديث بيانات الموظف حالياً. يرجى المحاولة مرة أخرى."
+    });
   }
 });
 

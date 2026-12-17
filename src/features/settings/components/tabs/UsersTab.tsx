@@ -293,13 +293,20 @@ export function mapServerEffectivePermissionsToModules(
 }
 
 export function resolveServerEffectivePermissionsPayload(res: any): { ok: boolean; keys: string[] } {
-  if (Array.isArray(res?.data)) {
-    return { ok: true, keys: res.data.filter((k: unknown): k is string => typeof k === 'string') };
-  }
-  if (Array.isArray(res?.permissions)) {
-    return { ok: true, keys: res.permissions.filter((k: unknown): k is string => typeof k === 'string') };
-  }
-  return { ok: false, keys: [] };
+  const permissionKeys = Array.isArray(res?.data?.effectivePermissions)
+    ? res.data.effectivePermissions
+    : Array.isArray(res?.effectivePermissions)
+      ? res.effectivePermissions
+      : Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res?.permissions)
+          ? res.permissions
+          : null;
+  if (!permissionKeys) return { ok: false, keys: [] };
+  return {
+    ok: true,
+    keys: permissionKeys.filter((key: unknown): key is string => typeof key === 'string')
+  };
 }
 
 export function canSaveUserPermissions(state: {
@@ -790,7 +797,7 @@ export const UsersTab: React.FC = () => {
             roleIds: [roleId],
             branchId: resolvedBranchId,
             cashboxId: formData.cashboxId || defaultCashboxId
-          });
+          }, { timeoutMs: 30000, retries: 0 });
           if (formData.password.trim()) {
             await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/password`, {
               newPassword: formData.password
@@ -862,7 +869,7 @@ export const UsersTab: React.FC = () => {
             branchId: resolvedBranchId,
             cashboxId: requestedCashboxId || defaultCashboxId,
             isActive: formData.status === 'active'
-          });
+          }, { timeoutMs: 30000, retries: 0 });
           const createdUser = response?.data?.data || response?.data || response;
           const serverUserId = createdUser?.id;
           if (!serverUserId || typeof serverUserId !== 'string') {
@@ -910,7 +917,12 @@ export const UsersTab: React.FC = () => {
       setFormData((current) => ({ ...current, password: '' }));
       setIsModalOpen(false);
     } catch (err: any) {
-      useUIStore.getState().addToast(`فشل حفظ المستخدم: ${err.message}`, 'error');
+      const rawMessage = String(err?.message || '');
+      const isTimeoutOrPrismaError = err?.code === 'NETWORK_TIMEOUT' || /timed out|Invalid prisma/i.test(rawMessage);
+      const message = isTimeoutOrPrismaError
+        ? 'استغرق الخادم وقتاً أطول من المتوقع. يرجى تحديث القائمة والتحقق قبل إعادة المحاولة.'
+        : (rawMessage || 'تعذر حفظ المستخدم حالياً.');
+      useUIStore.getState().addToast(`فشل حفظ المستخدم: ${message}`, 'error');
     }
   };
 

@@ -4,6 +4,7 @@ import { shouldRejectAuthenticationDisable } from "@/features/auth/hooks/useAuth
 import { getSubscriptionDisplayState, isVerifiedSubscriptionPayload } from "@/features/saas/pages/SaaSModule";
 import { shouldShowSaaSPortalLink } from "@/layouts/SidebarMenu";
 import { canWithEffectivePermissions, isPlatformOwnerUser, normalizeRole } from "./permissions";
+import { resolveServerEffectivePermissionsPayload } from "@/features/settings/components/tabs/UsersTab";
 describe("effective permissions — default deny", () => {
   it("denies modules when the authoritative permission array is empty", () => {
     for (const key of ["sales.invoice.view", "inventory.product.view", "accounting.journal.view", "reports.view"]) {
@@ -18,6 +19,32 @@ describe("effective permissions — default deny", () => {
     expect(canWithEffectivePermissions("inventory.product.view", ["sales.invoice.view"], true)).toBe(false);
     expect(canWithEffectivePermissions("sales.invoice.view", ["*"], true)).toBe(false);
   });
+});
+
+describe("server effective permissions response parsing", () => {
+  it("accepts the current nested and direct effectivePermissions response contracts", () => {
+    expect(resolveServerEffectivePermissionsPayload({
+      success: true,
+      data: { userId: "u1", effectivePermissions: ["sales.create", "users.view"] }
+    })).toEqual({ ok: true, keys: ["sales.create", "users.view"] });
+    expect(resolveServerEffectivePermissionsPayload({
+      effectivePermissions: ["users.view"]
+    })).toEqual({ ok: true, keys: ["users.view"] });
+  });
+
+  it("preserves legacy array response shapes and filters non-string keys", () => {
+    expect(resolveServerEffectivePermissionsPayload({ data: ["sales.create", 7, null, "users.view"] }))
+      .toEqual({ ok: true, keys: ["sales.create", "users.view"] });
+    expect(resolveServerEffectivePermissionsPayload({ permissions: ["users.view", false] }))
+      .toEqual({ ok: true, keys: ["users.view"] });
+  });
+
+  it.each([null, {}, { data: {} }, { data: { effectivePermissions: "users.view" } }, { effectivePermissions: {} }])(
+    "fails closed for invalid or missing permission arrays: %j",
+    (payload) => {
+      expect(resolveServerEffectivePermissionsPayload(payload)).toEqual({ ok: false, keys: [] });
+    }
+  );
 });
 
 describe("platform owner role normalization", () => {
