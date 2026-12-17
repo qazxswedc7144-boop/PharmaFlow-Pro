@@ -262,10 +262,18 @@ function MainLayout() {
   const startupLockCheckRef = useRef(false);
 
   const handleLoginSuccess = useCallback(() => {
+    setIsSidebarOpen(false);
     completeLoginNavigation((hash) => {
       window.location.hash = hash;
     });
   }, []);
+
+  // Close transient navigation UI whenever the authenticated identity/session changes.
+  const authUserId = user?.id ?? (user as any)?.user_id ?? null;
+  const hasAuthenticatedAccessToken = Boolean(accessToken);
+  useEffect(() => {
+    setIsSidebarOpen(false);
+  }, [authUserId, hasAuthenticatedAccessToken]);
 
   // Reset scroll on view change
   useEffect(() => {
@@ -583,6 +591,7 @@ function MainLayout() {
           const startupAction = appLockService.getStartupLockAction(isLockOnStartupEnabled);
 
           if (startupAction === 'reauthenticate') {
+            setIsSidebarOpen(false);
             try {
               await signOut();
             } catch (logoutError) {
@@ -1104,6 +1113,7 @@ function MainLayout() {
                 title="تسجيل الخروج"
                 aria-label="تسجيل الخروج"
                 onClick={() => {
+                  setIsSidebarOpen(false);
                   void signOut().catch((logoutError) => {
                     console.error('[App] Logout failed:', logoutError);
                   }).finally(() => {
@@ -1223,7 +1233,7 @@ function MainLayout() {
         </main>
 
         {/* Smart Pharmacy Copilot Floating Launcher - Dashboard Only (Suppressed while Onboarding Modal is open) */}
-        {currentView === 'dashboard' && !onboardingOpen && <CopilotWidget />}
+        {currentView === 'dashboard' && !onboardingOpen && <CopilotWidget hideLauncher={isSidebarOpen} />}
       </div>
     </div>
     </MotionConfig>
