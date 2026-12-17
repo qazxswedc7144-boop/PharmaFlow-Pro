@@ -18,7 +18,6 @@ import { formatProductRegistrationError } from './productRegistrationError';
 import { findTenantProductByNormalizedName, deduplicateTenantAutocompleteProducts } from '@features/inventory/utils/productNameDedup';
 import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 import { assessBelowCostSale, getFifoUnitCostForQuantity, selectValuationLayersForBranch } from '../utils/belowCostSalePolicy';
-import { DEFAULT_PHARMACY_CATEGORIES } from '@/shared/utils/productCategories';
 
 interface ProductItem {
   id: string;
@@ -928,10 +927,10 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   }`}
                 >
                   <option value="">{mode === 'sale' ? categoryName || 'عام' : 'اختر تصنيفاً...'}</option>
-                  {categoryName &&  !DEFAULT_PHARMACY_CATEGORIES.some(category => category === categoryName) && (
+                  {categoryName && !['أدوية', 'مستلزمات طبية', 'مستحضر تجميلي', 'مكملات غذائية', 'أجهزة طبية', 'مواد استهلاكية', 'أصناف أخرى'].includes(categoryName) && (
                     <option value={categoryName}>{categoryName}</option>
                   )}
-                  {DEFAULT_PHARMACY_CATEGORIES.map(cat => (
+                  {['أدوية', 'مستلزمات طبية', 'مستحضر تجميلي', 'مكملات غذائية', 'أجهزة طبية', 'مواد استهلاكية', 'أصناف أخرى'].map(cat => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>

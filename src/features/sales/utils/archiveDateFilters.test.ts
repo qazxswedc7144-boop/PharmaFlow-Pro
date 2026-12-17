@@ -286,13 +286,46 @@ describe('digital inventory compact layout regressions', () => {
     expect(productItem).toContain('line-clamp-2');
     expect(productItem).toContain('break-words');
   });
-  it('keeps the expiry date input explicitly left-to-right', () => {
+  it('keeps the native expiry date input RTL/centered without forced English LTR rendering', () => {
     const dateStart = inventorySource.indexOf('<input type="date"');
     const dateEnd = inventorySource.indexOf('/>', dateStart);
     const expiryInput = inventorySource.slice(dateStart, dateEnd + 2);
-    expect(expiryInput).toContain('dir="ltr"');
-    expect(expiryInput).toContain('lang="en"');
-    expect(expiryInput).toContain('text-left');
+    expect(expiryInput).toContain('dir="rtl"');
+    expect(expiryInput).toContain('text-center');
+    expect(expiryInput).not.toContain('dir="ltr"');
+    expect(expiryInput).not.toContain('lang="en"');
+    expect(expiryInput).not.toContain('text-left');
+    expect(expiryInput).toContain('value={editingProduct.ExpiryDate}');
+  });
+  it('keeps the item card title, persistent product context, and stable tab layout', () => {
+    expect(inventorySource).toContain('title={(editingProduct.name?.trim() || editingProduct.Name?.trim()) ? "بطاقة الصنف" : "إضافة صنف جديد"}');
+    expect(inventorySource).toContain("{editingProduct.name?.trim() || editingProduct.Name?.trim() || 'صنف جديد'}");
+    expect(inventorySource).toContain('{editingProduct.stock ?? editingProduct.StockQuantity ?? 0}');
+    expect(inventorySource).toContain('h-[calc(82vh-4rem)]');
+    expect(inventorySource).toContain('flex-1 min-h-0 overflow-y-auto');
+    expect(inventorySource).toContain('grid shrink-0 grid-cols-5');
+    expect(inventorySource).not.toContain('بطاقات بيانات الأصناف');
+  });
+  it('keeps the details minimum-level row aligned and single-line', () => {
+    expect(inventorySource).toContain('grid grid-cols-3 items-end gap-2');
+    expect(inventorySource).toContain('whitespace-nowrap text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">الحد الأدنى</label>');
+    expect(inventorySource).not.toContain('الحد الأدنى للطلب');
+  });
+  it('keeps item-card empty states and price/purchase history compact', () => {
+    expect(inventorySource).not.toContain('min-h-[220px]');
+    expect(inventorySource).not.toContain('min-h-[180px]');
+    expect(inventorySource).toContain('grid grid-cols-2 gap-2');
+    expect(inventorySource).toContain('لا يوجد سجل</p>');
+    expect(inventorySource).toContain('min-h-[110px]');
+  });
+  it('keeps adjustment controls touch-safe and preserves the category/header contract', () => {
+    const adjustmentSection = inventorySource.slice(inventorySource.indexOf("{activeTab === 'adjust' && ("));
+    expect(adjustmentSection).toContain('w-full h-11 min-h-[44px]');
+    expect(adjustmentSection).not.toContain('h-14');
+    expect(adjustmentSection).toContain("can('inventory.adjust')");
+    expect(adjustmentSection).toContain('onClick={handleAdjustment}');
+    expect(inventorySource).toContain('aria-label="تصفية حسب التصنيف"');
+    expect(inventorySource).toContain('aria-pressed={statusFilter === filter.id}');
   });
 });
 

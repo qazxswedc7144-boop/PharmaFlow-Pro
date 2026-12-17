@@ -519,9 +519,22 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
 
       <AnimatePresence>
         {editingProduct && (
-          <Modal isOpen={!!editingProduct} onClose={() => setEditingProduct(null)} title="بطاقات بيانات الأصناف" noPadding>
-            <div className="flex flex-col h-auto max-h-[88vh] min-h-0 font-sans" dir="rtl">
-              <div className="grid grid-cols-5 gap-1 bg-slate-50 p-2 shrink-0">
+          <Modal
+            isOpen={!!editingProduct}
+            onClose={() => setEditingProduct(null)}
+            title={(editingProduct.name?.trim() || editingProduct.Name?.trim()) ? "بطاقة الصنف" : "إضافة صنف جديد"}
+            noPadding
+          >
+            <div className="flex h-[calc(82vh-4rem)] max-h-[calc(82vh-4rem)] min-h-0 flex-col font-sans" dir="rtl">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-2">
+                <p className="min-w-0 flex-1 truncate text-xs font-black text-[#1E4D4D]">
+                  {editingProduct.name?.trim() || editingProduct.Name?.trim() || 'صنف جديد'}
+                </p>
+                <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-black text-emerald-700">
+                  الرصيد: {editingProduct.stock ?? editingProduct.StockQuantity ?? 0}
+                </span>
+              </div>
+              <div className="grid shrink-0 grid-cols-5 gap-1 bg-slate-50 p-1.5">
                 <button onClick={() => setActiveTab('details')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'details' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><Settings2 size={15} /><span>التفاصيل</span></button>
                 <button onClick={() => setActiveTab('history')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'history' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><History size={15} /><span>السجل</span></button>
                 <button onClick={() => setActiveTab('warehouses')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'warehouses' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><WarehouseIcon size={15} /><span>المستودعات</span></button>
@@ -529,7 +542,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                 <button onClick={() => setActiveTab('adjust')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'adjust' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><ArrowRightLeft size={15} /><span>تسوية</span></button>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-2.5 custom-scrollbar">
+              <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-3 space-y-2 custom-scrollbar overscroll-contain">
                 {activeTab === 'details' && (
                   <div className="space-y-3">
                     <div className="space-y-1">
@@ -546,9 +559,9 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                         <div className="w-full h-10 sm:h-11 bg-slate-100 border border-slate-200 rounded-xl flex items-center px-3 text-[11px] font-black text-slate-500">{editingProduct.stock ?? editingProduct.StockQuantity ?? 0}</div>
                        </div>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
-                       <div className="col-span-1 space-y-1">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">الحد الأدنى للطلب</label>
+                    <div className="grid grid-cols-3 items-end gap-2">
+                       <div className="col-span-1 min-w-0 space-y-1">
+                        <label className="block truncate whitespace-nowrap text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">الحد الأدنى</label>
                         <input type="number" className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all text-center" value={editingProduct.MinLevel} onChange={e => setEditingProduct({...editingProduct, MinLevel: parseFloat(e.target.value) || 0})} />
                        </div>
                        <div className="col-span-2 space-y-1">
@@ -562,7 +575,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                     <div className="grid grid-cols-2 gap-2.5">
                        <div className="space-y-1">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">تاريخ الصلاحية</label>
-                        <input type="date" dir="ltr" lang="en" className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all text-left" value={editingProduct.ExpiryDate} onChange={e => setEditingProduct({...editingProduct, ExpiryDate: e.target.value})} />
+                        <input type="date" dir="rtl" className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all text-center" value={editingProduct.ExpiryDate} onChange={e => setEditingProduct({...editingProduct, ExpiryDate: e.target.value})} />
                        </div>
                        <div className="space-y-1">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">التصنيف</label>
@@ -580,16 +593,16 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                         </select>
                        </div>
                     </div>
-                    <div className="pt-4 border-t border-slate-100 space-y-3">
-                       <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-[3px]">إحصائيات الأسعار</h4>
-                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                         <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
-                           <p className="text-[11px] font-black text-slate-400 mb-2 uppercase tracking-widest">تغيرات الأسعار الأخيرة</p>
-                           {priceHistory.length === 0 ? <p className="text-xs font-bold text-slate-300 italic">لا يوجد سجل أسعار متاح</p> : <div className="space-y-3">{priceHistory.map(ph => (<div key={ph.id} className="flex justify-between items-center"><span className="text-[11px] font-bold text-slate-400">{formatDateEN(ph.Invoice_Date)}</span><span className="text-sm font-black text-[#1E4D4D]">{ph.Price} {currency}</span></div>))}</div>}
+                    <div className="space-y-2 border-t border-slate-100 pt-2.5">
+                       <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">إحصائيات الأسعار</h4>
+                       <div className="grid grid-cols-2 gap-2">
+                         <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-2">
+                           <p className="mb-1 truncate text-[10px] font-black text-slate-400">تغيرات الأسعار الأخيرة</p>
+                           {priceHistory.length === 0 ? <p className="text-[10px] font-bold text-slate-400">لا يوجد سجل</p> : <div className="space-y-2">{priceHistory.map(ph => (<div key={ph.id} className="flex min-w-0 items-center justify-between gap-1"><span className="truncate text-[10px] font-bold text-slate-400">{formatDateEN(ph.Invoice_Date)}</span><span className="shrink-0 text-xs font-black text-[#1E4D4D]">{ph.Price} {currency}</span></div>))}</div>}
                          </div>
-                         <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
-                           <p className="text-[11px] font-black text-slate-400 mb-2 uppercase tracking-widest">آخر عمليات الشراء</p>
-                           {purchaseHistory.length === 0 ? <p className="text-xs font-bold text-slate-300 italic">لا يوجد سجل مشتريات متاح</p> : <div className="space-y-1">{purchaseHistory.map(ph => (<div key={ph.id} className="flex justify-between items-center"><span className="text-[11px] font-bold text-slate-400">{formatDateEN((ph.date || '').split('T')[0] || ph.date)}</span><span className="text-sm font-black text-blue-600">{ph.items?.find((it: any) => it.product_id === editingProduct.id)?.price || 0} {currency}</span></div>))}</div>}
+                         <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-2">
+                           <p className="mb-1 truncate text-[10px] font-black text-slate-400">آخر عمليات الشراء</p>
+                           {purchaseHistory.length === 0 ? <p className="text-[10px] font-bold text-slate-400">لا يوجد سجل</p> : <div className="space-y-2">{purchaseHistory.map(ph => (<div key={ph.id} className="flex min-w-0 items-center justify-between gap-1"><span className="truncate text-[10px] font-bold text-slate-400">{formatDateEN((ph.date || '').split('T')[0] || ph.date)}</span><span className="shrink-0 text-xs font-black text-blue-600">{ph.items?.find((it: any) => it.product_id === editingProduct.id)?.price || 0} {currency}</span></div>))}</div>}
                          </div>
                        </div>
                     </div>
@@ -600,7 +613,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                   <div className="space-y-4">
                     <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-[3px]">سجل حركات المخزون</h4>
                     {movements.length === 0 ? (
-                      <div className="min-h-[220px] flex items-center justify-center rounded-2xl border border-dashed border-slate-200 text-sm font-bold text-slate-400 text-center px-4">لا توجد حركات مسجلة لهذا الصنف</div>
+                      <div className="flex min-h-[110px] items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs font-bold text-slate-400">لا توجد حركات مسجلة لهذا الصنف</div>
                     ) : (
                       <>
                     <div className="md:hidden space-y-3">
@@ -633,7 +646,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                     <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-[3px]">توزيع المخزون</h4>
                     <div className="grid grid-cols-1 gap-4">
                       {warehouseStocks.map(ws => (<div key={ws.id} className="bg-white p-8 rounded-[32px] border border-slate-100 flex justify-between items-center shadow-sm"><div className="flex items-center gap-6"><div className="w-14 h-14 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center shadow-inner"><WarehouseIcon size={24} /></div><div><p className="text-sm font-black text-[#1E4D4D]">{ws.warehouseId === 'WH-MAIN' ? 'المستودع الرئيسي' : ws.warehouseId}</p><p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-1">آخر تحديث: {formatDateEN(ws.lastUpdated)}</p></div></div><div className="text-left"><p className="text-3xl font-black text-[#1E4D4D]">{ws.quantity}</p><p className="text-[11px] text-slate-300 uppercase font-bold tracking-widest mt-1">Available Units</p></div></div>))}
-                      {warehouseStocks.length === 0 && <div className="min-h-[220px] flex items-center justify-center rounded-2xl border border-dashed border-slate-200 text-sm font-bold text-slate-400 text-center px-4">لا توجد بيانات مستودعات متاحة</div>}
+                      {warehouseStocks.length === 0 && <div className="flex min-h-[110px] items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs font-bold text-slate-400">لا توجد بيانات مستودعات متاحة</div>}
                     </div>
                   </div>
                 )}
@@ -652,21 +665,21 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                         </div>
                       ))
                     ) : (
-                      <div className="min-h-[180px] flex items-center justify-center rounded-2xl border border-dashed border-slate-200 text-sm font-bold text-slate-400 text-center px-4">لا يوجد مورد مرتبط بهذا الصنف</div>
+                      <div className="flex min-h-[110px] items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs font-bold text-slate-400">لا يوجد مورد مرتبط بهذا الصنف</div>
                     )}
                   </div>
                 )}
 
                 {activeTab === 'adjust' && (
-                  <div className="space-y-5">
-                    <div className="bg-amber-50 border border-amber-100 p-3 sm:p-4 rounded-2xl flex items-start gap-3"><AlertCircle className="text-amber-500 shrink-0" size={20} /><div className="space-y-1"><p className="text-xs font-black text-amber-900">تحذير أمني</p><p className="text-[11px] font-bold text-amber-700 leading-relaxed">عمليات التسوية المخزنية تؤثر مباشرة على الأرصدة والقيود المحاسبية. يرجى التأكد من الكميات والأسباب قبل التأكيد.</p></div></div>
+                  <div className="space-y-3">
+                    <div className="bg-amber-50 border border-amber-100 p-2.5 rounded-2xl flex items-start gap-3"><AlertCircle className="text-amber-500 shrink-0" size={20} /><div className="space-y-1"><p className="text-xs font-black text-amber-900">تحذير أمني</p><p className="text-[11px] font-bold text-amber-700 leading-relaxed">عمليات التسوية المخزنية تؤثر مباشرة على الأرصدة والقيود المحاسبية. يرجى التأكد من الكميات والأسباب قبل التأكيد.</p></div></div>
                     <div className="grid grid-cols-1 gap-4">
                       <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">نوع التسوية</label><div className="flex bg-slate-100 p-1.5 rounded-2xl gap-2"><button onClick={() => setAdjustment({...adjustment, qty: Math.abs(adjustment.qty)})} className={`flex-1 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${adjustment.qty >= 0 ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400'}`}><PlusCircle size={16} /> إضافة</button><button onClick={() => setAdjustment({...adjustment, qty: -Math.abs(adjustment.qty)})} className={`flex-1 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${adjustment.qty < 0 ? 'bg-white text-red-500 shadow-sm' : 'text-slate-400'}`}><MinusCircle size={16} /> خصم</button></div></div>
-                      <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">الكمية</label><input type="number" className="w-full h-14 bg-slate-50 border border-slate-100 rounded-2xl px-6 text-lg font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="0" value={Math.abs(adjustment.qty)} onChange={e => setAdjustment({...adjustment, qty: (parseFloat(e.target.value) || 0) * (adjustment.qty < 0 ? -1 : 1)})} /></div>
+                      <div className="space-y-2"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">الكمية</label><input type="number" className="w-full h-11 min-h-[44px] bg-slate-50 border border-slate-100 rounded-2xl px-4 text-base font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="0" value={Math.abs(adjustment.qty)} onChange={e => setAdjustment({...adjustment, qty: (parseFloat(e.target.value) || 0) * (adjustment.qty < 0 ? -1 : 1)})} /></div>
                     </div>
-                    <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">سبب التسوية</label><input className="w-full h-14 bg-slate-50 border border-slate-100 rounded-2xl px-6 text-sm font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="مثال: تلف، خطأ جرد، هدايا..." value={adjustment.reason} onChange={e => setAdjustment({...adjustment, reason: e.target.value})} /></div>
+                    <div className="space-y-2"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">سبب التسوية</label><input className="w-full h-11 min-h-[44px] bg-slate-50 border border-slate-100 rounded-2xl px-4 text-sm font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="مثال: تلف، خطأ جرد، هدايا..." value={adjustment.reason} onChange={e => setAdjustment({...adjustment, reason: e.target.value})} /></div>
                     {can('inventory.adjust') && (
-                    <button onClick={handleAdjustment} className="w-full h-14 rounded-2xl bg-[#1E4D4D] text-white font-black text-sm shadow-lg shadow-emerald-900/20 active:scale-95 transition-all">تأكيد التسوية المخزنية</button>
+                    <button onClick={handleAdjustment} className="w-full h-11 min-h-[44px] rounded-2xl bg-[#1E4D4D] text-white font-black text-sm shadow-lg shadow-emerald-900/20 active:scale-95 transition-all">تأكيد التسوية المخزنية</button>
                     )}
                   </div>
                 )}
