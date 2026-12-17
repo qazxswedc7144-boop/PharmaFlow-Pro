@@ -9,6 +9,13 @@ import { configurationService } from '@/services/config/configurationService';
 import { AUTHENTICATION_CONFIG_KEY } from '@/features/auth/hooks/useAuth';
 import { CONFIG_REGISTRY } from '@/core/config/configKeys';
 import { existsSync, readFileSync } from 'node:fs';
+import {
+  hasScrolledInnerContainer,
+  isViewportPinchZoomed,
+  shouldBlockPullToRefreshForTouch,
+  shouldCancelPullForHorizontalGesture,
+  shouldStartPullToRefresh,
+} from '@/components/shared/PullToRefresh';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -403,4 +410,84 @@ describe('ModuleBackButton restore contract', () => {
     expect(archiveSource).toContain("lockedScope ? 'py-2' : 'py-3'");
   });
 
+});
+
+
+describe('App shell authentication and Copilot regression contracts', () => {
+  const appSource = readFileSync(new URL('./App.tsx', import.meta.url), 'utf8');
+  const widgetSource = readFileSync(new URL('../features/ai/copilot/CopilotWidget.tsx', import.meta.url), 'utf8');
+  const drawerSource = readFileSync(new URL('../features/ai/copilot/CopilotDrawer.tsx', import.meta.url), 'utf8');
+
+  it('closes the sidebar on logout, login success, AppLock re-authentication, and auth identity/session changes', () => {
+    const logoutStart = appSource.indexOf('title="تسجيل الخروج"');
+    const logoutEnd = appSource.indexOf('</button>', logoutStart);
+    const logoutHandler = appSource.slice(logoutStart, logoutEnd);
+    expect(logoutHandler.indexOf('setIsSidebarOpen(false)')).toBeGreaterThan(-1);
+    expect(logoutHandler.indexOf('setIsSidebarOpen(false)')).toBeLessThan(logoutHandler.indexOf('signOut()'));
+
+    const loginStart = appSource.indexOf('const handleLoginSuccess = useCallback');
+    const loginEnd = appSource.indexOf('// Reset scroll on view change', loginStart);
+    const loginHandler = appSource.slice(loginStart, loginEnd);
+    expect(loginHandler).toContain('setIsSidebarOpen(false)');
+    expect(loginHandler.indexOf('setIsSidebarOpen(false)')).toBeLessThan(loginHandler.indexOf('completeLoginNavigation'));
+
+    const lockStart = appSource.indexOf("if (startupAction === 'reauthenticate')");
+    const lockEnd = appSource.indexOf("if (startupAction === 'lock')", lockStart);
+    const lockHandler = appSource.slice(lockStart, lockEnd);
+    expect(lockHandler.indexOf('setIsSidebarOpen(false)')).toBeGreaterThan(-1);
+    expect(lockHandler.indexOf('setIsSidebarOpen(false)')).toBeLessThan(lockHandler.indexOf('await signOut()'));
+
+    expect(appSource).toContain('const authUserId = user?.id ?? (user as any)?.user_id ?? null;');
+    expect(appSource).toContain('const hasAuthenticatedAccessToken = Boolean(accessToken);');
+    expect(appSource).toContain('}, [authUserId, hasAuthenticatedAccessToken]);');
+  });
+
+  it('keeps CopilotWidget mounted while hiding only its launcher beneath the sidebar layer', () => {
+    expect(appSource).toContain('<CopilotWidget hideLauncher={isSidebarOpen} />');
+    expect(widgetSource).toContain('interface CopilotWidgetProps');
+    expect(widgetSource).toContain('!isOpen && !hideLauncher');
+    expect(widgetSource).toContain('zIndex: 40');
+    expect(widgetSource).not.toContain('zIndex: 9999');
+    expect(drawerSource).toContain('z-[9999]');
+    expect(drawerSource).toContain('z-[10000]');
+  });
+});
+
+describe('PullToRefresh gesture regression helpers', () => {
+  it('blocks multi-touch and zoomed viewports while allowing the normal 1x viewport', () => {
+    expect(shouldBlockPullToRefreshForTouch(2, 1)).toBe(true);
+    expect(isViewportPinchZoomed(1.02)).toBe(true);
+    expect(shouldBlockPullToRefreshForTouch(1, 1.02)).toBe(true);
+    expect(isViewportPinchZoomed(1.01)).toBe(false);
+    expect(shouldBlockPullToRefreshForTouch(1, 1.01)).toBe(false);
+    expect(shouldBlockPullToRefreshForTouch(1, null)).toBe(false);
+  });
+
+  it('cancels horizontal and diagonal gestures and permits a clear downward vertical pull only after 8px', () => {
+    expect(shouldCancelPullForHorizontalGesture(12, 12)).toBe(true);
+    expect(shouldCancelPullForHorizontalGesture(14, 10)).toBe(true);
+    expect(shouldCancelPullForHorizontalGesture(8, 9)).toBe(false);
+    expect(shouldStartPullToRefresh(0, -20)).toBe(false);
+    expect(shouldStartPullToRefresh(0, 8)).toBe(false);
+    expect(shouldStartPullToRefresh(8, 9)).toBe(true);
+    expect(shouldStartPullToRefresh(10, 9)).toBe(false);
+  });
+
+  it('preserves inner-scroll protection and resets a cancelled touch without invoking refresh', () => {
+    const container = document.createElement('div');
+    const child = document.createElement('div');
+    container.appendChild(child);
+    child.scrollTop = 6;
+    expect(hasScrolledInnerContainer(child, container, 0)).toBe(true);
+    child.scrollTop = 0;
+    expect(hasScrolledInnerContainer(child, container, 0)).toBe(false);
+
+    const pullSource = readFileSync(new URL('../components/shared/PullToRefresh.tsx', import.meta.url), 'utf8');
+    expect(pullSource).toContain('const handleTouchCancel = () => {');
+    expect(pullSource).toContain("container.addEventListener('touchcancel', handleTouchCancel");
+    expect(pullSource).toContain("container.removeEventListener('touchcancel', handleTouchCancel)");
+    expect(pullSource).toContain('const resetPull = () => {');
+    expect(pullSource).toContain('isPullingRef.current = false;');
+    expect(pullSource).toContain("setPullState('idle');");
+  });
 });
