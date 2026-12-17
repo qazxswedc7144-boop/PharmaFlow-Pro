@@ -5,6 +5,7 @@ import { unifiedInventoryMutationEngine } from './UnifiedInventoryMutationEngine
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { generateEntityUuid } from '@/utils/uuid';
 import { findTenantProductByNormalizedName, normalizeProductNameForDedup } from '../utils/productNameDedup';
+import { matchesProductCategoryFilter } from '@/shared/utils/productCategories';
 
 function getTrustedContext() {
   const session = TokenProvider.getCurrentSession();
@@ -515,15 +516,14 @@ export class InventoryService {
         | 'out'
         | 'expired';
       sortAsc: boolean;
+      categories?: Array<{ id?: string; categoryId?: string; categoryName?: string }>;
     }
   ): Product[] {
     let result = [...products];
 
-    if (filters.categoryId !== 'ALL') {
-      result = result.filter(
-        p =>
-          p.categoryId ===
-          filters.categoryId
+    if (filters.categoryId !== 'ALL' && filters.categoryId.trim()) {
+      result = result.filter(p =>
+        matchesProductCategoryFilter(p, filters.categoryId, filters.categories || [])
       );
     }
 

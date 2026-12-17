@@ -17,14 +17,19 @@ import {
   Layers, Plus, 
   AlertCircle, History, 
   Warehouse as WarehouseIcon, Settings2, ArrowRightLeft, MinusCircle, PlusCircle,
-  ChevronLeft, Box, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
-  AlertTriangle, XCircle, Clock3
+  ChevronLeft, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
+  XCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
 
 import { AutoReorderModal } from '../components/AutoReorderModal';
 import { ProductDrillDownModal } from '../components/ProductDrillDownModal';
+import {
+  buildInventoryCategoryOptions,
+  resolveProductCategorySelection,
+  resolveProductSelectedCategoryValue
+} from '@/shared/utils/productCategories';
 
 const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { products, categories } = useInventory();
@@ -166,6 +171,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [filterBy] = useState<'all' | 'low' | 'out' | 'expired'>('all');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
+  const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, products), [categories, products]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>('all');
   const [isAutoReorderOpen, setIsAutoReorderOpen] = useState(false);
 
@@ -220,7 +226,8 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
       search: '',
       categoryId: selectedCategoryId,
       filterBy,
-      sortAsc
+      sortAsc,
+      categories
     });
 
     const normalizedSearch = debouncedSearch.trim().toLowerCase();
@@ -237,7 +244,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
         String(value ?? '').toLowerCase().includes(normalizedSearch)
       )
     );
-  }, [products, debouncedSearch, sortAsc, filterBy, selectedCategoryId]);
+  }, [products, categories, debouncedSearch, sortAsc, filterBy, selectedCategoryId]);
 
   const isExpiringSoon = useCallback((product: Product) => {
     const rawExpiry = (product as any).expiryDate || (product as any).ExpiryDate || (product as any).expiry_date || (product as any).expirationDate || '';
@@ -370,10 +377,11 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap lg:flex-nowrap">
-          <div className="basis-full lg:basis-[45%] relative group">
+          <div className="basis-full lg:basis-[45%] flex items-center gap-2 min-w-0">
+          <div className="relative group flex-1 min-w-0">
             <Search className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={18} />
             <input 
-              className="w-full h-14 sm:h-16 bg-slate-50 border-2 border-slate-50 rounded-2xl sm:rounded-[32px] pr-11 pl-12 text-sm sm:text-[11px] font-black focus:bg-white focus:border-[#1E4D4D] outline-none shadow-sm transition-all" 
+              className="w-full h-11 sm:h-12 bg-slate-50 border-2 border-slate-50 rounded-2xl sm:rounded-[32px] pr-11 pl-12 text-sm sm:text-[11px] font-black focus:bg-white focus:border-[#1E4D4D] outline-none shadow-sm transition-all" 
               placeholder="بحث عن صنف..." 
               value={search} 
               onChange={e => setSearch(e.target.value)} 
@@ -383,25 +391,37 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
               onClick={() => setIsBarcodeScannerOpen(true)}
               title="مسح الباركود بالكاميرا"
               aria-label="مسح الباركود بالكاميرا"
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl bg-white border border-slate-100 text-[#1E4D4D] flex items-center justify-center hover:bg-emerald-50 active:scale-95 transition-all"
+              className="absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-white border border-slate-100 text-[#1E4D4D] flex items-center justify-center hover:bg-emerald-50 active:scale-95 transition-all"
             >
               <ScanBarcode size={18} />
             </button>
+          </div>
+          <select
+            aria-label="تصفية حسب التصنيف"
+            value={selectedCategoryId}
+            onChange={e => setSelectedCategoryId(e.target.value)}
+            className="h-11 sm:h-12 w-[38%] max-w-52 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2 text-[10px] sm:text-xs font-black text-[#1E4D4D] outline-none focus:border-[#1E4D4D]"
+          >
+            <option value="ALL">جميع التصنيفات</option>
+            {categoryOptions.map(option => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
           </div>
           <div className="grid grid-cols-3 gap-2 sm:gap-3 flex-1 w-full lg:w-auto min-w-0">
             {can('inventory.product.create') && (
             <button onClick={() => { 
               const newId = db.generateId('PROD');
-              setEditingProduct({ id: newId, name: '', Name: '', DefaultUnit: 'حبة', LastPurchasePrice: 0, TaxDefault: 15, price: 0, CostPrice: 0, stock: 0, StockQuantity: 0, ExpiryDate: '', MinLevel: 5, categoryName: 'أدوية', categoryId: 'CAT-MED' } as any); 
+              setEditingProduct({ id: newId, name: '', Name: '', DefaultUnit: 'حبة', LastPurchasePrice: 0, TaxDefault: 15, price: 0, CostPrice: 0, stock: 0, StockQuantity: 0, ExpiryDate: '', MinLevel: 5, categoryName: 'أدوية' } as any); 
               setActiveTab('details'); 
-            }} className="min-w-0 h-14 sm:h-16 bg-[#1E4D4D] text-white rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-xl shadow-emerald-900/20 hover:scale-[1.02] active:scale-95 transition-all px-2 sm:px-4">
+            }} className="min-w-0 h-11 sm:h-12 bg-[#1E4D4D] text-white rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-xl shadow-emerald-900/20 hover:scale-[1.02] active:scale-95 transition-all px-2 sm:px-4">
               <Plus size={19} /><span className="truncate">إضافة</span>
             </button>
             )}
-            <button onClick={() => onNavigate?.('inventory-audit')} className="min-w-0 h-14 sm:h-16 bg-white border-2 border-slate-50 text-[#1E4D4D] rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm hover:bg-slate-50 active:scale-95 transition-all px-2 sm:px-4">
+            <button onClick={() => onNavigate?.('inventory-audit')} className="min-w-0 h-11 sm:h-12 bg-white border-2 border-slate-50 text-[#1E4D4D] rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm hover:bg-slate-50 active:scale-95 transition-all px-2 sm:px-4">
               <ClipboardCheck size={19} /><span className="truncate">جرد</span>
             </button>
-            <button onClick={handleAutoReorderClick} className={`min-w-0 h-14 sm:h-16 border-2 rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm active:scale-95 transition-all px-2 sm:px-4 relative group ${lowStockProducts.length > 0 ? 'bg-emerald-50 text-[#1E4D4D] border-emerald-200 hover:bg-[#1E4D4D] hover:text-white' : 'bg-white border-slate-50 text-slate-500 hover:bg-slate-50'}`} title="إنشاء مسودة طلب شراء تلقائي بناءً على الحد الأدنى للرصيد">
+            <button onClick={handleAutoReorderClick} className={`min-w-0 h-11 sm:h-12 border-2 rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-sm active:scale-95 transition-all px-2 sm:px-4 relative group ${lowStockProducts.length > 0 ? 'bg-emerald-50 text-[#1E4D4D] border-emerald-200 hover:bg-[#1E4D4D] hover:text-white' : 'bg-white border-slate-50 text-slate-500 hover:bg-slate-50'}`} title="إنشاء مسودة طلب شراء تلقائي بناءً على الحد الأدنى للرصيد">
               <ShoppingCart size={18} className={lowStockProducts.length > 0 ? 'text-emerald-700 group-hover:text-white transition-colors shrink-0' : 'text-slate-400 shrink-0'} />
               <span className="truncate">طلب</span>
               {lowStockProducts.length > 0 && <span className="bg-red-500 text-white text-[9px] sm:text-[10px] font-black px-1.5 sm:px-2 py-0.5 rounded-full shadow-md animate-pulse shrink-0">{lowStockProducts.length}</span>}
@@ -409,47 +429,23 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
           </div>
         </div>
 
-        <div className="mt-4 sm:mt-5 grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-          <div className="bg-white border border-slate-100 rounded-2xl p-3 sm:p-4 shadow-sm flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-50 text-[#1E4D4D] flex items-center justify-center shrink-0"><Box size={18} /></div>
-            <div className="min-w-0"><p className="text-[9px] sm:text-[10px] font-black text-slate-400">إجمالي الأصناف</p><p className="text-lg sm:text-xl font-black text-[#1E4D4D] leading-tight">{inventoryKpis.total}</p></div>
-          </div>
-          <div className="bg-orange-50 border border-orange-100 rounded-2xl p-3 sm:p-4 shadow-sm flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center shrink-0"><AlertTriangle size={18} /></div>
-            <div className="min-w-0"><p className="text-[9px] sm:text-[10px] font-black text-orange-700">منخفض المخزون</p><p className="text-lg sm:text-xl font-black text-orange-700 leading-tight">{inventoryKpis.low}</p></div>
-          </div>
-          <div className="bg-red-50 border border-red-100 rounded-2xl p-3 sm:p-4 shadow-sm flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0"><XCircle size={18} /></div>
-            <div className="min-w-0"><p className="text-[9px] sm:text-[10px] font-black text-red-700">نافد المخزون</p><p className="text-lg sm:text-xl font-black text-red-700 leading-tight">{inventoryKpis.out}</p></div>
-          </div>
-          <div className="bg-amber-50 border border-amber-100 rounded-2xl p-3 sm:p-4 shadow-sm flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0"><Clock3 size={18} /></div>
-            <div className="min-w-0"><p className="text-[9px] sm:text-[10px] font-black text-amber-700">قريب الانتهاء</p><p className="text-lg sm:text-xl font-black text-amber-700 leading-tight">{inventoryKpis.expiring}</p></div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-4 gap-1 sm:gap-2 pt-4 sm:pt-5 pb-1">
+        <div className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2.5">
           {([
-            { id: 'all', label: 'الكل', count: inventoryKpis.total },
-            { id: 'low', label: 'منخفض', count: inventoryKpis.low },
-            { id: 'out', label: 'نافد', count: inventoryKpis.out },
-            { id: 'expiring', label: 'قريب الانتهاء', count: inventoryKpis.expiring }
+            { id: 'all', label: 'الكل', count: inventoryKpis.total, active: 'bg-slate-100 border-slate-300 text-slate-800', inactive: 'bg-white border-slate-100 text-slate-500' },
+            { id: 'low', label: 'منخفض', count: inventoryKpis.low, active: 'bg-orange-100 border-orange-300 text-orange-800', inactive: 'bg-orange-50/50 border-orange-100 text-orange-700' },
+            { id: 'out', label: 'نافد', count: inventoryKpis.out, active: 'bg-red-100 border-red-300 text-red-800', inactive: 'bg-red-50/50 border-red-100 text-red-700' },
+            { id: 'expiring', label: 'قريب الانتهاء', count: inventoryKpis.expiring, active: 'bg-amber-100 border-amber-300 text-amber-800', inactive: 'bg-amber-50/50 border-amber-100 text-amber-700' }
           ] as const).map(filter => (
             <button
               key={filter.id}
               type="button"
               onClick={() => setStatusFilter(filter.id)}
-              className={`min-w-0 px-1 sm:px-3 py-2 rounded-xl sm:rounded-full text-[9px] sm:text-[11px] font-black border transition-all flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight ${statusFilter === filter.id ? 'bg-[#1E4D4D] text-white border-[#1E4D4D] shadow-md' : 'bg-white text-slate-500 border-slate-100 hover:border-slate-200'}`}
+              aria-pressed={statusFilter === filter.id}
+              className={`min-w-0 rounded-xl border px-1 py-2 sm:px-2.5 sm:py-2.5 flex flex-col items-center justify-center gap-0.5 transition-all ${statusFilter === filter.id ? filter.active + ' shadow-sm ring-1 ring-current/10' : filter.inactive}`}
             >
-              <span className="truncate max-w-full">{filter.label}</span><span className={statusFilter === filter.id ? 'text-white/70' : 'text-slate-300'}>{filter.count}</span>
+              <span className="w-full truncate text-[9px] sm:text-[11px] font-black text-center leading-tight">{filter.label}</span>
+              <span className="text-sm sm:text-base font-black tabular-nums leading-tight">{filter.count}</span>
             </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-2 sm:gap-3 overflow-x-auto pt-3 pb-2 no-scrollbar scroll-smooth flex-nowrap">
-          <button onClick={() => setSelectedCategoryId('ALL')} className={`px-5 sm:px-8 py-2.5 sm:py-3 rounded-full text-[10px] sm:text-[11px] font-black transition-all whitespace-nowrap border-2 ${selectedCategoryId === 'ALL' ? 'bg-[#1E4D4D] text-white border-[#1E4D4D] shadow-lg' : 'bg-white text-slate-400 border-slate-100 hover:border-slate-200'}`}>جميع التصنيفات</button>
-          {categories.map(cat => (
-            <button key={cat.id} onClick={() => setSelectedCategoryId(cat.id)} className={`px-5 sm:px-8 py-2.5 sm:py-3 rounded-full text-[10px] sm:text-[11px] font-black transition-all whitespace-nowrap border-2 ${selectedCategoryId === cat.id ? 'bg-[#1E4D4D] text-white border-[#1E4D4D] shadow-lg' : 'bg-white text-slate-400 border-slate-100 hover:border-slate-200'}`}>{cat.categoryName}</button>
           ))}
         </div>
       </header>
@@ -523,9 +519,22 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
 
       <AnimatePresence>
         {editingProduct && (
-          <Modal isOpen={!!editingProduct} onClose={() => setEditingProduct(null)} title="بطاقات بيانات الأصناف" noPadding>
-            <div className="flex flex-col h-auto max-h-[88vh] min-h-0 font-sans" dir="rtl">
-              <div className="grid grid-cols-5 gap-1 bg-slate-50 p-2 shrink-0">
+          <Modal
+            isOpen={!!editingProduct}
+            onClose={() => setEditingProduct(null)}
+            title={(editingProduct.name?.trim() || editingProduct.Name?.trim()) ? "بطاقة الصنف" : "إضافة صنف جديد"}
+            noPadding
+          >
+            <div className="flex h-[calc(82vh-4rem)] max-h-[calc(82vh-4rem)] min-h-0 flex-col font-sans" dir="rtl">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-white px-3 py-2">
+                <p className="min-w-0 flex-1 truncate text-xs font-black text-[#1E4D4D]">
+                  {editingProduct.name?.trim() || editingProduct.Name?.trim() || 'صنف جديد'}
+                </p>
+                <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-black text-emerald-700">
+                  الرصيد: {editingProduct.stock ?? editingProduct.StockQuantity ?? 0}
+                </span>
+              </div>
+              <div className="grid shrink-0 grid-cols-5 gap-1 bg-slate-50 p-1.5">
                 <button onClick={() => setActiveTab('details')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'details' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><Settings2 size={15} /><span>التفاصيل</span></button>
                 <button onClick={() => setActiveTab('history')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'history' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><History size={15} /><span>السجل</span></button>
                 <button onClick={() => setActiveTab('warehouses')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'warehouses' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><WarehouseIcon size={15} /><span>المستودعات</span></button>
@@ -533,7 +542,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                 <button onClick={() => setActiveTab('adjust')} className={`min-w-0 py-1.5 px-1 rounded-xl text-[9px] sm:text-[11px] font-black flex flex-col items-center justify-center gap-1 transition-all leading-tight ${activeTab === 'adjust' ? 'bg-white text-[#1E4D4D] shadow-sm' : 'text-slate-400'}`}><ArrowRightLeft size={15} /><span>تسوية</span></button>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-2.5 custom-scrollbar">
+              <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-3 space-y-2 custom-scrollbar overscroll-contain">
                 {activeTab === 'details' && (
                   <div className="space-y-3">
                     <div className="space-y-1">
@@ -550,9 +559,9 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                         <div className="w-full h-10 sm:h-11 bg-slate-100 border border-slate-200 rounded-xl flex items-center px-3 text-[11px] font-black text-slate-500">{editingProduct.stock ?? editingProduct.StockQuantity ?? 0}</div>
                        </div>
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
-                       <div className="col-span-1 space-y-1">
-                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">الحد الأدنى للطلب</label>
+                    <div className="grid grid-cols-3 items-end gap-2">
+                       <div className="col-span-1 min-w-0 space-y-1">
+                        <label className="block truncate whitespace-nowrap text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">الحد الأدنى</label>
                         <input type="number" className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all text-center" value={editingProduct.MinLevel} onChange={e => setEditingProduct({...editingProduct, MinLevel: parseFloat(e.target.value) || 0})} />
                        </div>
                        <div className="col-span-2 space-y-1">
@@ -566,26 +575,34 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                     <div className="grid grid-cols-2 gap-2.5">
                        <div className="space-y-1">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">تاريخ الصلاحية</label>
-                        <input type="date" dir="ltr" lang="en" className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all text-left" value={editingProduct.ExpiryDate} onChange={e => setEditingProduct({...editingProduct, ExpiryDate: e.target.value})} />
+                        <input type="date" dir="rtl" className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all text-center" value={editingProduct.ExpiryDate} onChange={e => setEditingProduct({...editingProduct, ExpiryDate: e.target.value})} />
                        </div>
                        <div className="space-y-1">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">التصنيف</label>
-                        <select className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all appearance-none" value={editingProduct.categoryId || ''} onChange={e => { const c = categories.find(cat => cat.id === e.target.value); setEditingProduct({...editingProduct, categoryId: e.target.value, categoryName: c?.categoryName || ''}); }}>
+                        <select
+                          aria-label="تصنيف الصنف"
+                          className="w-full h-10 sm:h-11 bg-slate-50 border border-slate-100 rounded-xl px-3 text-xs font-bold text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all appearance-none"
+                          value={resolveProductSelectedCategoryValue(editingProduct, categoryOptions)}
+                          onChange={e => {
+                            const selection = resolveProductCategorySelection(e.target.value, categoryOptions);
+                            setEditingProduct({ ...editingProduct, categoryId: selection.categoryId, categoryName: selection.categoryName });
+                          }}
+                        >
                           <option value="">اختر تصنيفاً...</option>
-                          {categories.map(c => (<option key={c.id} value={c.id}>{c.categoryName}</option>))}
+                          {categoryOptions.map(option => (<option key={option.value} value={option.value}>{option.label}</option>))}
                         </select>
                        </div>
                     </div>
-                    <div className="pt-4 border-t border-slate-100 space-y-3">
-                       <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-[3px]">إحصائيات الأسعار</h4>
-                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                         <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
-                           <p className="text-[11px] font-black text-slate-400 mb-2 uppercase tracking-widest">تغيرات الأسعار الأخيرة</p>
-                           {priceHistory.length === 0 ? <p className="text-xs font-bold text-slate-300 italic">لا يوجد سجل أسعار متاح</p> : <div className="space-y-3">{priceHistory.map(ph => (<div key={ph.id} className="flex justify-between items-center"><span className="text-[11px] font-bold text-slate-400">{formatDateEN(ph.Invoice_Date)}</span><span className="text-sm font-black text-[#1E4D4D]">{ph.Price} {currency}</span></div>))}</div>}
+                    <div className="space-y-2 border-t border-slate-100 pt-2.5">
+                       <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">إحصائيات الأسعار</h4>
+                       <div className="grid grid-cols-2 gap-2">
+                         <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-2">
+                           <p className="mb-1 truncate text-[10px] font-black text-slate-400">تغيرات الأسعار الأخيرة</p>
+                           {priceHistory.length === 0 ? <p className="text-[10px] font-bold text-slate-400">لا يوجد سجل</p> : <div className="space-y-2">{priceHistory.map(ph => (<div key={ph.id} className="flex min-w-0 items-center justify-between gap-1"><span className="truncate text-[10px] font-bold text-slate-400">{formatDateEN(ph.Invoice_Date)}</span><span className="shrink-0 text-xs font-black text-[#1E4D4D]">{ph.Price} {currency}</span></div>))}</div>}
                          </div>
-                         <div className="bg-slate-50 rounded-2xl p-3 border border-slate-100">
-                           <p className="text-[11px] font-black text-slate-400 mb-2 uppercase tracking-widest">آخر عمليات الشراء</p>
-                           {purchaseHistory.length === 0 ? <p className="text-xs font-bold text-slate-300 italic">لا يوجد سجل مشتريات متاح</p> : <div className="space-y-1">{purchaseHistory.map(ph => (<div key={ph.id} className="flex justify-between items-center"><span className="text-[11px] font-bold text-slate-400">{formatDateEN((ph.date || '').split('T')[0] || ph.date)}</span><span className="text-sm font-black text-blue-600">{ph.items?.find((it: any) => it.product_id === editingProduct.id)?.price || 0} {currency}</span></div>))}</div>}
+                         <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-2">
+                           <p className="mb-1 truncate text-[10px] font-black text-slate-400">آخر عمليات الشراء</p>
+                           {purchaseHistory.length === 0 ? <p className="text-[10px] font-bold text-slate-400">لا يوجد سجل</p> : <div className="space-y-2">{purchaseHistory.map(ph => (<div key={ph.id} className="flex min-w-0 items-center justify-between gap-1"><span className="truncate text-[10px] font-bold text-slate-400">{formatDateEN((ph.date || '').split('T')[0] || ph.date)}</span><span className="shrink-0 text-xs font-black text-blue-600">{ph.items?.find((it: any) => it.product_id === editingProduct.id)?.price || 0} {currency}</span></div>))}</div>}
                          </div>
                        </div>
                     </div>
@@ -596,7 +613,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                   <div className="space-y-4">
                     <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-[3px]">سجل حركات المخزون</h4>
                     {movements.length === 0 ? (
-                      <div className="min-h-[220px] flex items-center justify-center rounded-2xl border border-dashed border-slate-200 text-sm font-bold text-slate-400 text-center px-4">لا توجد حركات مسجلة لهذا الصنف</div>
+                      <div className="flex min-h-[110px] items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs font-bold text-slate-400">لا توجد حركات مسجلة لهذا الصنف</div>
                     ) : (
                       <>
                     <div className="md:hidden space-y-3">
@@ -629,7 +646,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                     <h4 className="text-[11px] font-black text-slate-400 uppercase tracking-[3px]">توزيع المخزون</h4>
                     <div className="grid grid-cols-1 gap-4">
                       {warehouseStocks.map(ws => (<div key={ws.id} className="bg-white p-8 rounded-[32px] border border-slate-100 flex justify-between items-center shadow-sm"><div className="flex items-center gap-6"><div className="w-14 h-14 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center shadow-inner"><WarehouseIcon size={24} /></div><div><p className="text-sm font-black text-[#1E4D4D]">{ws.warehouseId === 'WH-MAIN' ? 'المستودع الرئيسي' : ws.warehouseId}</p><p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-1">آخر تحديث: {formatDateEN(ws.lastUpdated)}</p></div></div><div className="text-left"><p className="text-3xl font-black text-[#1E4D4D]">{ws.quantity}</p><p className="text-[11px] text-slate-300 uppercase font-bold tracking-widest mt-1">Available Units</p></div></div>))}
-                      {warehouseStocks.length === 0 && <div className="min-h-[220px] flex items-center justify-center rounded-2xl border border-dashed border-slate-200 text-sm font-bold text-slate-400 text-center px-4">لا توجد بيانات مستودعات متاحة</div>}
+                      {warehouseStocks.length === 0 && <div className="flex min-h-[110px] items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs font-bold text-slate-400">لا توجد بيانات مستودعات متاحة</div>}
                     </div>
                   </div>
                 )}
@@ -648,21 +665,21 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                         </div>
                       ))
                     ) : (
-                      <div className="min-h-[180px] flex items-center justify-center rounded-2xl border border-dashed border-slate-200 text-sm font-bold text-slate-400 text-center px-4">لا يوجد مورد مرتبط بهذا الصنف</div>
+                      <div className="flex min-h-[110px] items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs font-bold text-slate-400">لا يوجد مورد مرتبط بهذا الصنف</div>
                     )}
                   </div>
                 )}
 
                 {activeTab === 'adjust' && (
-                  <div className="space-y-5">
-                    <div className="bg-amber-50 border border-amber-100 p-3 sm:p-4 rounded-2xl flex items-start gap-3"><AlertCircle className="text-amber-500 shrink-0" size={20} /><div className="space-y-1"><p className="text-xs font-black text-amber-900">تحذير أمني</p><p className="text-[11px] font-bold text-amber-700 leading-relaxed">عمليات التسوية المخزنية تؤثر مباشرة على الأرصدة والقيود المحاسبية. يرجى التأكد من الكميات والأسباب قبل التأكيد.</p></div></div>
+                  <div className="space-y-3">
+                    <div className="bg-amber-50 border border-amber-100 p-2.5 rounded-2xl flex items-start gap-3"><AlertCircle className="text-amber-500 shrink-0" size={20} /><div className="space-y-1"><p className="text-xs font-black text-amber-900">تحذير أمني</p><p className="text-[11px] font-bold text-amber-700 leading-relaxed">عمليات التسوية المخزنية تؤثر مباشرة على الأرصدة والقيود المحاسبية. يرجى التأكد من الكميات والأسباب قبل التأكيد.</p></div></div>
                     <div className="grid grid-cols-1 gap-4">
                       <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">نوع التسوية</label><div className="flex bg-slate-100 p-1.5 rounded-2xl gap-2"><button onClick={() => setAdjustment({...adjustment, qty: Math.abs(adjustment.qty)})} className={`flex-1 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${adjustment.qty >= 0 ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-400'}`}><PlusCircle size={16} /> إضافة</button><button onClick={() => setAdjustment({...adjustment, qty: -Math.abs(adjustment.qty)})} className={`flex-1 py-3 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${adjustment.qty < 0 ? 'bg-white text-red-500 shadow-sm' : 'text-slate-400'}`}><MinusCircle size={16} /> خصم</button></div></div>
-                      <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">الكمية</label><input type="number" className="w-full h-14 bg-slate-50 border border-slate-100 rounded-2xl px-6 text-lg font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="0" value={Math.abs(adjustment.qty)} onChange={e => setAdjustment({...adjustment, qty: (parseFloat(e.target.value) || 0) * (adjustment.qty < 0 ? -1 : 1)})} /></div>
+                      <div className="space-y-2"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">الكمية</label><input type="number" className="w-full h-11 min-h-[44px] bg-slate-50 border border-slate-100 rounded-2xl px-4 text-base font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="0" value={Math.abs(adjustment.qty)} onChange={e => setAdjustment({...adjustment, qty: (parseFloat(e.target.value) || 0) * (adjustment.qty < 0 ? -1 : 1)})} /></div>
                     </div>
-                    <div className="space-y-3"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">سبب التسوية</label><input className="w-full h-14 bg-slate-50 border border-slate-100 rounded-2xl px-6 text-sm font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="مثال: تلف، خطأ جرد، هدايا..." value={adjustment.reason} onChange={e => setAdjustment({...adjustment, reason: e.target.value})} /></div>
+                    <div className="space-y-2"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-2">سبب التسوية</label><input className="w-full h-11 min-h-[44px] bg-slate-50 border border-slate-100 rounded-2xl px-4 text-sm font-black text-[#1E4D4D] outline-none focus:bg-white focus:border-emerald-500 transition-all" placeholder="مثال: تلف، خطأ جرد، هدايا..." value={adjustment.reason} onChange={e => setAdjustment({...adjustment, reason: e.target.value})} /></div>
                     {can('inventory.adjust') && (
-                    <button onClick={handleAdjustment} className="w-full h-14 rounded-2xl bg-[#1E4D4D] text-white font-black text-sm shadow-lg shadow-emerald-900/20 active:scale-95 transition-all">تأكيد التسوية المخزنية</button>
+                    <button onClick={handleAdjustment} className="w-full h-11 min-h-[44px] rounded-2xl bg-[#1E4D4D] text-white font-black text-sm shadow-lg shadow-emerald-900/20 active:scale-95 transition-all">تأكيد التسوية المخزنية</button>
                     )}
                   </div>
                 )}
