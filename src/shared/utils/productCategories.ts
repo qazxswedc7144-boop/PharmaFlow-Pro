@@ -28,7 +28,7 @@ type ProductCategoryProduct = ProductCategoryRecord & {
 };
 
 const normalizeCategoryName = (value: unknown): string =>
-  typeof value === 'string' ? value.trim().replace(/\\s+/g, ' ') : '';
+  typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
 
 const categoryKey = (value: unknown): string =>
   normalizeCategoryName(value).toLocaleLowerCase();
