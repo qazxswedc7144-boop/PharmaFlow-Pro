@@ -66,24 +66,23 @@ export function deduplicateTenantAutocompleteProducts<T extends AutocompleteIden
   tenantId: string
 ): T[] {
   if (!tenantId) return [];
-  const groups: T[][] = [];
+  const groups: Array<{ winner: T; members: T[] }> = [];
   for (const product of products) {
     const productId = String(product.id || product.ProductID || '');
     if (!productId || product.tenantId !== tenantId || ((product as any).tenant_id && (product as any).tenant_id !== tenantId) || product.deletedAt) continue;
     const normalizedName = normalizeProductNameForDedup(product.Name ?? product.name);
     if (!normalizedName) continue;
-    const matchingGroup = groups.find(group => {
-      const representative = group[0];
-      return Boolean(representative &&
-        normalizeProductNameForDedup(representative.Name ?? representative.name) === normalizedName &&
-        group.every(member => !hasConflictingProductIdentity(member, product)));
-    });
+    const matchingGroup = groups.find(group =>
+      normalizeProductNameForDedup(group.winner.Name ?? group.winner.name) === normalizedName &&
+      group.members.every(member => !hasConflictingProductIdentity(member, product))
+    );
     if (!matchingGroup) {
-      groups.push([product]);
+      groups.push({ winner: product, members: [product] });
       continue;
     }
-    const current = matchingGroup[0]!;
-    matchingGroup.push(product);
+
+    const current = matchingGroup.winner;
+    matchingGroup.members.push(product);
     const candidateStock = autocompleteStock(product, stockMap);
     const currentStock = autocompleteStock(current, stockMap);
     if (
@@ -92,8 +91,8 @@ export function deduplicateTenantAutocompleteProducts<T extends AutocompleteIden
       (candidateStock === currentStock && isSyncedProduct(product) === isSyncedProduct(current) &&
         catalogCompleteness(product) > catalogCompleteness(current))
     ) {
-      matchingGroup[0] = product;
+      matchingGroup.winner = product;
     }
   }
-  return groups.flatMap(group => group[0] ? [group[0]] : []);
+  return groups.map(group => group.winner);
 }
