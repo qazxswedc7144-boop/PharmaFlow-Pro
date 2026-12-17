@@ -239,13 +239,13 @@ describe('P0 product pull metadata and branch stock projection', () => {
       { id: 'foreign-branch', productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-other', quantityRemaining: 80 }
     ];
     const productsTable = {
-      bulkGet: async (ids: string[]) => ids.map(id => productRows.find(row => row.id === id)),
+      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => row[index] === value) }) }),
       bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
     };
     const inventoryLayersTable = { toArray: async () => layerRows };
     await projectBranchStockToProducts({
       productsTable, inventoryLayersTable, branchInventoryRows: [],
-      affectedProductIds: ['p1'], tenantId: 'tenant-test', branchId: 'branch-test'
+      tenantId: 'tenant-test', branchId: 'branch-test'
     });
     expect(productRows[0]).toMatchObject({ stock: 5, StockQuantity: 5 });
   });
@@ -256,14 +256,14 @@ describe('P0 product pull metadata and branch stock projection', () => {
       { id: 'p2', tenantId: 'tenant-other', stock: 88, StockQuantity: 88 }
     ];
     const productsTable = {
-      bulkGet: async (ids: string[]) => ids.map(id => productRows.find(row => row.id === id)),
+      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => row[index] === value) }) }),
       bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
     };
     await projectBranchStockToProducts({
       productsTable,
       inventoryLayersTable: { toArray: async () => [{ id: 'layer', productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-test', quantityRemaining: 9 }] },
       branchInventoryRows: [{ productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-test', stockQuantity: 0 }],
-      affectedProductIds: ['p1', 'p2'], tenantId: 'tenant-test', branchId: 'branch-test'
+      tenantId: 'tenant-test', branchId: 'branch-test'
     });
     expect(productRows[0]).toMatchObject({ stock: 0, StockQuantity: 0 });
     expect(productRows[1]).toMatchObject({ stock: 88, StockQuantity: 88 });
@@ -292,5 +292,30 @@ describe('PullToRefresh nested scrolling guard', () => {
     const target = { scrollTop: 0, parentElement: container } as unknown as HTMLElement;
     expect(hasScrolledInnerContainer(target, container, 6)).toBe(true);
     expect(hasScrolledInnerContainer(target, container, 5)).toBe(false);
+  });
+});
+
+
+describe('P0 branch-scoped product stock cache reset', () => {
+  it('clears previous-branch product stock when the active branch has no inventory rows', async () => {
+    const productRows = [
+      { id: 'stocked-elsewhere', tenantId: 'tenant-test', stock: 11, StockQuantity: 11 },
+      { id: 'current-branch', tenantId: 'tenant-test', stock: 3, StockQuantity: 3 },
+      { id: 'other-tenant', tenantId: 'tenant-other', stock: 50, StockQuantity: 50 }
+    ];
+    const productsTable = {
+      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => row[index] === value) }) }),
+      bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
+    };
+    await projectBranchStockToProducts({
+      productsTable,
+      inventoryLayersTable: { toArray: async () => [{ id: 'current-layer', productId: 'current-branch', tenantId: 'tenant-test', branchId: 'branch-test', quantityRemaining: 3 }] },
+      branchInventoryRows: [],
+      tenantId: 'tenant-test',
+      branchId: 'branch-test'
+    });
+    expect(productRows[0]).toMatchObject({ stock: 0, StockQuantity: 0 });
+    expect(productRows[1]).toMatchObject({ stock: 3, StockQuantity: 3 });
+    expect(productRows[2]).toMatchObject({ stock: 50, StockQuantity: 50 });
   });
 });

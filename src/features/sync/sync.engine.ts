@@ -1408,16 +1408,11 @@ export class DistributedSyncEngine {
 
           await runProjectionBeforeCursor(async () => {
             if (tenantId && branchId && (this.db as any).products && (this.db as any).inventory_layers) {
-              const affectedProductIds = Array.from(new Set([
-                ...validBranchInventory.map((row: any) => String(row.productId || row.product_id || '')),
-                ...validInventoryLayers.map((row: any) => String(row.productId || row.product_id || row.item_id || ''))
-              ].filter(Boolean)));
               try {
                 await projectBranchStockToProducts({
                   productsTable: (this.db as any).products,
                   inventoryLayersTable: (this.db as any).inventory_layers,
                   branchInventoryRows: validBranchInventory,
-                  affectedProductIds,
                   tenantId,
                   branchId
                 });

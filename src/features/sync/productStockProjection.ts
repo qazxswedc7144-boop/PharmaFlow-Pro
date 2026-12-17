@@ -1,5 +1,5 @@
 export type ProductStockTable = {
-  bulkGet: (ids: string[]) => Promise<Array<any | undefined>>;
+  where: (index: string) => { equals: (value: string) => { toArray: () => Promise<any[]> } };
   bulkPut: (rows: any[]) => Promise<unknown>;
 };
 export type InventoryLayerReadTable = { toArray: () => Promise<any[]> };
@@ -36,20 +36,17 @@ export async function projectBranchStockToProducts(args: {
   productsTable: ProductStockTable;
   inventoryLayersTable: InventoryLayerReadTable;
   branchInventoryRows: any[];
-  affectedProductIds: string[];
   tenantId: string;
   branchId: string;
 }): Promise<any[]> {
   const { productsTable, inventoryLayersTable, tenantId, branchId } = args;
   if (!tenantId || !branchId) return [];
-  const productIds = Array.from(new Set(args.affectedProductIds.map(String).filter(Boolean)));
-  if (!productIds.length) return [];
 
-  // Read the complete local layer table: the pull response's inventoryLayers
-  // are a snapshot today, but the persisted table is the projection source so
-  // an incremental future response can never undercount stock.
+  // Product.stock is a branch-scoped cache on a tenant-wide catalog. Project every
+  // owned catalog row so switching to a branch with no stock cannot retain the
+  // previous branch's quantity. Read the complete persisted layer set, not delta rows.
   const [existingProducts, persistedLayers] = await Promise.all([
-    productsTable.bulkGet(productIds),
+    productsTable.where('tenantId').equals(tenantId).toArray(),
     inventoryLayersTable.toArray()
   ]);
 
@@ -68,16 +65,16 @@ export async function projectBranchStockToProducts(args: {
   for (const layer of persistedLayers) {
     if (layer?.tenantId !== tenantId || layer?.branchId !== branchId) continue;
     const productId = String(layer.productId || layer.product_id || layer.item_id || '');
-    if (!productIds.includes(productId)) continue;
+    if (!productId) continue;
     const rawQuantity = layer.quantityRemaining ?? layer.quantity_remaining;
     const quantity = Number(rawQuantity ?? 0);
     if (!Number.isFinite(quantity) || quantity < 0) continue;
     layerStock.set(productId, (layerStock.get(productId) || 0) + quantity);
   }
 
-  const updates = existingProducts.flatMap((product, index) => {
-    const productId = productIds[index];
-    if (!product || !productId || product.tenantId !== tenantId) return [];
+  const updates = existingProducts.flatMap(product => {
+    if (!product || product.tenantId !== tenantId || !product.id) return [];
+    const productId = String(product.id);
     const quantity = branchStock.has(productId)
       ? branchStock.get(productId)!
       : (layerStock.get(productId) || 0);
