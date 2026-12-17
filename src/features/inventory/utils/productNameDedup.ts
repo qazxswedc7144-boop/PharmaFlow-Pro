@@ -53,10 +53,10 @@ const hasConflictingProductIdentity = (left: AutocompleteIdentityRecord, right: 
 const autocompleteStock = (product: AutocompleteIdentityRecord, stockMap: Record<string, number>): number =>
   Number(stockMap[String(product.id || product.ProductID || '')] ?? 0);
 const isSyncedProduct = (product: AutocompleteIdentityRecord): boolean =>
-  product.isSynced === true || product.is_synced === 1 || product.syncStatus === 'SYNCED';
+  (product as any).isSynced === true || (product as any).is_synced === 1 || (product as any).syncStatus === 'SYNCED';
 const catalogCompleteness = (product: AutocompleteIdentityRecord): number =>
   ['categoryName', 'categoryId', 'DefaultUnit', 'MinLevel'].filter(key =>
-    product[key] !== undefined && product[key] !== null && String(product[key]).trim() !== ''
+    (product as any)[key] !== undefined && (product as any)[key] !== null && String((product as any)[key]).trim() !== ''
   ).length;
 
 /** Strictly tenant-owned autocomplete candidates, grouped only when pharmaceutical identity does not conflict. */

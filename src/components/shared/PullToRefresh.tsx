@@ -9,7 +9,7 @@ export function hasScrolledInnerContainer(
 ): boolean {
   const currentWindowScrollY = winScrollY ?? (typeof window !== 'undefined' ? window.scrollY : 0);
   if (currentWindowScrollY > 5) return true;
-  let element = target as (HTMLElement & { parentElement: HTMLElement | null }) | null;
+  let element = target as unknown as HTMLElement | null;
   while (element && element !== container) {
     if (Number(element.scrollTop || 0) > 5) return true;
     element = element.parentElement;

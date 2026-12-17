@@ -280,7 +280,7 @@ describe('P0 product pull metadata and branch stock projection', () => {
 });
 
 describe('PullToRefresh nested scrolling guard', () => {
-  const container = { scrollTop: 0 } as HTMLElement;
+  const container = { scrollTop: 0 } as unknown as HTMLElement;
   it('detects a scrolled inner container but permits the top position', () => {
     const parent = { scrollTop: 0, parentElement: container } as unknown as HTMLElement;
     const inner = { scrollTop: 18, parentElement: parent } as unknown as HTMLElement;

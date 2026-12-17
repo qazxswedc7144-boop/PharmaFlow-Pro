@@ -468,7 +468,6 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           stockMap,
           activeTenantId || ''
         ) as ProductItem[];
-        const topResults = uniqueResults.slice(0, 20);
         setLiveStockByProduct(stockMap);
         const visibleResults = mode === 'sale' && !isReturnMode
           ? uniqueResults.filter(product => (stockMap[product.id] ?? 0) > 0)
