@@ -6,13 +6,46 @@ import { formatInventoryMovementTypeLabel } from '@/features/inventory/utils/for
 import { resolveArchivePartnerName } from './archivePartnerDisplay';
 import {
   getArchiveDateValue,
+  getArchiveExportDateRange,
   getCurrentYearArchiveRange,
   isArchiveDateWithinRange,
   resolveArchiveDateRange,
+  resolveArchiveCurrencyCode,
   toArchiveDateKey
 } from './archiveDateFilters';
 
 describe('archive date filters', () => {
+  it('resolves currency candidates in priority order and rejects placeholders', () => {
+    for (const invalid of ['', 'N/A', 'n/a', 'NA', 'NULL', 'undefined', '   ']) {
+      expect(resolveArchiveCurrencyCode({ currencyCode: invalid }, 'sar')).toBe('SAR');
+    }
+    expect(resolveArchiveCurrencyCode({
+      currencyCode: 'N/A',
+      currency_code: '  usd ',
+      CurrencyCode: 'SAR'
+    }, 'YER')).toBe('USD');
+    expect(resolveArchiveCurrencyCode({
+      currencyCode: 'na',
+      currency_code: 'null',
+      CurrencyCode: '   ',
+      currency: ' aed '
+    }, 'YER')).toBe('AED');
+    expect(resolveArchiveCurrencyCode({ currency: 'UNDEFINED' }, '  sAr ')).toBe('SAR');
+    expect(resolveArchiveCurrencyCode({ currency: 'N/A' }, 'NULL')).toBe('YER');
+  });
+
+  it('derives PDF metadata ranges from the applied filter or the archive default year range', () => {
+    expect(getArchiveExportDateRange({
+      basis: 'DOCUMENT',
+      granularity: 'MONTH',
+      start: '2026-10',
+      end: '2026-11'
+    })).toEqual({ start: '2026-10-01', end: '2026-11-30' });
+    expect(getArchiveExportDateRange(null, new Date(2026, 10, 21))).toEqual({
+      start: '2026-01-01',
+      end: '2026-11-21'
+    });
+  });
   it('uses the invoice date separately from the record creation date', () => {
     const invoice = {
       date: '2026-11-21',
@@ -119,6 +152,17 @@ describe('real partner and tenant-safe account source regressions', () => {
     expect(code).not.toContain("partnerName: 'Supplier'");
     expect(code).toContain('transaction.storeNames');
   });
+  it('resolves currency safely and passes complete PDF metadata to all archive handlers', () => {
+    const code = source('src/features/sales/pages/InvoicesArchiveModule.tsx');
+    expect(code).not.toContain("'N/A'");
+    expect(code).toContain('resolveArchiveCurrencyCode(inv, currency)');
+    expect(code).toContain('recordCount: filteredInvoices.length');
+    expect(code).toContain('startDate: formatDateEN(exportDateRange.start)');
+    expect(code).toContain('ExportService.createPDFFile(title, columns, rows, filename, meta)');
+    expect(code).toContain('ExportService.exportToPDFFile(title, columns, rows, filename, meta)');
+    expect(code.match(/const \{ columns, rows, meta \} = getArchiveExportPayload\(\);/g)?.length).toBe(3);
+  });
+
   it('uses partner display resolution in all five archive locations', () => {
     const code = source('src/features/sales/pages/InvoicesArchiveModule.tsx');
     expect(code.match(/resolveArchivePartnerName\(inv, archiveSuppliers, archiveCustomers\)/g)?.length).toBe(5);

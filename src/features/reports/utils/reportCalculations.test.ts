@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildExpiryReportRows,
+  formatExpiryDisplayDate,
   buildFifoCostIndex,
   calculateRunningBalances,
   createInvoiceItemCostResolver,
@@ -112,6 +113,29 @@ describe('report calculations', () => {
     expect(fallbackRow?.qty).toBe(12);
     expect(fallbackRow?.qty).not.toBe(999);
     expect(fallbackRow?.expiryDate).toBe('2027-01-01');
+  });
+
+  it('formats expiry dates for display while preserving missing values and raw calculations', () => {
+    const sourceRow = {
+      id: 'B-1',
+      productId: 'P-1',
+      name: 'دواء',
+      qty: 2,
+      expiryDate: '2027-10-01',
+      batchNumber: 'LOT-1',
+      daysUntil: 100,
+      status: 'valid' as const,
+      unit: 'علبة'
+    };
+    expect(formatExpiryDisplayDate(sourceRow.expiryDate)).toBe('2027/10/01');
+    expect(formatExpiryDisplayDate('')).toBe('غير محدد');
+    expect(formatExpiryDisplayDate(null)).toBe('غير محدد');
+    expect(formatExpiryDisplayDate(undefined)).toBe('غير محدد');
+    expect(formatExpiryDisplayDate('غير محدد')).toBe('غير محدد');
+    expect(sourceRow.expiryDate).toBe('2027-10-01');
+    expect(sourceRow.status).toBe('valid');
+    expect(sourceRow.daysUntil).toBe(100);
+    expect(matchesExpiryDateRange(sourceRow.expiryDate, '2027-01-01', '2027-12-31')).toBe(true);
   });
 
   it('excludes unspecified expiry dates whenever a date filter is active', () => {

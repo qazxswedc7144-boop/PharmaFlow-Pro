@@ -1,4 +1,13 @@
 import { matchesReportBranch, type ReportBranchScope } from './reportBranchScope';
+import { formatDateEN } from '@/utils/dateFormat';
+
+/** Formats expiry dates only at display/export boundaries; source rows remain unchanged. */
+export const formatExpiryDisplayDate = (value: unknown): string => {
+  if (value === null || value === undefined || String(value).trim() === '' || String(value).trim() === 'غير محدد') {
+    return 'غير محدد';
+  }
+  return formatDateEN(value, 'غير محدد');
+};
 
 export type ReportCostSource = 'FIFO' | 'ITEM_COST' | 'PRODUCT_CURRENT_COST';
 
