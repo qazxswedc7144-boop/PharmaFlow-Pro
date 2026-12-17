@@ -3,6 +3,14 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatDateEN } from '@/utils/dateFormat';
 import { formatInventoryMovementTypeLabel } from '@/features/inventory/utils/formatInventoryMovementTypeLabel';
+import { InventoryService } from '@/features/inventory/services/InventoryService';
+import {
+  DEFAULT_PHARMACY_CATEGORIES,
+  buildInventoryCategoryOptions,
+  matchesProductCategoryFilter,
+  resolveProductCategorySelection,
+  resolveProductSelectedCategoryValue
+} from '@/shared/utils/productCategories';
 import { resolveArchivePartnerName } from './archivePartnerDisplay';
 import {
   getArchiveDateValue,
@@ -285,5 +293,113 @@ describe('digital inventory compact layout regressions', () => {
     expect(expiryInput).toContain('dir="ltr"');
     expect(expiryInput).toContain('lang="en"');
     expect(expiryInput).toContain('text-left');
+  });
+});
+
+
+describe('Inventory unified category options and filtering', () => {
+  it('includes the seven defaults in order and merges custom categories without duplicates or fabricated IDs', () => {
+    const defaults = buildInventoryCategoryOptions([], []);
+    expect(defaults.map(option => option.categoryName)).toEqual([...DEFAULT_PHARMACY_CATEGORIES]);
+    expect(defaults.every(option => !option.categoryId && option.value.startsWith('name:'))).toBe(true);
+
+    const options = buildInventoryCategoryOptions(
+      [
+        { id: 'CAT-DRUG', categoryName: ' أدوية ' },
+        { categoryId: 'CAT-SUPPLIES', categoryName: '  مستلزمات   طبية ' },
+        { id: 'CAT-CUSTOM', categoryName: 'أجهزة خاصة' }
+      ],
+      [
+        { categoryName: 'أدوية' },
+        { category: ' أجهزة خاصة ' },
+        { Category: 'مستلزمات طبية' },
+        { categoryName: 'تصنيف إضافي' }
+      ]
+    );
+
+    expect(options.slice(0, 7).map(option => option.categoryName)).toEqual([...DEFAULT_PHARMACY_CATEGORIES]);
+    expect(options.find(option => option.categoryName === 'أدوية')).toMatchObject({
+      value: 'CAT-DRUG',
+      categoryId: 'CAT-DRUG',
+      label: 'أدوية'
+    });
+    expect(options.find(option => option.categoryName === 'مستلزمات طبية')).toMatchObject({
+      value: 'CAT-SUPPLIES',
+      categoryId: 'CAT-SUPPLIES'
+    });
+    expect(options.filter(option => option.categoryName === 'أجهزة خاصة')).toHaveLength(1);
+    expect(options.map(option => option.categoryName)).toContain('تصنيف إضافي');
+    expect(options.find(option => option.categoryName === 'تصنيف إضافي')?.categoryId).toBeUndefined();
+  });
+
+  it('matches legacy category names and real IDs while refusing unknown ID guesses', () => {
+    expect(matchesProductCategoryFilter({ categoryName: 'أدوية' }, 'ALL')).toBe(true);
+    expect(matchesProductCategoryFilter({ categoryName: 'أدوية' }, '   ')).toBe(true);
+    expect(matchesProductCategoryFilter({ categoryName: '  أدوية ' }, 'أدوية')).toBe(true);
+    expect(matchesProductCategoryFilter({ category: 'مستلزمات طبية' }, 'مستلزمات طبية')).toBe(true);
+    expect(matchesProductCategoryFilter({ Category: 'مستحضر تجميلي' }, 'مستحضر تجميلي')).toBe(true);
+
+    const categories = [{ id: 'CAT-DRUG', categoryName: 'أدوية' }];
+    expect(matchesProductCategoryFilter({ categoryId: 'CAT-DRUG' }, 'أدوية', categories)).toBe(true);
+    expect(matchesProductCategoryFilter({ categoryId: 'CAT-DRUG' }, 'CAT-DRUG', categories)).toBe(true);
+    expect(matchesProductCategoryFilter({ categoryId: 'UNKNOWN-ID' }, 'أدوية', [])).toBe(false);
+    expect(matchesProductCategoryFilter({ categoryId: 'UNKNOWN-ID' }, 'مستلزمات طبية', categories)).toBe(false);
+  });
+
+  it('resolves default and database selections without losing names or inventing identifiers', () => {
+    const options = buildInventoryCategoryOptions(
+      [{ categoryId: 'CAT-CUSTOM', categoryName: 'تصنيف مخصص' }],
+      []
+    );
+
+    expect(resolveProductCategorySelection('name:أدوية', options)).toEqual({
+      categoryName: 'أدوية'
+    });
+    expect(resolveProductCategorySelection('CAT-CUSTOM', options)).toEqual({
+      categoryId: 'CAT-CUSTOM',
+      categoryName: 'تصنيف مخصص'
+    });
+    expect(resolveProductSelectedCategoryValue({ categoryName: 'أدوية' }, options)).toBe('name:أدوية');
+    expect(resolveProductSelectedCategoryValue({
+      categoryId: 'CAT-CUSTOM',
+      categoryName: 'تصنيف مخصص'
+    }, options)).toBe('CAT-CUSTOM');
+  });
+
+  it('filters by Arabic category names with or without category records', () => {
+    const products = [
+      { id: '1', name: 'دواء أ', categoryName: 'أدوية' },
+      { id: '2', name: 'دواء ب', categoryId: 'CAT-DRUG' },
+      { id: '3', name: 'مستلزم', category: 'مستلزمات طبية' }
+    ] as any[];
+
+    const baseFilters = {
+      search: '',
+      categoryId: 'أدوية',
+      filterBy: 'all' as const,
+      sortAsc: true
+    };
+
+    expect(InventoryService.filterProducts(products as any, baseFilters).map(product => product.id)).toEqual(['1']);
+    expect(InventoryService.filterProducts(products as any, {
+      ...baseFilters,
+      categories: [{ id: 'CAT-DRUG', categoryName: 'أدوية' }]
+    }).map(product => product.id)).toEqual(['1', '2']);
+    expect(InventoryService.filterProducts(products as any, {
+      ...baseFilters,
+      categoryId: 'CAT-DRUG'
+    }).map(product => product.id)).toEqual(['2']);
+  });
+
+  it('renders the unified category dropdown and a single accessible KPI/status filter bar', () => {
+    const inventorySource = readFileSync(
+      resolve(process.cwd(), 'src/features/inventory/pages/InventoryModule.tsx'),
+      'utf8'
+    );
+    expect(inventorySource).toContain('aria-label="تصفية حسب التصنيف"');
+    expect(inventorySource).toContain('<option value="ALL">جميع التصنيفات</option>');
+    expect(inventorySource).toContain('aria-pressed={statusFilter === filter.id}');
+    expect(inventorySource).not.toContain('mt-4 sm:mt-5 grid grid-cols-2 lg:grid-cols-4');
+    expect(inventorySource).not.toContain('overflow-x-auto pt-3 pb-2 no-scrollbar scroll-smooth flex-nowrap');
   });
 });
