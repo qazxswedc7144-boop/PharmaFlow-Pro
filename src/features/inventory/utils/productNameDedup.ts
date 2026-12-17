@@ -31,7 +31,7 @@ const identityValue = (record: AutocompleteIdentityRecord, keys: string[]): stri
   for (const key of keys) {
     const value = (record as any)[key];
     if (value !== undefined && value !== null && String(value).trim() !== '') {
-      return String(value).normalize('NFKC').trim().toLowerCase().replace(/\\s+/g, ' ');
+      return String(value).normalize('NFKC').trim().toLowerCase();
     }
   }
   return '';
