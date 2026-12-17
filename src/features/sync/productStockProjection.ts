@@ -1,5 +1,5 @@
 export type ProductStockTable = {
-  where: (index: string) => { equals: (value: string) => { toArray: () => Promise<any[]> } };
+  toArray: () => Promise<any[]>;
   bulkPut: (rows: any[]) => Promise<unknown>;
 };
 export type InventoryLayerReadTable = { toArray: () => Promise<any[]> };
@@ -46,7 +46,7 @@ export async function projectBranchStockToProducts(args: {
   // owned catalog row so switching to a branch with no stock cannot retain the
   // previous branch's quantity. Read the complete persisted layer set, not delta rows.
   const [existingProducts, persistedLayers] = await Promise.all([
-    productsTable.where('tenantId').equals(tenantId).toArray(),
+    productsTable.toArray().then(rows => rows.filter(row => row?.tenantId === tenantId)),
     inventoryLayersTable.toArray()
   ]);
 
