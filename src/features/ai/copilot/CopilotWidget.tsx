@@ -11,7 +11,11 @@ import { useUIStore } from '@/store/useUIStore';
 import { AIUserContext } from '@/services/ai/types';
 import { CopilotDrawer } from './CopilotDrawer';
 
-export const CopilotWidget: React.FC = memo(() => {
+interface CopilotWidgetProps {
+  hideLauncher?: boolean;
+}
+
+export const CopilotWidget: React.FC<CopilotWidgetProps> = memo(({ hideLauncher = false }) => {
   const [isOpen, setIsOpen] = useState(false);
   const { user } = useAuthStore();
   const isSubscriptionOnboardingOpen = useUIStore((state) => state.isSubscriptionOnboardingOpen);
@@ -56,7 +60,7 @@ export const CopilotWidget: React.FC = memo(() => {
   return (
     <>
       {/* Viewport-fixed Floating Trigger Button */}
-      {!isOpen && (
+      {!isOpen && !hideLauncher && (
         <div 
           className="fixed inset-x-0 mx-auto w-full pointer-events-none flex justify-end px-4"
           dir="rtl"
@@ -66,7 +70,7 @@ export const CopilotWidget: React.FC = memo(() => {
             left: '0px',
             right: '0px',
             maxWidth: 'min(calc(100vw - 32px), 480px)',
-            zIndex: 9999,
+            zIndex: 40,
           }}
         >
           <motion.button
