@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { formatDateEN } from '@/utils/dateFormat';
+import { formatInventoryMovementTypeLabel } from '@/features/inventory/utils/formatInventoryMovementTypeLabel';
 import { resolveArchivePartnerName } from './archivePartnerDisplay';
 import {
   getArchiveDateValue,
@@ -197,5 +198,48 @@ describe('react-window RTL direction regression', () => {
     expect(code).toContain('const currentBalance = resolvedSupplier?.balance ?? s.balance ?? 0');
     expect(code).toContain('currentBalance.toLocaleString');
     expect(code).toContain('[showNotification, currency, suppliers]');
+  });
+});
+
+describe('inventory movement type labels', () => {
+  it.each([
+    ['SALE', 'مبيعات'],
+    ['PURCHASE', 'مشتريات'],
+    ['ADJUSTMENT', 'تسوية'],
+    ['TRANSFER', 'تحويل'],
+    ['RETURN', 'مرتجع']
+  ])('maps %s to its Arabic display label', (type, label) => {
+    expect(formatInventoryMovementTypeLabel(type)).toBe(label);
+  });
+  it('preserves unknown movement types and safely handles empty values', () => {
+    expect(formatInventoryMovementTypeLabel('CUSTOM_MOVEMENT')).toBe('CUSTOM_MOVEMENT');
+    expect(formatInventoryMovementTypeLabel('toString')).toBe('toString');
+    expect(formatInventoryMovementTypeLabel('')).toBe('');
+    expect(formatInventoryMovementTypeLabel(null)).toBe('');
+    expect(formatInventoryMovementTypeLabel(undefined)).toBe('');
+  });
+});
+describe('digital inventory compact layout regressions', () => {
+  const inventorySource = readFileSync(resolve(process.cwd(), 'src/features/inventory/pages/InventoryModule.tsx'), 'utf8');
+  it('keeps the inventory List RTL and uses the compact left-facing row action', () => {
+    expect(inventorySource).toContain('<List direction="rtl"');
+    expect(inventorySource).toContain('<ChevronLeft size={16}');
+    expect(inventorySource).not.toContain('ChevronRight');
+  });
+  it('removes the square Box icon from ProductItem while retaining full product-name wrapping', () => {
+    const start = inventorySource.indexOf('const ProductItem = React.memo');
+    const end = inventorySource.indexOf(String.fromCharCode(10) + '});', start);
+    const productItem = inventorySource.slice(start, end);
+    expect(productItem).not.toContain('<Box');
+    expect(productItem).toContain('line-clamp-2');
+    expect(productItem).toContain('break-words');
+  });
+  it('keeps the expiry date input explicitly left-to-right', () => {
+    const dateStart = inventorySource.indexOf('<input type="date"');
+    const dateEnd = inventorySource.indexOf('/>', dateStart);
+    const expiryInput = inventorySource.slice(dateStart, dateEnd + 2);
+    expect(expiryInput).toContain('dir="ltr"');
+    expect(expiryInput).toContain('lang="en"');
+    expect(expiryInput).toContain('text-left');
   });
 });
