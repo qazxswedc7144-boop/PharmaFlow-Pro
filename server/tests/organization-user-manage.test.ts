@@ -189,6 +189,28 @@ describe("POST /api/organization/users timeout and error handling", () => {
     errorSpy.mockRestore();
   });
 
+  it("sanitizes unexpected Prisma errors from the user profile endpoint", async () => {
+    const prismaError = new Error("Invalid prisma.user.findFirst invocation: SELECT failed");
+    mocks.userFindFirst.mockRejectedValueOnce(prismaError);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const response = await fetch(`${baseUrl}/api/organization/users/employee-1/profile`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "renamed-user" })
+    });
+    const body = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(body).toEqual({
+      success: false,
+      error: "تعذر تحديث بيانات الموظف حالياً. يرجى المحاولة مرة أخرى."
+    });
+    expect(JSON.stringify(body)).not.toContain("prisma.user.findFirst");
+    expect(errorSpy).toHaveBeenCalledWith("[organization/users/:id/profile] Unexpected profile update error:", prismaError);
+    errorSpy.mockRestore();
+  });
+
   it("never exposes raw Prisma invocation text for unexpected user creation errors", async () => {
     const prismaError = new Error("Invalid prisma.user.create invocation: SELECT failed");
     mocks.transaction.mockRejectedValueOnce(prismaError);
