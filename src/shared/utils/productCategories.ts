@@ -33,10 +33,10 @@ const normalizeCategoryName = (value: unknown): string =>
 const categoryKey = (value: unknown): string =>
   normalizeCategoryName(value).toLocaleLowerCase();
 
-const readCategoryId = (category: ProductCategoryRecord): string | undefined => {
-  const id = category.id ?? category.categoryId;
-  return typeof id === 'string' && id.trim() ? id.trim() : undefined;
-};
+const readCategoryId = (category: ProductCategoryRecord): string | undefined =>
+  [category.id, category.categoryId].find(
+    id => typeof id === 'string' && id.trim()
+  ) as string | undefined;
 
 const readProductCategoryId = (product: ProductCategoryProduct): string | undefined =>
   typeof product.categoryId === 'string' && product.categoryId.trim() ? product.categoryId.trim() : undefined;
@@ -153,7 +153,7 @@ export function matchesProductCategoryFilter(
   const selectedCategoryId = selectedRecord ? readCategoryId(selectedRecord) : undefined;
 
   const productCategoryId = readProductCategoryId(product);
-  if (productCategoryId && (productCategoryId === selected || (selectedCategoryId && productCategoryId === selectedCategoryId))) {
+  if (productCategoryId && !selected.startsWith('name:') && (productCategoryId === selected || (selectedCategoryId && productCategoryId === selectedCategoryId))) {
     return true;
   }
 
