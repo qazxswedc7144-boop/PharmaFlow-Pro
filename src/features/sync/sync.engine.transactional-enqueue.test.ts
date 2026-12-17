@@ -239,7 +239,7 @@ describe('P0 product pull metadata and branch stock projection', () => {
       { id: 'foreign-branch', productId: 'p1', tenantId: 'tenant-test', branchId: 'branch-other', quantityRemaining: 80 }
     ];
     const productsTable = {
-      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => row[index] === value) }) }),
+      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => (row as any)[index] === value) }) }),
       bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
     };
     const inventoryLayersTable = { toArray: async () => layerRows };
@@ -256,7 +256,7 @@ describe('P0 product pull metadata and branch stock projection', () => {
       { id: 'p2', tenantId: 'tenant-other', stock: 88, StockQuantity: 88 }
     ];
     const productsTable = {
-      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => row[index] === value) }) }),
+      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => (row as any)[index] === value) }) }),
       bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
     };
     await projectBranchStockToProducts({
@@ -304,7 +304,7 @@ describe('P0 branch-scoped product stock cache reset', () => {
       { id: 'other-tenant', tenantId: 'tenant-other', stock: 50, StockQuantity: 50 }
     ];
     const productsTable = {
-      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => row[index] === value) }) }),
+      where: (index: string) => ({ equals: (value: string) => ({ toArray: async () => productRows.filter(row => (row as any)[index] === value) }) }),
       bulkPut: async (rows: any[]) => { rows.forEach(row => Object.assign(productRows.find(item => item.id === row.id)!, row)); }
     };
     await projectBranchStockToProducts({
