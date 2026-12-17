@@ -299,3 +299,16 @@ describe('P0 pharmaceutical autocomplete identity deduplication', () => {
       .toEqual(['complete']);
   });
 });
+
+
+describe('P0 autocomplete duplicate grouping resists identity transitivity', () => {
+  it('does not merge two conflicting barcodes through an intermediate record with no barcode', () => {
+    const products = [
+      { id: 'barcode-a', Name: 'Medicine', tenantId: 'tenant-a', barcode: '111' },
+      { id: 'unknown', Name: 'Medicine', tenantId: 'tenant-a' },
+      { id: 'barcode-b', Name: 'Medicine', tenantId: 'tenant-a', barcode: '222' }
+    ];
+    expect(deduplicateTenantAutocompleteProducts(products, { 'barcode-a': 1, unknown: 5, 'barcode-b': 2 }, 'tenant-a').map(p => p.id))
+      .toEqual(['unknown', 'barcode-b']);
+  });
+});

@@ -5,25 +5,26 @@ export type ProductStockTable = {
 export type InventoryLayerReadTable = { toArray: () => Promise<any[]> };
 
 export function mergePulledProduct(existing: any, incoming: any, tenantId: string): any {
-  const merged = { ...(existing || {}), ...(incoming || {}) };
-  const name = incoming?.Name ?? incoming?.name ?? existing?.Name ?? existing?.name;
-  const unitPrice = incoming?.UnitPrice ?? incoming?.price ?? existing?.UnitPrice ?? existing?.price;
-  const costPrice = incoming?.CostPrice ?? incoming?.cost ?? existing?.CostPrice ?? existing?.cost;
+  const local = existing?.tenantId === tenantId ? existing : undefined;
+  const merged = { ...(local || {}), ...(incoming || {}) };
+  const name = incoming?.Name ?? incoming?.name ?? local?.Name ?? local?.name;
+  const unitPrice = incoming?.UnitPrice ?? incoming?.unitPrice ?? incoming?.price ?? local?.UnitPrice ?? local?.unitPrice ?? local?.price;
+  const costPrice = incoming?.CostPrice ?? incoming?.costPrice ?? incoming?.cost ?? local?.CostPrice ?? local?.costPrice ?? local?.cost;
   const stock = incoming?.stockQuantity ?? incoming?.stock ?? incoming?.StockQuantity ??
-    existing?.stock ?? existing?.StockQuantity ?? existing?.stockQuantity;
+    local?.stock ?? local?.StockQuantity ?? local?.stockQuantity;
   return {
     ...merged,
-    id: incoming?.id ?? existing?.id,
+    id: incoming?.id ?? local?.id,
     tenantId,
     ...(name !== undefined ? { Name: name, name } : {}),
     ...(unitPrice !== undefined ? { UnitPrice: unitPrice, price: unitPrice } : {}),
     ...(costPrice !== undefined ? { CostPrice: costPrice, cost: costPrice } : {}),
     ...(stock !== undefined ? { stock, StockQuantity: stock } : {}),
-    categoryName: incoming?.categoryName ?? existing?.categoryName,
-    categoryId: incoming?.categoryId ?? existing?.categoryId,
-    DefaultUnit: incoming?.DefaultUnit ?? existing?.DefaultUnit,
-    MinLevel: incoming?.MinLevel ?? existing?.MinLevel,
-    ExpiryDate: incoming?.ExpiryDate ?? existing?.ExpiryDate,
+    categoryName: incoming?.categoryName ?? local?.categoryName,
+    categoryId: incoming?.categoryId ?? local?.categoryId,
+    DefaultUnit: incoming?.DefaultUnit ?? incoming?.defaultUnit ?? local?.DefaultUnit ?? local?.defaultUnit,
+    MinLevel: incoming?.MinLevel ?? incoming?.minLevel ?? local?.MinLevel ?? local?.minLevel,
+    ExpiryDate: incoming?.ExpiryDate ?? incoming?.expiryDate ?? local?.ExpiryDate ?? local?.expiryDate,
     is_synced: 1,
     isSynced: true,
     syncStatus: 'SYNCED',
