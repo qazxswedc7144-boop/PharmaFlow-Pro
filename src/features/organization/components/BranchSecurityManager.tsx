@@ -44,7 +44,7 @@ function getPayloadArray(payload: any, label: string): any[] {
 }
 
 export const BranchSecurityManager: React.FC = () => {
-  const { tenantId, user: authenticatedUser } = useAuthStore();
+  const { tenantId } = useAuthStore();
   const [users, setUsers] = useState<TenantUserItem[]>([]);
   const [branches, setBranches] = useState<TenantBranch[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
@@ -393,7 +393,7 @@ export const BranchSecurityManager: React.FC = () => {
                   {item.name} ({item.code}){item.isActive === false ? ' — غير نشط' : ''}
                 </option>
               ))}
-              <option value="__EXTERNAL_BRANCH_TEST__">فرع خارج نطاق المؤسسة (اختبار العزل)</option>
+              <option value={EXTERNAL_BRANCH_TEST_ID}>فرع خارج نطاق المؤسسة (اختبار العزل)</option>
             </select>
           </div>
 
