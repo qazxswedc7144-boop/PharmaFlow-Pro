@@ -14,7 +14,7 @@ import { authService } from '@features/auth/services/authService';
 import { Modal, Badge } from '@/components/shared/SharedUI';
 import { FixedSizeList as List } from 'react-window';
 import { 
-  TrendingUp, Layers, Plus, 
+  Layers, Plus, 
   AlertCircle, History, 
   Warehouse as WarehouseIcon, Settings2, ArrowRightLeft, MinusCircle, PlusCircle,
   ChevronLeft, Box, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
@@ -337,7 +337,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
         <p className="hidden sm:block text-[10px] font-black text-slate-400 mb-0.5">الرصيد</p>
         <div className="flex items-center justify-center gap-1">
           <span className={stockQuantity <= minimumStock ? 'text-xs sm:text-sm font-black text-red-500' : 'text-xs sm:text-sm font-black text-[#1E4D4D]'}>{product.stock || product.StockQuantity}</span>
-          <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 whitespace-nowrap">{product.DefaultUnit || 'حبة'}</span>
+          <span className={stockQuantity <= minimumStock ? 'text-[9px] sm:text-[10px] font-bold text-red-500 whitespace-nowrap' : 'text-[9px] sm:text-[10px] font-bold text-[#1E4D4D] whitespace-nowrap'}>{product.DefaultUnit || 'حبة'}</span>
         </div>
       </div>
       <div className="flex items-center justify-end gap-1 shrink-0">
