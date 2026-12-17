@@ -776,7 +776,7 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       return;
     }
     if (error?.code === "P2028" || error?.code === "P2024" ||
-      /Transaction already closed|expired transaction|timed?\\s*out/i.test(message)) {
+      /Transaction already closed|expired transaction|timed?\s*out/i.test(message)) {
       console.error("[organization/users] User creation transaction timed out:", error);
       res.status(503).json({
         success: false,
