@@ -13,6 +13,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { SyncLockManager } from './sync.lock';
 import { DeviceManager } from './device.manager';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
+import { mergePulledProduct, projectBranchStockToProducts, runProjectionBeforeCursor } from './productStockProjection';
 
 export type SyncEngineState = 
   | 'IDLE' 
@@ -1352,14 +1353,11 @@ export class DistributedSyncEngine {
   const validInvoices = Array.isArray(invoices) ? invoices.filter(inv => inv.tenantId === session.tenantId) : [];
 
   if (validProducts.length > 0 && (this.db as any).products) {
-    await (this.db as any).products.bulkPut(validProducts.map((p: any) => ({
-      ...p,
-      tenantId: session.tenantId,
-      is_synced: 1,
-      isSynced: true,
-      syncStatus: 'SYNCED',
-      updatedAt: p.updatedAt || new Date().toISOString()
-    }))).catch((err: any) => console.warn('[DistributedSyncEngine] Product pull update warning:', err));
+    const existingRows = await (this.db as any).products.bulkGet(validProducts.map((p: any) => p.id));
+    const mergedRows = validProducts.map((product: any, index: number) =>
+      mergePulledProduct(existingRows[index], product, session.tenantId)
+    );
+    await (this.db as any).products.bulkPut(mergedRows);
   }
 
   if (validInvoices.length > 0 && (this.db as any).invoices) {
@@ -1408,7 +1406,29 @@ export class DistributedSyncEngine {
               });
             }
 
-          if (data.nextCursor !== undefined && data.nextCursor !== null) this.lastPulledCursor = data.nextCursor;
+          await runProjectionBeforeCursor(async () => {
+            if (branchId && (this.db as any).products && (this.db as any).inventory_layers) {
+              const affectedProductIds = Array.from(new Set([
+                ...validBranchInventory.map((row: any) => String(row.productId || row.product_id || '')),
+                ...validInventoryLayers.map((row: any) => String(row.productId || row.product_id || row.item_id || ''))
+              ].filter(Boolean)));
+              try {
+                await projectBranchStockToProducts({
+                  productsTable: (this.db as any).products,
+                  inventoryLayersTable: (this.db as any).inventory_layers,
+                  branchInventoryRows: validBranchInventory,
+                  affectedProductIds,
+                  tenantId,
+                  branchId
+                });
+              } catch (projectionError) {
+                console.error('[DistributedSyncEngine] Branch stock projection failed; pull cursor retained for retry:', projectionError);
+                throw projectionError;
+              }
+            }
+          }, () => {
+            if (data.nextCursor !== undefined && data.nextCursor !== null) this.lastPulledCursor = data.nextCursor;
+          });
           if (data.serverTimestamp) this.lastSyncTimestamp = data.serverTimestamp;
           DeviceManager.updateSequence(this.lastPulledCursor, this.lastPulledCursor);
           }
@@ -1450,15 +1470,16 @@ export class DistributedSyncEngine {
           await (this.db as any).products.delete(entityId).catch(() => {});
         }
       } else {
+        const existing = await (this.db as any).products.get(entityId);
+        const merged = mergePulledProduct(existing, { ...payload, id: entityId }, session.tenantId);
         await (this.db as any).products.put({
-          ...payload,
-          id: entityId,
-          tenantId: session.tenantId, // Force current tenant
+          ...merged,
+          tenantId: session.tenantId,
           is_synced: 1,
           isSynced: true,
           syncStatus: "SYNCED",
-          updatedAt: change.createdAt
-        }).catch(() => {});
+          updatedAt: change.createdAt || merged.updatedAt
+        });
       }
     } else if ((entity === "INVOICE" || entity === "SALE") && (this.db as any).invoices) {
       if (change.operation === "DELETE") {
@@ -1481,7 +1502,8 @@ export class DistributedSyncEngine {
       }
     }
   } catch (err) {
-    console.warn("[DistributedSyncEngine] Failed applying downstream server change:", err);
+    console.error("[DistributedSyncEngine] Failed applying downstream server change; pull cursor will remain unchanged:", err);
+    throw err;
   }
   }
 

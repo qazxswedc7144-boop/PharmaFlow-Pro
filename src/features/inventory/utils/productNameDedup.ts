@@ -24,3 +24,74 @@ export function findTenantProductByNormalizedName<T extends TenantProductNameRec
       normalizeProductNameForDedup(getProductNameForDedup(product)) === normalizedName;
   }) || null;
 }
+
+
+type AutocompleteIdentityRecord = TenantProductNameRecord & Record<string, any>;
+const identityValue = (record: AutocompleteIdentityRecord, keys: string[]): string => {
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== undefined && value !== null && String(value).trim() !== '') {
+      return String(value).normalize('NFKC').trim().toLowerCase().replace(/\\s+/g, ' ');
+    }
+  }
+  return '';
+};
+const identityFields = [
+  ['barcode', 'Barcode'],
+  ['sku', 'SKU'],
+  ['strength', 'Strength', 'strengthValue'],
+  ['dosage', 'Dosage'],
+  ['dosageForm', 'DosageForm', 'dosage_form', 'form', 'Form'],
+  ['pack', 'Pack', 'packSize', 'PackSize', 'packageSize', 'PackageSize', 'unitSize', 'UnitSize', 'concentration', 'Concentration']
+];
+const hasConflictingProductIdentity = (left: AutocompleteIdentityRecord, right: AutocompleteIdentityRecord): boolean =>
+  identityFields.some(keys => {
+    const a = identityValue(left, keys);
+    const b = identityValue(right, keys);
+    return Boolean(a && b && a !== b);
+  });
+const autocompleteStock = (product: AutocompleteIdentityRecord, stockMap: Record<string, number>): number =>
+  Number(stockMap[String(product.id || product.ProductID || '')] ?? 0);
+const isSyncedProduct = (product: AutocompleteIdentityRecord): boolean =>
+  product.isSynced === true || product.is_synced === 1 || product.syncStatus === 'SYNCED';
+const catalogCompleteness = (product: AutocompleteIdentityRecord): number =>
+  ['categoryName', 'categoryId', 'DefaultUnit', 'MinLevel'].filter(key =>
+    product[key] !== undefined && product[key] !== null && String(product[key]).trim() !== ''
+  ).length;
+
+/** Strictly tenant-owned autocomplete candidates, grouped only when pharmaceutical identity does not conflict. */
+export function deduplicateTenantAutocompleteProducts<T extends AutocompleteIdentityRecord>(
+  products: T[],
+  stockMap: Record<string, number>,
+  tenantId: string
+): T[] {
+  if (!tenantId) return [];
+  const groups: T[][] = [];
+  for (const product of products) {
+    const productId = String(product.id || product.ProductID || '');
+    if (!productId || product.tenantId !== tenantId || (product.tenant_id && product.tenant_id !== tenantId) || product.deletedAt) continue;
+    const normalizedName = normalizeProductNameForDedup(product.Name ?? product.name);
+    if (!normalizedName) continue;
+    const matchingGroup = groups.find(group => {
+      const representative = group[0];
+      return normalizeProductNameForDedup(representative.Name ?? representative.name) === normalizedName &&
+        !hasConflictingProductIdentity(representative, product);
+    });
+    if (!matchingGroup) {
+      groups.push([product]);
+      continue;
+    }
+    const current = matchingGroup[0];
+    const candidateStock = autocompleteStock(product, stockMap);
+    const currentStock = autocompleteStock(current, stockMap);
+    if (
+      candidateStock > currentStock ||
+      (candidateStock === currentStock && isSyncedProduct(product) && !isSyncedProduct(current)) ||
+      (candidateStock === currentStock && isSyncedProduct(product) === isSyncedProduct(current) &&
+        catalogCompleteness(product) > catalogCompleteness(current))
+    ) {
+      matchingGroup[0] = product;
+    }
+  }
+  return groups.map(group => group[0]);
+}

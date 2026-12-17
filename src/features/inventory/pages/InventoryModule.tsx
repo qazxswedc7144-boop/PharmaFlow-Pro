@@ -319,7 +319,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
 
 const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { product: Product, currency: string, onClick: () => void, onInspect: (e: React.MouseEvent) => void }) => {
   const lastRealPurchasePrice = PurchaseRepository.getLastPurchasePriceForItem(product.id);
-  const stockQuantity = product.stock || product.StockQuantity || 0;
+  const stockQuantity = product.stock ?? product.StockQuantity ?? 0;
   const minimumStock = product.MinLevel || 5;
   return (
     <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="h-full w-full grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_minmax(6rem,auto)_auto_auto] items-center gap-2 px-3 sm:px-5 bg-white border-b border-slate-100 hover:bg-slate-50 transition-colors group cursor-pointer" onClick={onClick}>
@@ -336,7 +336,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
       <div className="text-center min-w-[3.5rem] sm:min-w-[5rem]">
         <p className="hidden sm:block text-[10px] font-black text-slate-400 mb-0.5">الرصيد</p>
         <div className="flex items-center justify-center gap-1">
-          <span className={stockQuantity <= minimumStock ? 'text-xs sm:text-sm font-black text-red-500' : 'text-xs sm:text-sm font-black text-[#1E4D4D]'}>{product.stock || product.StockQuantity}</span>
+          <span className={stockQuantity <= minimumStock ? 'text-xs sm:text-sm font-black text-red-500' : 'text-xs sm:text-sm font-black text-[#1E4D4D]'}>{stockQuantity}</span>
           <span className={stockQuantity <= minimumStock ? 'text-[9px] sm:text-[10px] font-bold text-red-500 whitespace-nowrap' : 'text-[9px] sm:text-[10px] font-bold text-[#1E4D4D] whitespace-nowrap'}>{product.DefaultUnit || 'حبة'}</span>
         </div>
       </div>
@@ -547,7 +547,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
                        </div>
                        <div className="space-y-1">
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mr-2">الرصيد المتاح</label>
-                        <div className="w-full h-10 sm:h-11 bg-slate-100 border border-slate-200 rounded-xl flex items-center px-3 text-[11px] font-black text-slate-500">{editingProduct.stock || editingProduct.StockQuantity}</div>
+                        <div className="w-full h-10 sm:h-11 bg-slate-100 border border-slate-200 rounded-xl flex items-center px-3 text-[11px] font-black text-slate-500">{editingProduct.stock ?? editingProduct.StockQuantity ?? 0}</div>
                        </div>
                     </div>
                     <div className="grid grid-cols-3 gap-2">

@@ -15,7 +15,7 @@ import { resolveLiveStockForProducts } from '@features/inventory/utils/resolveLi
 import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPurchaseProduct';
 import { generateEntityUuid } from '@/utils/uuid';
 import { formatProductRegistrationError } from './productRegistrationError';
-import { findTenantProductByNormalizedName } from '@features/inventory/utils/productNameDedup';
+import { findTenantProductByNormalizedName, deduplicateTenantAutocompleteProducts } from '@features/inventory/utils/productNameDedup';
 import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 import { assessBelowCostSale, getFifoUnitCostForQuantity, selectValuationLayersForBranch } from '../utils/belowCostSalePolicy';
 
@@ -433,15 +433,22 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
       try {
         const [nameResults, barcodeResults, nameLowerResults] = await Promise.all([
-          db.products.where('Name').startsWithIgnoreCase(manualItemName).limit(20).toArray(),
-          db.products.where('barcode').equals(manualItemName).limit(20).toArray(),
-          db.products.where('name').startsWithIgnoreCase(manualItemName).limit(20).toArray()
+          db.products.where('Name').startsWithIgnoreCase(manualItemName).toArray(),
+          db.products.where('barcode').equals(manualItemName).toArray(),
+          db.products.where('name').startsWithIgnoreCase(manualItemName).toArray()
         ]);
         if (currentSearchRequestId !== searchRequestIdRef.current) return;
 
+        const session = getCurrentUserSession();
+        const activeTenantId = session?.tenantId;
         const combinedMap = new Map<string, any>();
         [...nameResults, ...barcodeResults, ...nameLowerResults].forEach(product => {
-          if (product && (product.id || product.ProductID)) {
+          if (
+            product && (product.id || product.ProductID) &&
+            activeTenantId && product.tenantId === activeTenantId &&
+            (!product.tenant_id || product.tenant_id === activeTenantId) &&
+            !product.deletedAt
+          ) {
             combinedMap.set(String(product.id || product.ProductID), {
               ...product,
               id: String(product.id || product.ProductID),
@@ -450,20 +457,22 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           }
         });
 
-        const uniqueResults = Array.from(combinedMap.values())
-          .slice(0, 20)
-          .filter((product, index, all) =>
-            index === all.findIndex(candidate =>
-              (candidate.Name || '').trim() === (product.Name || '').trim()
-            )
-          ) as ProductItem[];
-        const stockMap = await resolveLiveStockForProducts(uniqueResults, mode);
+        const candidates = Array.from(combinedMap.values()) as ProductItem[];
+        const stockMap = activeTenantId
+          ? await resolveLiveStockForProducts(candidates, mode)
+          : {};
         if (currentSearchRequestId !== searchRequestIdRef.current) return;
 
+        const uniqueResults = deduplicateTenantAutocompleteProducts(
+          candidates,
+          stockMap,
+          activeTenantId || ''
+        ) as ProductItem[];
+        const topResults = uniqueResults.slice(0, 20);
         setLiveStockByProduct(stockMap);
         const visibleResults = mode === 'sale' && !isReturnMode
-          ? uniqueResults.filter(product => (stockMap[product.id] ?? 0) > 0)
-          : uniqueResults;
+          ? topResults.filter(product => (stockMap[product.id] ?? 0) > 0)
+          : topResults;
         setFilteredProducts(visibleResults);
       } catch (searchError) {
         if (currentSearchRequestId !== searchRequestIdRef.current) return;

@@ -2,6 +2,21 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { RefreshCw, ArrowDown } from 'lucide-react';
 
+export function hasScrolledInnerContainer(
+  target: EventTarget | null,
+  container: HTMLElement | null,
+  winScrollY?: number
+): boolean {
+  const currentWindowScrollY = winScrollY ?? (typeof window !== 'undefined' ? window.scrollY : 0);
+  if (currentWindowScrollY > 5) return true;
+  let element = target as (HTMLElement & { parentElement: HTMLElement | null }) | null;
+  while (element && element !== container) {
+    if (Number(element.scrollTop || 0) > 5) return true;
+    element = element.parentElement;
+  }
+  return false;
+}
+
 interface PullToRefreshProps extends React.HTMLAttributes<HTMLDivElement> {
   onRefresh: () => Promise<void> | void;
   children: React.ReactNode;
@@ -32,7 +47,7 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({
     const handleTouchStart = (e: TouchEvent) => {
       // Only start pull-to-refresh if we are at the top of the container scroll
       const scrollTop = container.scrollTop;
-      if (scrollTop <= 5 && pullState !== 'refreshing') {
+      if (scrollTop <= 5 && !hasScrolledInnerContainer(e.target, container) && pullState !== 'refreshing') {
         const touch = e.touches && e.touches[0];
         if (touch) {
           startYRef.current = touch.clientY;
