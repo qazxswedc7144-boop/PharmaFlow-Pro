@@ -77,7 +77,7 @@ export async function projectBranchStockToProducts(args: {
 
   const updates = existingProducts.flatMap((product, index) => {
     const productId = productIds[index];
-    if (!product || product.tenantId !== tenantId) return [];
+    if (!product || !productId || product.tenantId !== tenantId) return [];
     const quantity = branchStock.has(productId)
       ? branchStock.get(productId)!
       : (layerStock.get(productId) || 0);

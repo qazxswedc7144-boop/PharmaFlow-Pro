@@ -1349,13 +1349,13 @@ export class DistributedSyncEngine {
   const { products, invoices } = data.delta;
   
   // 🚨 SECURITY FIX: Filter delta by Tenant ID before writing to DB
-  const validProducts = Array.isArray(products) ? products.filter(p => p.tenantId === session.tenantId) : [];
-  const validInvoices = Array.isArray(invoices) ? invoices.filter(inv => inv.tenantId === session.tenantId) : [];
+  const validProducts = Array.isArray(products) ? products.filter(p => p.tenantId === tenantId) : [];
+  const validInvoices = Array.isArray(invoices) ? invoices.filter(inv => inv.tenantId === tenantId) : [];
 
   if (validProducts.length > 0 && (this.db as any).products) {
     const existingRows = await (this.db as any).products.bulkGet(validProducts.map((p: any) => p.id));
     const mergedRows = validProducts.map((product: any, index: number) =>
-      mergePulledProduct(existingRows[index], product, session.tenantId)
+      mergePulledProduct(existingRows[index], product, tenantId || '')
     );
     await (this.db as any).products.bulkPut(mergedRows);
   }
@@ -1407,7 +1407,7 @@ export class DistributedSyncEngine {
             }
 
           await runProjectionBeforeCursor(async () => {
-            if (branchId && (this.db as any).products && (this.db as any).inventory_layers) {
+            if (tenantId && branchId && (this.db as any).products && (this.db as any).inventory_layers) {
               const affectedProductIds = Array.from(new Set([
                 ...validBranchInventory.map((row: any) => String(row.productId || row.product_id || '')),
                 ...validInventoryLayers.map((row: any) => String(row.productId || row.product_id || row.item_id || ''))

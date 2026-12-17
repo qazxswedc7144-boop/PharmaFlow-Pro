@@ -72,15 +72,17 @@ export function deduplicateTenantAutocompleteProducts<T extends AutocompleteIden
     if (!productId || product.tenantId !== tenantId || ((product as any).tenant_id && (product as any).tenant_id !== tenantId) || product.deletedAt) continue;
     const normalizedName = normalizeProductNameForDedup(product.Name ?? product.name);
     if (!normalizedName) continue;
-    const matchingGroup = groups.find(group =>
-      normalizeProductNameForDedup(group[0].Name ?? group[0].name) === normalizedName &&
-      group.every(member => !hasConflictingProductIdentity(member, product))
-    );
+    const matchingGroup = groups.find(group => {
+      const representative = group[0];
+      return Boolean(representative &&
+        normalizeProductNameForDedup(representative.Name ?? representative.name) === normalizedName &&
+        group.every(member => !hasConflictingProductIdentity(member, product)));
+    });
     if (!matchingGroup) {
       groups.push([product]);
       continue;
     }
-    const current = matchingGroup[0];
+    const current = matchingGroup[0]!;
     matchingGroup.push(product);
     const candidateStock = autocompleteStock(product, stockMap);
     const currentStock = autocompleteStock(current, stockMap);
@@ -93,5 +95,5 @@ export function deduplicateTenantAutocompleteProducts<T extends AutocompleteIden
       matchingGroup[0] = product;
     }
   }
-  return groups.map(group => group[0]);
+  return groups.flatMap(group => group[0] ? [group[0]] : []);
 }
