@@ -24,9 +24,11 @@ import type { ArchiveDateFilter } from '@/features/sales/utils/archiveDateFilter
 import { formatDateEN } from '@/utils/dateFormat';
 import {
   getArchiveDateValue,
+  getArchiveExportDateRange,
   getCurrentYearArchiveRange,
   isArchiveDateWithinRange,
   resolveArchiveDateRange,
+  resolveArchiveCurrencyCode,
   toArchiveDateKey
 } from '@/features/sales/utils/archiveDateFilters';
 
@@ -452,13 +454,13 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     });
     const currencyTotals = new Map<string, number>();
     filteredInvoices.forEach(inv => {
-      const code = String(inv.currencyCode || inv.currency_code || inv.CurrencyCode || inv.currency || inv.Currency || 'N/A').toUpperCase();
+      const code = resolveArchiveCurrencyCode(inv, currency);
       currencyTotals.set(code, (currencyTotals.get(code) || 0) + getInvoiceTotal(inv));
     });
     const formatAmount = (amount: number, code: string) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${code}`;
     const pdfRows = records.map((record, index) => {
       const inv = filteredInvoices[index];
-      const code = String(inv?.currencyCode || inv?.currency_code || inv?.CurrencyCode || inv?.currency || inv?.Currency || 'N/A').toUpperCase();
+      const code = resolveArchiveCurrencyCode(inv || {}, currency);
       return columns.map(column => column === 'المبلغ'
         ? formatAmount(Number((record as Record<string, unknown>)['المبلغ'] || 0), code)
         : (record as Record<string, unknown>)[column]);
@@ -467,16 +469,25 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     const footerRow = columns.map((_, index) => index === 0 ? 'الإجمالي حسب العملة' : index === amountColumn
       ? Array.from(currencyTotals.entries()).map(([code, total]) => formatAmount(total, code)).join(' | ')
       : '');
-    return { columns, records, rows: pdfRows, footerRow };
+    const exportDateRange = getArchiveExportDateRange(appliedDateFilter);
+    const meta = {
+      footerRow,
+      recordCount: filteredInvoices.length,
+      ...(exportDateRange ? {
+        startDate: formatDateEN(exportDateRange.start),
+        endDate: formatDateEN(exportDateRange.end)
+      } : {})
+    };
+    return { columns, records, rows: pdfRows, footerRow, meta };
   };
 
   const handleOpenArchivePdf = async () => {
     const pdfWindow = window.open('', '_blank');
     try {
-      const { columns, rows, footerRow } = getArchiveExportPayload();
+      const { columns, rows, meta } = getArchiveExportPayload();
       const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
       const filename = lockedScope === 'SALE' ? 'sales-archive.pdf' : 'purchases-archive.pdf';
-      const file = await ExportService.createPDFFile(title, columns, rows, filename, { footerRow });
+      const file = await ExportService.createPDFFile(title, columns, rows, filename, meta);
       const url = URL.createObjectURL(file);
       if (pdfWindow) {
         pdfWindow.opener = null;
@@ -499,10 +510,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
 
   const handleShareArchivePdf = async () => {
     try {
-      const { columns, rows } = getArchiveExportPayload();
+      const { columns, rows, meta } = getArchiveExportPayload();
       const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
       const filename = lockedScope === 'SALE' ? 'sales-archive.pdf' : 'purchases-archive.pdf';
-      const file = await ExportService.createPDFFile(title, columns, rows, filename);
+      const file = await ExportService.createPDFFile(title, columns, rows, filename, meta);
       const result = await ExportService.sharePDFFile(file, title);
       if (result.status === 'shared') addToast('تمت مشاركة ملف PDF بنجاح', 'success');
       else if (result.status === 'downloaded') addToast('تعذر فتح المشاركة؛ تم تنزيل ملف PDF', 'info');
@@ -512,10 +523,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   const handlePrintArchive = async () => {
-    const { columns, rows, footerRow } = getArchiveExportPayload();
+    const { columns, rows, meta } = getArchiveExportPayload();
     const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
     const filename = lockedScope === 'SALE' ? 'sales-archive-print' : 'purchases-archive-print';
-    await ExportService.exportToPDFFile(title, columns, rows, filename, { footerRow });
+    await ExportService.exportToPDFFile(title, columns, rows, filename, meta);
   };
 
   const handleExportArchiveCsv = async () => {

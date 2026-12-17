@@ -13,6 +13,33 @@ export interface ArchiveDateRange {
   end: string;
 }
 
+const INVALID_CURRENCY_CODES = new Set(['', 'N/A', 'NA', 'NULL', 'UNDEFINED']);
+
+const normalizeCurrencyCode = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toUpperCase();
+  return INVALID_CURRENCY_CODES.has(normalized) ? null : normalized;
+};
+
+/** Resolve invoice currency without allowing placeholder values to leak into exports. */
+export const resolveArchiveCurrencyCode = (
+  invoice: Record<string, unknown>,
+  systemCurrency?: unknown
+): string => {
+  const candidates = [
+    invoice.currencyCode,
+    invoice.currency_code,
+    invoice.CurrencyCode,
+    invoice.currency,
+    invoice.Currency
+  ];
+  for (const candidate of candidates) {
+    const resolved = normalizeCurrencyCode(candidate);
+    if (resolved) return resolved;
+  }
+  return normalizeCurrencyCode(systemCurrency) || 'YER';
+};
+
 const toDateKey = (year: number, month: number, day: number): string =>
   `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
 
@@ -97,6 +124,14 @@ export const getCurrentYearArchiveRange = (now: Date = new Date()): ArchiveDateR
   start: toDateKey(now.getFullYear(), 1, 1),
   end: toDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate())
 });
+
+/** Mirrors the exact date-range fallback used by filteredInvoices in the archive. */
+export const getArchiveExportDateRange = (
+  appliedDateFilter: ArchiveDateFilter | null,
+  now: Date = new Date()
+): ArchiveDateRange | null => appliedDateFilter
+  ? resolveArchiveDateRange(appliedDateFilter)
+  : getCurrentYearArchiveRange(now);
 
 export const isArchiveDateWithinRange = (
   value: unknown,

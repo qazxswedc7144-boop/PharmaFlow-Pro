@@ -16,7 +16,7 @@ vi.mock("@/core/db", () => ({
 }));
 
 import { db } from "@/core/db";
-import { ExportService, buildReportPrintHtml } from "./exportService";
+import { ExportService, buildReportPrintHtml, resolveReportPharmacyName } from "./exportService";
 import html2canvas from "html2canvas";
 import { formatDateEN, formatDateTimeEN } from "@/utils/dateFormat";
 const countPdfPagesFromBytes = (bytes: Uint8Array): number => {
@@ -32,7 +32,8 @@ const stubPdfDomEnvironment = () => {
       const element: any = {
         style: {},
         setAttribute: vi.fn(),
-        appendChild: vi.fn(),
+        children: [] as any[],
+        appendChild: vi.fn(function(this: any, child: any) { this.children.push(child); }),
         remove: vi.fn(),
         click,
         get innerHTML() { return html; },
@@ -89,6 +90,55 @@ describe("report print document", () => {
     expect(html).not.toContain("اتجاه المستند: RTL");
   });
 
+  it("renders the unified dark header, totals footer, and compact report metadata", async () => {
+    vi.mocked(db.getSetting).mockResolvedValueOnce({
+      pharmacyName: "صيدلية الإعدادات",
+      address: "",
+      phone: "",
+      taxNumber: "",
+      footerNote: ""
+    } as any);
+    const html = await buildReportPrintHtml("تقرير الأرشيف", ["البيان", "المبلغ"], [["فاتورة", "100 YER"]], "archive", {
+      recordCount: 1,
+      startDate: "2026/01/01",
+      endDate: "2026/12/17",
+      printedAt: "2026/12/17 10:00",
+      footerRow: ["الإجمالي", "100 YER"]
+    });
+    expect(html).toContain("صيدلية الإعدادات");
+    expect(html).toContain("th { background: #1E4D4D; color: #ffffff; font-weight: 700; border-color: #1E4D4D; }");
+    expect(html).toContain("tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }");
+    expect(html).toContain("tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }");
+    expect(html).toContain("عدد السجلات: 1");
+    expect(html).toContain("الفترة: 2026/01/01 إلى 2026/12/17");
+    expect(html).toContain("تاريخ الطباعة: 2026/12/17 10:00");
+    expect(html).toContain('<tfoot><tr class="summary-row">');
+  });
+
+  it("resolves pharmacy identity by priority and uses it in rasterized PDFs", async () => {
+    expect(await resolveReportPharmacyName(
+      { pharmacyName: "  اسم من البيانات  " },
+      { pharmacyName: "اسم الإعدادات" }
+    )).toBe("اسم من البيانات");
+    expect(await resolveReportPharmacyName({}, { pharmacyName: "  اسم الإعدادات  " })).toBe("اسم الإعدادات");
+    expect(await resolveReportPharmacyName({}, null)).toBe("PharmaFlow");
+
+    vi.mocked(db.getSetting).mockResolvedValueOnce({ pharmacyName: "اسم من قاعدة الإعدادات" } as any);
+    expect(await resolveReportPharmacyName()).toBe("اسم من قاعدة الإعدادات");
+    expect(db.getSetting).toHaveBeenCalledWith("invoice_config");
+
+    stubPdfDomEnvironment();
+    vi.mocked(html2canvas).mockClear();
+    vi.mocked(db.getSetting).mockResolvedValueOnce({ pharmacyName: "صيدلية PDF" } as any);
+    await ExportService.createPDFFile("تقرير", ["البيان"], [["قيمة"]], "pharmacy-name");
+    const renderedHtml = (vi.mocked(html2canvas).mock.calls[0]?.[0] as any)?.innerHTML || "";
+    expect(renderedHtml).toContain("صيدلية PDF");
+    const renderedRoot = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
+    const styleText = renderedRoot?.children?.find((child: any) => typeof child.textContent === "string")?.textContent || "";
+    expect(styleText).toContain("background:#edf5f5");
+    expect(styleText).toContain("color:#1E4D4D");
+  });
+
   it("renders an explicit empty-state row when the report has no data", async () => {
     vi.mocked(db.getSetting).mockResolvedValue({ pharmacyName: "PharmaFlow" } as any);
     const html = await buildReportPrintHtml("تقرير فارغ", ["الاسم", "المبلغ"], [], "empty-report");
@@ -103,7 +153,7 @@ describe("report print document", () => {
     });
     expect(html).toContain('&lt;Trusted Pharmacy&gt;');
     expect(html).toContain('2026/12/17 10:15');
-    expect(html).toContain('<tfoot><tr>');
+    expect(html).toContain('<tfoot><tr class="summary-row">');
     expect(html).toContain('<td>Total</td><td>10</td>');
   });
 

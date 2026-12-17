@@ -9,6 +9,7 @@ import { ExportService } from '@/services/data/exportService';
 import { getReportBranchScope } from '../utils/reportBranchScope';
 import {
   buildExpiryReportRows,
+  formatExpiryDisplayDate,
   matchesExpiryDateRange,
   readReportCollection,
   type ExpiryReportRow
@@ -79,7 +80,7 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
   const shareReportPDF = useReportPdfShare({
     title: "تقرير صلاحية الأصناف",
     columns: ["الصنف", "رقم التشغيلة", "الكمية المتبقية", "تاريخ الانتهاء", "الحالة"],
-    rows: filteredData.map(d => [d.name, d.batchNumber || '', d.qty, d.expiryDate, d.status === 'expired' ? 'منتهي' : d.status === 'expiring_soon' ? 'قريب' : 'ساري']),
+    rows: filteredData.map(d => [d.name, d.batchNumber || '', d.qty, formatExpiryDisplayDate(d.expiryDate), d.status === 'expired' ? 'منتهي' : d.status === 'expiring_soon' ? 'قريب' : 'ساري']),
     filename: "ExpiryReport",
     meta: {},
     scopeKey: JSON.stringify({ tenantId: branchScope.tenantId, branchId: branchScope.branchId }),
@@ -106,7 +107,7 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
       onExportPDF={() => ExportService.exportToPDFFile(
         "تقرير صلاحية الأصناف",
         ["الصنف", "رقم التشغيلة", "الكمية المتبقية", "تاريخ الانتهاء", "الحالة"],
-        filteredData.map(d => [d.name, d.batchNumber || '', d.qty, d.expiryDate, d.status === 'expired' ? 'منتهي' : d.status === 'expiring_soon' ? 'قريب' : 'ساري']),
+        filteredData.map(d => [d.name, d.batchNumber || '', d.qty, formatExpiryDisplayDate(d.expiryDate), d.status === 'expired' ? 'منتهي' : d.status === 'expiring_soon' ? 'قريب' : 'ساري']),
         "ExpiryReport"
       )}
       onSharePDF={shareReportPDF}
@@ -135,7 +136,7 @@ const ExpiryItemsReport: React.FC<{ onNavigate?: (view: any) => void }> = ({ onN
                     {item.batchNumber && <span className="mr-2 inline-flex rounded-md bg-slate-100 px-2 py-1 text-[10px] font-mono text-slate-600">{item.batchNumber}</span>}
                   </td>
                   <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black text-[#1E4D4D] whitespace-nowrap">{item.qty} {item.unit}</td>
-                  <td className={`px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black whitespace-nowrap ${item.status === 'expired' ? 'text-red-500' : item.status === 'expiring_soon' ? 'text-orange-500' : 'text-slate-500'}`}>{item.expiryDate}</td>
+                  <td className={`px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 font-black whitespace-nowrap ${item.status === 'expired' ? 'text-red-500' : item.status === 'expiring_soon' ? 'text-orange-500' : 'text-slate-500'}`}>{formatExpiryDisplayDate(item.expiryDate)}</td>
                   <td className="px-2 sm:px-4 md:px-6 py-2.5 sm:py-4 whitespace-nowrap">
                     <Badge variant={item.status === 'expired' ? 'danger' : item.status === 'expiring_soon' ? 'warning' : 'success'}>
                       {item.status === 'expired' ? 'منتهي' : item.status === 'expiring_soon' ? 'قريب الانتهاء' : 'ساري'}
