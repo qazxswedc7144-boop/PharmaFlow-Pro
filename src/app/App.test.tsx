@@ -474,10 +474,8 @@ describe('PullToRefresh gesture regression helpers', () => {
   });
 
   it('preserves inner-scroll protection and resets a cancelled touch without invoking refresh', () => {
-    const container = document.createElement('div');
-    const child = document.createElement('div');
-    container.appendChild(child);
-    child.scrollTop = 6;
+    const container = { scrollTop: 0, parentElement: null } as unknown as HTMLElement;
+    const child = { scrollTop: 6, parentElement: container } as unknown as HTMLElement;
     expect(hasScrolledInnerContainer(child, container, 0)).toBe(true);
     child.scrollTop = 0;
     expect(hasScrolledInnerContainer(child, container, 0)).toBe(false);
