@@ -213,6 +213,7 @@ describe('inventory movement type labels', () => {
   });
   it('preserves unknown movement types and safely handles empty values', () => {
     expect(formatInventoryMovementTypeLabel('CUSTOM_MOVEMENT')).toBe('CUSTOM_MOVEMENT');
+    expect(formatInventoryMovementTypeLabel('toString')).toBe('toString');
     expect(formatInventoryMovementTypeLabel('')).toBe('');
     expect(formatInventoryMovementTypeLabel(null)).toBe('');
     expect(formatInventoryMovementTypeLabel(undefined)).toBe('');
