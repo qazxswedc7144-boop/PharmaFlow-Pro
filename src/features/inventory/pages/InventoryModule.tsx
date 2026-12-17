@@ -17,8 +17,8 @@ import {
   Layers, Plus, 
   AlertCircle, History, 
   Warehouse as WarehouseIcon, Settings2, ArrowRightLeft, MinusCircle, PlusCircle,
-  ChevronLeft, Box, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
-  AlertTriangle, XCircle, Clock3
+  ChevronLeft, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
+  XCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
