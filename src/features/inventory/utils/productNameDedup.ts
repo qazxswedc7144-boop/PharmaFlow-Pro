@@ -26,10 +26,10 @@ export function findTenantProductByNormalizedName<T extends TenantProductNameRec
 }
 
 
-type AutocompleteIdentityRecord = TenantProductNameRecord & Record<string, any>;
+type AutocompleteIdentityRecord = TenantProductNameRecord;
 const identityValue = (record: AutocompleteIdentityRecord, keys: string[]): string => {
   for (const key of keys) {
-    const value = record[key];
+    const value = (record as any)[key];
     if (value !== undefined && value !== null && String(value).trim() !== '') {
       return String(value).normalize('NFKC').trim().toLowerCase().replace(/\\s+/g, ' ');
     }
@@ -69,7 +69,7 @@ export function deduplicateTenantAutocompleteProducts<T extends AutocompleteIden
   const groups: T[][] = [];
   for (const product of products) {
     const productId = String(product.id || product.ProductID || '');
-    if (!productId || product.tenantId !== tenantId || (product.tenant_id && product.tenant_id !== tenantId) || product.deletedAt) continue;
+    if (!productId || product.tenantId !== tenantId || ((product as any).tenant_id && (product as any).tenant_id !== tenantId) || product.deletedAt) continue;
     const normalizedName = normalizeProductNameForDedup(product.Name ?? product.name);
     if (!normalizedName) continue;
     const matchingGroup = groups.find(group => {

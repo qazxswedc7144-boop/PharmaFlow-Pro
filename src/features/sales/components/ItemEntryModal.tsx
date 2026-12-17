@@ -471,9 +471,9 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         const topResults = uniqueResults.slice(0, 20);
         setLiveStockByProduct(stockMap);
         const visibleResults = mode === 'sale' && !isReturnMode
-          ? topResults.filter(product => (stockMap[product.id] ?? 0) > 0)
-          : topResults;
-        setFilteredProducts(visibleResults);
+          ? uniqueResults.filter(product => (stockMap[product.id] ?? 0) > 0)
+          : uniqueResults;
+        setFilteredProducts(visibleResults.slice(0, 20));
       } catch (searchError) {
         if (currentSearchRequestId !== searchRequestIdRef.current) return;
         console.warn('[ItemEntryModal] Failed to resolve autocomplete stock:', searchError);
