@@ -210,7 +210,7 @@ describe("POST /api/organization/users timeout and error handling", () => {
     expect(response.status).toBe(500);
     expect(body).toEqual({
       success: false,
-      error: "تعذر إنشاء المستخدم حالياً. يرججى المحاولة مرة أخرى."
+      error: "تعذر إنشاء المستخدم حالياً. يرجى المحاولة مرة أخرى."
     });
     expect(JSON.stringify(body)).not.toContain("prisma.user.create");
     expect(errorSpy).toHaveBeenCalledWith("[organization/users] Unexpected user creation error:", prismaError);
