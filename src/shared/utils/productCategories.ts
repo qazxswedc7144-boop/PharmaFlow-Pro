@@ -38,6 +38,9 @@ const readCategoryId = (category: ProductCategoryRecord): string | undefined => 
   return typeof id === 'string' && id.trim() ? id.trim() : undefined;
 };
 
+const readProductCategoryId = (product: ProductCategoryProduct): string | undefined =>
+  typeof product.categoryId === 'string' && product.categoryId.trim() ? product.categoryId.trim() : undefined;
+
 const readCategoryNames = (record: ProductCategoryRecord): string[] =>
   [record.categoryName, record.category, record.Category]
     .map(normalizeCategoryName)
@@ -115,7 +118,7 @@ export function resolveProductSelectedCategoryValue(
   product: ProductCategoryProduct,
   options: ProductCategoryOption[]
 ): string {
-  const categoryId = readCategoryId(product);
+  const categoryId = readProductCategoryId(product);
   if (categoryId) {
     const byId = options.find(option => option.categoryId === categoryId);
     if (byId) return byId.value;
@@ -149,7 +152,7 @@ export function matchesProductCategoryFilter(
   const selectedKey = categoryKey(selectedName);
   const selectedCategoryId = selectedRecord ? readCategoryId(selectedRecord) : undefined;
 
-  const productCategoryId = readCategoryId(product);
+  const productCategoryId = readProductCategoryId(product);
   if (productCategoryId && (productCategoryId === selected || (selectedCategoryId && productCategoryId === selectedCategoryId))) {
     return true;
   }
