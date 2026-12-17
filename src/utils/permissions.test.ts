@@ -195,3 +195,145 @@ describe("SaaS subscription display states", () => {
     expect(getSubscriptionDisplayState(input)).toBe(expected);
   });
 });
+
+
+import { readFileSync } from 'node:fs';
+import {
+  buildEffectivePermissionsUrl,
+  evaluateBranchAccessPolicy,
+  parseEffectivePermissionsResponse
+} from '@/features/organization/utils/branchSecurityPolicy';
+
+describe('Branch security policy diagnostic contract', () => {
+  const branches = [
+    { id: 'branch-a', name: 'الفرع الأول', isActive: true },
+    { id: 'branch-b', name: 'الفرع الثاني', isActive: true },
+    { id: 'branch-off', name: 'فرع متوقف', isActive: false }
+  ];
+  const activeUser = {
+    id: 'user-a',
+    isActive: true,
+    accountIsActive: true,
+    branchId: 'branch-a',
+    branchName: 'الفرع الأول'
+  };
+
+  it('builds an encoded branch-scoped effective-permissions URL only for a real tenant branch', () => {
+    expect(buildEffectivePermissionsUrl('user/1', 'branch &1', [
+      { id: 'branch &1', name: 'فرع حقيقي', isActive: true }
+    ])).toBe('/api/rbac/users/user%2F1/effective-permissions?branchId=branch%20%261');
+    expect(buildEffectivePermissionsUrl('user-a', '__EXTERNAL_BRANCH_TEST__', branches)).toBeNull();
+    expect(buildEffectivePermissionsUrl('user-a', 'unknown', branches)).toBeNull();
+  });
+
+  it('accepts the official server response and preserves an authoritative empty array', () => {
+    expect(parseEffectivePermissionsResponse({
+      success: true,
+      data: { effectivePermissions: ['sales.invoice.create', 'users.view'] }
+    })).toEqual(['sales.invoice.create', 'users.view']);
+    expect(parseEffectivePermissionsResponse({
+      success: true,
+      data: { effectivePermissions: [] }
+    })).toEqual([]);
+  });
+
+  it.each([
+    null,
+    'invalid',
+    [],
+    {},
+    { success: false, data: { effectivePermissions: ['users.view'] } },
+    { success: true, data: {} },
+    { success: true, data: { effectivePermissions: 'users.view' } },
+    { success: true, data: { effectivePermissions: ['users.view', 7] } },
+    { success: true, data: { effectivePermissions: ['users.view', ''] } }
+  ])('rejects malformed or unsuccessful effective-permissions payloads: %j', (payload) => {
+    expect(parseEffectivePermissionsResponse(payload)).toBeNull();
+  });
+
+  const evaluate = (overrides: Partial<Parameters<typeof evaluateBranchAccessPolicy>[0]> = {}) =>
+    evaluateBranchAccessPolicy({
+      user: activeUser,
+      targetBranchId: 'branch-a',
+      tenantBranches: branches,
+      actionKey: 'sales.invoice.create',
+      effectivePermissions: ['sales.invoice.create'],
+      ...overrides
+    });
+
+  it('denies missing and inactive users', () => {
+    expect(evaluate({ user: null }).allowed).toBe(false);
+    expect(evaluate({
+      user: { ...activeUser, isActive: false }
+    })).toMatchObject({ allowed: false });
+    expect(evaluate({
+      user: { ...activeUser, accountIsActive: false }
+    })).toMatchObject({ allowed: false });
+  });
+
+  it('fails closed when effective permissions are unavailable after network or HTTP failure', () => {
+    expect(evaluate({ effectivePermissions: null })).toMatchObject({ allowed: false });
+  });
+
+  it('treats an empty server permission array as an authoritative denial', () => {
+    expect(evaluate({ effectivePermissions: [] })).toMatchObject({ allowed: false });
+  });
+
+  it('does not allow wildcard permissions to bypass exact permission membership', () => {
+    expect(evaluate({ effectivePermissions: ['*'] })).toMatchObject({ allowed: false });
+  });
+
+  it('denies a cashier-like user requesting users.roles.manage inside their own branch', () => {
+    expect(evaluate({
+      actionKey: 'users.roles.manage',
+      effectivePermissions: ['sales.invoice.create', 'sales.pos.access']
+    })).toMatchObject({ allowed: false });
+  });
+
+  it('denies a user assigned to another branch even if the requested action appears in permissions', () => {
+    expect(evaluate({
+      targetBranchId: 'branch-b',
+      effectivePermissions: ['sales.invoice.create']
+    })).toMatchObject({ allowed: false });
+  });
+
+  it('denies unknown and synthetic external branches for every role', () => {
+    expect(evaluate({
+      user: { ...activeUser, role: 'TENANT_ADMIN' } as any,
+      targetBranchId: '__EXTERNAL_BRANCH_TEST__'
+    })).toMatchObject({ allowed: false });
+    expect(evaluate({
+      user: { ...activeUser, role: 'TENANT_ADMIN' } as any,
+      targetBranchId: 'not-a-tenant-branch'
+    })).toMatchObject({ allowed: false });
+  });
+
+  it('denies inactive target branches', () => {
+    expect(evaluate({
+      targetBranchId: 'branch-off',
+      user: { ...activeUser, branchId: 'branch-off' }
+    })).toMatchObject({ allowed: false });
+  });
+
+  it('allows only an active, in-scope user with the exact server-computed permission', () => {
+    expect(evaluate()).toMatchObject({ allowed: true });
+    expect(evaluate().reason).toContain('sales.invoice.create');
+    expect(evaluate().reason).toContain('الفرع الأول');
+  });
+
+  it('keeps the component free of mock branch data and simulated timers', () => {
+    const source = readFileSync(new URL('../features/organization/components/BranchSecurityManager.tsx', import.meta.url), 'utf8');
+    expect(source).not.toContain('فرع الأمل');
+    expect(source).not.toContain('فرع النور');
+    expect(source).not.toContain('branch-01');
+    expect(source).not.toContain('branch-02');
+    expect(source).not.toContain('setTimeout');
+    expect(source).toContain('/api/organization/branches');
+    expect(source).toContain('/api/organization/users');
+    expect(source).toContain('/api/rbac/users/:id/effective-permissions?branchId=');
+    expect(source).toContain('أداة محاكاة وتشخيص إرشادية فقط');
+    expect(source).toContain('simulationRequestSequenceRef');
+    expect(source).toContain('dataRequestSequenceRef');
+    expect(source).toContain('__EXTERNAL_BRANCH_TEST__');
+  });
+});
