@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw, ShieldCheck, Filter } from 'lucide-react';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
@@ -71,7 +72,7 @@ export const OrganizationAuditLog: React.FC<{ tenantId: string }> = ({ tenantId 
           <td className="p-3">{ACTION_LABELS[entry.action || ''] || entry.action || '—'}</td>
           <td className="p-3">{entry.entity || '—'} <span className="text-xs text-slate-400">{entry.entityId || ''}</span></td>
           <td className="p-3 font-mono text-xs">{entry.branchId || '—'}</td>
-          <td className="p-3 whitespace-nowrap">{entry.timestamp ? new Date(entry.timestamp).toLocaleString('ar') : '—'}</td>
+          <td className="p-3 whitespace-nowrap">{entry.timestamp ? formatDateTimeEN(entry.timestamp) : '—'}</td>
           <td className="p-3"><span className={entry.result === 'مرفوض' ? 'text-rose-700' : 'text-emerald-700'}>{entry.result}</span></td>
         </tr>)}</tbody>
       </table></div>}

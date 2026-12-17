@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useUI } from '@/contexts/AppContext';
@@ -106,7 +107,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
     '61-90 يوم': d.buckets.overdue60,
     '+90 يوم': d.buckets.overdue90,
     'الإجمالي': d.buckets.total,
-    'تاريخ أقدم فاتورة': d.oldestInvoiceDate ? new Date(d.oldestInvoiceDate).toLocaleDateString('ar-EG') : '-'
+    'تاريخ أقدم فاتورة': d.oldestInvoiceDate ? formatDateEN(d.oldestInvoiceDate) : '-'
   }));
 
   const getReportFileName = () => `تقرير_تعمير_${activeTab === 'CUSTOMER' ? 'العملاء' : 'الموردين'}`;
@@ -294,7 +295,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
                               </div>
                            </td>
                            <td className="px-6 py-4 text-center font-bold text-slate-500 whitespace-nowrap">
-                             {d.oldestInvoiceDate ? new Date(d.oldestInvoiceDate).toLocaleDateString('ar-EG') : '-'}
+                             {d.oldestInvoiceDate ? formatDateEN(d.oldestInvoiceDate) : '-'}
                            </td>
                            <td className="px-6 py-4 text-center font-black text-[#1E4D4D] whitespace-nowrap">
                              {d.buckets.total.toLocaleString()} <span className="text-[9px] opacity-30 font-normal">{currency}</span>

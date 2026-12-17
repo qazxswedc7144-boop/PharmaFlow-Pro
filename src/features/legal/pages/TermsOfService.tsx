@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import { ArrowRight, ShieldCheck, Scale, FileText, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Logo, BrandName } from '@/components/shared/Logo';
 
@@ -25,7 +26,7 @@ export default function TermsOfService() {
       <main className="max-w-4xl mx-auto px-4 py-12 md:py-16">
         <div className="text-center mb-16 space-y-4">
           <h1 className="text-4xl pr-2 md:text-5xl font-black text-[#1E4D4D] tracking-tight">شروط الخدمة</h1>
-          <p className="text-slate-500 font-bold text-lg">آخر تحديث: {new Date().toLocaleDateString('ar-SA')}</p>
+          <p className="text-slate-500 font-bold text-lg">آخر تحديث: {formatDateEN(new Date())}</p>
         </div>
 
         <div className="bg-white rounded-[32px] p-8 md:p-12 shadow-xl shadow-emerald-900/5 border border-slate-50 space-y-12">

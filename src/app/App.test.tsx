@@ -348,13 +348,15 @@ describe('ModuleBackButton restore contract', () => {
 
   it('uses all filtered invoices for direct PDF opening and keeps sharing separate', () => {
     expect(archiveSource).toContain("const pdfWindow = window.open('', '_blank');");
-    expect(archiveSource).toContain('const { columns, rows } = getArchiveExportPayload();');
-    expect(archiveSource).toContain('const file = await ExportService.createPDFFile(title, columns, rows, filename);');
+    expect(archiveSource).toContain('const { columns, rows, footerRow } = getArchiveExportPayload();');
+    expect(archiveSource).toContain('const file = await ExportService.createPDFFile(title, columns, rows, filename, { footerRow });');
     expect(archiveSource).toContain('const url = URL.createObjectURL(file);');
     expect(archiveSource).toContain('pdfWindow.opener = null;');
     expect(archiveSource).toContain('pdfWindow.location.href = url;');
     expect(archiveSource).toContain('window.setTimeout(() => URL.revokeObjectURL(url), 60000);');
     expect(archiveSource).toContain('const records = filteredInvoices.map(inv => {');
+    expect(archiveSource).toContain('const currencyTotals = new Map<string, number>();');
+    expect(archiveSource).toContain('return { columns, records, rows: pdfRows, footerRow };');
     expect(archiveSource).toContain('const paginatedInvoices = useMemo(() => {');
     const directOpen = archiveSource.slice(archiveSource.indexOf('const handleOpenArchivePdf'), archiveSource.indexOf('const handleShareArchivePdf'));
     expect(directOpen).not.toContain('sharePDFFile');

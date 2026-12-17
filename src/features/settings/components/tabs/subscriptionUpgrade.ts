@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import { UNIFIED_SUPPORT_NUMBER } from '@/features/saas/components/SubscriptionContactFooter';
 import type { SubscriptionPlanCode } from '@/services/saas/subscriptionEntitlementService';
 
@@ -28,7 +29,7 @@ export function formatSubscriptionEndDate(endDate: string | null | undefined): s
   if (!endDate) return 'غير محدد / مفتوح';
   const parsed = new Date(endDate);
   if (Number.isNaN(parsed.getTime())) return 'غير متاح';
-  return parsed.toLocaleDateString('ar-YE', { year: 'numeric', month: 'long', day: 'numeric' });
+  return formatDateEN(parsed);
 }
 
 export function calculateSubscriptionDaysRemaining(endDate: string | null | undefined, now = Date.now()): number | null {

@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { AuditRepository } from '@/database/repositories/AuditRepository';
@@ -220,7 +221,7 @@ const AuditHistoryModule: React.FC<AuditHistoryModuleProps> = ({
                             </div>
                             <div className="flex items-center gap-2 text-slate-400 font-bold">
                                <Clock size={10}/>
-                               <span className="text-[10px]">{new Date(log.Modified_At).toLocaleString('ar-SA')}</span>
+                               <span className="text-[10px]">{formatDateTimeEN(log.Modified_At)}</span>
                             </div>
                          </div>
                       </td>

@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAccounting, useUI } from '@/contexts/AppContext';
@@ -240,7 +241,7 @@ const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> =
                                    <h4 className="font-black text-[#1E4D4D] text-sm">فاتورة رقم #{sale.SaleID}</h4>
                                    <div className="flex items-center gap-2 mt-1">
                                       <Calendar size={10} className="text-slate-300" />
-                                      <span className="text-[10px] text-slate-400 font-bold">{new Date(sale.date).toLocaleDateString('ar-SA')}</span>
+                                      <span className="text-[10px] text-slate-400 font-bold">{formatDateEN(sale.date)}</span>
                                    </div>
                                 </div>
                              </div>

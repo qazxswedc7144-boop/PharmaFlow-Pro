@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { FinancialAuditEntry } from '@/types';
@@ -61,7 +62,7 @@ export const EncryptedAuditExportService = {
 
     const securityHash = await this.calculateLogHash(logs);
     const now = new Date();
-    const formattedDate = now.toLocaleString('ar-SA');
+    const formattedDate = formatDateTimeEN(now);
     const isoDate = now.toISOString().slice(0, 10);
     const filename = `PharmaFlow_Audit_Log_Encrypted_${isoDate}_${Math.floor(Math.random() * 1000)}`;
 

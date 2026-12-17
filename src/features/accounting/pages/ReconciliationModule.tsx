@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck, HelpCircle, Search, ShieldCheck } from 'lucide-react';
@@ -128,7 +129,7 @@ export const ReconciliationModule: React.FC<ReconciliationModuleProps> = ({ onNa
                 <div key={item.id} className="p-3 space-y-2">
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-mono font-bold text-slate-400">{item.id}</span>
-                    <span className="text-slate-500">{item.date ? new Date(item.date).toLocaleDateString('ar') : '—'}</span>
+                    <span className="text-slate-500">{item.date ? formatDateEN(item.date) : '—'}</span>
                   </div>
                   <h3 className="text-xs font-bold text-slate-800">{item.title}</h3>
                   <p className="text-[11px] text-slate-500">المصدر: {item.type === 'INVENTORY' ? 'حالة تصحيح المخزون' : 'تحويل بين الفروع'} · الحالة الأصلية: {item.sourceStatus}</p>

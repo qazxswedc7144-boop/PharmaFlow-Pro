@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
 import React, { useState, useMemo, useEffect } from 'react';
@@ -149,7 +150,7 @@ const InvoiceHistoryModule: React.FC<InvoiceHistoryModuleProps> = ({ onNavigate 
                       <div className="flex items-center gap-2">
                          <div className="w-8 h-8 bg-slate-50 rounded-xl flex items-center justify-center text-slate-400 shadow-inner"><Clock size={14}/></div>
                          <div>
-                            <p className="text-[10px] font-black text-slate-500">{new Date(entry.timestamp).toLocaleString('ar-SA')}</p>
+                            <p className="text-[10px] font-black text-slate-500">{formatDateTimeEN(entry.timestamp)}</p>
                          </div>
                       </div>
                    </div>

@@ -21,6 +21,7 @@ import {
 import { ExportService } from '@/services/data/exportService';
 import { FixedSizeList as List } from 'react-window';
 import type { ArchiveDateFilter } from '@/features/sales/utils/archiveDateFilters';
+import { formatDateEN } from '@/utils/dateFormat';
 import {
   getArchiveDateValue,
   getCurrentYearArchiveRange,
@@ -116,7 +117,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
 
   const formatArchiveDate = (value: unknown): string => {
     const dateKey = toArchiveDateKey(value);
-    return dateKey ? new Date(`${dateKey}T00:00:00`).toLocaleDateString('ar-SA') : '—';
+    return dateKey ? formatDateEN(dateKey) : '—';
   };
 
   const openDatePicker = () => {
@@ -449,16 +450,33 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         'طريقة الدفع': paymentMethod
       };
     });
-    return { columns, records, rows: records.map(record => columns.map(column => (record as Record<string, unknown>)[column])) };
+    const currencyTotals = new Map<string, number>();
+    filteredInvoices.forEach(inv => {
+      const code = String(inv.currencyCode || inv.currency_code || inv.CurrencyCode || inv.currency || inv.Currency || 'N/A').toUpperCase();
+      currencyTotals.set(code, (currencyTotals.get(code) || 0) + getInvoiceTotal(inv));
+    });
+    const formatAmount = (amount: number, code: string) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${code}`;
+    const pdfRows = records.map((record, index) => {
+      const inv = filteredInvoices[index];
+      const code = String(inv?.currencyCode || inv?.currency_code || inv?.CurrencyCode || inv?.currency || inv?.Currency || 'N/A').toUpperCase();
+      return columns.map(column => column === 'المبلغ'
+        ? formatAmount(Number((record as Record<string, unknown>)['المبلغ'] || 0), code)
+        : (record as Record<string, unknown>)[column]);
+    });
+    const amountColumn = columns.indexOf('المبلغ');
+    const footerRow = columns.map((_, index) => index === 0 ? 'الإجمالي حسب العملة' : index === amountColumn
+      ? Array.from(currencyTotals.entries()).map(([code, total]) => formatAmount(total, code)).join(' | ')
+      : '');
+    return { columns, records, rows: pdfRows, footerRow };
   };
 
   const handleOpenArchivePdf = async () => {
     const pdfWindow = window.open('', '_blank');
     try {
-      const { columns, rows } = getArchiveExportPayload();
+      const { columns, rows, footerRow } = getArchiveExportPayload();
       const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
       const filename = lockedScope === 'SALE' ? 'sales-archive.pdf' : 'purchases-archive.pdf';
-      const file = await ExportService.createPDFFile(title, columns, rows, filename);
+      const file = await ExportService.createPDFFile(title, columns, rows, filename, { footerRow });
       const url = URL.createObjectURL(file);
       if (pdfWindow) {
         pdfWindow.opener = null;
@@ -494,10 +512,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   };
 
   const handlePrintArchive = async () => {
-    const { columns, rows } = getArchiveExportPayload();
+    const { columns, rows, footerRow } = getArchiveExportPayload();
     const title = lockedScope === 'SALE' ? 'أرشيف فواتير المبيعات' : 'أرشيف فواتير المشتريات';
     const filename = lockedScope === 'SALE' ? 'sales-archive-print' : 'purchases-archive-print';
-    await ExportService.exportToPDFFile(title, columns, rows, filename);
+    await ExportService.exportToPDFFile(title, columns, rows, filename, { footerRow });
   };
 
   const handleExportArchiveCsv = async () => {
@@ -1207,7 +1225,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                                <div className="w-8 h-8 bg-emerald-50 text-emerald-600 rounded-lg flex items-center justify-center"><Banknote size={14}/></div>
                                <div>
                                   <p className="font-black text-[#1E4D4D] text-xs">سند مالي رقم #{s.voucherId}</p>
-                                  <p className="text-[9px] font-bold text-slate-400 flex items-center gap-1"><Clock size={8}/> {new Date(s.date).toLocaleDateString('ar-SA')}</p>
+                                  <p className="text-[9px] font-bold text-slate-400 flex items-center gap-1"><Clock size={8}/> {formatDateEN(s.date)}</p>
                                </div>
                             </div>
                             <span className="font-black text-emerald-600 text-sm">{s.amount.toLocaleString()}</span>

@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { FileDown, RefreshCw, Trash2, Calendar, FileText } from 'lucide-react';
@@ -23,10 +24,7 @@ export const DraftRecoveryDialog: React.FC<DraftRecoveryDialogProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const dateStr = new Date(updatedAt).toLocaleString('ar-EG', {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  });
+  const dateStr = formatDateTimeEN(updatedAt);
 
   return (
     <AnimatePresence>

@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { db } from '@/core/db';
@@ -204,7 +205,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
         </tr></thead>
         <tbody>{filteredData.map((m, index) => (
           <tr key={m.id || `${m.ref}-${index}`} className="break-inside-avoid">
-            <td className="border border-slate-300 p-1">{new Date(m.date).toLocaleDateString("ar-EG")}</td>
+            <td className="border border-slate-300 p-1">{formatDateEN(m.date)}</td>
             <td className="border border-slate-300 p-1">{m.type}</td>
             <td className="border border-slate-300 p-1">{m.itemName}</td>
             <td className="border border-slate-300 p-1">{m.qty} {m.unit}</td>
@@ -248,7 +249,7 @@ const ItemMovementDetailsReport: React.FC<{ onNavigate?: (view: any) => void }> 
                   className="flex items-center text-right text-[11px] sm:text-xs px-2 sm:px-4 md:px-6 py-3 hover:bg-slate-50/80 transition-colors border-b border-slate-50"
                 >
                   <div className="w-2/12 min-w-0 font-bold text-slate-500 whitespace-nowrap">
-                    {new Date(m.date).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' })}
+                    {formatDateEN(m.date)}
                   </div>
                   <div className="w-2/12 min-w-0">
                     <div className="flex items-center gap-2">

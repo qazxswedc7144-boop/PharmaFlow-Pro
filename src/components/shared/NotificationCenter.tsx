@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import React, { useState, useEffect, useCallback } from 'react';
 import { db, getCurrentUserSession } from '@/core/db';
 import { alertBotService } from '@features/ai/services/alertBotService';
@@ -92,7 +93,7 @@ const NotificationCenter: React.FC = () => {
       if (diff < 60000) return 'الآن';
       if (diff < 3600000) return `منذ ${Math.floor(diff / 60000)} دقيقة`;
       if (diff < 86400000) return `منذ ${Math.floor(diff / 3600000)} ساعة`;
-      return new Date(timestamp).toLocaleDateString('ar-SA', { month: 'short', day: 'numeric' });
+      return formatDateEN(timestamp);
     } catch {
       return '';
     }

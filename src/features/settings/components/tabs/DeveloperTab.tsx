@@ -1,3 +1,4 @@
+import { formatDateTimeEN } from '@/utils/dateFormat';
 import { useEffect, useState } from 'react';
 import { AlertCircle, Check, Code, Copy, RefreshCw } from 'lucide-react';
 import { SettingsCard, SettingToggle } from '../shared/SettingsUI';
@@ -106,7 +107,7 @@ export default function DeveloperTab() {
               <article key={entry.id} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    {Number.isNaN(Date.parse(entry.timestamp)) ? entry.timestamp : new Date(entry.timestamp).toLocaleString('ar')}
+                    {Number.isNaN(Date.parse(entry.timestamp)) ? entry.timestamp : formatDateTimeEN(entry.timestamp, String(entry.timestamp))}
                   </div>
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
                     <span>{entry.operation}</span>

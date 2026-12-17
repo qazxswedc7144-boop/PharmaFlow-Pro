@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import React, { useState, useEffect } from 'react';
 import { 
   X, Box, TrendingUp, ArrowDownLeft, ArrowUpRight, 
@@ -314,7 +315,7 @@ export const ProductDrillDownModal: React.FC<ProductDrillDownModalProps> = ({
                       <tbody className="divide-y divide-slate-50 text-xs font-bold text-slate-600">
                         {data.suppliers.map((s, idx) => (
                           <tr key={`sup-${s.invoiceId}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
-                            <td className="px-4 py-3 text-slate-400">{s.date ? new Date(s.date).toLocaleDateString() : '---'}</td>
+                            <td className="px-4 py-3 text-slate-400">{s.date ? formatDateEN(s.date) : '---'}</td>
                             <td className="px-4 py-3 font-black text-[#1E4D4D]">{s.supplierName}</td>
                             <td className="px-4 py-3">
                               <button
@@ -375,7 +376,7 @@ export const ProductDrillDownModal: React.FC<ProductDrillDownModalProps> = ({
                       <tbody className="divide-y divide-slate-50 text-xs font-bold text-slate-600">
                         {data.customers.map((c, idx) => (
                           <tr key={`cust-${c.invoiceId}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
-                            <td className="px-4 py-3 text-slate-400">{c.date ? new Date(c.date).toLocaleDateString() : '---'}</td>
+                            <td className="px-4 py-3 text-slate-400">{c.date ? formatDateEN(c.date) : '---'}</td>
                             <td className="px-4 py-3 font-black text-[#1E4D4D]">{c.customerName}</td>
                             <td className="px-4 py-3">
                               <button

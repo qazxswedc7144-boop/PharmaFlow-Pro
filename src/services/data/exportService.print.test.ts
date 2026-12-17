@@ -18,6 +18,7 @@ vi.mock("@/core/db", () => ({
 import { db } from "@/core/db";
 import { ExportService, buildReportPrintHtml } from "./exportService";
 import html2canvas from "html2canvas";
+import { formatDateEN, formatDateTimeEN } from "@/utils/dateFormat";
 const countPdfPagesFromBytes = (bytes: Uint8Array): number => {
   const source = new TextDecoder("latin1").decode(bytes);
   return (source.match(/\/Type\s*\/Page\b/g) || []).length;
@@ -95,6 +96,17 @@ describe("report print document", () => {
     expect(html).toContain('colspan="2"');
     expect(html).toContain("<thead>");
   });
+  it('escapes optional pharmacy metadata and prints a footer row in the HTML report', async () => {
+    vi.mocked(db.getSetting).mockResolvedValue({ pharmacyName: 'Default Pharmacy' } as any);
+    const html = await buildReportPrintHtml('Report', ['Name', 'Amount'], [['Item', 10]], 'report', {
+      pharmacyName: '<Trusted Pharmacy>', printedAt: '2026/12/17 10:15', footerRow: ['Total', '10']
+    });
+    expect(html).toContain('&lt;Trusted Pharmacy&gt;');
+    expect(html).toContain('2026/12/17 10:15');
+    expect(html).toContain('<tfoot><tr>');
+    expect(html).toContain('<td>Total</td><td>10</td>');
+  });
+
 });
 
 function stubDownloadEnvironment() {
@@ -258,4 +270,23 @@ describe("real PDF file generation and sharing", () => {
     expect(expired).toEqual({ status: "downloaded", reason: "USER_ACTIVATION_EXPIRED" });
     expect(click).toHaveBeenCalledTimes(1);
   });
+  it('formats dates in English using strict calendar validation', () => {
+    expect(formatDateEN('2024-02-29')).toBe('2024/02/29');
+    expect(formatDateEN('2025-02-29')).toBe('—');
+    expect(formatDateTimeEN(new Date(2026, 11, 17, 9, 5))).toBe('2026/12/17 09:05');
+  });
+
+  it('renders the archive footer row on the final actual PDF page only', async () => {
+    stubPdfDomEnvironment();
+    vi.mocked(html2canvas).mockClear();
+    const rows = Array.from({ length: 29 }, (_, index) => [`row-${index + 1}`]);
+    await ExportService.createPDFFile('Archive', ['Name'], rows, 'archive-footer', { footerRow: ['TOTAL'] });
+    const renderedPages = vi.mocked(html2canvas).mock.calls.map(([element]) => (element as any).innerHTML as string);
+    expect(renderedPages.length).toBe(3);
+    expect(renderedPages.filter(html => html.includes('<tfoot>'))).toHaveLength(1);
+    expect(renderedPages[renderedPages.length - 1]).toContain('<tfoot>');
+    expect(renderedPages[0]).not.toContain('<tfoot>');
+    expect(renderedPages[1]).not.toContain('<tfoot>');
+  });
+
 });

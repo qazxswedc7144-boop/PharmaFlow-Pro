@@ -1,3 +1,4 @@
+import { formatDateEN } from '@/utils/dateFormat';
 import React, { useState, useCallback, useEffect } from 'react';
 import { testSuite } from '@/services/system/TestSuiteService';
 import { integrityVerifier } from '@/services/integrity/integrityVerifier';
@@ -851,7 +852,7 @@ const SystemHealthModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNav
                           {file.filename}
                         </p>
                         <p className="text-[9px] text-slate-400 font-extrabold mt-0.5">
-                          {file.sizeInKB} KB | {new Date(file.createdAt).toLocaleDateString()}
+                          {file.sizeInKB} KB | {formatDateEN(file.createdAt)}
                         </p>
                       </div>
 
@@ -955,7 +956,7 @@ const SystemHealthModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNav
                                 {bc.filename}
                               </p>
                               <p className="text-[8.5px] text-slate-400 font-extrabold mt-0.5">
-                                {bc.size ? (bc.size / 1024).toFixed(1) : '0'} KB | {bc.createdAt && bc.createdAt.seconds ? new Date(bc.createdAt.seconds * 1000).toLocaleDateString() : 'Unknown'}
+                                {bc.size ? (bc.size / 1024).toFixed(1) : '0'} KB | {bc.createdAt && bc.createdAt.seconds ? formatDateEN(bc.createdAt.seconds * 1000) : 'Unknown'}
                               </p>
                             </div>
                             <button 
