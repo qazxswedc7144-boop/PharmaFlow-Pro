@@ -431,19 +431,19 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
               <ScanBarcode size={18} />
             </button>
           </div>
-          <div className="relative w-[41%] min-w-[128px] max-w-[13rem] shrink-0">
+          <div className="relative w-[44%] min-w-[136px] max-w-[13.5rem] shrink-0">
             <select
               aria-label="تصفية حسب التصنيف"
               value={selectedCategoryId}
               onChange={e => setSelectedCategoryId(e.target.value)}
-              className="h-11 sm:h-12 w-full appearance-none rounded-xl border border-emerald-200 bg-emerald-50 pr-2.5 pl-6 text-[11px] leading-tight font-black text-[#1E4D4D] outline-none focus:border-[#1E4D4D]"
+              className="h-11 sm:h-12 w-full appearance-none rounded-xl border border-emerald-200 bg-emerald-50 pr-2 pl-5 text-[9.5px] sm:text-xs leading-tight font-bold text-[#1E4D4D] outline-none focus:border-[#1E4D4D]"
             >
               <option value="ALL">جميع التصنيفات</option>
               {categoryOptions.map(option => (
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
-            <ChevronDown size={14} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[#1E4D4D]" />
+            <ChevronDown size={13} className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[#1E4D4D]" />
           </div>
           </div>
           <div className="grid grid-cols-3 gap-2 sm:gap-3 flex-1 w-full lg:w-auto min-w-0">

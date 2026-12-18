@@ -203,29 +203,39 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
 
       {searchOpen && <div className="shrink-0 border-b border-slate-200 bg-white p-2"><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="ابحث في الحركات..." className="h-11 w-full rounded-xl border border-emerald-200 bg-slate-50 px-3 text-sm font-bold outline-none focus:border-[#1E4D4D]" /></div>}
 
-      <main className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
+      <main className="min-h-0 flex-1 overflow-auto p-0 sm:p-4">
         {loading && <div className="rounded-xl bg-white p-6 text-center text-sm font-bold text-slate-500">جارٍ تحميل بطاقة الصنف...</div>}
         {!loading && loadError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">تعذر تحميل بيانات الصنف: {loadError}</div>}
         {!loading && !loadError && trace && (
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="w-full">
-              <table className="w-full table-fixed border-collapse text-right text-[10px] sm:text-xs">
-                <thead className="sticky top-0 z-10 bg-[#1E4D4D] text-white"><tr>
-                  {['البيان', 'التاريخ', 'الاسم', 'وارد', 'منصرف', 'رصيد'].map((heading, index) => <th key={heading} className={`sticky top-0 px-1 py-2 text-[9px] leading-tight font-black break-words ${index >= 3 ? 'text-center tabular-nums' : 'text-right'}`}>{heading}</th>)}
-                </tr></thead>
-                <tbody className="divide-y divide-slate-100">
-                  {visibleRows.map(row => <tr key={row.id} className="hover:bg-slate-50">
-                    <td className="px-1 py-2 text-[10px] leading-tight font-bold break-words text-[#1E4D4D]">{row.typeLabel}</td>
-                    <td className="px-1 py-2 text-[9px] leading-tight font-semibold tabular-nums text-slate-500 break-words">{row.dateFormatted}</td>
-                    <td className="max-w-0 px-1 py-2 text-[10px] leading-tight font-semibold break-words">{row.partyDisplay || '—'}</td>
-                    <td className="px-1 py-2 text-center text-[10px] sm:text-xs font-black tabular-nums text-emerald-600">{row.inQty || '—'}</td>
-                    <td className="px-1 py-2 text-center text-[10px] sm:text-xs font-black tabular-nums text-red-600">{row.outQty || '—'}</td>
-                    <td className={`px-1 py-2 text-center text-[10px] sm:text-xs font-black tabular-nums ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
-                  </tr>)}
-                </tbody>
-              </table>
-            </div>
-            {visibleRows.length === 0 && <div className="p-8 text-center text-sm font-bold text-slate-400">لا توجد حركات مسجلة لهذا الصنف</div>}
+          <div className="w-full">
+            <table className="w-full table-fixed border-collapse bg-white text-right text-[9.5px] sm:text-xs">
+              <colgroup>
+                <col style={{ width: '15%' }} />
+                <col style={{ width: '20%' }} />
+                <col style={{ width: '25%' }} />
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '13%' }} />
+              </colgroup>
+              <thead className="sticky top-0 z-10 border-b border-slate-200 bg-white text-slate-600">
+                <tr>
+                  {['البيان', 'التاريخ', 'الاسم', 'وارد', 'منصرف', 'رصيد'].map((heading, index) => (
+                    <th key={heading} className={`px-1 py-2 text-[9px] sm:text-xs leading-none font-bold whitespace-nowrap ${index >= 3 ? 'text-center tabular-nums' : 'text-right'}`}>{heading}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="bg-white divide-y divide-slate-100">
+                {visibleRows.map(row => <tr key={row.id}>
+                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-bold break-words text-[#1E4D4D]">{row.typeLabel}</td>
+                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold tabular-nums text-slate-500 break-words">{row.dateFormatted}</td>
+                  <td className="max-w-0 px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold break-words">{row.partyDisplay || '—'}</td>
+                  <td className="px-1 py-2 text-center text-[9.5px] sm:text-xs font-black tabular-nums text-emerald-600">{row.inQty || '—'}</td>
+                  <td className="px-1 py-2 text-center text-[9.5px] sm:text-xs font-black tabular-nums text-red-600">{row.outQty || '—'}</td>
+                  <td className={`px-1 py-2 text-center text-[9.5px] sm:text-xs font-black tabular-nums ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
+                </tr>)}
+              </tbody>
+            </table>
+            {visibleRows.length === 0 && <p className="py-14 text-center text-xs sm:text-sm font-bold text-slate-400">لا توجد حركات مسجلة لهذا الصنف</p>}
           </div>
         )}
       </main>
