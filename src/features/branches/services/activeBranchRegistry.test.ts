@@ -1,11 +1,16 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { ensureActiveBranchRegistered, validateActiveBranchRecord } from './activeBranchRegistry';
 import { BranchService } from './BranchService';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('active branch registration', () => {
   const expected = { tenantId: 'tenant-a', branchId: 'branch-a' };
