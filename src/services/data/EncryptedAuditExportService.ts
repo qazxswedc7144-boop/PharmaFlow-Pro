@@ -52,17 +52,18 @@ export const EncryptedAuditExportService = {
    */
   async calculateLogHash(logs: any[], reportTitle = '', exportedAt = ''): Promise<string> {
     if (!globalThis.crypto?.subtle?.digest) throw new Error('SHA-256 غير متاح؛ أُلغي التصدير دون إنشاء بصمة بديلة.');
-    const fields = ['id','Log_ID','Table_Name','Record_ID','Column_Name','Change_Type','Old_Value','New_Value','Modified_By','Modified_At','tenantId','branchId','timestamp','action','module','transactionUuid','userId','userEmail','beforeValues','afterValues','user_id','target_type','target_id','status','actor','details','Device_Info','Created_At','Last_Updated','branchName','device','Created_By','userId'];
     const canonicalize = (value: any): any => {
+      if (value instanceof Date) return value.toISOString();
       if (Array.isArray(value)) return value.map(canonicalize);
-      if (value && typeof value === 'object') return Object.keys(value).sort().reduce((out: any, key) => { out[key] = canonicalize(value[key]); return out; }, {});
+      if (value && typeof value === 'object') return Object.keys(value).sort().reduce((out: any, key) => {
+        if (value[key] !== undefined) out[key] = canonicalize(value[key]);
+        return out;
+      }, {});
       return value;
     };
-    const payload = { reportTitle, exportedAt, logs: logs.map(log => fields.reduce((out: any, key) => {
-      if (log && Object.prototype.hasOwnProperty.call(log, key)) out[key] = log[key]; return out;
-    }, {})) };
+    const payload = canonicalize({ reportTitle, exportedAt, logs });
     try {
-      const bytes = new TextEncoder().encode(JSON.stringify(canonicalize(payload)));
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
       const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
     } catch { throw new Error('فشل حساب بصمة SHA-256؛ أُلغي التصدير ولم تُنشأ بصمة غير موثوقة.'); }
@@ -89,7 +90,9 @@ export const EncryptedAuditExportService = {
     const securityHash = await this.calculateLogHash(logs, reportTitle, exportedAt);
     const formattedDate = formatDateTimeEN(now);
     const isoDate = now.toISOString().slice(0, 10);
-    const filename = `PharmaFlow_Audit_Log_Encrypted_${isoDate}_${Math.floor(Math.random() * 1000)}`;
+    const filenameNonce = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(filenameNonce);
+    const filename = `PharmaFlow_Audit_Log_Encrypted_${isoDate}_${filenameNonce[0].toString(16)}`;
 
     // 1. إعداد خيارات التشفير في jsPDF
     const pdfOptions: any = {

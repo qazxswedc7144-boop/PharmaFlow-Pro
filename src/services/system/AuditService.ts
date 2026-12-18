@@ -72,7 +72,7 @@ export const AuditService = {
           Record_ID: item.Record_ID || item.transactionUuid || '', Column_Name: item.Column_Name || item.action || '',
           Old_Value: item.Old_Value || item.beforeValues || '', New_Value: item.New_Value || item.afterValues || '',
           Modified_By: item.Modified_By || item.userEmail || 'غير متوفر', Modified_At: timestamp,
-          tenantId: item.tenantId, branchId: item.branchId || ''
+          tenantId: item.tenantId || item.tenant_id || item.Tenant_ID, branchId: item.branchId || item.branch_id || item.Branch_ID || ''
         } as AdvancedAuditLogEntry;
       }).filter((item: any): item is AdvancedAuditLogEntry => {
         if (!item || item.tenantId !== session.tenantId || (session.branchId && item.branchId !== session.branchId)) return false;
