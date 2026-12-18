@@ -56,8 +56,8 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
     try {
       const timeRangeLabel = timeRange === 'TODAY' ? 'اليوم' : timeRange === 'WEEK' ? 'الأسبوع الحالي' : timeRange === 'MONTH' ? 'الشهر الحالي' : 'كافة السجلات';
       setErrorMessage('');
-      const email = String(currentUser?.User_Email || currentUser?.email || '').trim();
-      const username = String(currentUser?.username || currentUser?.User_Name || currentUser?.name || '').trim();
+      const email = String(currentUser?.User_Email || (currentUser as any)?.email || '').trim();
+      const username = String((currentUser as any)?.username || currentUser?.User_Name || (currentUser as any)?.name || '').trim();
       const exportedBy = !email || email.toLowerCase().endsWith('@local.host') ? (username || 'غير متوفر') : email;
       const result = await EncryptedAuditExportService.exportEncryptedAuditPDF({
         logs: filteredLogs,

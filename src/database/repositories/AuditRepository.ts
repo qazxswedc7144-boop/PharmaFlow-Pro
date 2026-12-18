@@ -65,7 +65,7 @@ export const AuditRepository = {
       id: db.generateId('AUD'), Log_ID: db.generateId('AUD-MAN'), Table_Name: module, Record_ID: recordId,
       Column_Name: action, Old_Value: before == null ? '' : typeof before === 'string' ? before : JSON.stringify(before),
       New_Value: after == null ? '' : typeof after === 'string' ? after : JSON.stringify(after),
-      Change_Type: normalizeAuditChangeType(action), Modified_By: user?.User_Email || user?.email || 'غير متوفر',
+      Change_Type: normalizeAuditChangeType(action) as FinancialAuditEntry['Change_Type'], Modified_By: user?.User_Email || user?.email || 'غير متوفر',
       Modified_At: now, Created_At: now, Last_Updated: now,
       Device_Info: typeof navigator !== 'undefined' ? navigator.userAgent : 'Server',
       System_Flags: 'MANUAL_MODULE_LOG', tenantId: session.tenantId, branchId: session.branchId

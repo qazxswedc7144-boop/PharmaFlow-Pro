@@ -37,7 +37,7 @@ describe('Stage 2 audit security and export regression', () => {
     expect(written.tenantId).toBe('tenant-A');
     expect(written.branchId).toBe('branch-A');
     expect(rows).toHaveLength(1);
-    expect(rows[0].Change_Type).toBe('ADD');
+    expect(rows[0]?.Change_Type).toBe('ADD');
   });
 
   it('isolates tenant and branch data and fails closed without an authenticated tenant', async () => {
@@ -53,7 +53,7 @@ describe('Stage 2 audit security and export regression', () => {
     expect(await AuditService.getAll()).toEqual([]);
     vi.mocked(TokenProvider.getCurrentSession).mockReturnValue(validSession('tenant-B', 'branch-A') as any);
     expect((await AuditRepository.getAll()).map(row => row.Log_ID)).toEqual(['b']);
-    expect((await AuditService.getAll()).map(row => row.Log_ID)).toEqual(['b']);
+    expect((await AuditService.getAll()).map(row => row.id)).toEqual(['b']);
   });
 
   it.each([['CREATE','ADD'],['ADD','ADD'],['EDIT','UPDATE'],['UPDATE','UPDATE'],['DELETE','DELETE']] as const)(

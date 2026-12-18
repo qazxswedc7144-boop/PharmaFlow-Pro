@@ -92,7 +92,7 @@ export const EncryptedAuditExportService = {
     const isoDate = now.toISOString().slice(0, 10);
     const filenameNonce = new Uint32Array(1);
     globalThis.crypto.getRandomValues(filenameNonce);
-    const filename = `PharmaFlow_Audit_Log_Encrypted_${isoDate}_${filenameNonce[0].toString(16)}`;
+    const filename = `PharmaFlow_Audit_Log_Encrypted_${isoDate}_${(filenameNonce[0] ?? 0).toString(16)}`;
 
     // 1. إعداد خيارات التشفير في jsPDF
     const pdfOptions: any = {
