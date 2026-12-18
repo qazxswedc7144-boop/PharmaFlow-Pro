@@ -66,10 +66,31 @@ export interface ProductTraceabilitySummary {
   reconciliation: ProductReconciliationAudit;
 }
 
-function getTrustedTraceabilityScope() {
+export type TraceabilityScope = { tenantId: string; branchId: string };
+
+const normalizeTraceabilityId = (value: unknown): string | null => {
+  if (value === undefined || value === null) return null;
+  const normalized = String(value).trim();
+  return normalized || null;
+};
+
+const resolveConsistentTraceabilityId = (values: unknown[]): string | null => {
+  const populated = values
+    .map(normalizeTraceabilityId)
+    .filter((value): value is string => value !== null);
+  if (populated.length === 0) return null;
+  const unique = new Set(populated);
+  return unique.size === 1 ? (populated[0] ?? null) : null;
+};
+
+function getTrustedTraceabilityScope(): TraceabilityScope {
   const session = TokenProvider.getCurrentSession();
-  const tenantId = session.tenantId || session.user?.tenantId || session.user?.tenant_id;
-  const branchId = session.branchId || session.user?.branchId || session.user?.branch_id;
+  const tenantId = resolveConsistentTraceabilityId([
+    session.tenantId, session.user?.tenantId, session.user?.tenant_id
+  ]);
+  const branchId = resolveConsistentTraceabilityId([
+    session.branchId, session.user?.branchId, session.user?.branch_id
+  ]);
   if (!session.isAuthenticated || !tenantId || !branchId ||
       ['TEN-DEV-001', 'tenant_default', 'default', 'default-tenant'].includes(tenantId) ||
       ['BR-MAIN', 'branch_default'].includes(branchId)) {
@@ -77,10 +98,43 @@ function getTrustedTraceabilityScope() {
   }
   return { tenantId, branchId };
 }
-const inTraceScope = (record: any, scope: { tenantId: string; branchId: string }) =>
+const inTraceScope = (record: any, scope: TraceabilityScope) =>
   (record?.tenantId || record?.tenant_id) === scope.tenantId &&
   (record?.branchId || record?.branch_id) === scope.branchId;
 const notDeletedTraceRecord = (record: any) => !record?.isDeleted && !record?.deletedAt && !record?.deleted_at;
+
+const resolveLayerAliases = (record: any, aliases: string[]) =>
+  resolveConsistentTraceabilityId(aliases.map(alias => record?.[alias]));
+
+export function isScopedProductInventoryLayer(
+  layer: any,
+  productId: string,
+  scope: TraceabilityScope
+): boolean {
+  if (!layer || !notDeletedTraceRecord(layer)) return false;
+
+  const tenantId = resolveLayerAliases(layer, ['tenantId', 'tenant_id']);
+  const branchId = resolveLayerAliases(layer, ['branchId', 'branch_id']);
+  const layerProductId = resolveLayerAliases(layer, ['productId', 'product_id', 'item_id']);
+
+  return tenantId === normalizeTraceabilityId(scope.tenantId) &&
+    branchId === normalizeTraceabilityId(scope.branchId) &&
+    layerProductId === normalizeTraceabilityId(productId);
+}
+
+/**
+ * inventory_layers has no product_id index in the active Dexie schema.
+ * This intentionally scans the object store and filters in memory; read errors
+ * are allowed to propagate so an unavailable database is never reported as empty stock.
+ */
+export async function readScopedProductInventoryLayers(
+  table: { toArray: () => Promise<any[]> },
+  productId: string,
+  scope: TraceabilityScope
+): Promise<any[]> {
+  const layers = await table.toArray();
+  return layers.filter(layer => isScopedProductInventoryLayer(layer, productId, scope));
+}
 
 export class ProductTraceabilityService {
   /**
@@ -106,7 +160,7 @@ export class ProductTraceabilityService {
       db.invoices.toArray(), db.sales.toArray(), db.purchases.toArray(),
       db.suppliers.toArray(), db.customers.toArray(),
       db.inventoryTransactions.where('productId').equals(productId).toArray(),
-      db.inventory_layers.where('product_id').equals(productId).toArray(),
+      readScopedProductInventoryLayers(db.inventory_layers, productId, scope),
       db.warehouseStock.where('productId').equals(productId).toArray()
     ]);
     const allInvoices = rawInvoices.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
@@ -115,7 +169,7 @@ export class ProductTraceabilityService {
     const suppliers = rawSuppliers.filter((r: any) => (r.tenantId || r.tenant_id) === scope.tenantId);
     const customers = rawCustomers.filter((r: any) => (r.tenantId || r.tenant_id) === scope.tenantId);
     const inventoryTransactions = rawTransactions.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
-    const inventoryLayers = rawLayers.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
+    const inventoryLayers = rawLayers;
     const branchStocks = rawWarehouseStocks.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
     currentStock = branchStocks.reduce((sum: number, stock: any) => sum + Number(stock.quantity ?? stock.Quantity ?? stock.stock ?? 0), 0);
 

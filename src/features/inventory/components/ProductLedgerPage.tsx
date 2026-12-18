@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Search, FileDown, MoreVertical, Plus, X, Save } from 'lucide-react';
+import { ArrowLeft, Search, MoreVertical, Plus, X, Save } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { Product } from '@/types';
 import { ProductTraceabilityService } from '../services/ProductTraceabilityService';
 import type { ProductTraceabilitySummary } from '../services/ProductTraceabilityService';
@@ -57,6 +58,15 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!panel) return;
+    const handlePanelKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving && !submittingAdjustment) setPanel(null);
+    };
+    document.addEventListener('keydown', handlePanelKeyDown);
+    return () => document.removeEventListener('keydown', handlePanelKeyDown);
+  }, [panel, saving, submittingAdjustment]);
 
   const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, products), [categories, products]);
 
@@ -173,7 +183,13 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <button type="button" onClick={() => setSearchOpen(v => !v)} aria-label="بحث" className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10"><Search size={19} /></button>
-          <button type="button" onClick={exportPdf} aria-label="تصدير PDF" disabled={!trace} className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10 disabled:opacity-40"><FileDown size={19} /></button>
+          <button type="button" onClick={exportPdf} aria-label="تصدير PDF" title="تصدير PDF" disabled={!trace} className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10 disabled:opacity-40"><svg viewBox="0 0 40 40" className="h-9 w-9" direction="ltr" aria-hidden="true" focusable="false">
+            <circle cx="20" cy="20" r="18.2" fill="#FFFFFF" stroke="#DC2626" strokeWidth="1.6" />
+            <path d="M13.5 9.5h8.5l4.5 4.5v16.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" fill="#DC2626" />
+            <path d="M22 9.5v4.5h4.5z" fill="#FCA5A5" />
+            <rect x="11.5" y="19.5" width="17" height="7.5" rx="1.5" fill="#FFFFFF" />
+            <text x="20" y="25.2" textAnchor="middle" fill="#DC2626" fontSize="6.2" fontWeight="900" fontFamily="sans-serif">PDF</text>
+          </svg></button>
           <div className="relative" ref={menuRef}>
             <button type="button" onClick={() => setMenuOpen(v => !v)} aria-label="المزيد" className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10"><MoreVertical size={20} /></button>
             {menuOpen && <div className="absolute left-0 top-12 z-20 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-right text-xs font-bold text-slate-700 shadow-xl">
@@ -219,9 +235,49 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
         <button type="button" onClick={() => setPanel('adjust')} aria-label="تسوية مخزنية" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white text-[#1E4D4D]"><Plus size={22} /></button>
       </footer>
 
-      {panel && <div className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/50 p-2 sm:items-center">
-        <div className="max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl" dir="rtl">
-          <div className="mb-4 flex items-center justify-between"><h2 className="text-base font-black text-[#1E4D4D]">{panel === 'edit' ? 'تعديل بيانات الصنف' : panel === 'adjust' ? 'تسوية مخزنية' : 'الدفعات والمطابقة'}</h2><button onClick={() => setPanel(null)} className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100"><X size={18} /></button></div>
+      <AnimatePresence>
+        {panel && (
+          <>
+            <motion.div
+              key="product-ledger-backdrop"
+              className="fixed inset-0 z-[100] bg-slate-950/50"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={event => {
+                if (event.target === event.currentTarget && !saving && !submittingAdjustment) setPanel(null);
+              }}
+            />
+            <div className="pointer-events-none fixed inset-0 z-[101] flex items-end justify-center sm:items-center">
+              <motion.div
+                key={`product-ledger-panel-${panel}`}
+                className="pointer-events-auto max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl"
+              initial={{ y: '100%', opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: '100%', opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="product-ledger-panel-title"
+              dir="rtl"
+            >
+              <div className="mb-4">
+                <motion.div
+                  drag="y"
+                  dragConstraints={{ top: 0, bottom: 0 }}
+                  dragElastic={{ top: 0, bottom: 0.65 }}
+                  onDragEnd={(_, info) => {
+                    if ((info.offset.y > 100 || info.velocity.y > 600) && !saving && !submittingAdjustment) setPanel(null);
+                  }}
+                  className="mx-auto mb-3 h-1.5 w-12 touch-pan-x rounded-full bg-slate-200 sm:hidden"
+                  aria-hidden="true"
+                />
+                <div className="flex items-center justify-between">
+                  <h2 id="product-ledger-panel-title" className="text-base font-black text-[#1E4D4D]">{panel === 'edit' ? 'تعديل بيانات الصنف' : panel === 'adjust' ? 'تسوية مخزنية' : 'الدفعات والمطابقة'}</h2>
+                  <button type="button" disabled={saving || submittingAdjustment} aria-label="إغلاق النافذة" onClick={() => { if (!saving && !submittingAdjustment) setPanel(null); }} className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"><X size={18} /></button>
+                </div>
+              </div>
           {panel === 'edit' && <div className="space-y-3">
             <input aria-label="اسم الصنف" value={draft.name || draft.Name || ''} onChange={e => setDraft({ ...draft, name: e.target.value, Name: e.target.value })} className="h-11 w-full rounded-xl border px-3 text-sm font-bold" placeholder="اسم الصنف" />
             <div className="grid grid-cols-2 gap-2"><input aria-label="سعر البيع" type="number" value={draft.price ?? draft.UnitPrice ?? 0} onChange={e => setDraft({ ...draft, price: Number(e.target.value), UnitPrice: Number(e.target.value) })} className="h-11 rounded-xl border px-3 text-sm" /><input aria-label="الحد الأدنى" type="number" value={draft.MinLevel ?? 5} onChange={e => setDraft({ ...draft, MinLevel: Number(e.target.value) })} className="h-11 rounded-xl border px-3 text-sm" /></div>
@@ -243,8 +299,11 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
             {(!trace?.batches || trace.batches.length === 0) && <p className="py-4 text-center text-sm text-slate-400">لا توجد دفعات مسجلة</p>}
             <div className="rounded-xl border border-slate-200 p-3 text-sm"><p className="font-black text-[#1E4D4D]">ملخص المطابقة</p><p className="mt-2">الرصيد الدفتري: {trace?.reconciliation.bookBalance ?? '—'}</p><p>الرصيد الحالي: {trace?.reconciliation.currentStockQuantity ?? '—'}</p><p>رصيد الدفعات: {trace?.reconciliation.layersSum ?? '—'}</p><p className="mt-2 font-bold">{trace?.reconciliation.status === 'MATCHED' ? 'الأرصدة متطابقة' : trace?.reconciliation.status === 'WARNING' ? 'توجد ملاحظات تحتاج مراجعة' : 'توجد فروقات تحتاج مراجعة'}</p></div>
           </div>}
-        </div>
-      </div>}
+              </motion.div>
+            </div>
+          </>
+        )}
+      </AnimatePresence>
     </section>
   );
 };

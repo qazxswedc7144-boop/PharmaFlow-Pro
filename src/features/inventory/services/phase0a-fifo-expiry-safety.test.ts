@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIFOEngine } from "./fifoEngine";
 import { UnifiedInventoryMutationEngine } from "./UnifiedInventoryMutationEngine";
 import { FifoService } from "../../../../server/modules/inventory/services/fifo.service";
+import { readScopedProductInventoryLayers } from "./ProductTraceabilityService";
 
 const TENANT = "TENANT-PHASE-0A";
 const BRANCH = "BRANCH-PHASE-0A";
@@ -307,5 +308,111 @@ describe("Phase 0B — FIFO & Expiry safety regression", () => {
     expect(tx.inventoryBatch.update).not.toHaveBeenCalled();
     expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
     expect(tx.product.update).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("ProductTraceabilityService inventory layer scope regression", () => {
+  const layerScope = { tenantId: TENANT, branchId: BRANCH };
+  const makeLayer = (extra: Record<string, unknown> = {}) => ({
+    id: "LAYER-TRACE",
+    tenantId: TENANT,
+    branchId: BRANCH,
+    productId: PRODUCT,
+    ...extra,
+  });
+
+  it("reads the object store with toArray instead of querying the absent product_id index", async () => {
+    const table = {
+      toArray: vi.fn().mockResolvedValue([makeLayer()]),
+      where: vi.fn(() => { throw new Error("Unindexed product_id lookup"); }),
+    };
+    await expect(readScopedProductInventoryLayers(table, PRODUCT, layerScope)).resolves.toHaveLength(1);
+    expect(table.toArray).toHaveBeenCalledOnce();
+    expect(table.where).not.toHaveBeenCalled();
+  });
+
+  it("matches productId, product_id, and item_id aliases", async () => {
+    const table = {
+      toArray: vi.fn().mockResolvedValue([
+        makeLayer({ productId: PRODUCT }),
+        makeLayer({ productId: undefined, product_id: PRODUCT }),
+        makeLayer({ productId: undefined, item_id: PRODUCT }),
+      ]),
+    };
+    const rows = await readScopedProductInventoryLayers(table, PRODUCT, layerScope);
+    expect(rows).toHaveLength(3);
+  });
+
+  it("rejects a layer owned by another tenant", async () => {
+    const rows = await readScopedProductInventoryLayers(
+      { toArray: async () => [makeLayer({ tenantId: "TENANT-OTHER" })] },
+      PRODUCT,
+      layerScope
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("rejects a layer with missing tenant ownership", async () => {
+    const rows = await readScopedProductInventoryLayers(
+      { toArray: async () => [makeLayer({ tenantId: undefined, tenant_id: undefined })] },
+      PRODUCT,
+      layerScope
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("rejects a layer owned by another branch", async () => {
+    const rows = await readScopedProductInventoryLayers(
+      { toArray: async () => [makeLayer({ branchId: "BRANCH-OTHER" })] },
+      PRODUCT,
+      layerScope
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("rejects a layer with missing branch ownership", async () => {
+    const rows = await readScopedProductInventoryLayers(
+      { toArray: async () => [makeLayer({ branchId: undefined, branch_id: undefined })] },
+      PRODUCT,
+      layerScope
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("rejects conflicting tenant and branch aliases", async () => {
+    const rows = await readScopedProductInventoryLayers(
+      { toArray: async () => [
+        makeLayer({ tenant_id: "TENANT-OTHER" }),
+        makeLayer({ branch_id: "BRANCH-OTHER" }),
+      ] },
+      PRODUCT,
+      layerScope
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("rejects conflicting product ID aliases", async () => {
+    const rows = await readScopedProductInventoryLayers(
+      { toArray: async () => [makeLayer({ item_id: "PRODUCT-OTHER" })] },
+      PRODUCT,
+      layerScope
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("keeps deleted layers excluded", async () => {
+    const rows = await readScopedProductInventoryLayers(
+      { toArray: async () => [makeLayer({ isDeleted: true }), makeLayer({ deleted_at: "2026-12-18" })] },
+      PRODUCT,
+      layerScope
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it("propagates database read failures instead of returning an empty list", async () => {
+    const failure = new Error("IndexedDB read failed");
+    const table = { toArray: vi.fn().mockRejectedValue(failure) };
+    await expect(readScopedProductInventoryLayers(table, PRODUCT, layerScope)).rejects.toBe(failure);
   });
 });
