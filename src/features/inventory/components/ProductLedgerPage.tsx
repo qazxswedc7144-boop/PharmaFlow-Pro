@@ -175,17 +175,17 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
 
   return (
     <section className="fixed inset-0 z-[90] flex h-[100dvh] flex-col bg-[#F7FAF9] font-cairo" dir="rtl">
-      <header className="flex min-h-[68px] shrink-0 items-center gap-2 bg-[#1E4D4D] px-3 py-3 text-white shadow-md">
-        <button type="button" onClick={onBack} aria-label="العودة إلى قائمة المخزون" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-white/10"><ArrowRight size={21} /></button>
+      <header className="flex min-h-[68px] shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-3 text-[#1E4D4D]">
+        <button type="button" onClick={onBack} aria-label="العودة إلى قائمة المخزون" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-emerald-50"><ArrowRight size={21} /></button>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <h1 className="min-w-0 truncate text-sm font-black">{name}</h1>
-            <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold">{categoryName}</span>
+            <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-[#1E4D4D]">{categoryName}</span>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" onClick={() => setSearchOpen(v => !v)} aria-label="بحث" className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10"><Search size={19} /></button>
-          <button type="button" onClick={exportPdf} aria-label="تصدير PDF" title="تصدير PDF" disabled={!trace} className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10 disabled:opacity-40"><svg viewBox="0 0 40 40" className="h-9 w-9" direction="ltr" aria-hidden="true" focusable="false">
+          <button type="button" onClick={() => setSearchOpen(v => !v)} aria-label="بحث" className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-emerald-50"><Search size={19} /></button>
+          <button type="button" onClick={exportPdf} aria-label="تصدير PDF" title="تصدير PDF" disabled={!trace} className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-emerald-50 disabled:opacity-40"><svg viewBox="0 0 40 40" className="h-9 w-9" direction="ltr" aria-hidden="true" focusable="false">
             <circle cx="20" cy="20" r="18.2" fill="#FFFFFF" stroke="#DC2626" strokeWidth="1.6" />
             <path d="M13.5 9.5h8.5l4.5 4.5v16.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" fill="#DC2626" />
             <path d="M22 9.5v4.5h4.5z" fill="#FCA5A5" />
@@ -193,7 +193,7 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
             <text x="20" y="25.2" textAnchor="middle" fill="#DC2626" fontSize="6.2" fontWeight="900" fontFamily="sans-serif">PDF</text>
           </svg></button>
           <div className="relative" ref={menuRef}>
-            <button type="button" onClick={() => setMenuOpen(v => !v)} aria-label="المزيد" className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10"><MoreVertical size={20} /></button>
+            <button type="button" onClick={() => setMenuOpen(v => !v)} aria-label="المزيد" className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-emerald-50"><MoreVertical size={20} /></button>
             {menuOpen && <div className="absolute left-0 top-12 z-20 w-52 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-right text-xs font-bold text-slate-700 shadow-xl">
               <button className="min-h-11 w-full px-3 text-right hover:bg-emerald-50" onClick={() => { setDraft(product); setPanel('edit'); setMenuOpen(false); }}>تعديل بيانات الصنف</button>
               <button className="min-h-11 w-full px-3 text-right hover:bg-emerald-50" onClick={() => { setPanel('adjust'); setMenuOpen(false); }}>تسوية مخزنية</button>
