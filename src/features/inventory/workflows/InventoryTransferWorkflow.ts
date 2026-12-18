@@ -102,8 +102,8 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
       productId: item.productId,
       qty: item.qty,
       receivedQty: shouldAutoExecute ? item.qty : 0,
-      batchNumber: item.batchNumber || 'BATCH-GEN',
-      expiryDate: item.expiryDate || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+      batchNumber: item.batchNumber || '',
+      expiryDate: item.expiryDate || '',
       createdAt: now
     }));
 

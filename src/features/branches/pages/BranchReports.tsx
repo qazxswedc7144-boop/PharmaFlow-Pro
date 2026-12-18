@@ -86,22 +86,9 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
     calculateReportData();
   }, [selectedBranchId]);
 
-  // Chart data simulation matching specific branches
-  const chartSalesData = [
-    { name: 'يناير', 'المبيعات': reportMetrics.totalSales * 0.7, 'الأرباح': reportMetrics.totalProfit * 0.7 },
-    { name: 'فبراير', 'المبيعات': reportMetrics.totalSales * 0.8, 'الأرباح': reportMetrics.totalProfit * 0.8 },
-    { name: 'مارس', 'المبيعات': reportMetrics.totalSales * 0.9, 'الأرباح': reportMetrics.totalProfit * 0.9 },
-    { name: 'أبريل', 'المبيعات': reportMetrics.totalSales * 1.0, 'الأرباح': reportMetrics.totalProfit * 1.0 },
-    { name: 'مايو', 'المبيعات': reportMetrics.totalSales * 1.15, 'الأرباح': reportMetrics.totalProfit * 1.15 }
-  ];
-
-  const pieData = branches.map((b, i) => {
-    const val = i === 0 ? 124000 : i === 1 ? 67000 : 32000;
-    return {
-      name: b.name.replace("فرع صيدلية بلسم", "").trim(),
-      value: selectedBranchId === "ALL" ? val : (selectedBranchId === b.id ? reportMetrics.inventoryValue : 0)
-    };
-  }).filter(item => item.value > 0);
+  // These historical and per-branch series are not connected to verified source data yet.
+  const chartSalesData: Array<{ name: string; 'المبيعات': number; 'الأرباح': number }> = [];
+  const pieData: Array<{ name: string; value: number }> = [];
 
   const COLORS = ['#0B4B45', '#10B981', '#3B82F6', '#F59E0B'];
 
@@ -156,7 +143,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 <button
                   type="button"
                   onClick={() => {
-                    addToast("جاري تصدير التقرير بتنسيق PDF...", "success");
+                    addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
                     setShowDropdown(false);
                   }}
                   className="w-full px-4 py-2.5 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
@@ -167,7 +154,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 <button
                   type="button"
                   onClick={() => {
-                    addToast("Exporting report to Excel...", "success");
+                    addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
                     setShowDropdown(false);
                   }}
                   className="w-full px-4 py-2.5 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
@@ -252,8 +239,8 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
             <div className="bg-white p-6 rounded-[24px] border border-slate-100 shadow-sm flex items-center gap-4">
               <div className="w-12 h-12 rounded-xl bg-teal-50 text-[#0B4B45] flex items-center justify-center font-bold text-lg shadow-inner"><Wallet2 size={22} /></div>
               <div>
-                <span className="text-[10px] text-slate-450 font-black text-slate-400 block uppercase">إجمالي الأرباح التقديرية</span>
-                <span className="text-lg font-black text-slate-800 mt-1 block">{reportMetrics.totalProfit.toLocaleString()} {currency}</span>
+                <span className="text-[10px] text-slate-450 font-black text-slate-400 block uppercase">الأرباح غير متاحة — تتطلب تكلفة FIFO فعلية</span>
+                <span className="text-lg font-black text-slate-800 mt-1 block">غير متاح</span>
               </div>
             </div>
 
@@ -274,19 +261,25 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 <span>منحنى نمو مبيعات الربح الشهري بالفروع</span>
               </h3>
               
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartSalesData}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                    <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} />
-                    <Tooltip cursor={{ fill: '#f8fafc' }} />
-                    <Legend verticalAlign="top" height={36} iconType="circle" />
-                    <Bar dataKey="المبيعات" fill="#0B4B45" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="الأرباح" fill="#10B981" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              {chartSalesData.length === 0 ? (
+                <div className="h-64 flex items-center justify-center text-center text-xs text-slate-400">
+                  السجل التاريخي الشهري للمبيعات والأرباح غير متصل بمصدر بيانات موثوق حالياً.
+                </div>
+              ) : (
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={chartSalesData}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
+                      <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} />
+                      <Tooltip cursor={{ fill: '#f8fafc' }} />
+                      <Legend verticalAlign="top" height={36} iconType="circle" />
+                      <Bar dataKey="المبيعات" fill="#0B4B45" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="الأرباح" fill="#10B981" radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </div>
 
             <div className="bg-white rounded-[32px] p-6 border border-slate-100 shadow-md space-y-4">
@@ -296,7 +289,9 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
               </h3>
 
               {pieData.length === 0 ? (
-                <div className="h-64 flex items-center justify-center text-xs text-slate-400">لا توجد أرقام كافية لدائرة الحصص</div>
+                <div className="h-64 flex items-center justify-center text-center text-xs text-slate-400">
+                  تفصيل توزيع المخزون حسب الفرع غير متاح حالياً؛ لم تُربط بيانات موثوقة لهذا العرض بعد.
+                </div>
               ) : (
                 <div className="h-56 relative">
                   <ResponsiveContainer width="100%" height="100%">
@@ -320,18 +315,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 </div>
               )}
 
-              {/* Legends */}
-              <div className="space-y-2 mt-2 font-bold text-xs text-slate-600">
-                {pieData.map((item, idx) => (
-                  <div key={item.name} className="flex justify-between items-center">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: COLORS[idx % COLORS.length] }} />
-                      <span>{item.name}</span>
-                    </div>
-                    <span className="font-black text-slate-800">{item.value.toLocaleString()} {currency}</span>
-                  </div>
-                ))}
-              </div>
+              {/* Per-branch inventory values remain hidden until a verified breakdown is available. */}
             </div>
           </div>
 
@@ -353,7 +337,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
 
               <div className="text-xs font-black bg-emerald-500/10 text-emerald-400 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
                 <Zap size={12} fill="currentColor" />
-                <span>التنبؤ نشط ولحظي</span>
+                <span>مؤشرات المخزون الحالية</span>
               </div>
             </div>
 
@@ -394,7 +378,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 </h4>
 
                 {aiPredictions.demandForecasts.length === 0 ? (
-                  <p className="text-xs text-slate-500 font-bold bg-white/5 p-4 rounded-2xl text-center">مؤشرات الطلب بانتظار تنشيط العمليات.</p>
+                  <p className="text-xs text-slate-500 font-bold bg-white/5 p-4 rounded-2xl text-center">لا تتوفر سلسلة مبيعات تاريخية موثوقة لحساب الطلب المتوقع حالياً.</p>
                 ) : (
                   <div className="space-y-3">
                     {aiPredictions.demandForecasts.slice(0, 3).map(forecast => (

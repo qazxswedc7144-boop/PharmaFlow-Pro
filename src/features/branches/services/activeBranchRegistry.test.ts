@@ -1,10 +1,16 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { ensureActiveBranchRegistered, validateActiveBranchRecord } from './activeBranchRegistry';
+import { BranchService } from './BranchService';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('active branch registration', () => {
   const expected = { tenantId: 'tenant-a', branchId: 'branch-a' };
@@ -146,5 +152,65 @@ describe('active branch registration', () => {
 
     expect(branch).toMatchObject({ id: 'branch-a', tenantId: 'tenant-a' });
     expect(getSpy).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('branch report data integrity', () => {
+  beforeEach(async () => {
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+
+    await Promise.all([
+      db.products.clear(),
+      db.invoices.clear(),
+      db.branchInventory.clear()
+    ]);
+  });
+
+  afterEach(async () => {
+    try {
+      await Promise.all([
+        db.products.clear(),
+        db.invoices.clear(),
+        db.branchInventory.clear()
+      ]);
+    } catch (cleanupError) {
+      // Cleanup must not replace the original assertion or test failure.
+      console.warn('[activeBranchRegistry.test] Scoped database cleanup failed:', cleanupError);
+    } finally {
+      TokenProvider.clearSession();
+    }
+  });
+
+  it('does not report a hardcoded 22% profit margin without FIFO COGS', async () => {
+    await db.invoices.put({
+      id: 'sale-report-test',
+      tenantId: 'tenant-a',
+      type: 'SALE',
+      status: 'POSTED',
+      branchId: 'branch-a',
+      totalAmount: 1000
+    } as any);
+
+    const report = await BranchService.getBranchScopedReports('branch-a');
+
+    expect(report.totalSales).toBe(1000);
+    expect(report.totalProfit).toBe(0);
+  });
+
+  it('returns no demand forecast when verified sales history is unavailable', async () => {
+    vi.spyOn(BranchService, 'getBranchInventory').mockResolvedValue([
+      { productId: 'product-a', productName: 'Product A', stockQuantity: 4, reorderPoint: 5, reorderQuantity: 10, cost: 2 }
+    ] as any);
+    const randomSpy = vi.spyOn(Math, 'random');
+
+    const predictions = await BranchService.generateAIInventoryPredictions('branch-a');
+
+    expect(predictions.demandForecasts).toEqual([]);
+    expect(randomSpy).not.toHaveBeenCalled();
   });
 });

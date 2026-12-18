@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { db } from '@/core/db';
+import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
+import type { WorkflowContext } from '@/core/workflow/workflow.types';
 import type { SyncContract } from '@/core/workflow/workflow.types';
 import { salesWorkflow } from '@/features/sales/workflows/SalesWorkflow';
 import { productApplicationWorkflow } from '@/features/catalog/workflows/ProductApplicationWorkflow';
@@ -52,5 +56,50 @@ describe('V-30A workflow sync contracts (documentation only)', () => {
     expect(contract.shouldSync?.({ shouldSync: true })).toBe(true);
     expect(contract.shouldSync?.({ shouldSync: false })).toBe(false);
     expect(workflows.every(({ workflow }) => workflow.syncContract?.shouldSync === undefined)).toBe(true);
+  });
+});
+
+
+describe('InventoryTransferWorkflow batch metadata', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('does not invent a batch number or expiry date when the transfer input omits them', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-18T00:00:00.000Z'));
+    const putSpy = vi.spyOn(db.branchTransfers, 'put').mockResolvedValue('TRF-TEST' as any);
+    const bulkAddSpy = vi.spyOn(db.branchTransferItems, 'bulkAdd').mockResolvedValue(1 as any);
+    vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
+
+    const context = {
+      workflowId: 'workflow-transfer-metadata-test',
+      idempotencyKey: 'transfer-metadata-test',
+      tenantId: 'tenant-transfer-test',
+      branchId: 'branch-transfer-test',
+      userId: 'user-transfer-test',
+      startedAt: '2026-12-18T00:00:00.000Z',
+      correlationId: 'correlation-transfer-test',
+      metadata: {}
+    } as unknown as WorkflowContext;
+
+    await inventoryTransferWorkflow.executeDomainSteps({
+      sourceBranchId: 'branch-source-test',
+      targetBranchId: 'branch-target-test',
+      items: [{ productId: 'product-transfer-test', qty: 2 }]
+    }, context);
+
+    expect(putSpy).toHaveBeenCalledOnce();
+    expect(bulkAddSpy).toHaveBeenCalledWith([
+      expect.objectContaining({
+        productId: 'product-transfer-test',
+        qty: 2,
+        batchNumber: '',
+        expiryDate: ''
+      })
+    ]);
+    expect(JSON.stringify(bulkAddSpy.mock.calls)).not.toContain('BATCH-GEN');
+    expect(JSON.stringify(bulkAddSpy.mock.calls)).not.toContain('2027-12-18');
   });
 });
