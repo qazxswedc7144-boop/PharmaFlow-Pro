@@ -155,6 +155,7 @@ export class InventoryReconciliationService {
       const keys = invoiceKeys(record);
       if (!keys.length || keys.some(key => seenInvoiceKeys.has(key))) return;
       const id = keys[0];
+      if (!id) return;
       invoiceMap.set(id, fallbackType ? { ...record, type: record.type || record.entityType || fallbackType } : record);
       keys.forEach(key => seenInvoiceKeys.add(key));
     };

@@ -143,7 +143,9 @@ export class ProductTraceabilityService {
     const addInvoice = (record: any, fallbackType?: string) => {
       const keys = invoiceKeys(record);
       if (!keys.length || keys.some(key => seenInvoiceKeys.has(key))) return;
-      invoiceMap.set(keys[0], fallbackType ? { ...record, type: record.type || record.entityType || fallbackType } : record);
+      const id = keys[0];
+      if (!id) return;
+      invoiceMap.set(id, fallbackType ? { ...record, type: record.type || record.entityType || fallbackType } : record);
       keys.forEach(key => seenInvoiceKeys.add(key));
     };
     allInvoices.forEach((record: any) => addInvoice(record));

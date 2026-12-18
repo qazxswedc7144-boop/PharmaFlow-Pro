@@ -65,10 +65,10 @@ describe('ledger rows and labels', () => {
       { id: '2', type: 'SALE', date: '2026-02-02', quantityChange: -3, partyName: 'عميل', documentId: '12345678-1234-4234-9234-123456789012' },
       { id: '1', type: 'PURCHASE', date: '2026-02-01', quantityChange: 5, partyName: 'مورد', documentId: 'INV-12' }
     ], 12);
-    expect(rows[0].balanceAfter).toBe(12);
-    expect(rows[1].balanceAfter).toBe(15);
-    expect(rows[0].dateFormatted).toBe('2026/02/02');
-    expect(rows[0].partyDisplay).not.toMatch(/[0-9a-f]{8}-[0-9a-f-]{27}/i);
+    expect(rows[0]?.balanceAfter).toBe(12);
+    expect(rows[1]?.balanceAfter).toBe(15);
+    expect(rows[0]?.dateFormatted).toBe('2026/02/02');
+    expect(rows[0]?.partyDisplay).not.toMatch(/[0-9a-f]{8}-[0-9a-f-]{27}/i);
   });
   it('uses deterministic tie breaking', () => {
     const rows = buildLedgerRows([

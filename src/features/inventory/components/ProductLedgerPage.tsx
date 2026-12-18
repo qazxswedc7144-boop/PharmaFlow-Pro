@@ -12,9 +12,15 @@ import { buildInventoryCategoryOptions, resolveProductCategorySelection, resolve
 import { formatDateEN } from '@/utils/dateFormat';
 import { buildLedgerRows, filterLedgerRows } from '../utils/inventoryLedger';
 
-type Props = { product: Product; onBack: () => void; can: (permission: string) => boolean; addToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void };
+type Props = {
+  product: Product;
+  onBack: () => void;
+  can: (permission: string) => boolean;
+  addToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  onDataChanged?: () => Promise<void> | void;
+};
 
-export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addToast }) => {
+export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addToast, onDataChanged }) => {
   const { categories, products } = useInventory();
   const { suppliers } = useAccounting();
   const [trace, setTrace] = useState<ProductTraceabilitySummary | null>(null);
@@ -29,6 +35,29 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
   const [adjustment, setAdjustment] = useState({ direction: 'in' as 'in' | 'out', quantity: '', reason: '' });
   const [draft, setDraft] = useState<any>(product);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setDraft(product);
+  }, [product]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
   const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, products), [categories, products]);
 
   useEffect(() => {
@@ -42,7 +71,8 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
     return () => { active = false; };
   }, [product.id]);
 
-  const currentStock = Number(trace?.remainingStock ?? product.stock ?? product.StockQuantity ?? 0);
+  // remainingStock is derived by ProductTraceabilityService from trusted tenant+branch warehouseStock rows only.
+  const currentStock = trace ? trace.remainingStock : 0;
   const ledgerRows = useMemo(() => trace ? buildLedgerRows(trace.movements as any[], currentStock) : [], [trace, currentStock]);
   const visibleRows = useMemo(() => filterLedgerRows(ledgerRows, query), [ledgerRows, query]);
   const user = authService.getCurrentUser() as any;
@@ -74,18 +104,36 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
     }
   };
 
+  const refreshAfterPersist = async () => {
+    try {
+      await onDataChanged?.();
+    } catch (error) {
+      console.warn('ProductLedgerPage: global inventory refresh failed after a persisted operation.', error);
+    }
+    try {
+      const updated = await ProductTraceabilityService.getProductTraceability(product.id);
+      setTrace(updated);
+      setLoadError('');
+    } catch (error) {
+      console.warn('ProductLedgerPage: ledger refresh failed after a persisted operation.', error);
+      setLoadError('تم حفظ العملية، لكن تعذر تحديث عرض بطاقة الصنف. أعد تحميل البيانات للمراجعة.');
+    }
+  };
+
   const saveProduct = async () => {
     if (!can('inventory.product.update') || saving) return;
     setSaving(true);
     try {
       await ProductRepository.save(draft);
-      addToast('تم تحديث بيانات الصنف بنجاح', 'success');
-      setPanel(null);
-      const updated = await ProductTraceabilityService.getProductTraceability(product.id);
-      setTrace(updated);
     } catch (error) {
       addToast(error instanceof Error ? error.message : 'تعذر حفظ بيانات الصنف', 'error');
-    } finally { setSaving(false); }
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    addToast('تم تحديث بيانات الصنف بنجاح', 'success');
+    setPanel(null);
+    await refreshAfterPersist();
   };
 
   const submitAdjustment = async () => {
@@ -99,14 +147,16 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
         sourceDocId: `ADJ-${Date.now()}`, sourceDocType: 'ADJUSTMENT',
         userId: user?.User_Email || user?.id || 'SYSTEM', notes: adjustment.reason.trim()
       });
-      addToast('تم تسجيل التسوية المخزنية', 'success');
-      setPanel(null);
-      setAdjustment({ direction: 'in', quantity: '', reason: '' });
-      const updated = await ProductTraceabilityService.getProductTraceability(product.id);
-      setTrace(updated);
     } catch (error) {
       addToast(error instanceof Error ? error.message : 'فشل تسجيل التسوية المخزنية', 'error');
-    } finally { setSubmittingAdjustment(false); }
+      setSubmittingAdjustment(false);
+      return;
+    }
+    setSubmittingAdjustment(false);
+    addToast('تم تسجيل التسوية المخزنية', 'success');
+    setPanel(null);
+    setAdjustment({ direction: 'in', quantity: '', reason: '' });
+    await refreshAfterPersist();
   };
 
   const name = trace?.productName || product.name || product.Name || 'صنف';
@@ -142,19 +192,19 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
         {!loading && loadError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">تعذر تحميل بيانات الصنف: {loadError}</div>}
         {!loading && !loadError && trace && (
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] border-collapse text-right text-xs">
+            <div className="w-full">
+              <table className="w-full table-fixed border-collapse text-right text-[10px] sm:text-xs">
                 <thead className="sticky top-0 z-10 bg-[#1E4D4D] text-white"><tr>
-                  {['البيان', 'التاريخ', 'الاسم', 'وارد', 'منصرف', 'رصيد'].map((heading, index) => <th key={heading} className={`sticky top-0 whitespace-nowrap px-3 py-3 font-black ${index >= 3 ? 'text-center tabular-nums' : ''}`}>{heading}</th>)}
+                  {['البيان', 'التاريخ', 'الاسم', 'وارد', 'منصرف', 'رصيد'].map((heading, index) => <th key={heading} className={`sticky top-0 px-1 py-2 text-[9px] leading-tight font-black break-words ${index >= 3 ? 'text-center tabular-nums' : 'text-right'}`}>{heading}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleRows.map(row => <tr key={row.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-3 py-3 font-bold text-[#1E4D4D]">{row.typeLabel}</td>
-                    <td className="whitespace-nowrap px-3 py-3 font-semibold tabular-nums text-slate-500">{row.dateFormatted}</td>
-                    <td className="max-w-[170px] truncate px-3 py-3 font-semibold">{row.partyDisplay || '—'}</td>
-                    <td className="px-3 py-3 text-center font-black tabular-nums text-emerald-600">{row.inQty || '—'}</td>
-                    <td className="px-3 py-3 text-center font-black tabular-nums text-red-600">{row.outQty || '—'}</td>
-                    <td className={`px-3 py-3 text-center font-black tabular-nums ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
+                    <td className="px-1 py-2 text-[10px] leading-tight font-bold break-words text-[#1E4D4D]">{row.typeLabel}</td>
+                    <td className="px-1 py-2 text-[9px] leading-tight font-semibold tabular-nums text-slate-500 break-words">{row.dateFormatted}</td>
+                    <td className="max-w-0 px-1 py-2 text-[10px] leading-tight font-semibold break-words">{row.partyDisplay || '—'}</td>
+                    <td className="px-1 py-2 text-center text-[10px] sm:text-xs font-black tabular-nums text-emerald-600">{row.inQty || '—'}</td>
+                    <td className="px-1 py-2 text-center text-[10px] sm:text-xs font-black tabular-nums text-red-600">{row.outQty || '—'}</td>
+                    <td className={`px-1 py-2 text-center text-[10px] sm:text-xs font-black tabular-nums ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
                   </tr>)}
                 </tbody>
               </table>

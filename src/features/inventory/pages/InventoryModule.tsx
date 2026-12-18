@@ -389,7 +389,7 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
 });
 
   if (selectedLedgerProduct) {
-    return <ProductLedgerPage product={selectedLedgerProduct} onBack={() => setSelectedLedgerProduct(null)} can={can} addToast={(message, type) => addToast(message, type as any)} />;
+    return <ProductLedgerPage product={selectedLedgerProduct} onBack={() => setSelectedLedgerProduct(null)} can={can} addToast={(message, type) => addToast(message, type as any)} onDataChanged={() => { void refreshGlobal(); }} />;
   }
 
   return (
