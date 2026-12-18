@@ -111,38 +111,39 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md font-cairo" dir="rtl">
+      <div className="fixed inset-0 z-[300] flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/60 backdrop-blur-md font-cairo" dir="rtl">
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          className="bg-white dark:bg-slate-900 w-full max-w-xl rounded-[32px] shadow-2xl border border-slate-100 dark:border-slate-800 overflow-hidden"
+          className="bg-white dark:bg-slate-900 w-full max-w-md sm:max-w-lg max-h-[90dvh] flex flex-col rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-100 dark:border-slate-800 overflow-hidden"
         >
           {/* Header */}
-          <div className="bg-[#1E4D4D] text-white p-6 flex items-center justify-between relative overflow-hidden">
+          <div className="bg-[#1E4D4D] text-white p-3.5 sm:p-4 gap-2.5 flex items-center justify-between relative overflow-hidden shrink-0">
             <div className="absolute top-0 left-0 w-full h-full bg-white/5 pointer-events-none" style={{ backgroundImage: 'radial-gradient(circle at 2px 2px, white 1px, transparent 0)', backgroundSize: '16px 16px' }} />
-            <div className="flex items-center gap-3 relative z-10">
-              <div className="w-12 h-12 bg-emerald-500/20 text-emerald-400 rounded-2xl flex items-center justify-center border border-emerald-400/30 shadow-inner">
-                <Lock size={24} />
+            <div className="flex items-center gap-2.5 relative z-10 min-w-0 flex-1">
+              <div className="w-9 h-9 bg-emerald-500/20 text-emerald-400 rounded-xl flex items-center justify-center border border-emerald-400/30 shadow-inner shrink-0">
+                <Lock size={18} />
               </div>
-              <div>
-                <h3 className="font-black text-lg text-white">تصدير تقرير التدقيق المالي المشفر</h3>
-                <p className="text-emerald-200 text-xs font-bold mt-0.5">توليد ملف PDF محمي بكلمة مرور ومعتمد للامتثال</p>
+              <div className="min-w-0 flex-1">
+                <h3 className="font-black text-[13px] sm:text-base text-white leading-tight whitespace-nowrap truncate">تصدير تقرير التدقيق المالي المشفر</h3>
+                <p className="text-[10px] sm:text-xs text-emerald-200 font-bold leading-tight whitespace-nowrap truncate mt-0.5">توليد ملف PDF محمي بكلمة مرور ومعتمد للامتثال</p>
               </div>
             </div>
             <button 
               onClick={handleResetModal}
-              className="p-2 text-white/70 hover:text-white hover:bg-white/10 rounded-xl transition-all cursor-pointer relative z-10"
+              aria-label="إغلاق"
+              className="p-1.5 text-white bg-white/15 hover:bg-white/25 rounded-xl transition-all cursor-pointer relative z-10 shrink-0"
             >
-              <X size={20} />
+              <X size={18} strokeWidth={2.5} />
             </button>
           </div>
 
-          <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto custom-scrollbar">
+          <div className="p-3.5 sm:p-5 space-y-3 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
             {!exportSuccess ? (
               <>
                 {/* 🔑 حقل كلمة المرور والتشفير */}
-                <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 space-y-3">
+                <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-200 dark:border-slate-700/60 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-black text-slate-800 dark:text-slate-200 flex items-center gap-2">
                       <Key size={15} className="text-amber-500" />
@@ -180,7 +181,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                 </div>
 
                 {/* 📝 خيارات التقرير والنطاق */}
-                <div className="space-y-4">
+                <div className="space-y-2.5">
                   <div>
                     <label className="text-xs font-black text-slate-700 dark:text-slate-300 mb-1.5 block">
                       عنوان التقرير الرسمي
@@ -193,7 +194,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
                     <div>
                       <label className="text-xs font-black text-slate-700 dark:text-slate-300 mb-1.5 flex items-center gap-1.5">
                         <Filter size={13} className="text-indigo-500" /> نوع العمليات
@@ -201,12 +202,12 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                       <select
                         value={logFilter}
                         onChange={(e: any) => setLogFilter(e.target.value)}
-                        className="w-full text-xs font-bold p-3 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
+                        className="w-full compact-filter-control text-[11px] sm:text-xs font-bold px-2 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
                       >
                         <option value="ALL">كافة الحركات (All Logs)</option>
                         <option value="ADD">سجلات الإضافة فقط (Adds)</option>
                         <option value="UPDATE">سجلات التعديل فقط (Updates)</option>
-                        <option value="DELETE">سجلات الحذف والблоки (Deletes)</option>
+                        <option value="DELETE">سجلات الحذف والحظر (Deletes)</option>
                       </select>
                     </div>
 
@@ -217,7 +218,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                       <select
                         value={timeRange}
                         onChange={(e: any) => setTimeRange(e.target.value)}
-                        className="w-full text-xs font-bold p-3 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
+                        className="w-full compact-filter-control text-[11px] sm:text-xs font-bold px-2 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
                       >
                         <option value="ALL">كافة الأرشيف التاريخي</option>
                         <option value="TODAY">سجلات اليوم</option>
@@ -229,14 +230,15 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                 </div>
 
                 {/* 📊 بطاقة معاينة التقرير والمصادقة */}
-                <div className="bg-emerald-50/60 dark:bg-emerald-950/20 p-4 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/40 space-y-2">
-                  <div className="flex justify-between items-center text-xs font-black text-emerald-900 dark:text-emerald-200">
-                    <span className="flex items-center gap-1.5">
+                <div className="bg-emerald-50/60 dark:bg-emerald-950/20 p-3 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/40 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-black text-emerald-900 dark:text-emerald-200">
+                    <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] sm:text-xs">
                       <FileText size={15} className="text-emerald-600 dark:text-emerald-400" />
                       عدد السجلات المشمولة للتصدير:
                     </span>
-                    <span className="bg-emerald-600 text-white px-2.5 py-0.5 rounded-full font-bold">
-                      {filteredLogs.length} سجل
+                    <span className="inline-flex flex-col items-center justify-center text-center leading-tight min-w-[46px] px-2.5 py-1 bg-emerald-600 text-white rounded-2xl shrink-0">
+                      <span className="font-black text-xs leading-none">{filteredLogs.length}</span>
+                      <span className="text-[10px] font-bold leading-tight">سجل</span>
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-[11px] font-bold text-slate-600 dark:text-slate-400">
@@ -249,11 +251,11 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                   </div>
                 </div>
 
-                <div className="pt-2">
+                <div className="pt-1">
                   <button
                     onClick={handleExport}
                     disabled={isExporting || filteredLogs.length === 0}
-                    className="w-full bg-[#1E4D4D] hover:bg-[#163b3b] text-white py-3.5 px-6 rounded-2xl font-black text-xs shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full bg-[#1E4D4D] hover:bg-[#163b3b] text-white py-2.5 sm:py-3 px-3 sm:px-6 rounded-2xl font-black text-[11px] sm:text-xs shadow-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isExporting ? (
                       <>
@@ -262,7 +264,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                       </>
                     ) : (
                       <>
-                        <Download size={18} className="text-emerald-400" />
+                        <Download size={15} className="text-emerald-400 shrink-0" />
                         تصدير وتشفير تقرير PDF المالي الآن ({filteredLogs.length} سجل)
                       </>
                     )}
