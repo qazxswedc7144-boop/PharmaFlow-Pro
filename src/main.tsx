@@ -7,6 +7,7 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ReportProvider } from '@/contexts/ReportContext';
 import { NotificationProvider } from '@/context/NotificationContext';
 import AppFaultBoundary from '@/shared/faults/AppFaultBoundary';
+import '@/services/analytics/posthog';
 import { SyncWorker } from '../packages/sync-engine/src/workers/sync.worker';
 
 console.log("[BOOT] Loader script starting module evaluation...");

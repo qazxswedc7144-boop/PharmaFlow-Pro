@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import posthog from 'posthog-js';
 import { useAuth } from '../hooks/useAuth';
 import { configurationService } from '@/services/config/configurationService';
 import { motion, AnimatePresence } from 'motion/react';
@@ -57,9 +58,11 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
       if (result?.user && isUserActive === false) {
         setErrorStatus('ERROR_DISABLED');
         setErrorMessage('هذا الحساب معطل حالياً من قبل إدارة النظام لدواعي أمنية ورقابية.');
+        posthog.capture('user_login_failed', { reason: 'account_disabled' });
         return;
       }
 
+      posthog.capture('user_logged_in', { remember_me: isRemembered });
       setErrorStatus('IDLE');
       onSuccess();
     } catch (err: any) {
@@ -69,6 +72,14 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                           err.message?.includes('معطل') ||
                           err.message?.includes('موقوف');
       
+      posthog.capture('user_login_failed', {
+        reason: isSuspended
+          ? 'account_disabled'
+          : (err.message && (err.message.includes('401') || err.message.toLowerCase().includes('credential') || err.message.toLowerCase().includes('invalid')))
+            ? 'invalid_credentials'
+            : 'server_error'
+      });
+
       if (isSuspended) {
         setErrorStatus('ERROR_DISABLED');
         setErrorMessage('هذا الحساب معطل حالياً من قبل إدارة النظام لدواعي أمنية ورقابية.');

@@ -2,6 +2,7 @@ import { formatDateEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import posthog from 'posthog-js';
 import { db } from '@/core/db';
 import { CashFlow } from '@/types';
 import { CashFlowRepository } from '@/database/repositories/CashFlowRepository';
@@ -48,6 +49,10 @@ const ExpensesModule: React.FC<ExpensesModuleProps> = ({ lang, onNavigate }) => 
         formData.category,
         formData.notes
       );
+      posthog.capture('cash_flow_transaction_recorded', {
+        direction: formData.type === 'دخل' ? 'income' : 'expense',
+        amount: parseFloat(formData.amount)
+      });
       addToast(isAr ? 'تم تسجيل العملية المالية بنجاح' : 'Financial transaction recorded!', 'success');
       setFormData({ amount: '', type: 'خرج', category: 'مصاريف تشغيلية', notes: '' });
       // Refresh history
