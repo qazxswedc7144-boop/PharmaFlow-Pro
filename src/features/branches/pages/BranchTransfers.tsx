@@ -174,8 +174,7 @@ export const BranchTransfers: React.FC<{ onNavigate?: (view: string) => void }> 
           barcode: currentProduct.barcode,
           quantity,
           availableStock: available,
-          batchNumber: batchNumber.trim() || 'BATCH-AUTO',
-          expiryDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString()
+          batchNumber: batchNumber.trim() || undefined
         }
       ]);
     }

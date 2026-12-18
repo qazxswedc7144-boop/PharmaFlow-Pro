@@ -640,7 +640,7 @@ export class BranchService {
 
     // Sales and profits scoped to branch
     let totalSales = 0;
-    let totalProfit = 0;
+    const totalProfit = 0;
     
     // Clean scoping invoices
     const targetInvoices = invoices.filter(inv => {

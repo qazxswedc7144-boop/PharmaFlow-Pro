@@ -5,6 +5,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { ensureActiveBranchRegistered, validateActiveBranchRecord } from './activeBranchRegistry';
+import { BranchService } from './BranchService';
 
 describe('active branch registration', () => {
   const expected = { tenantId: 'tenant-a', branchId: 'branch-a' };
@@ -146,5 +147,35 @@ describe('active branch registration', () => {
 
     expect(branch).toMatchObject({ id: 'branch-a', tenantId: 'tenant-a' });
     expect(getSpy).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('branch report data integrity', () => {
+  it('does not report a hardcoded 22% profit margin without FIFO COGS', async () => {
+    vi.spyOn(db.products, 'toArray').mockResolvedValue([] as any);
+    vi.spyOn(db.invoices, 'toArray').mockResolvedValue([
+      { id: 'sale-report-test', type: 'SALE', status: 'POSTED', branchId: 'branch-a', totalAmount: 1000 }
+    ] as any);
+    vi.spyOn(db.branchInventory, 'where').mockReturnValue({
+      equals: vi.fn().mockReturnValue({ toArray: vi.fn().mockResolvedValue([]) })
+    } as any);
+
+    const report = await BranchService.getBranchScopedReports('branch-a');
+
+    expect(report.totalSales).toBe(1000);
+    expect(report.totalProfit).toBe(0);
+  });
+
+  it('returns no demand forecast when verified sales history is unavailable', async () => {
+    vi.spyOn(BranchService, 'getBranchInventory').mockResolvedValue([
+      { productId: 'product-a', productName: 'Product A', stockQuantity: 4, reorderPoint: 5, reorderQuantity: 10, cost: 2 }
+    ] as any);
+    const randomSpy = vi.spyOn(Math, 'random');
+
+    const predictions = await BranchService.generateAIInventoryPredictions('branch-a');
+
+    expect(predictions.demandForecasts).toEqual([]);
+    expect(randomSpy).not.toHaveBeenCalled();
   });
 });
