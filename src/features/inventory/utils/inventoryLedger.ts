@@ -66,7 +66,7 @@ export function computeProductFlowTotals(
     const isLegacy = Boolean(invoice.SaleID || invoice.purchase_id || invoice.invoice_id) && !invoice.entityType && !invoice.documentType;
     if (isLegacy) { legacy.push(invoice); continue; }
     const id = idOf(invoice) || keys[0];
-    if (!id) continue;
+    if (!id || keys.some(key => canonicalKeys.has(key))) continue;
     canonical.set(id, invoice);
     keys.forEach(key => canonicalKeys.add(key));
   }
