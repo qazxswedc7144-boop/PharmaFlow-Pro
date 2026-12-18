@@ -5,6 +5,24 @@ import { FinancialAuditEntry } from '@/types';
 import { db } from '@/core/db';
 import { authService } from '@features/auth/services/authService';
 
+export function normalizeAuditChangeType(value: unknown): 'ADD' | 'UPDATE' | 'DELETE' {
+  const action = String(value ?? '').trim().toUpperCase();
+  if (action === 'CREATE' || action === 'ADD') return 'ADD';
+  if (action === 'EDIT' || action === 'UPDATE') return 'UPDATE';
+  return 'DELETE';
+}
+export function filterAuditLogsByDateRange<T extends { Modified_At?: string; timestamp?: string }>(logs: T[], range: 'TODAY' | 'WEEK' | 'MONTH' | 'ALL', now = new Date()): T[] {
+  if (range === 'ALL') return [...logs];
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const upperBound = now.getTime();
+  const lowerBound = range === 'TODAY' ? todayStart : upperBound - (range === 'WEEK' ? 7 : 30) * 24 * 60 * 60 * 1000;
+  return logs.filter(log => {
+    const raw = log.Modified_At || log.timestamp || '';
+    const timestamp = raw ? new Date(raw).getTime() : Number.NaN;
+    return Number.isFinite(timestamp) && timestamp >= lowerBound && timestamp <= upperBound;
+  });
+}
+
 export interface EncryptedExportOptions {
   logs: (FinancialAuditEntry | any)[];
   password?: string;
@@ -32,18 +50,23 @@ export const EncryptedAuditExportService = {
   /**
    * حساب التوقيع الرقمي لبصمة السجلات (Cryptographic SHA-256 Hash)
    */
-  async calculateLogHash(logs: any[]): Promise<string> {
+  async calculateLogHash(logs: any[], reportTitle = '', exportedAt = ''): Promise<string> {
+    if (!globalThis.crypto?.subtle?.digest) throw new Error('SHA-256 غير متاح؛ أُلغي التصدير دون إنشاء بصمة بديلة.');
+    const fields = ['id','Log_ID','Table_Name','Record_ID','Column_Name','Change_Type','Old_Value','New_Value','Modified_By','Modified_At','tenantId','branchId','timestamp','action','module','transactionUuid','userId','userEmail','beforeValues','afterValues','user_id','target_type','target_id','status'];
+    const canonicalize = (value: any): any => {
+      if (Array.isArray(value)) return value.map(canonicalize);
+      if (value && typeof value === 'object') return Object.keys(value).sort().reduce((out: any, key) => { out[key] = canonicalize(value[key]); return out; }, {});
+      return value;
+    };
+    const payload = { reportTitle, exportedAt, logs: logs.map(log => fields.reduce((out: any, key) => {
+      if (log && Object.prototype.hasOwnProperty.call(log, key)) out[key] = log[key]; return out;
+    }, {})) };
     try {
-      const summaryString = logs.map(l => `${l.Log_ID || l.id}_${l.Modified_At || l.timestamp}_${l.Change_Type || l.action}`).join('|');
-      const encoder = new TextEncoder();
-      const data = encoder.encode(summaryString + '_PHARMAFLOW_ISO27001');
-      const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('').substring(0, 32).toUpperCase();
-    } catch {
-      return 'SEC-HASH-' + Math.random().toString(36).substring(2, 10).toUpperCase();
-    }
-  },
+      const bytes = new TextEncoder().encode(JSON.stringify(canonicalize(payload)));
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+    } catch { throw new Error('فشل حساب بصمة SHA-256؛ أُلغي التصدير ولم تُنشأ بصمة غير موثوقة.'); }
+  },,
 
   /**
    * إنشاء وتشفير تقرير الـ PDF
@@ -55,13 +78,15 @@ export const EncryptedAuditExportService = {
       reportTitle = 'تقرير تدقيق الأمان والامتثال المالي',
       includeComplianceSeal: _includeComplianceSeal = true,
       dateFilterRange = 'كافة السجلات',
-      exportedBy = authService.getCurrentUser()?.User_Email || 'مدير النظام',
+      exportedBy = authService.getCurrentUser()?.User_Email || 'غير متوفر',
       pharmacyName = 'صيدلية فارما فلو - PharmaFlow Pharmacy',
       taxNumber = '300988712300003'
     } = options;
 
-    const securityHash = await this.calculateLogHash(logs);
+    if (typeof password !== 'string' || password.trim().length === 0) throw new Error('كلمة مرور حماية ملف PDF مطلوبة ولا يجوز أن تكون فارغة.');
     const now = new Date();
+    const exportedAt = now.toISOString();
+    const securityHash = await this.calculateLogHash(logs, reportTitle, exportedAt);
     const formattedDate = formatDateTimeEN(now);
     const isoDate = now.toISOString().slice(0, 10);
     const filename = `PharmaFlow_Audit_Log_Encrypted_${isoDate}_${Math.floor(Math.random() * 1000)}`;
@@ -73,7 +98,7 @@ export const EncryptedAuditExportService = {
       format: 'a4'
     };
 
-    if (password && password.trim().length > 0) {
+    if (password.trim().length > 0) {
       pdfOptions.encryption = {
         userPassword: password.trim(),
         ownerPassword: password.trim() + '_MASTER_LOCK',
@@ -92,20 +117,15 @@ export const EncryptedAuditExportService = {
     doc.text(reportTitle, 14, 12);
 
     doc.setFontSize(9);
-    doc.text('CONFIDENTIAL & AES ENCRYPTED AUDIT COMPLIANCE REPORT | PHARMAFLOW ERP', 14, 18);
+    doc.text('CONFIDENTIAL & PASSWORD-PROTECTED AUDIT REPORT | PHARMAFLOW ERP', 14, 18);
 
-    if (password) {
+    if (password.trim()) {
       doc.setFillColor(239, 68, 68); // Red badge
       doc.rect(220, 6, 65, 12, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(8);
       doc.text('PROTECTED WITH PASSWORD', 223, 13);
     } else {
-      doc.setFillColor(16, 185, 129); // Emerald badge
-      doc.rect(220, 6, 65, 12, 'F');
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(8);
-      doc.text('DIGITALLY SIGNED REPORT', 223, 13);
     }
 
     // 3. كرت البيانات والامتثال
@@ -118,7 +138,10 @@ export const EncryptedAuditExportService = {
     doc.setFontSize(10);
     doc.text(`Entity / المنشأة: ${pharmacyName}`, 18, 35);
     doc.text(`Tax ID / الرقم الضريبي: ${taxNumber}`, 18, 42);
-    doc.text(`Exported By / مسؤول التصدير: ${exportedBy}`, 18, 49);
+    const rawExporter = String(exportedBy || '').trim();
+    const identity = authService.getCurrentUser() as any;
+    const displayExporter = !rawExporter || rawExporter.toLowerCase().endsWith('@local.host') ? String(identity?.username || identity?.User_Name || 'غير متوفر') : rawExporter;
+    doc.text(`Exported By / مسؤول التصدير: ${displayExporter}`, 18, 49);
 
     doc.text(`Timestamp / وقت التصدير: ${formattedDate}`, 150, 35);
     doc.text(`Scope / النطاق الزمنى: ${dateFilterRange}`, 150, 42);

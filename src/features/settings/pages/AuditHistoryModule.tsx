@@ -187,7 +187,7 @@ const AuditHistoryModule: React.FC<AuditHistoryModuleProps> = ({
                 {filteredLogs.map(log => {
                   const styles = getActionStyles(log.Change_Type);
                   return (
-                    <tr key={log.Log_ID} className="hover:bg-slate-50 transition-all group border-r-4 border-transparent hover:border-r-slate-200">
+                    <tr key={log.id || log.Log_ID} className="hover:bg-slate-50 transition-all group border-r-4 border-transparent hover:border-r-slate-200">
                       <td className="px-8 py-6">
                          <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full font-black text-[9px] ${styles.bg} ${styles.text}`}>
                             {styles.icon} {styles.label}
@@ -215,9 +215,9 @@ const AuditHistoryModule: React.FC<AuditHistoryModuleProps> = ({
                          <div className="flex flex-col gap-1.5">
                             <div className="flex items-center gap-2">
                                <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center text-[10px] font-black shadow-sm">
-                                  {log.Modified_By.charAt(0).toUpperCase()}
+                                  {(log.Modified_By || 'غير متوفر').charAt(0).toUpperCase()}
                                </div>
-                               <span className="font-black text-slate-700">{log.Modified_By.split('@')[0]}</span>
+                               <span className="font-black text-slate-700">{(log.Modified_By || 'غير متوفر').split('@')[0]}</span>
                             </div>
                             <div className="flex items-center gap-2 text-slate-400 font-bold">
                                <Clock size={10}/>

@@ -4,7 +4,7 @@ import {
   X, Lock, ShieldCheck, Download, Key, RefreshCw, Eye, EyeOff, 
   Copy, Check, FileText, AlertCircle, Filter, Calendar
 } from 'lucide-react';
-import { EncryptedAuditExportService } from '@/services/data/EncryptedAuditExportService';
+import { EncryptedAuditExportService, filterAuditLogsByDateRange, normalizeAuditChangeType } from '@/services/data/EncryptedAuditExportService';
 import { FinancialAuditEntry } from '@/types';
 import { authService } from '@features/auth/services/authService';
 
@@ -20,7 +20,8 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
   logs
 }) => {
   const currentUser = authService.getCurrentUser();
-  const [password, setPassword] = useState<string>('PharmaPass2026!');
+  const [password, setPassword] = useState<string>('');
+  const [errorMessage, setErrorMessage] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [reportTitle, setReportTitle] = useState<string>('تقرير تدقيق الأمان والامتثال المالي للصيدلية');
   const [logFilter, setLogFilter] = useState<'ALL' | 'ADD' | 'UPDATE' | 'DELETE'>('ALL');
@@ -33,38 +34,20 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
   // توليد كلمة مرور عشوائية قوية
   const handleGeneratePassword = () => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%';
+    if (!globalThis.crypto?.getRandomValues) { setErrorMessage('تعذر توليد كلمة مرور آمنة على هذا الجهاز.'); return; }
+    const bytes = new Uint32Array(8);
+    globalThis.crypto.getRandomValues(bytes);
     let res = 'PF#';
-    for (let i = 0; i < 8; i++) {
-      res += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
+    for (const value of bytes) res += chars[value % chars.length];
     setPassword(res);
+    setErrorMessage('');
   };
 
-  // فلترة السجلات حسب الخيارات المختارة
   const filteredLogs = useMemo(() => {
-    let result = [...logs];
-
-    // فلترة حسب نوع التغيير
-    if (logFilter !== 'ALL') {
-      result = result.filter(l => (l.Change_Type || l.status) === logFilter);
-    }
-
-    // فلترة حسب المدى الزمني
-    if (timeRange !== 'ALL') {
-      const now = new Date().getTime();
-      const oneDay = 24 * 60 * 60 * 1000;
-      result = result.filter(l => {
-        const dateVal = l.Modified_At ? new Date(l.Modified_At).getTime() : (l.timestamp ? new Date(l.timestamp).getTime() : 0);
-        if (!dateVal) return true;
-        const diff = now - dateVal;
-        if (timeRange === 'TODAY') return diff <= oneDay;
-        if (timeRange === 'WEEK') return diff <= oneDay * 7;
-        if (timeRange === 'MONTH') return diff <= oneDay * 30;
-        return true;
-      });
-    }
-
-    return result;
+    const actionFiltered = logFilter === 'ALL' ? [...logs] : logs.filter(log =>
+      normalizeAuditChangeType(log.Change_Type || log.action || log.status) === logFilter
+    );
+    return filterAuditLogsByDateRange(actionFiltered, timeRange);
   }, [logs, logFilter, timeRange]);
 
   const handleExport = async () => {
@@ -72,12 +55,16 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
     setIsExporting(true);
     try {
       const timeRangeLabel = timeRange === 'TODAY' ? 'اليوم' : timeRange === 'WEEK' ? 'الأسبوع الحالي' : timeRange === 'MONTH' ? 'الشهر الحالي' : 'كافة السجلات';
+      setErrorMessage('');
+      const email = String(currentUser?.User_Email || currentUser?.email || '').trim();
+      const username = String(currentUser?.username || currentUser?.User_Name || currentUser?.name || '').trim();
+      const exportedBy = !email || email.toLowerCase().endsWith('@local.host') ? (username || 'غير متوفر') : email;
       const result = await EncryptedAuditExportService.exportEncryptedAuditPDF({
         logs: filteredLogs,
         password: password,
         reportTitle: reportTitle,
         dateFilterRange: timeRangeLabel,
-        exportedBy: currentUser?.User_Email || 'مدير الصيدلية'
+        exportedBy
       });
 
       setExportResultInfo({
@@ -88,17 +75,20 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
       setExportSuccess(true);
     } catch (error) {
       console.error('Failed to export encrypted audit log PDF:', error);
+      setErrorMessage(error instanceof Error ? error.message : 'تعذر تصدير تقرير التدقيق. حاول مرة أخرى.');
     } finally {
       setIsExporting(false);
     }
   };
 
-  const handleCopyPassword = () => {
-    if (password) {
-      navigator.clipboard.writeText(password);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+  const handleCopyPassword = async () => {
+    if (!password) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(password);
+      setCopied(true); setErrorMessage('');
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch { setErrorMessage('تعذر نسخ كلمة المرور. انسخها يدوياً من الحقل.'); }
   };
 
   const handleResetModal = () => {
@@ -176,7 +166,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 font-bold flex items-center gap-1">
                     <ShieldCheck size={13} className="text-emerald-500" />
-                    سيتم قفل ملف الـ PDF المعالج بتقنية AES لن يتسنى لأحد فتحه دون كلمة المرور هذه.
+                    حماية ملف PDF بكلمة مرور؛ أدخل كلمة مرور غير فارغة قبل التصدير.
                   </p>
                 </div>
 
@@ -243,18 +233,20 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                   </div>
                   <div className="flex justify-between items-center text-[11px] font-bold text-slate-600 dark:text-slate-400">
                     <span>المسؤول المصدّر للتقرير:</span>
-                    <span className="text-emerald-700 dark:text-emerald-300">{currentUser?.User_Email || 'مدير الصيدلية'}</span>
+                    <span className="text-emerald-700 dark:text-emerald-300">{(() => { const email = String(currentUser?.User_Email || currentUser?.email || '').trim(); const username = String(currentUser?.username || currentUser?.User_Name || currentUser?.name || '').trim(); return !email || email.toLowerCase().endsWith('@local.host') ? (username || 'غير متوفر') : email; })()}</span>
                   </div>
                   <div className="flex justify-between items-center text-[11px] font-bold text-slate-600 dark:text-slate-400">
                     <span>التوقيع والبصمة الرقمية:</span>
-                    <span className="text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">SHA-256 Verified Stamp</span>
+                    <span className="text-emerald-700 dark:text-emerald-300 font-mono text-[10px]">بصمة SHA-256 (64 خانة) تُحسب عند التصدير</span>
                   </div>
                 </div>
 
+                {password.trim().length === 0 && <p className="text-[11px] font-bold text-red-600">كلمة المرور مطلوبة ولا يمكن أن تكون فارغة أو مسافات فقط.</p>}
+                {errorMessage && <p role="alert" className="text-[11px] font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl p-2">{errorMessage}</p>}
                 <div className="pt-1">
                   <button
                     onClick={handleExport}
-                    disabled={isExporting || filteredLogs.length === 0}
+                    disabled={isExporting || filteredLogs.length === 0 || password.trim().length === 0}
                     className="w-full bg-[#1E4D4D] hover:bg-[#163b3b] text-white py-2.5 sm:py-3 px-3 sm:px-6 rounded-2xl font-black text-[11px] sm:text-xs shadow-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isExporting ? (
@@ -280,7 +272,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
 
                 <div className="space-y-1">
                   <h4 className="font-black text-lg text-slate-800 dark:text-slate-100">تم تصدير وتشفير التقرير بنجاح!</h4>
-                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400">تم تمكين حماية AES وتنزيل الملف على جهازك.</p>
+                  <p className="text-xs font-bold text-slate-500 dark:text-slate-400">تم تطبيق حماية ملف PDF بكلمة مرور وتنزيل الملف على جهازك.</p>
                 </div>
 
                 {/* Password Box with Copy */}
@@ -305,9 +297,10 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                   </p>
                 </div>
 
-                <div className="text-[10px] font-mono text-slate-400">
-                  SHA-256 Checksum: {exportResultInfo?.hash}
+                <div className="text-[10px] font-mono text-slate-500 break-all" dir="ltr">
+                  SHA-256 ({exportResultInfo?.hash?.length || 0}): {exportResultInfo?.hash}
                 </div>
+                {errorMessage && <p role="alert" className="text-[11px] font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl p-2">{errorMessage}</p>}
 
                 <button
                   onClick={handleResetModal}
