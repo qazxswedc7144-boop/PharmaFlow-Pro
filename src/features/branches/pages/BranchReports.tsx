@@ -378,7 +378,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 </h4>
 
                 {aiPredictions.demandForecasts.length === 0 ? (
-                  <p className="text-xs text-slate-500 font-bold bg-white/5 p-4 rounded-2xl text-center">مؤشرات الطلب بانتظار تنشيط العمليات.</p>
+                  <p className="text-xs text-slate-500 font-bold bg-white/5 p-4 rounded-2xl text-center">لا تتوفر سلسلة مبيعات تاريخية موثوقة لحساب الطلب المتوقع حالياً.</p>
                 ) : (
                   <div className="space-y-3">
                     {aiPredictions.demandForecasts.slice(0, 3).map(forecast => (
