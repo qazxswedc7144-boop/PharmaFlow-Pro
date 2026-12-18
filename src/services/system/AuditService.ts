@@ -1,7 +1,7 @@
 import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 export type AuditActionType = 'CREATE' | 'EDIT' | 'DELETE' | 'REVERSE' | 'PRINT' | 'EXPORT' | 'LOGIN' | 'LOGOUT';
-export type NormalizedAuditChangeType = 'ADD' | 'UPDATE' | 'DELETE';
+export type NormalizedAuditChangeType = 'ADD' | 'UPDATE' | 'DELETE' | 'OTHER';
 export interface AdvancedAuditLogEntry {
   id: string; timestamp: string; action: AuditActionType; Change_Type: NormalizedAuditChangeType;
   module: string; transactionUuid: string; userId: string; userEmail: string; tenantId: string; branchId: string;
@@ -13,7 +13,7 @@ export function normalizeAuditChangeType(value: unknown): NormalizedAuditChangeT
   const action = String(value ?? '').trim().toUpperCase();
   if (action === 'CREATE' || action === 'ADD') return 'ADD';
   if (action === 'EDIT' || action === 'UPDATE') return 'UPDATE';
-  return 'DELETE';
+  return 'OTHER';
 }
 function getAuditSession() {
   try {

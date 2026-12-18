@@ -62,7 +62,7 @@ describe('Stage 2 audit security and export regression', () => {
     'writes the requested logAction type for %s',
     async (action, expected) => {
       await AuditRepository.logAction('Products', 'record-2', action, null, { ok: true });
-      expect((vi.mocked(db.Audit_Log.add).mock.calls.at(-1)?.[0] as any).Change_Type).toBe(expected);
+      expect((vi.mocked(db.Audit_Log.add).mock.calls[vi.mocked(db.Audit_Log.add).mock.calls.length - 1]?.[0] as any).Change_Type).toBe(expected);
     }
   );
 

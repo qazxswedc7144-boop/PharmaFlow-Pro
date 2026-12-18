@@ -5,11 +5,11 @@ import { FinancialAuditEntry } from '@/types';
 import { db } from '@/core/db';
 import { authService } from '@features/auth/services/authService';
 
-export function normalizeAuditChangeType(value: unknown): 'ADD' | 'UPDATE' | 'DELETE' {
+export function normalizeAuditChangeType(value: unknown): 'ADD' | 'UPDATE' | 'DELETE' | 'OTHER' {
   const action = String(value ?? '').trim().toUpperCase();
   if (action === 'CREATE' || action === 'ADD') return 'ADD';
   if (action === 'EDIT' || action === 'UPDATE') return 'UPDATE';
-  return 'DELETE';
+  return 'OTHER';
 }
 export function filterAuditLogsByDateRange<T extends { Modified_At?: string; timestamp?: string }>(logs: T[], range: 'TODAY' | 'WEEK' | 'MONTH' | 'ALL', now = new Date()): T[] {
   if (range === 'ALL') return [...logs];
@@ -52,7 +52,7 @@ export const EncryptedAuditExportService = {
    */
   async calculateLogHash(logs: any[], reportTitle = '', exportedAt = ''): Promise<string> {
     if (!globalThis.crypto?.subtle?.digest) throw new Error('SHA-256 غير متاح؛ أُلغي التصدير دون إنشاء بصمة بديلة.');
-    const fields = ['id','Log_ID','Table_Name','Record_ID','Column_Name','Change_Type','Old_Value','New_Value','Modified_By','Modified_At','tenantId','branchId','timestamp','action','module','transactionUuid','userId','userEmail','beforeValues','afterValues','user_id','target_type','target_id','status'];
+    const fields = ['id','Log_ID','Table_Name','Record_ID','Column_Name','Change_Type','Old_Value','New_Value','Modified_By','Modified_At','tenantId','branchId','timestamp','action','module','transactionUuid','userId','userEmail','beforeValues','afterValues','user_id','target_type','target_id','status','actor','details','Device_Info','Created_At','Last_Updated','branchName','device','Created_By','userId'];
     const canonicalize = (value: any): any => {
       if (Array.isArray(value)) return value.map(canonicalize);
       if (value && typeof value === 'object') return Object.keys(value).sort().reduce((out: any, key) => { out[key] = canonicalize(value[key]); return out; }, {});
@@ -270,7 +270,7 @@ export const EncryptedAuditExportService = {
 
     return {
       filename: `${filename}.pdf`,
-      passwordUsed: password,
+      passwordUsed: password.trim(),
       recordCount: logs.length,
       securityHash
     };
