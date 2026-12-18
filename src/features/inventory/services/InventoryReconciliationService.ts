@@ -1,4 +1,5 @@
 import { db } from '@/core/db';
+import { TokenProvider } from '@/services/auth/tokenProvider';
 import { normalizeToISODate, getExpiryStatus } from '@/utils/expiryUtils';
 
 export type ReconciliationStatus = 'MATCHED' | 'WARNING' | 'DISCREPANCY';
@@ -88,6 +89,24 @@ export interface SystemInventoryAuditReport {
 
 export type SystemReconciliationSummary = SystemInventoryAuditReport;
 
+function getTrustedReconciliationScope(options?: { tenantId?: string; branchId?: string }) {
+  const session = TokenProvider.getCurrentSession();
+  const tenantId = session.tenantId || session.user?.tenantId || session.user?.tenant_id;
+  const branchId = session.branchId || session.user?.branchId || session.user?.branch_id;
+  if (!session.isAuthenticated || !tenantId || !branchId ||
+      ['TEN-DEV-001', 'tenant_default', 'default', 'default-tenant'].includes(tenantId) ||
+      ['BR-MAIN', 'branch_default'].includes(branchId)) {
+    throw new Error('TRUSTED_INVENTORY_SCOPE_REQUIRED: authenticated tenant and branch are required.');
+  }
+  if ((options?.tenantId && options.tenantId !== tenantId) || (options?.branchId && options.branchId !== branchId)) {
+    throw new Error('INVENTORY_SCOPE_MISMATCH: requested scope does not match the authenticated session.');
+  }
+  return { tenantId, branchId };
+}
+const belongsToReconciliationScope = (record: any, scope: { tenantId: string; branchId: string }) =>
+  (record?.tenantId || record?.tenant_id) === scope.tenantId &&
+  (record?.branchId || record?.branch_id) === scope.branchId;
+
 export class InventoryReconciliationService {
   /**
    * Performs a strict, read-only audit of a single product's inventory integrity.
@@ -102,48 +121,46 @@ export class InventoryReconciliationService {
       throw new Error('Product ID is required for reconciliation audit');
     }
 
-    // 1. Fetch Product Master Data
+    const scope = getTrustedReconciliationScope(options);
+    // Product master data is organization-level; stock and movements are branch-level.
     const product = await db.products.get(productId);
+    if (!product || ((product as any).tenantId || (product as any).tenant_id) !== scope.tenantId) {
+      throw new Error('PRODUCT_NOT_FOUND_OR_OUT_OF_TENANT_SCOPE');
+    }
     const productName = product?.name || product?.Name || 'صنف غير معروف';
     const categoryName = product?.categoryName || (product as any)?.category || 'عام';
-    const currentStock = Number(product?.stock ?? product?.StockQuantity ?? 0);
+    let currentStock = 0;
 
     // 2. Fetch Multi-source records in parallel
-    const [allInvoices, legacySales, legacyPurchases, inventoryLayers, inventoryTransactions] = await Promise.all([
-      db.invoices.toArray().catch(() => []),
-      db.sales.toArray().catch(() => []),
-      db.purchases.toArray().catch(() => []),
-      db.inventory_layers.toArray().catch(() => []),
-      db.inventoryTransactions.toArray().catch(() => [])
+    const [allInvoices, legacySales, legacyPurchases, inventoryLayers, inventoryTransactions, allWarehouseStocks] = await Promise.all([
+      db.invoices.toArray(), db.sales.toArray(), db.purchases.toArray(),
+      db.inventory_layers.toArray(), db.inventoryTransactions.toArray(),
+      db.warehouseStock.where('productId').equals(productId).toArray()
     ]);
+    const branchStocks = allWarehouseStocks.filter((stock: any) =>
+      belongsToReconciliationScope(stock, scope) && (stock.productId || stock.product_id) === productId
+    );
+    currentStock = branchStocks.reduce((sum: number, stock: any) =>
+      sum + Number(stock.quantity ?? stock.Quantity ?? stock.stock ?? 0), 0);
 
-    // 3. Map & Dedup Invoices
+    // 3. Map & Dedup Invoices by every canonical/legacy document identifier.
     const invoiceMap = new Map<string, any>();
-    allInvoices.forEach((inv: any) => {
-      if (inv && inv.id) {
-        if (options?.tenantId && inv.tenantId && inv.tenantId !== options.tenantId) return;
-        if (options?.branchId && inv.branchId && inv.branchId !== options.branchId) return;
-        invoiceMap.set(inv.id, inv);
-      }
-    });
-
-    legacyPurchases.forEach((p: any) => {
-      const id = p.id || p.invoiceId || p.purchase_id;
-      if (id && !invoiceMap.has(id)) {
-        if (options?.tenantId && p.tenantId && p.tenantId !== options.tenantId) return;
-        if (options?.branchId && p.branchId && p.branchId !== options.branchId) return;
-        invoiceMap.set(id, { ...p, type: 'PURCHASE' });
-      }
-    });
-
-    legacySales.forEach((s: any) => {
-      const id = s.id || s.SaleID || s.invoice_number;
-      if (id && !invoiceMap.has(id)) {
-        if (options?.tenantId && s.tenantId && s.tenantId !== options.tenantId) return;
-        if (options?.branchId && s.branchId && s.branchId !== options.branchId) return;
-        invoiceMap.set(id, { ...s, type: 'SALE' });
-      }
-    });
+    const seenInvoiceKeys = new Set<string>();
+    const invoiceKeys = (record: any) => [
+      record.id, record.invoiceId, record.invoice_id, record.purchase_id,
+      record.SaleID, record.invoice_number, record.invoiceNumber
+    ].filter(value => value !== undefined && value !== null && String(value).trim()).map(String);
+    const addScopedInvoice = (record: any, fallbackType?: string) => {
+      if (!record || !belongsToReconciliationScope(record, scope)) return;
+      const keys = invoiceKeys(record);
+      if (!keys.length || keys.some(key => seenInvoiceKeys.has(key))) return;
+      const id = keys[0];
+      invoiceMap.set(id, fallbackType ? { ...record, type: record.type || record.entityType || fallbackType } : record);
+      keys.forEach(key => seenInvoiceKeys.add(key));
+    };
+    allInvoices.forEach((record: any) => addScopedInvoice(record));
+    legacyPurchases.forEach((record: any) => addScopedInvoice(record, 'PURCHASE'));
+    legacySales.forEach((record: any) => addScopedInvoice(record, 'SALE'));
 
     let purchasedQty = 0;
     let purchaseReturnsQty = 0;
@@ -153,18 +170,18 @@ export class InventoryReconciliationService {
 
     // 4. Calculate Ledger Quantities from Invoices
     for (const inv of invoiceMap.values()) {
-      const status = inv.documentStatus || inv.invoiceStatus || inv.InvoiceStatus || inv.status || 'POSTED';
+      const status = String(inv.documentStatus || inv.invoiceStatus || inv.InvoiceStatus || inv.status || 'POSTED').toUpperCase();
       
       // Strict rule: Exclude VOID, CANCELLED, and unposted DRAFT documents from inventory book calculation
-      if (status === 'VOID' || status === 'CANCELLED' || status === 'DRAFT') {
+      if (['VOID', 'CANCELLED', 'DELETED', 'DRAFT', 'UNPOSTED', 'PENDING'].includes(status) || inv.isDeleted || inv.deletedAt || inv.deleted_at) {
         continue;
       }
 
       const items = inv.items || [];
       if (!Array.isArray(items)) continue;
 
-      const isPurchase = inv.type === 'PURCHASE' || inv.entityType === 'PURCHASE';
-      const isSale = inv.type === 'SALE' || inv.entityType === 'SALE';
+      const isPurchase = inv.type === 'PURCHASE' || inv.type === 'PURCHASE_RETURN' || inv.entityType === 'PURCHASE';
+      const isSale = inv.type === 'SALE' || inv.type === 'SALE_RETURN' || inv.entityType === 'SALE';
       const isReturn = Boolean(inv.isReturn) || inv.invoiceType === 'مرتجع' || inv.type === 'PURCHASE_RETURN' || inv.type === 'SALE_RETURN';
 
       for (const it of items) {
@@ -198,14 +215,12 @@ export class InventoryReconciliationService {
     let adjustmentsQty = 0;
     const productTransactions = inventoryTransactions.filter((tx: any) => {
       const txProdId = tx.productId || tx.product_id || tx.itemId || tx.item_id;
-      if (options?.tenantId && tx.tenantId && tx.tenantId !== options.tenantId) return false;
-      if (options?.branchId && tx.branchId && tx.branchId !== options.branchId) return false;
-      return txProdId === productId;
+      return belongsToReconciliationScope(tx, scope) && txProdId === productId;
     });
 
     for (const tx of productTransactions) {
       const type = tx.TransactionType || tx.type || '';
-      if (type === 'ADJUSTMENT' || type === 'TRANSFER' || type === 'INVENTORY_COUNT' || type === 'DAMAGE') {
+      if (type === 'ADJUSTMENT' || type === 'INVENTORY_COUNT' || type === 'DAMAGE') {
         const change = Number(tx.QuantityChange ?? tx.quantityChange ?? tx.change_quantity ?? tx.changeQty ?? tx.change ?? tx.quantity ?? 0);
         adjustmentsQty += change;
       }
@@ -219,8 +234,7 @@ export class InventoryReconciliationService {
     // 6. Calculate Layers from inventory_layers
     const productLayers = inventoryLayers.filter((l: any) => {
       const lProdId = l.product_id || l.productId || l.item_id;
-      if (options?.tenantId && l.tenant_id && l.tenant_id !== options.tenantId) return false;
-      return lProdId === productId;
+      return belongsToReconciliationScope(l, scope) && lProdId === productId;
     });
 
     let layersSum = 0;
@@ -314,8 +328,8 @@ export class InventoryReconciliationService {
       productId,
       productName,
       categoryName,
-      tenantId: options?.tenantId,
-      branchId: options?.branchId,
+      tenantId: scope.tenantId,
+      branchId: scope.branchId,
       purchasedQty,
       purchaseReturnsQty,
       netPurchasedQty,
@@ -341,10 +355,11 @@ export class InventoryReconciliationService {
    * STRICTLY READ-ONLY.
    */
   static async auditAllProducts(options?: SystemInventoryAuditOptions): Promise<SystemInventoryAuditReport> {
-    const allProducts = await db.products.toArray().catch(() => []);
+    const scope = getTrustedReconciliationScope(options);
+    const allProducts = await db.products.toArray();
     
     // Optional filtering
-    let products = allProducts;
+    let products = allProducts.filter((product: any) => (product.tenantId || product.tenant_id) === scope.tenantId);
     if (options?.category) {
       products = products.filter(p => p.Category === options.category || (p as any).category === options.category);
     }
@@ -366,7 +381,7 @@ export class InventoryReconciliationService {
 
     for (const prod of products) {
       if (!prod.id) continue;
-      const audit = await this.auditProduct(prod.id, options);
+      const audit = await this.auditProduct(prod.id, scope);
 
       // Check discrepanciesOnly filter
       if (options?.discrepanciesOnly && audit.status === 'MATCHED') {

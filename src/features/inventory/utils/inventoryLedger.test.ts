@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import { buildLedgerRows, computeProductFlowTotals, filterLedgerRows } from './inventoryLedger';
+import { formatInventoryMovementTypeLabel } from './formatInventoryMovementTypeLabel';
+
+const scope = { tenantId: 'tenant-a', branchId: 'branch-a' };
+const invoice = (id: string, type: string, qty: number, extra: Record<string, unknown> = {}) => ({
+  id, type, ...scope, status: 'POSTED', items: [{ productId: 'p1', qty }], ...extra
+});
+
+describe('computeProductFlowTotals', () => {
+  it('aggregates purchases, sales and returns with correct directions', () => {
+    const result = computeProductFlowTotals([
+      invoice('p', 'PURCHASE', 10), invoice('s', 'SALE', 4),
+      invoice('sr', 'SALE_RETURN', 2), invoice('pr', 'PURCHASE_RETURN', 1)
+    ], [], scope.tenantId, scope.branchId);
+    expect(result.get('p1')).toEqual({ totalIn: 12, totalOut: 5 });
+  });
+  it('counts signed manual adjustments and excludes invoice mirrors', () => {
+    const result = computeProductFlowTotals([], [
+      { ...scope, type: 'ADJUSTMENT', productId: 'p1', QuantityChange: 5 },
+      { ...scope, type: 'ADJUSTMENT', productId: 'p1', QuantityChange: -3 },
+      { ...scope, type: 'SALE', productId: 'p1', QuantityChange: -7, sourceDocId: 'sale-1', sourceDocType: 'SALE' }
+    ], scope.tenantId, scope.branchId);
+    expect(result.get('p1')).toEqual({ totalIn: 5, totalOut: 3 });
+  });
+  it('excludes invalid status, deleted and cross-scope documents', () => {
+    const result = computeProductFlowTotals([
+      invoice('a', 'PURCHASE', 10), invoice('b', 'PURCHASE', 10, { status: 'CANCELLED' }),
+      invoice('c', 'PURCHASE', 10, { status: 'DRAFT' }), invoice('d', 'PURCHASE', 10, { status: 'VOID' }), invoice('deleted', 'PURCHASE', 10, { status: 'DELETED' }), invoice('soft', 'PURCHASE', 10, { isDeleted: true }),
+      { ...invoice('e', 'PURCHASE', 10), tenantId: 'tenant-b' },
+      { ...invoice('f', 'PURCHASE', 10), branchId: 'branch-b' },
+      { id: 'legacy-unscoped', type: 'PURCHASE', items: [{ productId: 'p1', qty: 99 }] }
+    ], [], scope.tenantId, scope.branchId);
+    expect(result.get('p1')).toEqual({ totalIn: 10, totalOut: 0 });
+  });
+  it('deduplicates canonical and legacy copies', () => {
+    const result = computeProductFlowTotals([
+      invoice('same', 'PURCHASE', 6),
+      { ...invoice('same', 'PURCHASE', 6), purchase_id: 'same' }
+    ], [], scope.tenantId, scope.branchId);
+    expect(result.get('p1')?.totalIn).toBe(6);
+  });
+  it('counts explicit transfers into or out of the active branch only', () => {
+    const result = computeProductFlowTotals([], [
+      { ...scope, type: 'TRANSFER', productId: 'p1', QuantityChange: 3, fromBranchId: 'branch-b', toBranchId: 'branch-a' },
+      { ...scope, type: 'TRANSFER', productId: 'p1', QuantityChange: -2 }
+    ], scope.tenantId, scope.branchId);
+    expect(result.get('p1')).toEqual({ totalIn: 3, totalOut: 0 });
+  });
+  it('fails closed without tenant and branch', () => {
+    expect(() => computeProductFlowTotals([], [], '', scope.branchId)).toThrow();
+    expect(() => computeProductFlowTotals([], [], scope.tenantId, '')).toThrow();
+  });
+  it('handles thousands of invoice items in a single in-memory pass', () => {
+    const items = Array.from({ length: 5000 }, (_, i) => ({ productId: `p${i % 100}`, qty: 1 }));
+    const result = computeProductFlowTotals([{ ...scope, id: 'large', type: 'PURCHASE', status: 'POSTED', items }], [], scope.tenantId, scope.branchId);
+    expect(result.size).toBe(100);
+    expect(result.get('p1')?.totalIn).toBe(50);
+  });
+});
+
+describe('ledger rows and labels', () => {
+  it('formats dates, running balances and hides UUIDs', () => {
+    const rows = buildLedgerRows([
+      { id: '2', type: 'SALE', date: '2026-02-02', quantityChange: -3, partyName: 'عميل', documentId: '12345678-1234-4234-9234-123456789012' },
+      { id: '1', type: 'PURCHASE', date: '2026-02-01', quantityChange: 5, partyName: 'مورد', documentId: 'INV-12' }
+    ], 12);
+    expect(rows[0].balanceAfter).toBe(12);
+    expect(rows[1].balanceAfter).toBe(15);
+    expect(rows[0].dateFormatted).toBe('2026/02/02');
+    expect(rows[0].partyDisplay).not.toMatch(/[0-9a-f]{8}-[0-9a-f-]{27}/i);
+  });
+  it('uses deterministic tie breaking', () => {
+    const rows = buildLedgerRows([
+      { id: 'z', type: 'SALE', date: '2026-01-01', quantityChange: -1 },
+      { id: 'a', type: 'SALE', date: '2026-01-01', quantityChange: -1 }
+    ], 8);
+    expect(rows.map(row => row.id)).toEqual(['a', 'z']);
+  });
+  it('filters Arabic, English, date, party and notes', () => {
+    const rows = buildLedgerRows([{ id: '1', type: 'SALE_RETURN', date: '2026-03-04', quantityChange: 1, partyName: 'عميل أحمد', notes: 'مرتجع تالف' }], 4);
+    expect(filterLedgerRows(rows, 'مرتجع')).toHaveLength(1);
+    expect(filterLedgerRows(rows, '2026/03')).toHaveLength(1);
+    expect(filterLedgerRows(rows, 'أحمد')).toHaveLength(1);
+    expect(filterLedgerRows(rows, 'تالف')).toHaveLength(1);
+    expect(filterLedgerRows(rows, 'sale')).toHaveLength(0);
+  });
+  it('labels both return types in Arabic', () => {
+    expect(formatInventoryMovementTypeLabel('PURCHASE_RETURN')).toBe('مرتجع مشتريات');
+    expect(formatInventoryMovementTypeLabel('SALE_RETURN')).toBe('مرتجع مبيعات');
+  });
+});
