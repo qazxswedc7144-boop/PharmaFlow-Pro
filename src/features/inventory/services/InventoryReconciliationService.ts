@@ -222,7 +222,7 @@ export class InventoryReconciliationService {
       const type = tx.TransactionType || tx.type || '';
       if (type === 'ADJUSTMENT' || type === 'INVENTORY_COUNT' || type === 'DAMAGE') {
         const change = Number(tx.QuantityChange ?? tx.quantityChange ?? tx.change_quantity ?? tx.changeQty ?? tx.change ?? tx.quantity ?? 0);
-        adjustmentsQty += change;
+        adjustmentsQty += type === 'DAMAGE' ? -Math.abs(change) : change;
       }
     }
 

@@ -304,22 +304,27 @@ export class ProductTraceabilityService {
       }
     }
 
-    // Add adjustments / manual inventory transactions if any exist in inventoryTransactions
+    // Add scoped manual adjustments and explicitly directed branch transfers.
     for (const tx of inventoryTransactions) {
-      if (tx.TransactionType === 'ADJUSTMENT' || tx.type === 'ADJUSTMENT' || tx.type === 'TRANSFER') {
-        const txDate = tx.TransactionDate || tx.date || tx.createdAt || '';
-        const qtyChange = Number(tx.QuantityChange ?? tx.quantity ?? 0);
-        movements.push({
-          id: tx.TransactionID || tx.id || `TX-${Date.now()}`,
-          date: txDate,
-          type: (tx.TransactionType || tx.type || 'ADJUSTMENT') as any,
-          documentId: tx.SourceDocumentID || tx.sourceDocId || tx.id || 'ADJ-MANUAL',
-          partyName: 'المستودع الرئيسي',
-          quantityChange: qtyChange,
-          unitPrice: 0,
-          notes: tx.Notes || tx.notes || 'تسوية مخزنية يدوية'
-        });
-      }
+      const rawType = String(tx.TransactionType || tx.type || '').toUpperCase();
+      if (!['ADJUSTMENT', 'DAMAGE', 'INVENTORY_COUNT', 'TRANSFER', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(rawType)) continue;
+      const txDate = tx.TransactionDate || tx.date || tx.createdAt || '';
+      const rawQty = Number(tx.QuantityChange ?? tx.quantityChange ?? tx.quantity ?? 0);
+      const qtyChange = rawType === 'TRANSFER_IN' ? Math.abs(rawQty)
+        : rawType === 'TRANSFER_OUT' || rawType === 'DAMAGE' ? -Math.abs(rawQty)
+        : rawQty;
+      const movementType = rawType === 'DAMAGE' || rawType === 'INVENTORY_COUNT' ? 'ADJUSTMENT'
+        : rawType.startsWith('TRANSFER') ? 'TRANSFER' : 'ADJUSTMENT';
+      movements.push({
+        id: tx.TransactionID || tx.id || `TX-${Date.now()}`,
+        date: txDate,
+        type: movementType as any,
+        documentId: tx.SourceDocumentID || tx.sourceDocId || tx.id || 'ADJ-MANUAL',
+        partyName: 'المستودع الرئيسي',
+        quantityChange: qtyChange,
+        unitPrice: 0,
+        notes: tx.Notes || tx.notes || 'تسوية مخزنية يدوية'
+      });
     }
 
     // Sort movements chronologically (newest first for UI inspection)

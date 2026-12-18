@@ -383,7 +383,7 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
       </div>
       <div className="text-center text-xs font-black tabular-nums text-emerald-600">{totalsUnavailable ? '—' : (totals?.totalIn ?? 0)}</div>
       <div className="text-center text-xs font-black tabular-nums text-red-600">{totalsUnavailable ? '—' : (totals?.totalOut ?? 0)}</div>
-      <div className={`text-center text-xs sm:text-sm font-black tabular-nums ${stockQuantity <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}{totalsUnavailable ? '—' : stockQuantity}</div>
+      <div className={`text-center text-xs sm:text-sm font-black tabular-nums ${stockQuantity <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{totalsUnavailable ? '—' : stockQuantity}</div>
     </motion.div>
   );
 });

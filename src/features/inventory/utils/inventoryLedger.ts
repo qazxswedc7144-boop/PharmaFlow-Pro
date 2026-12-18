@@ -26,7 +26,8 @@ const idOf = (r: AnyRecord) => String(read(r, 'id', 'invoiceId', 'invoice_id', '
 const typeOf = (r: AnyRecord) => {
   const candidates = ['type', 'entityType', 'documentType', 'DocumentType', 'TransactionType']
     .map(key => String(r?.[key] || '').toUpperCase()).filter(Boolean);
-  return candidates.find(type => ['PURCHASE', 'SALE', 'PURCHASE_RETURN', 'SALE_RETURN', 'ADJUSTMENT', 'DAMAGE', 'INVENTORY_COUNT', 'TRANSFER', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(type)) || candidates[0] || '';
+  const priority = ['PURCHASE_RETURN', 'SALE_RETURN', 'TRANSFER_IN', 'TRANSFER_OUT', 'PURCHASE', 'SALE', 'ADJUSTMENT', 'DAMAGE', 'INVENTORY_COUNT', 'TRANSFER'];
+  return priority.find(type => candidates.includes(type)) || candidates[0] || '';
 };
 const itemsOf = (r: AnyRecord): AnyRecord[] => Array.isArray(r.items) ? r.items : Array.isArray(r.Items) ? r.Items : [];
 const productIdOf = (r: AnyRecord) => String(read(r, 'productId', 'product_id', 'ProductID', 'itemId', 'item_id') || '');
@@ -78,6 +79,7 @@ export function computeProductFlowTotals(
     keys.forEach(key => canonicalKeys.add(key));
   }
 
+  const invoiceDocumentIds = new Set<string>();
   for (const invoice of canonical.values()) {
     if (!isPosted(invoice)) continue;
     const rawType = typeOf(invoice);
@@ -88,7 +90,6 @@ export function computeProductFlowTotals(
     else if (rawType === 'PURCHASE') direction = 'in';
     else if (rawType === 'SALE') direction = 'out';
     if (!direction) continue;
-    const id = idOf(invoice);
     invoiceKeys(invoice).forEach(key => invoiceDocumentIds.add(key));
     for (const item of itemsOf(invoice)) add(productIdOf(item), direction, quantityOf(item));
   }
@@ -104,7 +105,11 @@ export function computeProductFlowTotals(
     const productId = productIdOf(tx);
     const qtyChange = Number(read(tx, 'QuantityChange', 'quantityChange', 'change_quantity', 'changeQty', 'change') || 0);
     if (!Number.isFinite(qtyChange) || qtyChange === 0) continue;
-    if (type === 'ADJUSTMENT' || type === 'DAMAGE' || type === 'INVENTORY_COUNT') {
+    if (type === 'DAMAGE') {
+      add(productId, 'out', Math.abs(qtyChange));
+      continue;
+    }
+    if (type === 'ADJUSTMENT' || type === 'INVENTORY_COUNT') {
       add(productId, qtyChange > 0 ? 'in' : 'out', Math.abs(qtyChange));
       continue;
     }
