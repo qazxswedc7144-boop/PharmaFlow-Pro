@@ -286,7 +286,7 @@ export default function ReportPageLayout({
 
       {/* SUMMARY CARDS */}
       {summaryCards.length > 0 && (
-        <div className="px-1.5 sm:px-4 mb-4 grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4 print:hidden">
+        <div className="px-1.5 sm:px-4 mb-1 grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4 print:hidden">
           {summaryCards.map((card, idx) => (
             <motion.div 
               key={idx}
