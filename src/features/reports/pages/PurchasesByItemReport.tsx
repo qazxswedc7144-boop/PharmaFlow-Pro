@@ -133,12 +133,16 @@ const PurchasesByItemReport: React.FC<{ onNavigate?: (view: any) => void }> = ({
       <div className="flex flex-col w-full min-w-0">
         {/* Active Time Filter Indicator */}
         {(fromDate || toDate) && (
-          <div className="mx-6 mt-6 mb-2 p-4 bg-teal-50/50 border border-teal-100/40 rounded-2xl flex items-center justify-between text-xs text-[#1E4D4D]">
-            <div className="flex items-center gap-2 font-bold">
-              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-pulse" />
-              <span>نطاق الفلترة المطبق:</span>
-              <span className="font-mono text-[11px] bg-white border border-teal-100/50 px-2 py-0.5 rounded-lg text-[#163a3a]">
-                {fromDate ? fromDate : "البداية"} &larr; {toDate ? toDate : "الآن"}
+          <div className="mx-1.5 my-1 px-2.5 py-1 bg-teal-50/60 border border-teal-100/60 rounded-xl flex items-center justify-center max-w-full overflow-x-auto">
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0 animate-pulse" />
+              <span
+                dir="ltr"
+                className="font-mono text-[10px] sm:text-[11px] font-bold bg-white border border-teal-100/60 px-2 py-0.5 rounded-lg text-[#163a3a] whitespace-nowrap"
+              >
+                <bdi dir="auto">{fromDate || "البداية"}</bdi>
+                {" → "}
+                <bdi dir="auto">{toDate || "الآن"}</bdi>
               </span>
             </div>
           </div>

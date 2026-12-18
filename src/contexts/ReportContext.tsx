@@ -1,22 +1,5 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 
-// Helper function to get the first day of the current month in YYYY-MM-DD format
-const getBeginningOfMonth = (): string => {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${year}-${month}-01`;
-};
-
-// Helper function to get today's date in YYYY-MM-DD format
-const getTodayDate = (): string => {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
 export interface DateRange {
   fromDate: string;
   toDate: string;
@@ -40,6 +23,20 @@ export interface ReportSections {
 export type ReportDates = ReportSections & {
   [key: string]: DateRange;
 };
+
+export const createEmptyReportDates = (): ReportDates => ({
+  financial_engine: { fromDate: '', toDate: '' },
+  inventory_balance: { fromDate: '', toDate: '' },
+  expiry_report: { fromDate: '', toDate: '' },
+  item_movement: { fromDate: '', toDate: '' },
+  item_sales: { fromDate: '', toDate: '' },
+  item_profitability: { fromDate: '', toDate: '' },
+  customer_profits: { fromDate: '', toDate: '' },
+  supplier_profits: { fromDate: '', toDate: '' },
+  item_purchases: { fromDate: '', toDate: '' },
+  account_movement: { fromDate: '', toDate: '' },
+  debt_aging: { fromDate: '', toDate: '' },
+});
 
 export interface ReportContextType {
   dates: ReportDates;
@@ -79,22 +76,7 @@ export const mapLegacySectionName = (sectionName: string): keyof ReportSections 
 };
 
 export const ReportProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [dates, setDatesState] = useState<ReportDates>(() => {
-    const defaultRange = { fromDate: getBeginningOfMonth(), toDate: getTodayDate() };
-    return {
-      financial_engine: { ...defaultRange },
-      inventory_balance: { ...defaultRange },
-      expiry_report: { ...defaultRange },
-      item_movement: { ...defaultRange },
-      item_sales: { ...defaultRange },
-      item_profitability: { ...defaultRange },
-      customer_profits: { ...defaultRange },
-      supplier_profits: { ...defaultRange },
-      item_purchases: { ...defaultRange },
-      account_movement: { ...defaultRange },
-      debt_aging: { ...defaultRange },
-    };
-  });
+  const [dates, setDatesState] = useState<ReportDates>(createEmptyReportDates);
 
   const updateSectionDates = (sectionName: keyof ReportSections | string, fromDate: string, toDate: string) => {
     const targetKey = mapLegacySectionName(String(sectionName));
@@ -119,8 +101,8 @@ export const useReportContext = (sectionName: keyof ReportSections | string = 'f
 
   const resolvedKey = mapLegacySectionName(String(sectionName));
   const sectionDates = context.dates[resolvedKey] || {
-    fromDate: getBeginningOfMonth(),
-    toDate: getTodayDate(),
+    fromDate: '',
+    toDate: '',
   };
 
   const setFromDate = (date: string) => {
@@ -140,7 +122,7 @@ export const useReportContext = (sectionName: keyof ReportSections | string = 'f
   };
 
   const resetDateRange = () => {
-    context.updateSectionDates(resolvedKey, getBeginningOfMonth(), getTodayDate());
+    context.updateSectionDates(resolvedKey, '', '');
   };
 
   return {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExportService } from '@/services/data/exportService';
+import { createEmptyReportDates } from '@/contexts/ReportContext';
 import {
   createReportPdfShareController,
   scheduleDebouncedReportPdfPreparation
@@ -560,5 +561,39 @@ describe('PR-12 movement report mobile scroll and print isolation', () => {
         hasClass(getJsxClassName(ancestor), 'print:hidden')
       )).toBe(false);
     }
+  });
+});
+
+
+describe('report date filters default to inactive', () => {
+  it('initializes all report sections with independent empty date ranges', () => {
+    const dates = createEmptyReportDates();
+    expect(Object.keys(dates)).toHaveLength(11);
+    for (const range of Object.values(dates)) {
+      expect(range).toEqual({ fromDate: '', toDate: '' });
+    }
+    expect(dates.financial_engine).not.toBe(dates.inventory_balance);
+    expect(createEmptyReportDates()).not.toBe(dates);
+  });
+
+  it('keeps provider initialization, missing-section fallback, and reset free of implicit dates', () => {
+    const contextSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/contexts/ReportContext.tsx'),
+      'utf8'
+    );
+    expect(contextSource).toContain('useState<ReportDates>(createEmptyReportDates)');
+    expect(contextSource).toMatch(/context\.dates\[resolvedKey\]\s*\|\|\s*\{\s*fromDate:\s*'',\s*toDate:\s*'',?\s*\}/);
+    expect(contextSource).toMatch(/context\.updateSectionDates\(resolvedKey, '', ''\)/);
+    expect(contextSource).not.toMatch(/getBeginningOfMonth|getTodayDate/);
+  });
+
+  it.each([
+    ['src/features/reports/pages/SalesByItemReport.tsx', 'saleDate'],
+    ['src/features/reports/pages/PurchasesByItemReport.tsx', 'purchase.date']
+  ])('%s treats empty date bounds as unbounded and shows the banner only for active bounds', (relativePath, dateExpression) => {
+    const source = fs.readFileSync(path.resolve(process.cwd(), relativePath), 'utf8');
+    expect(source).toContain(`!fromDate || ${dateExpression} >= fromDate`);
+    expect(source).toContain(`!toDate || ${dateExpression} <= toDate`);
+    expect(source).toContain('{(fromDate || toDate) && (');
   });
 });
