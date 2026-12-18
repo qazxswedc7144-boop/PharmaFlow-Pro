@@ -209,31 +209,23 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
         {loading && <div className="rounded-xl bg-white p-6 text-center text-sm font-bold text-slate-500">جارٍ تحميل بطاقة الصنف...</div>}
         {!loading && loadError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">تعذر تحميل بيانات الصنف: {loadError}</div>}
         {!loading && !loadError && trace && (
-          <div className="w-full">
-            <table className="w-full table-fixed border-collapse bg-white text-right text-[9.5px] sm:text-xs">
-              <colgroup>
-                <col style={{ width: '16%' }} />
-                <col style={{ width: '24%' }} />
-                <col style={{ width: '30%' }} />
-                <col style={{ width: '9.5%' }} />
-                <col style={{ width: '11.5%' }} />
-                <col style={{ width: '9%' }} />
-              </colgroup>
+          <div className="w-full overflow-x-auto">
+            <table className="w-full table-auto border-collapse bg-white text-right text-[9.5px] sm:text-xs">
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-white text-slate-600">
                 <tr>
                   {['البيان', 'التاريخ', 'الاسم', 'وارد', 'منصرف', 'رصيد'].map((heading, index) => (
-                    <th key={heading} className={`py-2 text-[9px] sm:text-xs leading-none font-bold whitespace-nowrap ${index >= 3 ? 'px-0.5 text-center tabular-nums' : 'px-1 text-right'} ${index === 5 ? 'border-r border-slate-100' : ''}`}>{heading}</th>
+                    <th key={heading} className={`px-1.5 sm:px-3 py-2 text-[9px] sm:text-xs font-bold leading-none whitespace-nowrap ${index >= 3 ? 'text-center tabular-nums' : 'text-right'} ${index === 5 ? 'border-r border-slate-100' : ''}`}>{heading}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-slate-100">
                 {visibleRows.map(row => <tr key={row.id}>
-                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-bold whitespace-nowrap text-[#1E4D4D]">{row.typeLabel}</td>
-                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold tabular-nums whitespace-nowrap text-slate-500">{row.dateFormatted}</td>
-                  <td className="max-w-0 truncate whitespace-nowrap px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold">{row.partyDisplay || '—'}</td>
-                  <td className="whitespace-nowrap px-0.5 py-2 text-center text-[9px] sm:text-xs tabular-nums font-black text-emerald-600">{row.inQty || '—'}</td>
-                  <td className="whitespace-nowrap border-r border-slate-100 px-0.5 py-2 text-center text-[9px] sm:text-xs tabular-nums font-black text-red-600">{row.outQty || '—'}</td>
-                  <td className={`whitespace-nowrap px-0.5 py-2 text-center text-[9px] sm:text-xs tabular-nums font-black ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
+                  <td className="px-1.5 sm:px-3 py-2 text-[9.5px] sm:text-xs font-bold text-[#1E4D4D] whitespace-nowrap">{row.typeLabel}</td>
+                  <td className="px-1 sm:px-3 py-2 text-[9px] sm:text-xs font-semibold text-slate-500 whitespace-nowrap tabular-nums">{row.dateFormatted}</td>
+                  <td className="max-w-[92px] sm:max-w-[200px] truncate px-1.5 sm:px-3 py-2 text-[9.5px] sm:text-xs font-semibold whitespace-nowrap">{row.partyDisplay || '—'}</td>
+                  <td className="px-1 sm:px-3 py-2 text-center text-[9.5px] sm:text-xs font-black whitespace-nowrap tabular-nums text-emerald-600">{row.inQty || '—'}</td>
+                  <td className="px-1 sm:px-3 py-2 text-center text-[9.5px] sm:text-xs font-black whitespace-nowrap tabular-nums border-r border-slate-100 text-red-600">{row.outQty || '—'}</td>
+                  <td className={`px-1 sm:px-3 py-2 text-center text-[9.5px] sm:text-xs font-black whitespace-nowrap tabular-nums ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
                 </tr>)}
               </tbody>
             </table>
