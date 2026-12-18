@@ -100,7 +100,7 @@ const AuditHistoryModule: React.FC<AuditHistoryModuleProps> = ({
   };
 
   return (
-    <div className="p-2 sm:p-4 space-y-4 sm:space-y-5 bg-[#F8FAFA] min-h-full pb-32 animate-in fade-in w-full" dir="rtl">
+    <div className="p-2 sm:p-4 space-y-4 sm:space-y-5 bg-[#F8FAFA] min-h-full pb-4 animate-in fade-in w-full" dir="rtl">
       {/* Unified Settings Section Header */}
       <SettingsSectionHeader
         title="سجل الرقابة النهائية"
@@ -234,11 +234,10 @@ const AuditHistoryModule: React.FC<AuditHistoryModuleProps> = ({
         )}
       </Card>
 
-      <div className="flex items-center gap-4 bg-[#1E4D4D]/5 p-6 rounded-[32px] border-2 border-dashed border-[#1E4D4D]/20">
-         <ShieldCheck className="text-[#1E4D4D] shrink-0" size={28} />
-         <p className="text-[11px] font-bold text-[#1E4D4D] leading-relaxed">
-            نظام الرقابة السيادي: كافة السجلات المعروضة هنا هي سجلات "نهائية" يتم توثيقها لحظة وقوع الحركة في قاعدة البيانات. 
-            يمنع النظام برمجياً أي محاولة لتعديل أو حذف هذه الأسطر لضمان الشفافية المطلقة والمطابقة المحاسبية المستمرة.
+      <div className="flex items-center gap-2.5 bg-[#1E4D4D]/5 px-3 py-2.5 sm:px-4 sm:py-3 rounded-2xl border border-dashed border-[#1E4D4D]/20">
+         <ShieldCheck className="text-[#1E4D4D] shrink-0" size={20} />
+         <p className="text-[10px] sm:text-[11px] font-bold text-[#1E4D4D] leading-snug">
+            نظام الرقابة السيادي: تُوثّق السجلات لحظة وقوع الحركة، ويمنع النظام تعديلها أو حذفها لضمان الشفافية والمطابقة المحاسبية.
          </p>
       </div>
 

@@ -202,7 +202,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                       <select
                         value={logFilter}
                         onChange={(e: any) => setLogFilter(e.target.value)}
-                        className="w-full text-[11px] sm:text-xs font-bold px-2.5 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
+                        className="w-full compact-filter-control text-[11px] sm:text-xs font-bold px-2 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
                       >
                         <option value="ALL">كافة الحركات (All Logs)</option>
                         <option value="ADD">سجلات الإضافة فقط (Adds)</option>
@@ -218,7 +218,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                       <select
                         value={timeRange}
                         onChange={(e: any) => setTimeRange(e.target.value)}
-                        className="w-full text-[11px] sm:text-xs font-bold px-2.5 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
+                        className="w-full compact-filter-control text-[11px] sm:text-xs font-bold px-2 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[#10B981] outline-none cursor-pointer"
                       >
                         <option value="ALL">كافة الأرشيف التاريخي</option>
                         <option value="TODAY">سجلات اليوم</option>
@@ -255,7 +255,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                   <button
                     onClick={handleExport}
                     disabled={isExporting || filteredLogs.length === 0}
-                    className="w-full bg-[#1E4D4D] hover:bg-[#163b3b] text-white py-2.5 sm:py-3 px-6 rounded-2xl font-black text-xs shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-full bg-[#1E4D4D] hover:bg-[#163b3b] text-white py-2.5 sm:py-3 px-3 sm:px-6 rounded-2xl font-black text-[11px] sm:text-xs shadow-lg transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isExporting ? (
                       <>
@@ -264,7 +264,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                       </>
                     ) : (
                       <>
-                        <Download size={18} className="text-emerald-400" />
+                        <Download size={15} className="text-emerald-400 shrink-0" />
                         تصدير وتشفير تقرير PDF المالي الآن ({filteredLogs.length} سجل)
                       </>
                     )}
