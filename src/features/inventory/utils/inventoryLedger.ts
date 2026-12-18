@@ -3,7 +3,7 @@ import { formatDateEN } from '@/utils/dateFormat';
 
 export interface ProductFlowTotal { totalIn: number; totalOut: number; }
 export interface LedgerRow {
-  id: string; typeLabel: string; dateFormatted: string; partyDisplay: string;
+  id: string; typeLabel: string; dateFormatted: string; partyDisplay: string; searchText?: string;
   inQty: number; outQty: number; balanceAfter: number; notes: string;
 }
 type AnyRecord = Record<string, any>;
@@ -151,11 +151,13 @@ export function buildLedgerRows(movements: AnyRecord[], currentStock: number): L
     const qty = Number(read(movement, 'quantityChange', 'QuantityChange', 'change', 'qty') || 0);
     const inQty = qty > 0 ? qty : 0;
     const outQty = qty < 0 ? Math.abs(qty) : 0;
+    const partyName = cleanText(read(movement, 'partyName', 'supplierName', 'customerName', 'partnerName'));
+    const documentSearch = shortDocument(read(movement, 'documentId', 'SourceDocumentID', 'invoiceNumber', 'invoice_number'));
     const row = {
       id: cleanText(read(movement, 'id', 'TransactionID', 'transactionId') || '') || `movement-${rowIndex}`,
       typeLabel: formatInventoryMovementTypeLabel(displayType),
       dateFormatted: formatDateEN(read(movement, 'date', 'TransactionDate', 'createdAt')),
-      partyDisplay: [cleanText(read(movement, 'partyName', 'supplierName', 'customerName', 'partnerName')), shortDocument(read(movement, 'documentId', 'SourceDocumentID', 'invoiceNumber', 'invoice_number'))].filter(Boolean).join(' · '),
+      partyDisplay: partyName || 'غير محدد', searchText: documentSearch,
       inQty, outQty, balanceAfter: balance, notes: cleanText(read(movement, 'notes', 'Notes'))
     };
     balance -= qty;
@@ -166,6 +168,6 @@ export function buildLedgerRows(movements: AnyRecord[], currentStock: number): L
 export function filterLedgerRows(rows: LedgerRow[], query: string): LedgerRow[] {
   const q = cleanText(query).toLocaleLowerCase();
   if (!q) return rows;
-  return rows.filter(row => [row.typeLabel, row.dateFormatted, row.partyDisplay, row.notes]
+  return rows.filter(row => [row.typeLabel, row.dateFormatted, row.partyDisplay, row.searchText || '', row.notes]
     .some(value => cleanText(value).toLocaleLowerCase().includes(q)));
 }

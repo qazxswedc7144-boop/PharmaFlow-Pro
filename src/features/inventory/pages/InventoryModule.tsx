@@ -416,7 +416,7 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
           <div className="relative group flex-1 min-w-0">
             <Search className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={18} />
             <input 
-              className="w-full h-11 sm:h-12 bg-slate-50 border-2 border-slate-50 rounded-2xl sm:rounded-[32px] pr-11 pl-12 text-sm sm:text-[11px] font-black focus:bg-white focus:border-[#1E4D4D] outline-none shadow-sm transition-all" 
+              className="w-full h-11 sm:h-12 bg-slate-50 border-2 border-slate-50 rounded-2xl sm:rounded-[32px] pr-11 pl-12 text-[11px] sm:text-xs font-bold placeholder:text-[10.5px] placeholder:font-bold focus:bg-white focus:border-[#1E4D4D] outline-none shadow-sm transition-all" 
               placeholder="بحث عن صنف..." 
               value={search} 
               onChange={e => setSearch(e.target.value)} 

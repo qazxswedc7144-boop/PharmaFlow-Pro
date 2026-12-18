@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Search, MoreVertical, Plus, X, Save } from 'lucide-react';
+import { ArrowRight, Search, MoreVertical, Plus, X, Save } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { Product } from '@/types';
 import { ProductTraceabilityService } from '../services/ProductTraceabilityService';
@@ -176,10 +176,12 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
   return (
     <section className="fixed inset-0 z-[90] flex h-[100dvh] flex-col bg-[#F7FAF9] font-cairo" dir="rtl">
       <header className="flex min-h-[68px] shrink-0 items-center gap-2 bg-[#1E4D4D] px-3 py-3 text-white shadow-md">
-        <button type="button" onClick={onBack} aria-label="العودة إلى قائمة المخزون" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-white/10"><ArrowLeft size={21} /></button>
+        <button type="button" onClick={onBack} aria-label="العودة إلى قائمة المخزون" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-white/10"><ArrowRight size={21} /></button>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-black">{name}</h1>
-          <span className="mt-1 inline-block max-w-full truncate rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold">{categoryName}</span>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h1 className="min-w-0 truncate text-sm font-black">{name}</h1>
+            <span className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold">{categoryName}</span>
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <button type="button" onClick={() => setSearchOpen(v => !v)} aria-label="بحث" className="flex h-11 w-10 items-center justify-center rounded-xl hover:bg-white/10"><Search size={19} /></button>
@@ -210,28 +212,28 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
           <div className="w-full">
             <table className="w-full table-fixed border-collapse bg-white text-right text-[9.5px] sm:text-xs">
               <colgroup>
-                <col style={{ width: '15%' }} />
-                <col style={{ width: '20%' }} />
-                <col style={{ width: '25%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '14%' }} />
-                <col style={{ width: '13%' }} />
+                <col style={{ width: '16%' }} />
+                <col style={{ width: '24%' }} />
+                <col style={{ width: '30%' }} />
+                <col style={{ width: '9.5%' }} />
+                <col style={{ width: '11.5%' }} />
+                <col style={{ width: '9%' }} />
               </colgroup>
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-white text-slate-600">
                 <tr>
                   {['البيان', 'التاريخ', 'الاسم', 'وارد', 'منصرف', 'رصيد'].map((heading, index) => (
-                    <th key={heading} className={`px-1 py-2 text-[9px] sm:text-xs leading-none font-bold whitespace-nowrap ${index >= 3 ? 'text-center tabular-nums' : 'text-right'}`}>{heading}</th>
+                    <th key={heading} className={`py-2 text-[9px] sm:text-xs leading-none font-bold whitespace-nowrap ${index >= 3 ? 'px-0.5 text-center tabular-nums' : 'px-1 text-right'} ${index === 5 ? 'border-r border-slate-100' : ''}`}>{heading}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-slate-100">
                 {visibleRows.map(row => <tr key={row.id}>
-                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-bold break-words text-[#1E4D4D]">{row.typeLabel}</td>
-                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold tabular-nums text-slate-500 break-words">{row.dateFormatted}</td>
-                  <td className="max-w-0 px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold break-words">{row.partyDisplay || '—'}</td>
-                  <td className="px-1 py-2 text-center text-[9.5px] sm:text-xs font-black tabular-nums text-emerald-600">{row.inQty || '—'}</td>
-                  <td className="px-1 py-2 text-center text-[9.5px] sm:text-xs font-black tabular-nums text-red-600">{row.outQty || '—'}</td>
-                  <td className={`px-1 py-2 text-center text-[9.5px] sm:text-xs font-black tabular-nums ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
+                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-bold whitespace-nowrap text-[#1E4D4D]">{row.typeLabel}</td>
+                  <td className="px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold tabular-nums whitespace-nowrap text-slate-500">{row.dateFormatted}</td>
+                  <td className="max-w-0 truncate whitespace-nowrap px-1 py-2 text-[9.5px] sm:text-xs leading-tight font-semibold">{row.partyDisplay || '—'}</td>
+                  <td className="whitespace-nowrap px-0.5 py-2 text-center text-[9px] sm:text-xs tabular-nums font-black text-emerald-600">{row.inQty || '—'}</td>
+                  <td className="whitespace-nowrap border-r border-slate-100 px-0.5 py-2 text-center text-[9px] sm:text-xs tabular-nums font-black text-red-600">{row.outQty || '—'}</td>
+                  <td className={`whitespace-nowrap px-0.5 py-2 text-center text-[9px] sm:text-xs tabular-nums font-black ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
                 </tr>)}
               </tbody>
             </table>
@@ -259,13 +261,13 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
                 if (event.target === event.currentTarget && !saving && !submittingAdjustment) setPanel(null);
               }}
             />
-            <div className="pointer-events-none fixed inset-0 z-[101] flex items-end justify-center sm:items-center">
+            <div className="pointer-events-none fixed inset-0 z-[101] flex items-center justify-center p-4">
               <motion.div
                 key={`product-ledger-panel-${panel}`}
-                className="pointer-events-auto max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl"
-              initial={{ y: '100%', opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: '100%', opacity: 0 }}
+                className="pointer-events-auto max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl"
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
               transition={{ type: 'spring', stiffness: 360, damping: 32 }}
               role="dialog"
               aria-modal="true"
@@ -273,16 +275,7 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
               dir="rtl"
             >
               <div className="mb-4">
-                <motion.div
-                  drag="y"
-                  dragConstraints={{ top: 0, bottom: 0 }}
-                  dragElastic={{ top: 0, bottom: 0.65 }}
-                  onDragEnd={(_, info) => {
-                    if ((info.offset.y > 100 || info.velocity.y > 600) && !saving && !submittingAdjustment) setPanel(null);
-                  }}
-                  className="mx-auto mb-3 h-1.5 w-12 touch-pan-x rounded-full bg-slate-200 sm:hidden"
-                  aria-hidden="true"
-                />
+
                 <div className="flex items-center justify-between">
                   <h2 id="product-ledger-panel-title" className="text-base font-black text-[#1E4D4D]">{panel === 'edit' ? 'تعديل بيانات الصنف' : panel === 'adjust' ? 'تسوية مخزنية' : 'الدفعات والمطابقة'}</h2>
                   <button type="button" disabled={saving || submittingAdjustment} aria-label="إغلاق النافذة" onClick={() => { if (!saving && !submittingAdjustment) setPanel(null); }} className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"><X size={18} /></button>
