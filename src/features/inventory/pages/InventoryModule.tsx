@@ -433,11 +433,10 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
           </div>
           <div className="relative w-[44%] min-w-[136px] max-w-[13.5rem] shrink-0">
             <select
-              className="compact-filter-control"
               aria-label="تصفية حسب التصنيف"
               value={selectedCategoryId}
               onChange={e => setSelectedCategoryId(e.target.value)}
-              className="h-11 sm:h-12 w-full appearance-none rounded-xl border border-emerald-200 bg-emerald-50 pr-2 pl-5 text-[9.5px] sm:text-xs leading-tight font-bold text-[#1E4D4D] outline-none focus:border-[#1E4D4D]"
+              className="compact-filter-control h-11 sm:h-12 w-full appearance-none rounded-xl border border-emerald-200 bg-emerald-50 pr-2 pl-5 text-[9.5px] sm:text-xs leading-tight font-bold text-[#1E4D4D] outline-none focus:border-[#1E4D4D]"
             >
               <option value="ALL">جميع التصنيفات</option>
               {categoryOptions.map(option => (
