@@ -51,6 +51,8 @@ describe('Stage 2 audit security and export regression', () => {
     vi.mocked(TokenProvider.getCurrentSession).mockReturnValue({ isAuthenticated: false, token: null, tenantId: null, user: null } as any);
     expect(await AuditRepository.getAll()).toEqual([]);
     expect(await AuditService.getAll()).toEqual([]);
+    vi.mocked(TokenProvider.getCurrentSession).mockReturnValue(validSession('tenant-B', 'branch-A') as any);
+    expect(await AuditService.getAll()).toEqual([]);
   });
 
   it.each([['CREATE','ADD'],['ADD','ADD'],['EDIT','UPDATE'],['UPDATE','UPDATE'],['DELETE','DELETE']] as const)(

@@ -1,6 +1,6 @@
 import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
-export type AuditActionType = 'CREATE' | 'EDIT' | 'DELETE' | 'REVERSE' | 'PRINT' | 'EXPORT' | 'LOGIN' | 'LOGOUT';
+export type AuditActionType = 'CREATE' | 'EDIT' | 'DELETE' | 'REVERSE' | 'PRINT' | 'EXPORT' | 'LOGIN' | 'LOGOUT' | 'OTHER';
 export type NormalizedAuditChangeType = 'ADD' | 'UPDATE' | 'DELETE' | 'OTHER';
 export interface AdvancedAuditLogEntry {
   id: string; timestamp: string; action: AuditActionType; Change_Type: NormalizedAuditChangeType;
@@ -63,7 +63,7 @@ export const AuditService = {
         const timestamp = item.Modified_At || item.timestamp || '';
         const changeType = normalizeAuditChangeType(item.Change_Type || item.action || item.status);
         return {
-          ...item, id, timestamp, action: item.action || (changeType === 'ADD' ? 'CREATE' : changeType === 'UPDATE' ? 'EDIT' : 'DELETE'),
+          ...item, id, timestamp, action: item.action || (changeType === 'ADD' ? 'CREATE' : changeType === 'UPDATE' ? 'EDIT' : changeType === 'DELETE' ? 'DELETE' : 'OTHER'),
           Change_Type: changeType, module: item.module || item.Table_Name || 'GENERAL',
           transactionUuid: item.transactionUuid || item.Record_ID || '', userId: item.userId || item.user_id || 'unknown',
           userEmail: item.userEmail || item.Modified_By || 'غير متوفر', branchName: item.branchName || '',

@@ -14,7 +14,7 @@ function getAuditSession(): AuditSession | null {
     return { tenantId, branchId: sessionBranchId || userBranchId || '' };
   } catch { return null; }
 }
-export function normalizeAuditChangeType(value: unknown): 'ADD' | 'UPDATE' | 'DELETE' {
+export function normalizeAuditChangeType(value: unknown): 'ADD' | 'UPDATE' | 'DELETE' | 'OTHER' {
   const action = String(value ?? '').trim().toUpperCase();
   if (action === 'CREATE' || action === 'ADD') return 'ADD';
   if (action === 'EDIT' || action === 'UPDATE') return 'UPDATE';

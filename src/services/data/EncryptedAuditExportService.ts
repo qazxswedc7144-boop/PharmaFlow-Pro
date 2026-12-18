@@ -66,7 +66,7 @@ export const EncryptedAuditExportService = {
       const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
     } catch { throw new Error('فشل حساب بصمة SHA-256؛ أُلغي التصدير ولم تُنشأ بصمة غير موثوقة.'); }
-  },,
+  },
 
   /**
    * إنشاء وتشفير تقرير الـ PDF
@@ -125,7 +125,6 @@ export const EncryptedAuditExportService = {
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(8);
       doc.text('PROTECTED WITH PASSWORD', 223, 13);
-    } else {
     }
 
     // 3. كرت البيانات والامتثال
