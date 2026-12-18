@@ -1,4 +1,8 @@
 import { formatDateEN } from '@/utils/dateFormat';
+import { ProductLedgerPage } from '../components/ProductLedgerPage';
+import { computeProductFlowTotals } from '../utils/inventoryLedger';
+import type { ProductFlowTotal } from '../utils/inventoryLedger';
+import { TokenProvider } from '@/services/auth/tokenProvider';
 import { formatInventoryMovementTypeLabel } from '@features/inventory/utils/formatInventoryMovementTypeLabel';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
@@ -8,7 +12,6 @@ import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Product, PriceHistory, Purchase, InventoryTransaction, WarehouseStock } from '@/types';
 import { ProductRepository } from '@features/inventory/services/ProductRepository';
 import { db } from '@/core/db';
-import { PurchaseRepository } from '@/database/repositories/PurchaseRepository';
 import { InventoryService } from '@features/inventory/services/InventoryService';
 import { authService } from '@features/auth/services/authService';
 import { Modal, Badge } from '@/components/shared/SharedUI';
@@ -17,14 +20,13 @@ import {
   Layers, Plus, 
   AlertCircle, History, 
   Warehouse as WarehouseIcon, Settings2, ArrowRightLeft, MinusCircle, PlusCircle,
-  ChevronLeft, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch,
+  ChevronLeft, ClipboardCheck, Save, Users, ShoppingCart, Search, ScanBarcode, PackageSearch, ChevronDown,
   XCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
 
 import { AutoReorderModal } from '../components/AutoReorderModal';
-import { ProductDrillDownModal } from '../components/ProductDrillDownModal';
 import {
   buildInventoryCategoryOptions,
   resolveProductCategorySelection,
@@ -39,7 +41,11 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const containerRef = useRef<HTMLDivElement>(null);
   
   const [isLoading, setIsLoading] = useState(true);
-  const [drillDownProductId, setDrillDownProductId] = useState<string | null>(null);
+  const [selectedLedgerProduct, setSelectedLedgerProduct] = useState<Product | null>(null);
+  const [flowTotals, setFlowTotals] = useState<Map<string, ProductFlowTotal>>(new Map());
+  const [stockByProduct, setStockByProduct] = useState<Map<string, number>>(new Map());
+  const [flowTotalsError, setFlowTotalsError] = useState('');
+  const [flowTotalsLoading, setFlowTotalsLoading] = useState(true);
 
   // Optimize loading state - use products.length as dependency to avoid flickering on reference changes
   useEffect(() => {
@@ -54,8 +60,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   }, [products.length]);
 
   const handleProductClick = useCallback((product: Product) => {
-    setEditingProduct(product);
-    setActiveTab('details');
+    setSelectedLedgerProduct(product);
   }, []);
   
   const [search, setSearch] = useState('');
@@ -172,6 +177,44 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const [filterBy] = useState<'all' | 'low' | 'out' | 'expired'>('all');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, products), [categories, products]);
+
+  useEffect(() => {
+    let active = true;
+    const loadFlowTotals = async () => {
+      setFlowTotalsLoading(true);
+      setFlowTotalsError('');
+      try {
+        const session = TokenProvider.getCurrentSession();
+        const tenantId = session.tenantId || session.user?.tenantId || session.user?.tenant_id;
+        const branchId = session.branchId || session.user?.branchId || session.user?.branch_id;
+        if (!session.isAuthenticated || !tenantId || !branchId) throw new Error('تعذر التحقق من نطاق المؤسسة والفرع');
+        const [invoices, transactions, warehouseStocks] = await Promise.all([
+          db.invoices.toArray(),
+          db.inventoryTransactions.toArray(),
+          db.warehouseStock.toArray()
+        ]);
+        const totals = computeProductFlowTotals(invoices as any[], transactions as any[], tenantId, branchId);
+        const branchStock = new Map<string, number>();
+        for (const stock of warehouseStocks as any[]) {
+          if ((stock.tenantId || stock.tenant_id) !== tenantId || (stock.branchId || stock.branch_id) !== branchId) continue;
+          const productId = String(stock.productId || stock.product_id || '');
+          if (!productId) continue;
+          branchStock.set(productId, (branchStock.get(productId) || 0) + Number(stock.quantity ?? stock.Quantity ?? stock.stock ?? 0));
+        }
+        if (active) { setFlowTotals(totals); setStockByProduct(branchStock); }
+      } catch (error) {
+        if (active) {
+          setFlowTotals(new Map());
+          setStockByProduct(new Map());
+          setFlowTotalsError(error instanceof Error ? error.message : 'تعذر تحميل إجماليات الحركات');
+        }
+      } finally {
+        if (active) setFlowTotalsLoading(false);
+      }
+    };
+    void loadFlowTotals();
+    return () => { active = false; };
+  }, [products]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>('all');
   const [isAutoReorderOpen, setIsAutoReorderOpen] = useState(false);
 
@@ -324,38 +367,30 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
     }
   };
 
-const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { product: Product, currency: string, onClick: () => void, onInspect: (e: React.MouseEvent) => void }) => {
-  const lastRealPurchasePrice = PurchaseRepository.getLastPurchasePriceForItem(product.id);
-  const stockQuantity = product.stock ?? product.StockQuantity ?? 0;
-  const minimumStock = product.MinLevel || 5;
+const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, stockQuantity }: {
+  product: Product; onClick: () => void; totals?: ProductFlowTotal; totalsUnavailable: boolean; stockQuantity: number
+}) => {
+  const categoryName = product.categoryName || (product as any).category || 'بدون تصنيف';
   return (
-    <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="h-full w-full grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_minmax(6rem,auto)_auto_auto] items-center gap-2 px-3 sm:px-5 bg-white border-b border-slate-100 hover:bg-slate-50 transition-colors group cursor-pointer" onClick={onClick}>
+    <motion.div role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick(); } }}
+      initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }}
+      className="h-full w-full grid grid-cols-[minmax(0,1.7fr)_repeat(3,minmax(2.6rem,0.7fr))] items-center gap-1.5 px-2 sm:px-4 bg-white border-b border-slate-100 hover:bg-emerald-50/50 transition-colors cursor-pointer"
+      onClick={onClick}>
       <div className="min-w-0 py-1">
-        <h3 onClick={(e) => { e.stopPropagation(); onInspect(e); }} className="line-clamp-2 break-words leading-snug text-xs sm:text-sm font-black text-[#1E4D4D] hover:text-emerald-700 hover:underline cursor-pointer" title="انقر لعرض تفاصيل التتبع والعملاء والموردين">{product.name || product.Name}</h3>
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 mt-1">
-          <Badge variant={stockQuantity <= minimumStock ? 'danger' : 'info'} className="!rounded-full px-2 py-0.5 text-[9px] sm:text-[10px] font-black max-w-[8rem] truncate">{product.categoryName || 'بدون تصنيف'}</Badge>
-          <span className="hidden sm:inline text-[9px] font-bold text-slate-400 truncate">ID: {product.id}</span>
-        </div>
+        <h3 className="line-clamp-2 break-words text-[11px] sm:text-sm font-black text-[#1E4D4D]">{product.name || product.Name}</h3>
+        <span className="mt-1 inline-block max-w-full truncate rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-bold text-emerald-800">{categoryName}</span>
+        <span className="hidden" aria-hidden="true"><ChevronLeft size={16} /></span>
       </div>
-      <div className="hidden lg:block text-center min-w-[6rem] border-r border-slate-100 pr-3">
-        <p className="text-[10px] font-black text-[#1E4D4D] whitespace-nowrap">{lastRealPurchasePrice ? lastRealPurchasePrice.toLocaleString() + ' ' + currency : '---'}</p>
-      </div>
-      <div className="text-center min-w-[3.5rem] sm:min-w-[5rem]">
-        <p className="hidden sm:block text-[10px] font-black text-slate-400 mb-0.5">الرصيد</p>
-        <div className="flex items-center justify-center gap-1">
-          <span className={stockQuantity <= minimumStock ? 'text-xs sm:text-sm font-black text-red-500' : 'text-xs sm:text-sm font-black text-[#1E4D4D]'}>{stockQuantity}</span>
-          <span className={stockQuantity <= minimumStock ? 'text-[9px] sm:text-[10px] font-bold text-red-500 whitespace-nowrap' : 'text-[9px] sm:text-[10px] font-bold text-[#1E4D4D] whitespace-nowrap'}>{product.DefaultUnit || 'حبة'}</span>
-        </div>
-      </div>
-      <div className="flex items-center justify-end gap-1 shrink-0">
-        <button type="button" onClick={onInspect} title="تتبع الصنف والموردين وحركات المخزون والمطابقة" className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-[#1E4D4D] hover:text-white border border-emerald-100 transition-colors text-[10px] font-black flex items-center gap-1 shadow-sm active:scale-95 z-10">
-          <History size={13} /><span className="hidden md:inline">تتبع</span>
-        </button>
-        <ChevronLeft size={16} className="text-slate-400 group-hover:text-[#1E4D4D] shrink-0" />
-      </div>
+      <div className="text-center text-xs font-black tabular-nums text-emerald-600">{totalsUnavailable ? '—' : (totals?.totalIn ?? 0)}</div>
+      <div className="text-center text-xs font-black tabular-nums text-red-600">{totalsUnavailable ? '—' : (totals?.totalOut ?? 0)}</div>
+      <div className={`text-center text-xs sm:text-sm font-black tabular-nums ${stockQuantity <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{totalsUnavailable ? '—' : stockQuantity}</div>
     </motion.div>
   );
 });
+
+  if (selectedLedgerProduct) {
+    return <ProductLedgerPage product={selectedLedgerProduct} onBack={() => setSelectedLedgerProduct(null)} can={can} addToast={(message, type) => addToast(message, type as any)} onDataChanged={() => { void refreshGlobal(); }} />;
+  }
 
   return (
     <div className="flex flex-col min-h-full h-full bg-[#F8FAFA] font-cairo w-full relative" dir="rtl">
@@ -381,7 +416,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
           <div className="relative group flex-1 min-w-0">
             <Search className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={18} />
             <input 
-              className="w-full h-11 sm:h-12 bg-slate-50 border-2 border-slate-50 rounded-2xl sm:rounded-[32px] pr-11 pl-12 text-sm sm:text-[11px] font-black focus:bg-white focus:border-[#1E4D4D] outline-none shadow-sm transition-all" 
+              className="compact-filter-control w-full h-11 sm:h-12 bg-slate-50 border-2 border-slate-50 rounded-2xl sm:rounded-[32px] pr-11 pl-12 text-[11px] sm:text-xs font-bold placeholder:text-[10.5px] placeholder:font-bold focus:bg-white focus:border-[#1E4D4D] outline-none shadow-sm transition-all" 
               placeholder="بحث عن صنف..." 
               value={search} 
               onChange={e => setSearch(e.target.value)} 
@@ -396,17 +431,20 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
               <ScanBarcode size={18} />
             </button>
           </div>
-          <select
-            aria-label="تصفية حسب التصنيف"
-            value={selectedCategoryId}
-            onChange={e => setSelectedCategoryId(e.target.value)}
-            className="h-11 sm:h-12 w-[38%] max-w-52 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2 text-[10px] sm:text-xs font-black text-[#1E4D4D] outline-none focus:border-[#1E4D4D]"
-          >
-            <option value="ALL">جميع التصنيفات</option>
-            {categoryOptions.map(option => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
-          </select>
+          <div className="relative w-[44%] min-w-[136px] max-w-[13.5rem] shrink-0">
+            <select
+              aria-label="تصفية حسب التصنيف"
+              value={selectedCategoryId}
+              onChange={e => setSelectedCategoryId(e.target.value)}
+              className="compact-filter-control h-11 sm:h-12 w-full appearance-none rounded-xl border border-emerald-200 bg-emerald-50 pr-2 pl-5 text-[9.5px] sm:text-xs leading-tight font-bold text-[#1E4D4D] outline-none focus:border-[#1E4D4D]"
+            >
+              <option value="ALL">جميع التصنيفات</option>
+              {categoryOptions.map(option => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+            <ChevronDown size={13} className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 text-[#1E4D4D]" />
+          </div>
           </div>
           <div className="grid grid-cols-3 gap-2 sm:gap-3 flex-1 w-full lg:w-auto min-w-0">
             {can('inventory.product.create') && (
@@ -483,6 +521,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
       )}
 
       <div className="flex-1 bg-[#F8FAFA] pt-4 sm:pt-6" ref={containerRef}>
+        {flowTotalsError && <p role="alert" className="mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-bold text-amber-800">تعذر تحميل إجماليات الوارد والمنصرف؛ أُخفيت القيم بدلاً من عرض أصفار غير مؤكدة.</p>}
         <PullToRefresh onRefresh={async () => { await refreshGlobal(); }} className="h-full w-full">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center h-full text-slate-400 font-black gap-4">
@@ -501,15 +540,15 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
           ) : (
             <div className="h-full min-h-0 flex flex-col">
               {filteredProducts.length > 0 && (
-                <div className="mx-3 sm:mx-8 h-9 shrink-0 grid grid-cols-[minmax(0,1fr)_auto_auto] lg:grid-cols-[minmax(0,1fr)_minmax(6rem,auto)_auto_auto] items-center gap-2 px-3 sm:px-5 bg-slate-50 border-b border-slate-200 text-[9px] sm:text-[10px] font-black text-slate-400">
-                  <span>اسم الصنف</span><span className="hidden lg:block text-center min-w-[6rem]">آخر تكلفة</span><span className="text-center min-w-[3.5rem] sm:min-w-[5rem]">الرصيد</span><span className="text-left">إجراء</span>
+                <div className="mx-3 sm:mx-8 h-9 shrink-0 grid grid-cols-[minmax(0,1.7fr)_repeat(3,minmax(2.6rem,0.7fr))] items-center gap-1.5 px-2 sm:px-4 bg-[#1E4D4D] text-[9px] sm:text-[10px] font-black text-white">
+                  <span>اسم الصنف</span><span className="text-center">وارد</span><span className="text-center">منصرف</span><span className="text-center">الرصيد</span>
                 </div>
               )}
               <List direction="rtl" height={Math.max(0, (containerRef.current?.offsetHeight || 600) - 36)} itemCount={filteredProducts.length} itemSize={80} width="100%" className="custom-scrollbar" itemKey={(index) => { const p = filteredProducts[index]; return p ? p.id : index.toString(); }}>
                 {({ index, style }) => {
                   const prod = filteredProducts[index];
                   if (!prod) return null;
-                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} currency={currency} onClick={() => handleProductClick(prod)} onInspect={(e) => { e.stopPropagation(); setDrillDownProductId(prod.id); }} /></div>;
+                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={flowTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={stockByProduct.get(prod.id) ?? 0} /></div>;
                 }}
               </List>
             </div>
@@ -693,7 +732,7 @@ const ProductItem = React.memo(({ product, currency, onClick, onInspect }: { pro
 
       <AutoReorderModal isOpen={isAutoReorderOpen} onClose={() => setIsAutoReorderOpen(false)} lowStockProducts={lowStockProducts} suppliers={suppliers} onSuccess={() => { refreshGlobal(); }} onNavigateToPurchases={() => onNavigate?.('purchases')} />
 
-      <ProductDrillDownModal isOpen={!!drillDownProductId} onClose={() => setDrillDownProductId(null)} productId={drillDownProductId} currency={currency} onNavigateToInvoice={(invId, type) => { setDrillDownProductId(null); if (type === 'PURCHASE') { onNavigate?.('purchases', { id: invId }); } else { onNavigate?.('sales', { id: invId }); } }} />
+
     </div>
   );
 };

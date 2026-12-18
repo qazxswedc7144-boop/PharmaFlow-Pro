@@ -241,3 +241,28 @@ html.dark .dashboard-stat-value {
     display: table-footer-group;
   }
 }
+
+
+/* Compact product ledger — scoped override */
+.compact-ledger-table th,
+.compact-ledger-table thead th {
+  font-size: 10px !important;
+  padding: 8px 3px !important;
+  line-height: 1.15 !important;
+}
+
+.compact-ledger-table td,
+.compact-ledger-table tbody td {
+  font-size: 10px !important;
+  padding: 8px 3px !important;
+  line-height: 1.25 !important;
+}
+
+/* Compact inventory search and category filter */
+.compact-filter-control {
+  font-size: 11px !important;
+}
+
+select.compact-filter-control {
+  font-size: 10px !important;
+}

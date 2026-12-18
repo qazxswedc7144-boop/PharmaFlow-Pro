@@ -422,8 +422,7 @@ export class InventoryService {
    * Loads comprehensive data for a product.
    */
   static async getProductDetails(productId: string) {
-    const { tenantId } =
-      getTrustedContext();
+    const { tenantId, branchId } = getTrustedContext();
 
     const product =
       await db.products.get(productId);
@@ -447,15 +446,15 @@ export class InventoryService {
       );
     }
 
-    const priceHist =
-      await ProductRepository.getPriceHistory(
-        productId
-      );
-
-    const purchHist =
-      await ProductRepository.getPurchaseHistory(
-        productId
-      );
+    const [rawPriceHist, rawPurchHist] = await Promise.all([
+      ProductRepository.getPriceHistory(productId),
+      ProductRepository.getPurchaseHistory(productId)
+    ]);
+    const inScope = (record: any) =>
+      (record?.tenantId || record?.tenant_id) === tenantId &&
+      (record?.branchId || record?.branch_id) === branchId;
+    const priceHist = (rawPriceHist || []).filter(inScope);
+    const purchHist = (rawPurchHist || []).filter(inScope);
 
     const allMoves =
       await db.inventoryTransactions
@@ -470,10 +469,8 @@ export class InventoryService {
           const tTenant =
             t.tenantId || t.tenant_id;
 
-          return (
-            tTenant &&
-            tTenant === tenantId
-          );
+          const tBranch = t.branchId || t.branch_id;
+          return tTenant === tenantId && tBranch === branchId;
         })
         .slice(0, 20);
 
@@ -488,10 +485,8 @@ export class InventoryService {
         const sTenant =
           s.tenantId || s.tenant_id;
 
-        return (
-          sTenant &&
-          sTenant === tenantId
-        );
+        const sBranch = s.branchId || s.branch_id;
+        return sTenant === tenantId && sBranch === branchId;
       });
 
     return {

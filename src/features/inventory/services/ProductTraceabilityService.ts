@@ -1,4 +1,5 @@
 import { db } from '@/core/db';
+import { TokenProvider } from '@/services/auth/tokenProvider';
 import { normalizeToISODate } from '@/utils/expiryUtils';
 import { InventoryReconciliationService, ProductReconciliationAudit } from './InventoryReconciliationService';
 
@@ -65,6 +66,76 @@ export interface ProductTraceabilitySummary {
   reconciliation: ProductReconciliationAudit;
 }
 
+export type TraceabilityScope = { tenantId: string; branchId: string };
+
+const normalizeTraceabilityId = (value: unknown): string | null => {
+  if (value === undefined || value === null) return null;
+  const normalized = String(value).trim();
+  return normalized || null;
+};
+
+const resolveConsistentTraceabilityId = (values: unknown[]): string | null => {
+  const populated = values
+    .map(normalizeTraceabilityId)
+    .filter((value): value is string => value !== null);
+  if (populated.length === 0) return null;
+  const unique = new Set(populated);
+  return unique.size === 1 ? (populated[0] ?? null) : null;
+};
+
+function getTrustedTraceabilityScope(): TraceabilityScope {
+  const session = TokenProvider.getCurrentSession();
+  const tenantId = resolveConsistentTraceabilityId([
+    session.tenantId, session.user?.tenantId, session.user?.tenant_id
+  ]);
+  const branchId = resolveConsistentTraceabilityId([
+    session.branchId, session.user?.branchId, session.user?.branch_id
+  ]);
+  if (!session.isAuthenticated || !tenantId || !branchId ||
+      ['TEN-DEV-001', 'tenant_default', 'default', 'default-tenant'].includes(tenantId) ||
+      ['BR-MAIN', 'branch_default'].includes(branchId)) {
+    throw new Error('TRUSTED_INVENTORY_SCOPE_REQUIRED: authenticated tenant and branch are required.');
+  }
+  return { tenantId, branchId };
+}
+const inTraceScope = (record: any, scope: TraceabilityScope) =>
+  (record?.tenantId || record?.tenant_id) === scope.tenantId &&
+  (record?.branchId || record?.branch_id) === scope.branchId;
+const notDeletedTraceRecord = (record: any) => !record?.isDeleted && !record?.deletedAt && !record?.deleted_at;
+
+const resolveLayerAliases = (record: any, aliases: string[]) =>
+  resolveConsistentTraceabilityId(aliases.map(alias => record?.[alias]));
+
+export function isScopedProductInventoryLayer(
+  layer: any,
+  productId: string,
+  scope: TraceabilityScope
+): boolean {
+  if (!layer || !notDeletedTraceRecord(layer)) return false;
+
+  const tenantId = resolveLayerAliases(layer, ['tenantId', 'tenant_id']);
+  const branchId = resolveLayerAliases(layer, ['branchId', 'branch_id']);
+  const layerProductId = resolveLayerAliases(layer, ['productId', 'product_id', 'item_id']);
+
+  return tenantId === normalizeTraceabilityId(scope.tenantId) &&
+    branchId === normalizeTraceabilityId(scope.branchId) &&
+    layerProductId === normalizeTraceabilityId(productId);
+}
+
+/**
+ * inventory_layers has no product_id index in the active Dexie schema.
+ * This intentionally scans the object store and filters in memory; read errors
+ * are allowed to propagate so an unavailable database is never reported as empty stock.
+ */
+export async function readScopedProductInventoryLayers(
+  table: { toArray: () => Promise<any[]> },
+  productId: string,
+  scope: TraceabilityScope
+): Promise<any[]> {
+  const layers = await table.toArray();
+  return layers.filter(layer => isScopedProductInventoryLayer(layer, productId, scope));
+}
+
 export class ProductTraceabilityService {
   /**
    * Builds an authoritative, multi-source trace for a single product.
@@ -75,23 +146,32 @@ export class ProductTraceabilityService {
       throw new Error("Product ID is required for traceability lookup");
     }
 
-    // 1. Fetch Product master data
+    const scope = getTrustedTraceabilityScope();
+    // Product master data is organization-level.
     const product = await db.products.get(productId);
+    if (!product || ((product as any).tenantId || (product as any).tenant_id) !== scope.tenantId) throw new Error('PRODUCT_NOT_FOUND_OR_OUT_OF_TENANT_SCOPE');
     const productName = product?.name || product?.Name || 'صنف';
     const categoryName = product?.categoryName || (product as any)?.category || 'عام';
     const minLevel = product?.MinLevel ?? (product as any)?.minStockLevel ?? 5;
-    const currentStock = product?.stock ?? product?.StockQuantity ?? 0;
+    let currentStock = 0;
 
     // 2. Fetch all purchases and sales involving this product from unified invoices & legacy tables
-    const [allInvoices, legacySales, legacyPurchases, suppliers, customers, inventoryTransactions, inventoryLayers] = await Promise.all([
-      db.invoices.toArray().catch(() => []),
-      db.sales.toArray().catch(() => []),
-      db.purchases.toArray().catch(() => []),
-      db.suppliers.toArray().catch(() => []),
-      db.customers.toArray().catch(() => []),
-      db.inventoryTransactions.where('productId').equals(productId).toArray().catch(() => []),
-      db.inventory_layers.where('product_id').equals(productId).toArray().catch(() => [])
+    const [rawInvoices, rawLegacySales, rawLegacyPurchases, rawSuppliers, rawCustomers, rawTransactions, rawLayers, rawWarehouseStocks] = await Promise.all([
+      db.invoices.toArray(), db.sales.toArray(), db.purchases.toArray(),
+      db.suppliers.toArray(), db.customers.toArray(),
+      db.inventoryTransactions.where('productId').equals(productId).toArray(),
+      readScopedProductInventoryLayers(db.inventory_layers, productId, scope),
+      db.warehouseStock.where('productId').equals(productId).toArray()
     ]);
+    const allInvoices = rawInvoices.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
+    const legacySales = rawLegacySales.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
+    const legacyPurchases = rawLegacyPurchases.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
+    const suppliers = rawSuppliers.filter((r: any) => (r.tenantId || r.tenant_id) === scope.tenantId);
+    const customers = rawCustomers.filter((r: any) => (r.tenantId || r.tenant_id) === scope.tenantId);
+    const inventoryTransactions = rawTransactions.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
+    const inventoryLayers = rawLayers;
+    const branchStocks = rawWarehouseStocks.filter((r: any) => inTraceScope(r, scope) && notDeletedTraceRecord(r));
+    currentStock = branchStocks.reduce((sum: number, stock: any) => sum + Number(stock.quantity ?? stock.Quantity ?? stock.stock ?? 0), 0);
 
     const supplierMap = new Map<string, string>();
     suppliers.forEach((s: any) => {
@@ -107,23 +187,24 @@ export class ProductTraceabilityService {
       if (cId && cName) customerMap.set(String(cId), cName);
     });
 
-    // Dedup invoices by ID
+    // Deduplicate unified and legacy documents using every known document key.
     const invoiceMap = new Map<string, any>();
-    allInvoices.forEach((inv: any) => {
-      if (inv && inv.id) invoiceMap.set(inv.id, inv);
-    });
-    legacyPurchases.forEach((p: any) => {
-      const id = p.id || p.invoiceId || p.purchase_id;
-      if (id && !invoiceMap.has(id)) {
-        invoiceMap.set(id, { ...p, type: 'PURCHASE' });
-      }
-    });
-    legacySales.forEach((s: any) => {
-      const id = s.id || s.SaleID || s.invoice_number;
-      if (id && !invoiceMap.has(id)) {
-        invoiceMap.set(id, { ...s, type: 'SALE' });
-      }
-    });
+    const seenInvoiceKeys = new Set<string>();
+    const invoiceKeys = (record: any) => [
+      record.id, record.invoiceId, record.invoice_id, record.purchase_id,
+      record.SaleID, record.invoice_number, record.invoiceNumber
+    ].filter(value => value !== undefined && value !== null && String(value).trim()).map(String);
+    const addInvoice = (record: any, fallbackType?: string) => {
+      const keys = invoiceKeys(record);
+      if (!keys.length || keys.some(key => seenInvoiceKeys.has(key))) return;
+      const id = keys[0];
+      if (!id) return;
+      invoiceMap.set(id, fallbackType ? { ...record, type: record.type || record.entityType || fallbackType } : record);
+      keys.forEach(key => seenInvoiceKeys.add(key));
+    };
+    allInvoices.forEach((record: any) => addInvoice(record));
+    legacyPurchases.forEach((record: any) => addInvoice(record, 'PURCHASE'));
+    legacySales.forEach((record: any) => addInvoice(record, 'SALE'));
 
     const supplierRecords: SupplierPurchaseRecord[] = [];
     const customerRecords: CustomerSaleRecord[] = [];
@@ -145,15 +226,15 @@ export class ProductTraceabilityService {
       const items = inv.items || [];
       if (!Array.isArray(items)) continue;
 
-      const isPurchase = inv.type === 'PURCHASE' || inv.entityType === 'PURCHASE';
-      const isSale = inv.type === 'SALE' || inv.entityType === 'SALE';
-      const isReturn = Boolean(inv.isReturn) || inv.invoiceType === 'مرتجع';
-      const status = inv.documentStatus || inv.invoiceStatus || inv.InvoiceStatus || 'POSTED';
+      const isPurchase = inv.type === 'PURCHASE' || inv.type === 'PURCHASE_RETURN' || inv.entityType === 'PURCHASE';
+      const isSale = inv.type === 'SALE' || inv.type === 'SALE_RETURN' || inv.entityType === 'SALE';
+      const isReturn = Boolean(inv.isReturn) || inv.invoiceType === 'مرتجع' || inv.type === 'PURCHASE_RETURN' || inv.type === 'SALE_RETURN';
+      const status = String(inv.documentStatus || inv.invoiceStatus || inv.InvoiceStatus || inv.status || 'POSTED').toUpperCase();
       const invDate = inv.date || inv.Date || inv.createdAt || '';
       const docId = inv.invoice_number || inv.invoiceNumber || inv.invoiceId || inv.SaleID || inv.id || '';
 
       // Skip voided / cancelled documents
-      if (status === 'VOID' || status === 'CANCELLED') continue;
+      if (['VOID', 'CANCELLED', 'DELETED', 'DRAFT', 'UNPOSTED', 'PENDING'].includes(status) || inv.isDeleted || inv.deletedAt || inv.deleted_at) continue;
 
       for (const it of items) {
         const itProdId = it.product_id || it.productId || it.ProductID;
@@ -279,22 +360,27 @@ export class ProductTraceabilityService {
       }
     }
 
-    // Add adjustments / manual inventory transactions if any exist in inventoryTransactions
+    // Add scoped manual adjustments and explicitly directed branch transfers.
     for (const tx of inventoryTransactions) {
-      if (tx.TransactionType === 'ADJUSTMENT' || tx.type === 'ADJUSTMENT' || tx.type === 'TRANSFER') {
-        const txDate = tx.TransactionDate || tx.date || tx.createdAt || '';
-        const qtyChange = Number(tx.QuantityChange ?? tx.quantity ?? 0);
-        movements.push({
-          id: tx.TransactionID || tx.id || `TX-${Date.now()}`,
-          date: txDate,
-          type: (tx.TransactionType || tx.type || 'ADJUSTMENT') as any,
-          documentId: tx.SourceDocumentID || tx.sourceDocId || tx.id || 'ADJ-MANUAL',
-          partyName: 'المستودع الرئيسي',
-          quantityChange: qtyChange,
-          unitPrice: 0,
-          notes: tx.Notes || tx.notes || 'تسوية مخزنية يدوية'
-        });
-      }
+      const rawType = String(tx.TransactionType || tx.type || '').toUpperCase();
+      if (!['ADJUSTMENT', 'DAMAGE', 'INVENTORY_COUNT', 'TRANSFER', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(rawType)) continue;
+      const txDate = tx.TransactionDate || tx.date || tx.createdAt || '';
+      const rawQty = Number(tx.QuantityChange ?? tx.quantityChange ?? tx.quantity ?? 0);
+      const qtyChange = rawType === 'TRANSFER_IN' ? Math.abs(rawQty)
+        : rawType === 'TRANSFER_OUT' || rawType === 'DAMAGE' ? -Math.abs(rawQty)
+        : rawQty;
+      const movementType = rawType === 'DAMAGE' || rawType === 'INVENTORY_COUNT' ? 'ADJUSTMENT'
+        : rawType.startsWith('TRANSFER') ? 'TRANSFER' : 'ADJUSTMENT';
+      movements.push({
+        id: tx.TransactionID || tx.id || `TX-${Date.now()}`,
+        date: txDate,
+        type: movementType as any,
+        documentId: tx.SourceDocumentID || tx.sourceDocId || tx.id || 'ADJ-MANUAL',
+        partyName: 'المستودع الرئيسي',
+        quantityChange: qtyChange,
+        unitPrice: 0,
+        notes: tx.Notes || tx.notes || 'تسوية مخزنية يدوية'
+      });
     }
 
     // Sort movements chronologically (newest first for UI inspection)
@@ -341,7 +427,7 @@ export class ProductTraceabilityService {
     const averagePurchaseCost = totalPurchaseCostQty > 0 ? (totalPurchaseCostSum / totalPurchaseCostQty) : lastPurchaseCost;
 
     // Run authoritative read-only reconciliation audit
-    const reconciliation = await InventoryReconciliationService.auditProduct(productId);
+    const reconciliation = await InventoryReconciliationService.auditProduct(productId, scope);
 
     return {
       productId,
