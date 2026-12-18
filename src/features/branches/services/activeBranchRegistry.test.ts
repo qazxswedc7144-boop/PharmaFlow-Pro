@@ -157,13 +157,43 @@ describe('active branch registration', () => {
 
 
 describe('branch report data integrity', () => {
+  beforeEach(async () => {
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+
+    await Promise.all([
+      db.products.clear(),
+      db.invoices.clear(),
+      db.branchInventory.clear()
+    ]);
+  });
+
+  afterEach(async () => {
+    try {
+      await Promise.all([
+        db.products.clear(),
+        db.invoices.clear(),
+        db.branchInventory.clear()
+      ]);
+    } catch (cleanupError) {
+      // Cleanup must not replace the original assertion or test failure.
+      console.warn('[activeBranchRegistry.test] Scoped database cleanup failed:', cleanupError);
+    } finally {
+      TokenProvider.clearSession();
+    }
+  });
+
   it('does not report a hardcoded 22% profit margin without FIFO COGS', async () => {
-    vi.spyOn(db.products, 'toArray').mockResolvedValue([] as any);
-    vi.spyOn(db.invoices, 'toArray').mockResolvedValue([
-      { id: 'sale-report-test', type: 'SALE', status: 'POSTED', branchId: 'branch-a', totalAmount: 1000 }
-    ] as any);
-    vi.spyOn(db.branchInventory, 'where').mockReturnValue({
-      equals: vi.fn().mockReturnValue({ toArray: vi.fn().mockResolvedValue([]) })
+    await db.invoices.put({
+      id: 'sale-report-test',
+      tenantId: 'tenant-a',
+      type: 'SALE',
+      status: 'POSTED',
+      branchId: 'branch-a',
+      totalAmount: 1000
     } as any);
 
     const report = await BranchService.getBranchScopedReports('branch-a');
