@@ -1,0 +1,39 @@
+name: Audit Stage 2 Unit Tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/services/system/AuditService.ts'
+      - 'src/database/repositories/AuditRepository.ts'
+      - 'src/services/data/EncryptedAuditExportService.ts'
+      - 'src/components/shared/EncryptedAuditExportModal.tsx'
+      - 'src/features/settings/pages/AuditHistoryModule.tsx'
+      - 'src/features/settings/pages/auditStage2.test.ts'
+      - 'vitest.config.ts'
+      - 'server/tests/setup-tests.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  audit-stage2-unit:
+    name: Audit Stage 2 Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run Stage 2 audit regression tests
+        run: npx vitest run src/features/settings/pages/auditStage2.test.ts --reporter=verbose
