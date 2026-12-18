@@ -52,7 +52,8 @@ describe('Stage 2 audit security and export regression', () => {
     expect(await AuditRepository.getAll()).toEqual([]);
     expect(await AuditService.getAll()).toEqual([]);
     vi.mocked(TokenProvider.getCurrentSession).mockReturnValue(validSession('tenant-B', 'branch-A') as any);
-    expect(await AuditService.getAll()).toEqual([]);
+    expect((await AuditRepository.getAll()).map(row => row.Log_ID)).toEqual(['b']);
+    expect((await AuditService.getAll()).map(row => row.Log_ID)).toEqual(['b']);
   });
 
   it.each([['CREATE','ADD'],['ADD','ADD'],['EDIT','UPDATE'],['UPDATE','UPDATE'],['DELETE','DELETE']] as const)(
@@ -86,6 +87,8 @@ describe('Stage 2 audit security and export regression', () => {
     const second = await EncryptedAuditExportService.calculateLogHash(records, 'Report', '2026-12-19T10:00:00.000Z');
     expect(first).toBe(second);
     expect(first).toMatch(/^[A-F0-9]{64}$/);
+    const changedPayload = await EncryptedAuditExportService.calculateLogHash([{ ...records[0], New_Value: 'changed' }], 'Report', '2026-12-19T10:00:00.000Z');
+    expect(changedPayload).not.toBe(first);
     const originalCrypto = globalThis.crypto;
     vi.stubGlobal('crypto', { subtle: { digest: vi.fn().mockRejectedValue(new Error('digest unavailable')) } });
     await expect(EncryptedAuditExportService.calculateLogHash(records, 'Report', '2026-12-19T10:00:00.000Z')).rejects.toThrow(/SHA-256/);
