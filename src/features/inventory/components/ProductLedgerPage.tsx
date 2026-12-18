@@ -210,7 +210,7 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
         {!loading && loadError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">تعذر تحميل بيانات الصنف: {loadError}</div>}
         {!loading && !loadError && trace && (
           <div className="w-full overflow-x-auto">
-            <table className="w-full table-auto border-collapse bg-white text-right text-[9.5px] sm:text-xs">
+            <table className="compact-ledger-table w-full table-auto border-collapse bg-white text-right text-[9.5px] sm:text-xs">
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-white text-slate-600">
                 <tr>
                   {['البيان', 'التاريخ', 'الاسم', 'وارد', 'صرف', 'رصيد'].map((heading, index) => (
