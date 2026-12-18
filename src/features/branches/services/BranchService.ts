@@ -561,22 +561,8 @@ export class BranchService {
         };
       });
 
-    // 2. Demand forecasts simulation based on moving weights
-    const demandForecasts = branchInvs.map(item => {
-      const avgWeeklySales = Math.max(2, Math.floor((item.stockQuantity + 10) / 10));
-      const trend = Math.random() > 0.5 ? "UPWARD" : "STABLE";
-      const coefficientMultiplier = trend === "UPWARD" ? 1.25 : 1.05;
-      
-      return {
-        productId: item.productId,
-        productName: item.productName,
-        stockQuantity: item.stockQuantity,
-        weeklyAverageDemand: avgWeeklySales,
-        projectedMonthlyDemand: Math.ceil(avgWeeklySales * 4 * coefficientMultiplier),
-        confidenceLevel: 0.88,
-        trend
-      };
-    });
+    // Demand forecasting is unavailable until it is backed by verified sales history.
+    const demandForecasts: any[] = [];
 
     // 3. Automated reorder systems
     const autoReorders = branchInvs
@@ -652,8 +638,7 @@ export class BranchService {
     for (const invoice of targetInvoices) {
       const amt = parseFloat((invoice.totalAmount as any) || 0);
       totalSales += amt;
-      // Assume a standard 22% margin across overall retail inventory purchases
-      totalProfit += amt * 0.22;
+      // Profit remains unavailable until actual FIFO COGS is calculated.
     }
 
     return {
