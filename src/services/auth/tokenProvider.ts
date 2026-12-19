@@ -17,9 +17,13 @@ export class TokenProvider {
       if (import.meta.env.PROD && storeToken.startsWith('local-')) return null;
       return storeToken;
     }
-    if (typeof localStorage !== 'undefined') {
-      const stored = localStorage.getItem('pharmaflow_token');
-      return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const stored = localStorage.getItem('pharmaflow_token');
+        return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
+      }
+    } catch {
+      // Storage may be blocked; never infer a session from inaccessible persisted data.
     }
     return null;
   }
@@ -33,9 +37,13 @@ export class TokenProvider {
       if (import.meta.env.PROD && storeRefresh.startsWith('local-')) return null;
       return storeRefresh;
     }
-    if (typeof localStorage !== 'undefined') {
-      const stored = localStorage.getItem('pharmaflow_refresh_token');
-      return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const stored = localStorage.getItem('pharmaflow_refresh_token');
+        return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
+      }
+    } catch {
+      // Storage may be blocked; never infer a refresh credential from inaccessible data.
     }
     return null;
   }
@@ -364,6 +372,7 @@ export class TokenProvider {
 
     const revokeOnServer = options?.revokeOnServer !== false;
     const currentRefresh = this.getRefreshToken();
+    const authHeaders = this.getAuthHeaders();
 
     // Clear local authority immediately; server revocation is best-effort and must not delay logout.
     this.clearSession();
@@ -378,7 +387,7 @@ export class TokenProvider {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
-                ...this.getAuthHeaders()
+                ...authHeaders
               },
               body: JSON.stringify({ refreshToken: currentRefresh }),
               signal: controller.signal
@@ -413,7 +422,11 @@ export class TokenProvider {
       console.warn('[TokenProvider] Auth store logout encountered a storage error:', error);
     }
 
-    this.syncLegacyStorageKeys(null, null, null);
+    try {
+      this.syncLegacyStorageKeys(null, null, null);
+    } catch (error) {
+      console.warn('[TokenProvider] Could not clear legacy auth keys:', error);
+    }
 
     // Zustand persist writes this key during logout; remove it explicitly afterwards.
     try {
