@@ -324,8 +324,31 @@ export function canSaveUserPermissions(state: {
   return true;
 }
 
-export const UsersTab: React.FC = () => {
+export async function savePermissionsWithFeedback(
+  save: () => Promise<unknown>,
+  onSuccess: () => void,
+  onFailure: (error: unknown) => void
+): Promise<boolean> {
+  try {
+    await save();
+    onSuccess();
+    return true;
+  } catch (error) {
+    onFailure(error);
+    return false;
+  }
+}
+
+interface UsersTabProps {
+  onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void) => void;
+}
+
+export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange }) => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
+
+  useEffect(() => {
+    onInternalViewChange?.(activeView !== 'users', () => setActiveView('users'));
+  }, [activeView, onInternalViewChange]);
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
@@ -338,7 +361,6 @@ export const UsersTab: React.FC = () => {
   const [isAddingCashbox, setIsAddingCashbox] = useState(false);
   const [newCashboxName, setNewCashboxName] = useState('');
   const [isCreatingCashbox, setIsCreatingCashbox] = useState(false);
-  const [showInactiveUsers, setShowInactiveUsers] = useState(false);
 
   // Subscribe to the auth store so a tenant switch immediately re-scopes live queries.
   const activeTenantId = useAuthStore(state =>
@@ -352,14 +374,7 @@ export const UsersTab: React.FC = () => {
     // Query the tenant index directly; never load other tenants' staff into memory.
     return db.users.where('tenantId').equals(activeTenantId).toArray();
   }, [activeTenantId]) || [];
-  const users = useMemo(
-    () => filterVisibleUsers(allUsers, showInactiveUsers),
-    [allUsers, showInactiveUsers]
-  );
-  const inactiveUsersCount = useMemo(
-    () => allUsers.filter((u: any) => u.status === 'inactive').length,
-    [allUsers]
-  );
+  const users = useMemo(() => filterVisibleUsers(allUsers, false), [allUsers]);
   const [orphanedRecordsCount, setOrphanedRecordsCount] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -1002,6 +1017,11 @@ export const UsersTab: React.FC = () => {
       return;
     }
 
+    const addSaveFailureToast = (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${message}`, 'error');
+    };
+
     try {
       const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
 
@@ -1012,51 +1032,58 @@ export const UsersTab: React.FC = () => {
         }
         const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
         const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
-        await unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
-          username: selectedUser.username,
-          isActive: selectedUser.status !== 'inactive',
-          roleIds: [roleId],
-          branchId: targetBranchId,
-          overrides
-        });
-        // In server-authoritative mode, do not write local fallback permissions separately.
-        useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+        await savePermissionsWithFeedback(
+          () => unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
+            username: selectedUser.username,
+            isActive: selectedUser.status !== 'inactive',
+            roleIds: [roleId],
+            branchId: targetBranchId,
+            overrides
+          }),
+          () => {
+            useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+            setActiveView('users');
+          },
+          addSaveFailureToast
+        );
         return;
       }
 
-      await db.transaction('rw', db.users, db.userPermissions, async () => {
-        const activeSession = getAuthorizedTenantSession();
-        if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
-        const persistedUser = await db.users.get(selectedUser.id);
-        if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
-          throw new Error('رفض تعديل الصلاحيات: المستخدم لا يتبع المؤسسة النشطة.');
-        }
-
-        const existing = await db.userPermissions
-          .where('[tenantId+userId]').equals([activeSession.tenantId, selectedUser.id])
-          .first();
-
-        if (existing) {
-          if (existing.tenantId !== activeSession.tenantId) {
-            throw new Error('رفض تعديل الصلاحيات: سجل الصلاحيات لا يتبع المؤسسة النشطة.');
+      await savePermissionsWithFeedback(
+        () => db.transaction('rw', db.users, db.userPermissions, async () => {
+          const activeSession = getAuthorizedTenantSession();
+          if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
+          const persistedUser = await db.users.get(selectedUser.id);
+          if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
+            throw new Error('رفض تعديل الصلاحيات: المستخدم لا يتبع المؤسسة النشطة.');
           }
-          await db.userPermissions.update(existing.id, { permissions: modulesPermissions });
-        } else {
-          await db.userPermissions.add({
-            id: crypto.randomUUID(),
-            userId: selectedUser.id,
-            permissions: modulesPermissions,
-            tenantId: activeSession.tenantId
-          });
-        }
-      });
 
-      useUIStore.getState().addToast(
-        hasServerAuth ? 'تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.' : 'تم حفظ الصلاحيات محلياً بنجاح.',
-        'success'
+          const existing = await db.userPermissions
+            .where('[tenantId+userId]').equals([activeSession.tenantId, selectedUser.id])
+            .first();
+
+          if (existing) {
+            if (existing.tenantId !== activeSession.tenantId) {
+              throw new Error('رفض تعديل الصلاحيات: سجل الصلاحيات لا يتبع المؤسسة النشطة.');
+            }
+            await db.userPermissions.update(existing.id, { permissions: modulesPermissions });
+          } else {
+            await db.userPermissions.add({
+              id: crypto.randomUUID(),
+              userId: selectedUser.id,
+              permissions: modulesPermissions,
+              tenantId: activeSession.tenantId
+            });
+          }
+        }),
+        () => {
+          useUIStore.getState().addToast('تم حفظ الصلاحيات محلياً بنجاح.', 'success');
+          setActiveView('users');
+        },
+        addSaveFailureToast
       );
-    } catch (err: any) {
-      useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${err.message}`, 'error');
+    } catch (err: unknown) {
+      addSaveFailureToast(err);
     }
   };
 
@@ -1066,7 +1093,6 @@ export const UsersTab: React.FC = () => {
         user={selectedUser}
         movements={reportMovements}
         balance={reportBalance}
-        onBack={() => setActiveView('users')}
       />
     );
   }
@@ -1083,25 +1109,6 @@ export const UsersTab: React.FC = () => {
               </div>
             ) : null;
           })()}
-          <div className="flex min-h-12 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-xs">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1E4D4D]/10 text-[#1E4D4D]"><Users className="h-4 w-4" /></div>
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">(النظام والأمان)</span>
-            {inactiveUsersCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowInactiveUsers((prev) => !prev)}
-                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                  showInactiveUsers
-                    ? 'bg-rose-100 text-rose-700'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {showInactiveUsers ? 'إخفاء المعطلين' : `المعطلون (${inactiveUsersCount})`}
-              </button>
-            )}
-            <span className="mr-auto shrink-0 rounded-full bg-[#1E4D4D]/10 px-2.5 py-1 text-[11px] font-bold text-[#1E4D4D]">({users.length} مستخدم)</span>
-          </div>
-
           {shouldShowFirstUserAddButton(users.length) ? (
             <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white px-5 py-12 text-center">
               <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#1E4D4D]/10 text-[#1E4D4D]">
@@ -1184,7 +1191,7 @@ export const UsersTab: React.FC = () => {
               </button>
             </div>
           )}
-          <div className="grid grid-cols-1 gap-3 pb-28 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {MODULES.map((moduleName) => {
               const perms = modulesPermissions[moduleName] || { read: false, add: false, edit: false, delete: false };
               return (

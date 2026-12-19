@@ -16,6 +16,8 @@ interface SettingsHeaderProps {
   activeSectionTitle?: string;
   activeSectionDescription?: string;
   activeSectionIcon?: React.ComponentType<any> | React.ElementType | LucideIcon;
+  activeSectionHasInternalView?: boolean;
+  onBackFromActiveSection?: () => void;
   showSearch?: boolean;
 }
 
@@ -27,8 +29,14 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   activeSectionTitle,
   activeSectionDescription,
   activeSectionIcon,
+  activeSectionHasInternalView = false,
+  onBackFromActiveSection,
 }) => {
   const handleBack = () => {
+    if (activeSectionHasInternalView && onBackFromActiveSection) {
+      onBackFromActiveSection();
+      return;
+    }
     const destination = resolveSettingsBackDestination(isMobileDrillDown);
     if (destination === 'list' && onBackToCardList) {
       onBackToCardList();
@@ -37,7 +45,7 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
     }
   };
 
-  const backTitle = isMobileDrillDown ? "العودة لقائمة الإعدادات" : "العودة للرئيسية";
+  const backTitle = activeSectionHasInternalView ? "العودة إلى المستخدمين" : isMobileDrillDown ? "العودة لقائمة الإعدادات" : "العودة للرئيسية";
   const displayTitle = activeSectionTitle || "الإعدادات";
   const displaySubtitle = activeSectionDescription || "إدارة وضبط إعدادات النظام";
   const IconComponent = activeSectionIcon || Settings;
@@ -65,6 +73,9 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
       >
         <div className="flex items-center gap-2 sm:gap-3 w-full min-w-0">
           <BackButton onClick={handleBack} title={backTitle} variant="emerald" size="md" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-950/70 text-emerald-300 shadow-inner" aria-hidden="true">
+            <IconComponent size={20} className="shrink-0" />
+          </div>
           <h1 className="min-w-0 flex-1 text-sm sm:text-base md:text-lg font-black text-white font-cairo leading-tight truncate">
             {displayTitle}
           </h1>

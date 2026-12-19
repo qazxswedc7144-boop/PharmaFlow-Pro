@@ -23,6 +23,7 @@ import {
   shouldShowCashboxField,
   shouldShowFirstUserAddButton,
   shouldShowFloatingAddButton,
+  savePermissionsWithFeedback,
   UsersTab,
   PERMISSION_MATRIX_TITLE_CLASS,
   PERMISSION_MATRIX_GRID_CLASS,
@@ -241,34 +242,80 @@ describe('UsersTab mobile UX', () => {
     // Offline/local user can still save when not loading or errored
     expect(canSaveUserPermissions({ hasServerAuth: false, isServerUser: false, loading: false, error: null, loadedFromServer: false })).toBe(true);
   });
-  it('shows the permission heading without the duplicate local back control and preserves the header back button', () => {
+  it('removes the duplicate users subheader and keeps the section icon in the mobile header', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
     const headerSource = readFileSync(new URL('../navigation/SettingsHeader.tsx', import.meta.url), 'utf8');
+    const settingsModuleSource = readFileSync(new URL('../../pages/SettingsModule.tsx', import.meta.url), 'utf8');
 
-    expect(componentSource).toContain('مصفوفة الصلاحيات — المستخدم: {selectedUser?.name || \'—\'}');
-    expect(componentSource).not.toContain('> رجوع</button>');
-    expect(componentSource).not.toContain('rounded-2xl bg-[#1E4D4D] p-4 text-white shadow-sm');
-    expect(headerSource).toContain('<BackButton onClick={handleBack}');
+    expect(componentSource).not.toContain('(النظام والأمان)');
+    expect(componentSource).not.toContain('المعطلون (');
+    expect(componentSource).not.toContain('مستخدم)');
+    expect(componentSource).not.toContain('showInactiveUsers');
+    expect(componentSource).toContain('filterVisibleUsers(allUsers, false)');
+    expect(componentSource).toContain('onInternalViewChange?.(activeView !== \'users\'');
+    expect(headerSource).toContain('<IconComponent size={20}');
+    expect(headerSource).toContain('activeSectionHasInternalView && onBackFromActiveSection');
+    expect(settingsModuleSource).toContain('activeSectionHasInternalView={activeTab === \'users\' && isUsersTabInternalView}');
+    expect(settingsModuleSource).toContain('onBackFromActiveSection={() => usersTabBackRef.current?.()}');
   });
 
-  it('keeps the permission save action fixed above the mobile safe area with list clearance', () => {
+  it('keeps the permission save action fixed above the mobile safe area with one 96px content clearance', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    const settingsModuleSource = readFileSync(new URL('../../pages/SettingsModule.tsx', import.meta.url), 'utf8');
 
+    expect(componentSource).toContain('className="relative min-h-[420px] space-y-2.5 dir-rtl pb-24 text-right font-cairo"');
+    expect(componentSource).toContain('className="grid grid-cols-1 gap-3 lg:grid-cols-2"');
+    expect(settingsModuleSource).toContain("activeTab === 'users' ? 'block lg:hidden w-full pb-0'");
     expect(componentSource).toContain("bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))'");
-    expect(componentSource).toContain('className="grid grid-cols-1 gap-3 pb-28 lg:grid-cols-2"');
     expect(componentSource).toContain('aria-label="حفظ الصلاحيات"');
     expect(componentSource).toContain('onClick={handleSavePermissions}');
     expect(componentSource).toContain('disabled={!canSavePermissionsNow}');
   });
 
-  it('preserves the existing save handler and success/failure notifications', () => {
+  it('returns to the users list after successful server and local saves, after the success toast is queued', async () => {
+    const serverEvents: string[] = [];
+    const serverSaved = await savePermissionsWithFeedback(
+      async () => { serverEvents.push('server-save'); },
+      () => { serverEvents.push('success-toast'); serverEvents.push('users-view'); },
+      () => serverEvents.push('error-toast')
+    );
+    expect(serverSaved).toBe(true);
+    expect(serverEvents).toEqual(['server-save', 'success-toast', 'users-view']);
+
+    const localEvents: string[] = [];
+    const localSaved = await savePermissionsWithFeedback(
+      async () => { localEvents.push('local-save'); },
+      () => { localEvents.push('success-toast'); localEvents.push('users-view'); },
+      () => localEvents.push('error-toast')
+    );
+    expect(localSaved).toBe(true);
+    expect(localEvents).toEqual(['local-save', 'success-toast', 'users-view']);
+  });
+
+  it('does not return to the users list when saving permissions fails', async () => {
+    const onSuccess = vi.fn();
+    const onFailure = vi.fn();
+    const failed = await savePermissionsWithFeedback(
+      async () => { throw new Error('save failed'); },
+      onSuccess,
+      onFailure
+    );
+
+    expect(failed).toBe(false);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onFailure).toHaveBeenCalledWith(expect.any(Error));
+  });
+
+  it('preserves permission-save messages and wires success-only navigation for both save paths', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
     const handlerStart = componentSource.indexOf('const handleSavePermissions = async () => {');
     const handlerEnd = componentSource.indexOf("if (activeView === 'cash-report')", handlerStart);
     const handler = componentSource.slice(handlerStart, handlerEnd);
 
-    expect(handler).toContain('const handleSavePermissions = async () => {');
+    expect(handler).toContain('savePermissionsWithFeedback(');
     expect(handler).toContain("'تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.'");
+    expect(handler).toContain("'تم حفظ الصلاحيات محلياً بنجاح.'");
+    expect(handler).toContain("setActiveView('users')");
     expect(handler).toContain('فشل حفظ الصلاحيات:');
     expect(handler).toContain('canSaveUserPermissions');
   });

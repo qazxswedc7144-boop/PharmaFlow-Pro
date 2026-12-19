@@ -1,4 +1,4 @@
-import { useState, Suspense, useMemo, useEffect, useRef } from 'react';
+import { useState, Suspense, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { LoadingSkeleton } from '../components/shared/SettingsUI';
@@ -43,6 +43,12 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(initialTab ? 'detail' : 'list');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isUsersTabInternalView, setIsUsersTabInternalView] = useState(false);
+  const usersTabBackRef = useRef<(() => void) | null>(null);
+  const handleUsersInternalViewChange = useCallback((isInternalView: boolean, returnToUsers: () => void) => {
+    setIsUsersTabInternalView(isInternalView);
+    usersTabBackRef.current = returnToUsers;
+  }, []);
   const detailHistoryInitializedRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -123,7 +129,18 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
   const ActiveComponent = activeSectionMeta.component;
 
+  useEffect(() => {
+    if (activeTab !== 'users') {
+      setIsUsersTabInternalView(false);
+      usersTabBackRef.current = null;
+    }
+  }, [activeTab]);
+
   const handleSelectSection = (sectionId: string) => {
+    if (sectionId !== 'users') {
+      setIsUsersTabInternalView(false);
+      usersTabBackRef.current = null;
+    }
     if (isMobileViewport) {
       if (mobileView === 'list') {
         pushSettingsDetailHistory(window.history, sectionId, window.location.href);
@@ -176,11 +193,13 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
           activeSectionTitle={mobileView === 'detail' ? activeSectionMeta.title : undefined}
           activeSectionDescription={mobileView === 'detail' ? activeSectionMeta.description : undefined}
           activeSectionIcon={mobileView === 'detail' ? activeSectionMeta.icon : undefined}
+          activeSectionHasInternalView={activeTab === 'users' && isUsersTabInternalView}
+          onBackFromActiveSection={() => usersTabBackRef.current?.()}
         />
       </div>
 
       <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
-        <div className="block lg:hidden w-full pb-28">
+        <div className={activeTab === 'users' ? 'block lg:hidden w-full pb-0' : 'block lg:hidden w-full pb-28'}>
           {mobileView === 'list' ? (
             <div className="space-y-3.5">
               {searchQuery && (
@@ -245,7 +264,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
               <div className="w-full box-border">
                 <Suspense fallback={<LoadingSkeleton />}>
-                  <ActiveComponent activeTab={activeTab} />
+                  <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} />
                 </Suspense>
               </div>
             </motion.div>
@@ -294,7 +313,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
             <div className="w-full box-border">
               <Suspense fallback={<LoadingSkeleton />}>
-                <ActiveComponent activeTab={activeTab} />
+                <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} />
               </Suspense>
             </div>
           </main>
