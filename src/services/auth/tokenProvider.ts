@@ -298,7 +298,7 @@ export class TokenProvider {
     const controller = new AbortController();
     this.refreshAbortController = controller;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    let request: Promise<string>;
+    let request!: Promise<string>;
 
     request = (async () => {
       try {
@@ -384,7 +384,7 @@ export class TokenProvider {
     // Clear local authority immediately; server revocation is best-effort and must not delay logout.
     this.clearSession();
 
-    let logoutRequest: Promise<void>;
+    let logoutRequest!: Promise<void>;
     logoutRequest = (async () => {
       if (revokeOnServer && currentRefresh && typeof navigator !== 'undefined' && navigator.onLine) {
         try {
