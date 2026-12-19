@@ -32,7 +32,7 @@ const state = vi.hoisted(() => ({
     ["admin-1", new Set([
       "users.view", "users.create", "users.update", "users.delete",
       "users.branch.assign", "users.roles.manage", "users.permissions.override",
-      "settings.audit.view", "sales.invoice.view", "sales.invoice.create", "sales.invoice.delete"
+      "settings.audit.view", "sales.invoice.view", "sales.invoice.create", "sales.invoice.delete", "sales.pos.access"
     ])],
     ["user-sales", new Set(["sales.invoice.view"])]
   ]),

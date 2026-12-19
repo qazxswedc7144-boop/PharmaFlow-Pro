@@ -28,8 +28,7 @@ export class RoleService {
   }
 
   static async getRoles(tenantId: string, tx?: any): Promise<RoleDefinition[]> {
-    const db = tx ?? prisma;
-    if (tx && !db.customRole) throw new Error('ROLE_CATALOG_READ_FAILED: transaction client unavailable.');
+    const db = tx?.customRole ? tx : prisma;
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for getRoles");
     }
@@ -67,8 +66,7 @@ export class RoleService {
   }
 
   static async getRoleById(roleId: string, tenantId?: string | null, tx?: any): Promise<RoleDefinition | null> {
-    const db = tx ?? prisma;
-    if (tx && !db.customRole) throw new Error('ROLE_LOOKUP_FAILED: transaction client unavailable.');
+    const db = tx?.customRole ? tx : prisma;
     if (tenantId !== undefined && tenantId !== null) {
       const all = await this.getRoles(tenantId, tx);
       return all.find(r => r.id === roleId) || null;
