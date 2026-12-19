@@ -15,6 +15,7 @@ import {
   generateBranchCode,
   getPasswordInputType,
   mapLocalRoleToServerRole,
+  mapLocalRoleToSystemRoleId,
   mapModulesPermissionsToServerOverrides,
   mapServerEffectivePermissionsToModules,
   mapServerRoleToLocalRole,
@@ -136,6 +137,12 @@ describe('UsersTab mobile UX', () => {
     expect(overrides['sales.invoice.delete']).toBe('DENY');
     expect(overrides['purchases.invoice.view']).toBe('ALLOW');
     expect(overrides['purchases.invoice.create']).toBe('DENY');
+  });
+
+  it("preserves the OWNER system role when saving user permissions", () => {
+    expect(mapLocalRoleToSystemRoleId("مدير نظام", "OWNER")).toBe("sys-role-owner");
+    expect(mapLocalRoleToSystemRoleId("مدير نظام", "TENANT_ADMIN")).toBe("sys-role-tenant-admin");
+    expect(mapLocalRoleToSystemRoleId("مدير نظام", "ADMIN")).toBe("sys-role-admin");
   });
 
   it('starts new user job title empty and requires explicit manager selection', () => {

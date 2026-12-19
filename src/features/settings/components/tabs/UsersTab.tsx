@@ -88,6 +88,9 @@ export function mapLocalRoleToSystemRoleId(localRole?: string, existingServerRol
   if (localRole === 'مدير نظام' && upperExisting === 'TENANT_ADMIN') {
     return 'sys-role-tenant-admin';
   }
+  if (localRole === 'مدير نظام' && upperExisting === 'OWNER') {
+    return 'sys-role-owner';
+  }
   const map: Record<string, string> = {
     'صيدلي مسؤول': 'sys-role-pharmacist',
     'كاشير مبيعات': 'sys-role-cashier',

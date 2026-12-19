@@ -27,14 +27,15 @@ export class RoleService {
     }
   }
 
-  static async getRoles(tenantId: string): Promise<RoleDefinition[]> {
+  static async getRoles(tenantId: string, tx?: any): Promise<RoleDefinition[]> {
+    const db = tx?.customRole ? tx : prisma;
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for getRoles");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.customRole) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.customRole) {
       try {
-        const dbRoles = await prisma.customRole.findMany({
+        const dbRoles = await db.customRole.findMany({
           where: { OR: [{ isSystemRole: true }, { tenantId }] },
           include: { permissions: { include: { permission: true } } }
         });
@@ -64,17 +65,18 @@ export class RoleService {
     );
   }
 
-  static async getRoleById(roleId: string, tenantId?: string | null): Promise<RoleDefinition | null> {
+  static async getRoleById(roleId: string, tenantId?: string | null, tx?: any): Promise<RoleDefinition | null> {
+    const db = tx?.customRole ? tx : prisma;
     if (tenantId !== undefined && tenantId !== null) {
-      const all = await this.getRoles(tenantId);
+      const all = await this.getRoles(tenantId, tx);
       return all.find(r => r.id === roleId) || null;
     }
-    const cached = this.inMemoryRoles.get(roleId);
+    const cached = tx ? null : this.inMemoryRoles.get(roleId);
     if (cached) return cached;
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.customRole) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.customRole) {
       try {
-        const r = await prisma.customRole.findUnique({
+        const r = await db.customRole.findUnique({
           where: { id: roleId },
           include: { permissions: { include: { permission: true } } }
         });
@@ -99,18 +101,20 @@ export class RoleService {
 
   static async createRole(
     tenantId: string,
-    data: { name: string; description?: string; permissions: string[] }
+    data: { name: string; description?: string; permissions: string[] },
+    tx?: any
   ): Promise<RoleDefinition> {
-    const isDbReady = prisma.isConnected && prisma.isConnected();
+    const db = tx ?? prisma;
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
     const cleanName = data.name.trim();
 
-    if (isDbReady && prisma.customRole) {
-      if (!prisma.$transaction) {
+    if (isDbReady && db.customRole) {
+      if (!tx && !prisma.$transaction) {
         throw new Error("ROLE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
       }
       try {
-        const created = await prisma.$transaction(async (tx: any) => {
-          const role = await tx.customRole.create({
+        const persist = async (client: any) => {
+          const role = await client.customRole.create({
             data: {
               name: cleanName,
               description: data.description || null,
@@ -120,19 +124,20 @@ export class RoleService {
           });
 
           for (const key of data.permissions || []) {
-            const permission = await tx.permission.upsert({
+            const permission = await client.permission.upsert({
               where: { key },
               create: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' },
               update: {}
             });
-            await tx.rolePermission.create({
+            await client.rolePermission.create({
               data: { roleId: role.id, permissionId: permission.id }
             });
           }
           return role;
-        });
+        };
+        const created = tx ? await persist(tx) : await prisma.$transaction(persist);
 
-        PermissionService.invalidateTenantCache(tenantId);
+        if (!tx) PermissionService.invalidateTenantCache(tenantId);
         return {
           id: created.id,
           tenantId: created.tenantId,
@@ -148,6 +153,7 @@ export class RoleService {
       }
     }
 
+    if (tx) throw new Error('ROLE_PERSISTENCE_UNAVAILABLE: transaction client unavailable.');
     // Memory storage
     const id = `custom-role-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
     const newRole: RoleDefinition = {
@@ -168,12 +174,15 @@ export class RoleService {
   static async updateRole(
     tenantId: string,
     roleId: string,
-    data: { name?: string; description?: string; permissions?: string[] }
+    data: { name?: string; description?: string; permissions?: string[] },
+    tx?: any
   ): Promise<RoleDefinition> {
+    const db = tx ?? prisma;
+    if (tx && !db.customRole) throw new Error('ROLE_PERSISTENCE_UNAVAILABLE: transaction client unavailable.');
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for updateRole");
     }
-    const existing = await this.getRoleById(roleId, tenantId);
+    const existing = await this.getRoleById(roleId, tenantId, tx);
     if (!existing) {
       throw new Error(`الدور برقم ${roleId} غير موجود.`);
     }
@@ -184,14 +193,14 @@ export class RoleService {
       throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role belongs to another tenant.`);
     }
 
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.customRole) {
-      if (!prisma.$transaction) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.customRole) {
+      if (!tx && !prisma.$transaction) {
         throw new Error("ROLE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
       }
       try {
-        await prisma.$transaction(async (tx: any) => {
-          await tx.customRole.update({
+        const persist = async (client: any) => {
+          await client.customRole.update({
             where: { id_tenantId: { id: roleId, tenantId } },
             data: {
               name: data.name ?? existing.name,
@@ -200,19 +209,21 @@ export class RoleService {
           });
 
           if (data.permissions !== undefined) {
-            await tx.rolePermission.deleteMany({ where: { roleId } });
+            await client.rolePermission.deleteMany({ where: { roleId } });
             for (const key of data.permissions) {
-              const permission = await tx.permission.upsert({
+              const permission = await client.permission.upsert({
                 where: { key },
                 create: { key, module: key.split('.')[0] || 'general', action: key.split('.')[2] || 'manage' },
                 update: {}
               });
-              await tx.rolePermission.create({
+              await client.rolePermission.create({
                 data: { roleId, permissionId: permission.id }
               });
             }
           }
-        });
+        };
+        if (tx) await persist(tx);
+        else await prisma.$transaction(persist);
       } catch (err) {
         throw new Error(`ROLE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
@@ -225,13 +236,15 @@ export class RoleService {
       permissions: data.permissions ?? existing.permissions,
       updatedAt: new Date()
     };
-    this.inMemoryRoles.set(roleId, updated);
-    PermissionService.invalidateTenantCache(tenantId);
+    if (!tx) {
+      this.inMemoryRoles.set(roleId, updated);
+      PermissionService.invalidateTenantCache(tenantId);
+    }
     return updated;
   }
 
-  static async duplicateRole(tenantId: string, roleId: string, newName: string): Promise<RoleDefinition> {
-    const existing = await this.getRoleById(roleId, tenantId);
+  static async duplicateRole(tenantId: string, roleId: string, newName: string, tx?: any): Promise<RoleDefinition> {
+    const existing = await this.getRoleById(roleId, tenantId, tx);
     if (!existing) {
       throw new Error('الدور المطلوب استنساخه غير موجود.');
     }
@@ -239,14 +252,16 @@ export class RoleService {
       name: newName,
       description: `نسخة مستنسخة من: ${existing.name}`,
       permissions: [...existing.permissions]
-    });
+    }, tx);
   }
 
-  static async deleteRole(tenantId: string, roleId: string): Promise<boolean> {
+  static async deleteRole(tenantId: string, roleId: string, tx?: any): Promise<boolean> {
+    const db = tx ?? prisma;
+    if (tx && !db.customRole) throw new Error('ROLE_DELETE_PERSISTENCE_UNAVAILABLE: transaction client unavailable.');
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for deleteRole");
     }
-    const existing = await this.getRoleById(roleId, tenantId);
+    const existing = await this.getRoleById(roleId, tenantId, tx);
     if (!existing) return false;
     if (existing.isSystemRole) {
       throw new Error('أدوار النظام القياسية محمية ولا يمكن حذفها نهائياً.');
@@ -255,13 +270,13 @@ export class RoleService {
       throw new Error(`CROSS_TENANT_ROLE_FORBIDDEN: Role belongs to another tenant.`);
     }
 
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.customRole) {
-      if (!prisma.$transaction) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.customRole) {
+      if (!tx && !prisma.$transaction) {
         throw new Error("ROLE_DELETE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
       }
-      if ((prisma as any).userRole && typeof (prisma as any).userRole.count === "function") {
-        const assignedCount = await (prisma as any).userRole.count({
+      if (db.userRole && typeof db.userRole.count === "function") {
+        const assignedCount = await db.userRole.count({
           where: { tenantId, roleId }
         });
         if (assignedCount > 0) {
@@ -269,9 +284,11 @@ export class RoleService {
         }
       }
       try {
-        await prisma.$transaction((tx: any) => tx.customRole.delete({
+        const remove = (client: any) => client.customRole.delete({
           where: { id_tenantId: { id: roleId, tenantId } }
-        }));
+        });
+        if (tx) await remove(tx);
+        else await prisma.$transaction(remove);
       } catch (err) {
         throw new Error(`ROLE_DELETE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
@@ -283,8 +300,10 @@ export class RoleService {
       }
     }
 
-    this.inMemoryRoles.delete(roleId);
-    PermissionService.invalidateTenantCache(tenantId);
+    if (!tx) {
+      this.inMemoryRoles.delete(roleId);
+      PermissionService.invalidateTenantCache(tenantId);
+    }
     return true;
   }
 
@@ -301,7 +320,7 @@ export class RoleService {
 
     const resolvedRoles: RoleDefinition[] = [];
     for (const roleId of roleIds) {
-      const role = await this.getRoleById(roleId, tenantId);
+      const role = await this.getRoleById(roleId, tenantId, tx);
       if (!role) {
         throw new Error(`ROLE_NOT_FOUND: Role ${roleId} does not exist in this tenant context`);
       }
@@ -340,7 +359,7 @@ export class RoleService {
         }, ...customBindings]
       : customBindings;
 
-    const isDbReady = prisma.isConnected && prisma.isConnected();
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
     if (isDbReady && prisma.userRole && prisma.tenantUser) {
       const persist = async (client: any) => {
         if (primarySystemRole) {
@@ -371,23 +390,25 @@ export class RoleService {
     }
   }
 
-  static async getUserRoles(tenantId: string, userId: string): Promise<UserRoleBinding[]> {
+  static async getUserRoles(tenantId: string, userId: string, tx?: any): Promise<UserRoleBinding[]> {
+    const db = tx ?? prisma;
+    if (tx && (!db.userRole || !db.tenantUser)) throw new Error('USER_ROLE_READ_FAILED: transaction client unavailable.');
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for getUserRoles");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userRole && prisma.tenantUser) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.userRole && db.tenantUser) {
       try {
         const [membership, records, defaultBranch] = await Promise.all([
-          prisma.tenantUser.findUnique({
+          db.tenantUser.findUnique({
             where: { tenantId_userId: { tenantId, userId } },
             select: { role: true }
           }),
-          prisma.userRole.findMany({
+          db.userRole.findMany({
             where: { userId, tenantId },
             include: { role: true }
           }),
-          prisma.branchUser?.findFirst({
+          db.branchUser?.findFirst({
             where: { userId, tenantId, isDefault: true },
             select: { branchId: true }
           })
@@ -418,97 +439,113 @@ export class RoleService {
             branchId: record.branchId
           });
         }
-        this.inMemoryUserRoles.set(`${tenantId}:${userId}`, bindings);
+        if (!tx) this.inMemoryUserRoles.set(`${tenantId}:${userId}`, bindings);
         return bindings;
       } catch (err) {
         throw new Error(`USER_ROLE_READ_FAILED: ${(err as Error).message}`);
       }
     }
 
-    return this.inMemoryUserRoles.get(`${tenantId}:${userId}`) || [];
+    return tx ? [] : (this.inMemoryUserRoles.get(`${tenantId}:${userId}`) || []);
   }
 
   static async setUserPermissionOverride(
     tenantId: string,
     userId: string,
     permissionKey: string,
-    effect: 'ALLOW' | 'DENY'
+    effect: 'ALLOW' | 'DENY',
+    tx?: any
   ): Promise<void> {
+    const db = tx ?? prisma;
+    if (tx && (!db.userPermissionOverride || !db.permission)) throw new Error('OVERRIDE_PERSISTENCE_UNAVAILABLE: transaction client unavailable.');
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userPermissionOverride && prisma.permission) {
-      if (!prisma.$transaction) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.userPermissionOverride && db.permission) {
+      if (!tx && !prisma.$transaction) {
         throw new Error("OVERRIDE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
       }
       try {
-        await prisma.$transaction(async (tx: any) => {
-          const permission = await tx.permission.upsert({
+        const persist = async (client: any) => {
+          const permission = await client.permission.upsert({
             where: { key: permissionKey },
             create: { key: permissionKey, module: permissionKey.split('.')[0] || 'general', action: permissionKey.split('.')[2] || 'custom' },
             update: {}
           });
-          await tx.userPermissionOverride.upsert({
+          await client.userPermissionOverride.upsert({
             where: { userId_permissionId_tenantId: { userId, permissionId: permission.id, tenantId } },
             create: { userId, permissionId: permission.id, tenantId, effect },
             update: { effect }
           });
-        });
+        };
+        if (tx) await persist(tx);
+        else await prisma.$transaction(persist);
       } catch (err) {
         throw new Error(`OVERRIDE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
-    const key = `${tenantId}:${userId}`;
-    const current = this.inMemoryUserOverrides.get(key) || [];
-    const filtered = current.filter(o => o.permissionKey !== permissionKey);
-    filtered.push({ userId, permissionKey, effect });
-    this.inMemoryUserOverrides.set(key, filtered);
-    PermissionService.invalidateUserCache(tenantId, userId);
+    if (!tx) {
+      const key = `${tenantId}:${userId}`;
+      const current = this.inMemoryUserOverrides.get(key) || [];
+      const filtered = current.filter(o => o.permissionKey !== permissionKey);
+      filtered.push({ userId, permissionKey, effect });
+      this.inMemoryUserOverrides.set(key, filtered);
+      PermissionService.invalidateUserCache(tenantId, userId);
+    }
   }
 
   static async removeUserPermissionOverride(
     tenantId: string,
     userId: string,
-    permissionKey: string
+    permissionKey: string,
+    tx?: any
   ): Promise<void> {
+    const db = tx ?? prisma;
+    if (tx && (!db.userPermissionOverride || !db.permission)) throw new Error('OVERRIDE_PERSISTENCE_UNAVAILABLE: transaction client unavailable.');
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userPermissionOverride && prisma.permission) {
-      if (!prisma.$transaction) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.userPermissionOverride && db.permission) {
+      if (!tx && !prisma.$transaction) {
         throw new Error("OVERRIDE_PERSISTENCE_UNAVAILABLE: transaction support is required.");
       }
       try {
-        await prisma.$transaction(async (tx: any) => {
-          const permission = await tx.permission.findUnique({ where: { key: permissionKey } });
+        const persist = async (client: any) => {
+          const permission = await client.permission.findUnique({ where: { key: permissionKey } });
           if (permission) {
-            await tx.userPermissionOverride.deleteMany({
+            await client.userPermissionOverride.deleteMany({
               where: { userId, permissionId: permission.id, tenantId }
             });
           }
-        });
+        };
+        if (tx) await persist(tx);
+        else await prisma.$transaction(persist);
       } catch (err) {
         throw new Error(`OVERRIDE_PERSISTENCE_FAILED: ${(err as Error).message}`);
       }
     }
 
-    const key = `${tenantId}:${userId}`;
-    const current = this.inMemoryUserOverrides.get(key) || [];
-    this.inMemoryUserOverrides.set(key, current.filter(o => o.permissionKey !== permissionKey));
-    PermissionService.invalidateUserCache(tenantId, userId);
+    if (!tx) {
+      const key = `${tenantId}:${userId}`;
+      const current = this.inMemoryUserOverrides.get(key) || [];
+      this.inMemoryUserOverrides.set(key, current.filter(o => o.permissionKey !== permissionKey));
+      PermissionService.invalidateUserCache(tenantId, userId);
+    }
   }
 
-  static async getUserPermissionOverrides(tenantId: string, userId: string): Promise<UserPermissionOverrideItem[]> {
+  static async getUserPermissionOverrides(tenantId: string, userId: string, tx?: any): Promise<UserPermissionOverrideItem[]> {
+    const db = tx ?? prisma;
+    if (tx && !db.userPermissionOverride) throw new Error('USER_PERMISSION_OVERRIDE_READ_FAILED: transaction client unavailable.');
     if (!tenantId) {
       throw new Error("FATAL: tenantId is mandatory for UserPermissionOverride operations.");
     }
-    const isDbReady = prisma.isConnected && prisma.isConnected();
-    if (isDbReady && prisma.userPermissionOverride) {
+    const isDbReady = Boolean(tx) || (prisma.isConnected && prisma.isConnected());
+    if (isDbReady && db.userPermissionOverride) {
       try {
-        const records = await prisma.userPermissionOverride.findMany({
+        const records = await db.userPermissionOverride.findMany({
           where: { userId, tenantId },
           include: { permission: true }
         });
@@ -523,6 +560,6 @@ export class RoleService {
       }
     }
 
-    return this.inMemoryUserOverrides.get(`${tenantId}:${userId}`) || [];
+    return tx ? [] : (this.inMemoryUserOverrides.get(`${tenantId}:${userId}`) || []);
   }
 }

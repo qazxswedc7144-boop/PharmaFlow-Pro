@@ -121,20 +121,33 @@ export class PolicyEngine {
    */
   static canManageUser(actor: UserIdentityContext, targetRole?: string | null): boolean {
     const actorRole = (actor.role || '').toUpperCase();
+    const actorRoles = (actor.roles || []).map((role) => role.toUpperCase());
     const target = (targetRole || '').toUpperCase();
 
-    if (actorRole === 'PLATFORM_OWNER') return true;
+    const isPlatformOwner =
+      actorRole === 'PLATFORM_OWNER' || actorRoles.includes('PLATFORM_OWNER');
 
-    if (actorRole === 'TENANT_ADMIN' || actorRole === 'OWNER') {
-      return target !== 'PLATFORM_OWNER';
+    const isOwner =
+      actorRole === 'OWNER' || actorRoles.includes('OWNER');
+
+    const isTenantAdmin =
+      actorRole === 'TENANT_ADMIN' || actorRoles.includes('TENANT_ADMIN');
+
+    const isAdmin =
+      actorRole === 'ADMIN' || actorRoles.includes('ADMIN');
+
+    if (isPlatformOwner) return true;
+
+    if (target === 'PLATFORM_OWNER') return false;
+
+    if (target === 'OWNER') {
+      return isOwner;
     }
 
-    if (actorRole === 'ADMIN') {
-      return (
-        target !== 'PLATFORM_OWNER' &&
-        target !== 'TENANT_ADMIN' &&
-        target !== 'OWNER'
-      );
+    if (isOwner || isTenantAdmin) return true;
+
+    if (isAdmin) {
+      return target !== 'TENANT_ADMIN';
     }
 
     return false;
@@ -150,9 +163,13 @@ export class PolicyEngine {
     targetTenantId: string | null | undefined,
   ): boolean {
     const actorRole = (actor.role || '').toUpperCase();
+    const actorRoles = (actor.roles || []).map((role) => role.toUpperCase());
 
-    // PLATFORM_OWNER يعبر حدود المؤسسات.
-    if (actorRole === 'PLATFORM_OWNER') {
+    // PLATFORM_OWNER يعبر حدود المؤسسات، سواء ورد في role أو roles.
+    const isPlatformOwner =
+      actorRole === 'PLATFORM_OWNER' || actorRoles.includes('PLATFORM_OWNER');
+
+    if (isPlatformOwner) {
       return this.canManageUser(actor, targetRole);
     }
 
