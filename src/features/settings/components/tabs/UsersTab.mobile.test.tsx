@@ -234,4 +234,36 @@ describe('UsersTab mobile UX', () => {
     // Offline/local user can still save when not loading or errored
     expect(canSaveUserPermissions({ hasServerAuth: false, isServerUser: false, loading: false, error: null, loadedFromServer: false })).toBe(true);
   });
+  it('shows the permission heading without the duplicate local back control and preserves the header back button', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    const headerSource = readFileSync(new URL('../navigation/SettingsHeader.tsx', import.meta.url), 'utf8');
+
+    expect(componentSource).toContain('مصفوفة الصلاحيات — المستخدم: {selectedUser?.name || \'—\'}');
+    expect(componentSource).not.toContain('> رجوع</button>');
+    expect(componentSource).not.toContain('rounded-2xl bg-[#1E4D4D] p-4 text-white shadow-sm');
+    expect(headerSource).toContain('<BackButton onClick={handleBack}');
+  });
+
+  it('keeps the permission save action fixed above the mobile safe area with list clearance', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+
+    expect(componentSource).toContain("bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))'");
+    expect(componentSource).toContain('className="grid grid-cols-1 gap-3 pb-28 lg:grid-cols-2"');
+    expect(componentSource).toContain('aria-label="حفظ الصلاحيات"');
+    expect(componentSource).toContain('onClick={handleSavePermissions}');
+    expect(componentSource).toContain('disabled={!canSavePermissionsNow}');
+  });
+
+  it('preserves the existing save handler and success/failure notifications', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    const handlerStart = componentSource.indexOf('const handleSavePermissions = async () => {');
+    const handlerEnd = componentSource.indexOf("if (activeView === 'cash-report')", handlerStart);
+    const handler = componentSource.slice(handlerStart, handlerEnd);
+
+    expect(handler).toContain('const handleSavePermissions = async () => {');
+    expect(handler).toContain("'تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.'");
+    expect(handler).toContain('فشل حفظ الصلاحيات:');
+    expect(handler).toContain('canSaveUserPermissions');
+  });
+
 });
