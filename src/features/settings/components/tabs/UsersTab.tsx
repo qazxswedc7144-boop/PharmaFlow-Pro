@@ -1160,24 +1160,10 @@ export const UsersTab: React.FC = () => {
           )}
         </>
       ) : (
-        <section className="space-y-4">
-          <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#1E4D4D] p-4 text-white shadow-sm">
-            <div className="flex min-w-0 items-center gap-3">
-              <Shield className="h-6 w-6 shrink-0 text-emerald-200" />
-              <div className="min-w-0"><p className="text-xs text-emerald-100">مصفوفة الصلاحيات</p><h3 className="truncate text-sm font-extrabold">المستخدم: {selectedUser?.name || '—'}</h3></div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSavePermissions}
-                disabled={!canSavePermissionsNow}
-                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                حفظ الصلاحيات
-              </button>
-              <button type="button" onClick={() => setActiveView('users')} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20"><ArrowRight className="h-4 w-4" /> رجوع</button>
-            </div>
-          </header>
+        <section className="space-y-2">
+          <p className="px-1 text-xs font-extrabold text-[#1E4D4D]" aria-label="مصفوفة صلاحيات المستخدم">
+            مصفوفة الصلاحيات — المستخدم: {selectedUser?.name || '—'}
+          </p>
           {permissionsLoading && (
             <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
               جاري تحميل الصلاحيات الفعلية من الخادم...
@@ -1195,7 +1181,7 @@ export const UsersTab: React.FC = () => {
               </button>
             </div>
           )}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 pb-28 lg:grid-cols-2">
             {MODULES.map((moduleName) => {
               const perms = modulesPermissions[moduleName] || { read: false, add: false, edit: false, delete: false };
               return (
@@ -1218,6 +1204,27 @@ export const UsersTab: React.FC = () => {
                 </div>
               );
             })}
+          </div>
+          <div
+            className="pointer-events-none fixed inset-x-0 z-50 mx-auto flex w-full justify-end px-4"
+            dir="rtl"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
+              left: '0px',
+              right: '0px',
+              maxWidth: 'min(calc(100vw - 32px), 480px)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleSavePermissions}
+              disabled={!canSavePermissionsNow}
+              aria-label="حفظ الصلاحيات"
+              className="pointer-events-auto rounded-2xl border border-emerald-300/30 bg-[#1E4D4D] px-5 py-3 text-sm font-extrabold text-white shadow-xl shadow-emerald-950/25 transition hover:bg-[#163d3d] focus:outline-none focus:ring-4 focus:ring-emerald-200 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              حفظ الصلاحيات
+            </button>
           </div>
         </section>
       )}
