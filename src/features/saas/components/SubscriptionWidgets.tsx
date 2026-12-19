@@ -1,5 +1,5 @@
 // src/features/saas/components/SubscriptionWidgets.tsx
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   ShieldAlert, CheckCircle, XCircle, ArrowUpRight,
@@ -205,11 +205,14 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
  * Strictly blocks new commercial mutations while maintaining full access to read-only views,
  * reports, export, settings, and support.
  */
-export function SubscriptionBlockadeBackdrop({ onUpgrade, onLogout, isSubscriptionRoute = false }: { onUpgrade: () => void; onLogout?: () => void | Promise<void>; isSubscriptionRoute?: boolean }) {
-  const logoutTriggeredRef = useRef(false);
-  const handleLogout = useCallback(() => {
-    if (logoutTriggeredRef.current) return;
-    logoutTriggeredRef.current = true;
+export function createSubscriptionBlockadeLogoutHandler(
+  onLogout?: () => void | Promise<void>,
+  fallbackLogout: () => Promise<void> = () => TokenProvider.logout()
+): () => void {
+  let invoked = false;
+  return () => {
+    if (invoked) return;
+    invoked = true;
 
     if (onLogout) {
       // The parent owns the single central logout path.
@@ -220,12 +223,19 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade, onLogout, isSubscripti
     }
 
     // Standalone fallback: invoke TokenProvider exactly once, then navigate to Login.
-    void TokenProvider.logout().catch((error) => {
+    void fallbackLogout().catch((error) => {
       console.error('[BlockadeBackdrop] Fallback logout failed:', error);
     }).finally(() => {
       window.location.hash = '#/login';
     });
-  }, [onLogout]);
+  };
+}
+
+export function SubscriptionBlockadeBackdrop({ onUpgrade, onLogout, isSubscriptionRoute = false }: { onUpgrade: () => void; onLogout?: () => void | Promise<void>; isSubscriptionRoute?: boolean }) {
+  const handleLogout = useMemo(
+    () => createSubscriptionBlockadeLogoutHandler(onLogout),
+    [onLogout]
+  );
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
 
   const refresh = useCallback(async () => {
