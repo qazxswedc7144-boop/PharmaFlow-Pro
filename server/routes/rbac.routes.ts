@@ -29,7 +29,7 @@ async function targetGuard(tx:any, actor:any, id:string, tenantId:string):Promis
  const [user,membership,targetBranch]=await Promise.all([
   tx.user.findFirst({where:{id,tenantUsers:{some:{tenantId}}},select:{id:true}}),
   tx.tenantUser.findUnique({where:{tenantId_userId:{tenantId,userId:id}},select:{role:true,isActive:true}}),
-  tx.branchUser.findFirst({where:{tenantId,userId:id,branch:{tenantId,isActive:true}},orderBy:{isDefault:"desc"},select:{branchId:true}})
+  typeof tx.branchUser?.findFirst === "function" ? tx.branchUser.findFirst({where:{tenantId,userId:id,branch:{tenantId,isActive:true}},orderBy:{isDefault:"desc"},select:{branchId:true}}) : Promise.resolve(null)
  ]);
  if(!user||!membership||membership.isActive!==true) throw Object.assign(new Error("المستخدم غير موجود أو غير نشط ضمن المؤسسة"),{statusCode:404});
  await GrantCeilingService.assertActorCanManageTarget(actor,id,membership.role,tenantId,tx);

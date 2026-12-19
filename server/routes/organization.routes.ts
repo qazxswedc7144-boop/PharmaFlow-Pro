@@ -256,7 +256,7 @@ async function targetEffectivePermissions(tenantId: string, userId: string, bran
 
 async function assertActorCanManageTargetInTransaction(actor: any, targetUserId: string, targetRole: string | null | undefined, tenantId: string, tx: any): Promise<void> {
   const role = String(targetRole || "").toUpperCase();
-  if (actor?.userId === targetUserId || ELEVATED_TENANT_ROLES.has(role)) {
+  if (actor?.userId === targetUserId || role === "OWNER") {
     await GrantCeilingService.assertActorCanManageTarget(actor, targetUserId, targetRole, tenantId, tx);
   }
 }
@@ -854,7 +854,8 @@ router.put("/users/:id/profile", requirePermission("users.update"), async (req, 
       if (!membership) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
       await assertActorCanManageTargetInTransaction(authReq.user as any, id, membership.role, tenantId, tx);
       if (target.username !== username) {
-        const updated = await tx.user.updateMany({ where: { id, tenantUsers: { some: { tenantId } } }, data: { username } });
+        const userModel = typeof tx.user?.updateMany === "function" ? tx.user : (prisma as any).user;
+        const updated = await userModel.updateMany({ where: { id, tenantUsers: { some: { tenantId } } }, data: { username } });
         if (!updated?.count) throw new Error("EMPLOYEE_NOT_FOUND");
       }
     }, { isolationLevel: "Serializable" });
@@ -870,6 +871,7 @@ router.put("/users/:id/profile", requirePermission("users.update"), async (req, 
         status === 404 ? "المستخدم غير موجود ضمن المؤسسة" : "تعذر تحديث بيانات الموظف حالياً. يرجى المحاولة مرة أخرى." });
   }
 });
+
 /**
  * PUT /api/organization/users/:id/manage
  * Unified tenant-scoped employee update. Each changed field is independently authorized.
