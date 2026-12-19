@@ -7,7 +7,7 @@ import { EncryptionService } from '../security/encryption.service.js';
 import { prisma } from '../database/prisma.js';
 import { authenticateToken, AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { AuthorizationService } from '../services/rbac/authorization.service.js';
-import { requirePermission } from '../middleware/permission.middleware.js';
+import { requirePermission, requireBodyBranchPermission } from '../middleware/permission.middleware.js';
 
 const router = Router();
 
@@ -87,7 +87,7 @@ const validateRawPayload = (req: Request, res: Response, next: NextFunction): vo
   next();
 };
 
-router.post('/encrypt', authenticateToken, requirePermission("settings.security.view"), validateRawPayload, (req: Request, res: Response) => {
+router.post('/encrypt', authenticateToken, requirePermission("settings.system.manage"), validateRawPayload, (req: Request, res: Response) => {
   try {
     const { text } = req.body;
     const encrypted = EncryptionService.encrypt(text);
@@ -97,7 +97,7 @@ router.post('/encrypt', authenticateToken, requirePermission("settings.security.
   }
 });
 
-router.post('/decrypt', authenticateToken, requirePermission("settings.security.view"), (req: Request, res: Response) => {
+router.post('/decrypt', authenticateToken, requirePermission("settings.system.manage"), (req: Request, res: Response) => {
   try {
     const { iv, encryptedData, authTag } = req.body;
     if (!iv || !encryptedData || !authTag) {
@@ -110,7 +110,7 @@ router.post('/decrypt', authenticateToken, requirePermission("settings.security.
   }
 });
 
-router.post('/encrypt-backup', authenticateToken, requirePermission("settings.security.view"), heavyOperationLimiter, validateRawPayload, (req: Request, res: Response) => {
+router.post('/encrypt-backup', authenticateToken, requireBackupManagement, heavyOperationLimiter, validateRawPayload, (req: Request, res: Response) => {
   try {
     const { text, password } = req.body;
     const encrypted = EncryptionService.encryptBackup(text, password);
@@ -120,7 +120,7 @@ router.post('/encrypt-backup', authenticateToken, requirePermission("settings.se
   }
 });
 
-router.post('/decrypt-backup', authenticateToken, requirePermission("settings.security.view"), heavyOperationLimiter, (req: Request, res: Response) => {
+router.post('/decrypt-backup', authenticateToken, requireBackupManagement, heavyOperationLimiter, (req: Request, res: Response) => {
   try {
     const { salt, iv, encrypted_data, password } = req.body;
     if (!salt || !iv || !encrypted_data) {
@@ -161,7 +161,24 @@ router.post('/crash', authenticateToken, requirePermission("settings.security.vi
   }
 });
 
-router.post('/device/register', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
+const validateDeviceRegistrationInput = (req: Request, res: Response, next: NextFunction): void => {
+  const { deviceId, branchId, deviceName } = req.body || {};
+  if (
+    typeof deviceId !== 'string' || !deviceId.trim() ||
+    typeof branchId !== 'string' || !branchId.trim() ||
+    typeof deviceName !== 'string' || !deviceName.trim()
+  ) {
+    res.status(400).json({ status: 'error', code: 'REG_BAD_INPUT', message: 'Missing required properties.' });
+    return;
+  }
+
+  req.body.deviceId = deviceId.trim();
+  req.body.branchId = branchId.trim();
+  req.body.deviceName = deviceName.trim();
+  next();
+};
+
+router.post('/device/register', authenticateToken, validateDeviceRegistrationInput, requireBodyBranchPermission("settings.system.manage"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceId, branchId, deviceName, androidVersion, appVersion } = req.body;
     const tenantId = req.user!.tenantId;
@@ -244,7 +261,7 @@ router.get('/devices', authenticateToken, requirePermission("settings.security.v
   }
 });
 
-router.post('/license/generate', authenticateToken, requirePermission("settings.security.view"), async (req: AuthenticatedRequest, res: Response) => {
+router.post('/license/generate', authenticateToken, requirePermission("platform.licenses.create"), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { deviceFingerprint, expiryDate } = req.body;
     const tenantId = req.user!.tenantId;

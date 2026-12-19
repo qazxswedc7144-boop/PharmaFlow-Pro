@@ -6,6 +6,7 @@ import { requirePermission } from "../middleware/permission.middleware.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { RoleService } from "../services/rbac/role.service.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
+import { GrantCeilingService, GrantCeilingError } from "../services/rbac/grant-ceiling.service.js";
 import { prisma } from "../database/prisma.js";
 import { recordRbacAuditLog } from "../services/rbac/rbac-audit.helper.js";
 
@@ -16,6 +17,32 @@ function isTenantPermissionList(value: unknown): value is string[] {
   if (new Set(value).size !== value.length || value.includes("*")) return false;
   const allowed = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
   return value.every((key) => allowed.has(key));
+}
+
+
+function sendGrantError(error: unknown, res: Response): boolean {
+ if (!(error instanceof GrantCeilingError)) return false;
+ res.status(error.statusCode).json({success:false,code:error.code,error:error.message,message:error.message,...(error.missingPermissions?{missingPermissions:error.missingPermissions}:{})});
+ return true;
+}
+async function targetGuard(tx:any, actor:any, id:string, tenantId:string):Promise<string|null>{
+ const user=await tx.user.findFirst({
+  where:{id,tenantUsers:{some:{tenantId}}},
+  select:{id:true,tenantUsers:{where:{tenantId},select:{role:true,isActive:true}}}
+ });
+ if(!user) throw Object.assign(new Error("المستخدم غير موجود أو غير نشط ضمن المؤسسة"),{statusCode:404});
+ const membership=typeof tx.tenantUser?.findUnique === "function"
+  ? await tx.tenantUser.findUnique({where:{tenantId_userId:{tenantId,userId:id}},select:{role:true,isActive:true}})
+  : user.tenantUsers?.[0];
+ if(!membership||membership.isActive!==true) throw Object.assign(new Error("المستخدم غير موجود أو غير نشط ضمن المؤسسة"),{statusCode:404});
+ const targetBranch=typeof tx.branchUser?.findFirst === "function"
+  ? await tx.branchUser.findFirst({where:{tenantId,userId:id,branch:{tenantId,isActive:true}},orderBy:{isDefault:"desc"},select:{branchId:true}})
+  : null;
+ await GrantCeilingService.assertActorCanManageTarget(actor,id,membership.role,tenantId,tx);
+ return targetBranch?.branchId||null;
+}
+async function effectiveInTx(tenantId:string,id:string,branchId:string|null,tx:any):Promise<Set<string>>{
+ return AuthorizationService.getUserEffectivePermissions(tenantId,id,null,branchId,{tx,bypassCache:true});
 }
 
 function hasReadyDatabase(): boolean {
@@ -142,134 +169,36 @@ router.get("/roles/compare", requirePermission("users.roles.manage"), async (req
   }
 });
 
-router.post("/roles", requirePermission("users.roles.manage"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { name, description, permissions = [] } = req.body;
-
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ الأدوار" });
-      return;
-    }
-    if (!isTenantPermissionList(permissions)) {
-      res.status(400).json({ success: false, error: "تتضمن قائمة الدور صلاحيات غير معتمدة أو خاصة بالمنصة" });
-      return;
-    }
-    if (!name || typeof name !== "string" || !name.trim()) {
-      res.status(400).json({ success: false, error: "اسم الدور مطلوب" });
-      return;
-    }
-
-    const created = await RoleService.createRole(tenantId, {
-      name,
-      description,
-      permissions
-    });
-
-    res.status(201).json({
-      success: true,
-      message: "تم إنشاء الدور المخصص بنجاح",
-      data: created
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
-  }
+router.post("/roles",requirePermission("users.roles.manage"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});
+ const{name,description,permissions=[]}=req.body;if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحفظ الأدوار"});
+ if(!isTenantPermissionList(permissions))return res.status(400).json({success:false,error:"تتضمن قائمة الدور صلاحيات غير معتمدة أو خاصة بالمنصة"});if(!name||typeof name!=="string"||!name.trim())return res.status(400).json({success:false,error:"اسم الدور مطلوب"});
+ const created=await prisma.$transaction(async(tx:any)=>{await GrantCeilingService.assertActorCanGrantPermissions(a.user as any,t,permissions,a.user?.branchId||null,tx);return RoleService.createRole(t,{name,description,permissions},tx);});
+ PermissionService.invalidateTenantCache(t);return res.status(201).json({success:true,message:"تم إنشاء الدور المخصص بنجاح",data:created});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(500).json({success:false,error:e.message});}
 });
 
 /**
  * PUT /api/rbac/roles/:id
  * Update custom role
  */
-router.put("/roles/:id", requirePermission("users.roles.manage"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { id } = req.params;
-    const { name, description, permissions } = req.body;
-
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ الأدوار" });
-      return;
-    }
-    if (permissions !== undefined && !isTenantPermissionList(permissions)) {
-      res.status(400).json({ success: false, error: "تتضمن قائمة الدور صلاحيات غير معتمدة أو خاصة بالمنصة" });
-      return;
-    }
-    if (!id) {
-      res.status(400).json({ success: false, error: "معرف الدور مطلوب" });
-      return;
-    }
-
-    const updated = await RoleService.updateRole(tenantId, id, {
-      name,
-      description,
-      permissions
-    });
-
-    res.json({
-      success: true,
-      message: "تم تحديث الدور وصلاحياته بنجاح",
-      data: updated
-    });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
-  }
+router.put("/roles/:id",requirePermission("users.roles.manage"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params,{name,description,permissions}=req.body;
+ if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحفظ الأدوار"});if(permissions!==undefined&&!isTenantPermissionList(permissions))return res.status(400).json({success:false,error:"تتضمن قائمة الدور صلاحيات غير معتمدة أو خاصة بالمنصة"});if(!id)return res.status(400).json({success:false,error:"معرف الدور مطلوب"});
+ const updated=await prisma.$transaction(async(tx:any)=>{const old=await RoleService.getRoleById(id,t,tx);if(!old)throw Object.assign(new Error("الدور غير موجود"),{statusCode:404});if(old.isSystemRole)throw new GrantCeilingError(403,"ROLE_HIERARCHY_FORBIDDEN","لا يمكن تعديل دور نظام أعلى من رتبة الفاعل.");await GrantCeilingService.assertActorCanGrantPermissions(a.user as any,t,permissions??old.permissions,a.user?.branchId||null,tx);return RoleService.updateRole(t,id,{name,description,permissions},tx);});
+ PermissionService.invalidateTenantCache(t);return res.json({success:true,message:"تم تحديث الدور وصلاحياته بنجاح",data:updated});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||400).json({success:false,error:e.message});}
 });
 
 /**
  * POST /api/rbac/roles/:id/duplicate
  * Clone an existing role
  */
-router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { id } = req.params;
-    const { name } = req.body;
-
-    if (!id) {
-      res.status(400).json({ success: false, error: "معرف الدور مطلوب" });
-      return;
-    }
-
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لاستنساخ الأدوار" });
-      return;
-    }
-    if (!name || typeof name !== "string" || !name.trim()) {
-      res.status(400).json({ success: false, error: "اسم الدور الجديد مطلوب" });
-      return;
-    }
-    const sourceRole = await RoleService.getRoleById(id, tenantId);
-    const tenantKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
-    if (!sourceRole || sourceRole.name.toUpperCase() === "PLATFORM_OWNER" ||
-      sourceRole.permissions.some((key: string) => !tenantKeys.has(key))) {
-      res.status(404).json({ success: false, error: "الدور المصدر غير متاح ضمن أدوار المؤسسة" });
-      return;
-    }
-
-    const duplicated = await RoleService.duplicateRole(tenantId, id, name.trim());
-    res.status(201).json({
-      success: true,
-      message: "تم استنساخ الدور بنجاح",
-      data: duplicated
-    });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
-  }
+router.post("/roles/:id/duplicate",requirePermission("users.roles.manage"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params,{name}=req.body;if(!id)return res.status(400).json({success:false,error:"معرف الدور مطلوب"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لاستنساخ الأدوار"});if(!name||typeof name!=="string"||!name.trim())return res.status(400).json({success:false,error:"اسم الدور الجديد مطلوب"});
+ const copy=await prisma.$transaction(async(tx:any)=>{const src=await RoleService.getRoleById(id,t,tx),keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));if(!src||src.name.toUpperCase()==="PLATFORM_OWNER"||src.permissions.some((k:string)=>!keys.has(k)))throw Object.assign(new Error("الدور المصدر غير متاح ضمن أدوار المؤسسة"),{statusCode:404});await GrantCeilingService.assertActorCanGrantPermissions(a.user as any,t,src.permissions,a.user?.branchId||null,tx);return RoleService.duplicateRole(t,id,name.trim(),tx);});
+ PermissionService.invalidateTenantCache(t);return res.status(201).json({success:true,message:"تم استنساخ الدور بنجاح",data:copy});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||400).json({success:false,error:e.message});}
 });
 
 /**
@@ -280,123 +209,22 @@ router.post("/roles/:id/duplicate", requirePermission("users.roles.manage"), asy
  * POST /api/rbac/roles/:id/copy-from
  * Copy validated tenant permissions from a source role into a custom role.
  */
-router.post("/roles/:id/copy-from", requirePermission("users.roles.manage"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { id } = req.params;
-    const sourceRoleId = typeof req.body?.sourceRoleId === "string" ? req.body.sourceRoleId.trim() : "";
-    if (!id || !sourceRoleId) {
-      res.status(400).json({ success: false, error: "معرف الدور المستهدف والدور المصدر مطلوبان" });
-      return;
-    }
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لنسخ الصلاحيات" });
-      return;
-    }
-    const [targetRole, sourceRole] = await Promise.all([
-      RoleService.getRoleById(id, tenantId),
-      RoleService.getRoleById(sourceRoleId, tenantId)
-    ]);
-    if (!targetRole || targetRole.tenantId !== tenantId) {
-      res.status(404).json({ success: false, error: "الدور المستهدف غير موجود" });
-      return;
-    }
-    if (targetRole.isSystemRole) {
-      res.status(403).json({ success: false, error: "لا يمكن تعديل صلاحيات أدوار النظام المحمية" });
-      return;
-    }
-    const tenantKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
-    if (!sourceRole || sourceRole.name.toUpperCase() === "PLATFORM_OWNER") {
-      res.status(404).json({ success: false, error: "الدور المصدر غير متاح ضمن أدوار المؤسسة" });
-      return;
-    }
-    const copiedPermissions = (sourceRole.permissions || []).filter((key: string) => tenantKeys.has(key));
-    const updated = await RoleService.updateRole(tenantId, id, { permissions: copiedPermissions });
-    await recordRbacAuditLog({
-      tenantId,
-      branchId: authReq.user?.branchId || null,
-      userId: authReq.user?.userId || null,
-      action: "UPDATE",
-      entity: "Role",
-      entityId: id,
-      before: { permissionsCount: targetRole.permissions.length },
-      after: { copiedFromRoleId: sourceRoleId, copiedFromRoleName: sourceRole.name, permissionsCount: copiedPermissions.length },
-      ipAddress: req.ip || null
-    });
-    res.json({
-      success: true,
-      message: `تم نسخ صلاحيات الدور (${sourceRole.name}) إلى (${targetRole.name}) بنجاح`,
-      data: updated
-    });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
-  }
+router.post("/roles/:id/copy-from",requirePermission("users.roles.manage"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params,sourceId=typeof req.body?.sourceRoleId==="string"?req.body.sourceRoleId.trim():"";if(!id||!sourceId)return res.status(400).json({success:false,error:"معرف الدور المستهدف والدور المصدر مطلوبان"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لنسخ الصلاحيات"});
+ const result=await prisma.$transaction(async(tx:any)=>{const[target,source]=await Promise.all([RoleService.getRoleById(id,t,tx),RoleService.getRoleById(sourceId,t,tx)]);if(!target||target.tenantId!==t)throw Object.assign(new Error("الدور المستهدف غير موجود"),{statusCode:404});if(target.isSystemRole)throw new GrantCeilingError(403,"ROLE_HIERARCHY_FORBIDDEN","لا يمكن تعديل دور نظام أعلى من رتبة الفاعل.");const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));if(!source||source.name.toUpperCase()==="PLATFORM_OWNER"||source.permissions.some((k:string)=>!keys.has(k)))throw Object.assign(new Error("الدور المصدر غير متاح ضمن أدوار المؤسسة"),{statusCode:404});const permissions=[...source.permissions];await GrantCeilingService.assertActorCanGrantPermissions(a.user as any,t,permissions,a.user?.branchId||null,tx);const updated=await RoleService.updateRole(t,id,{permissions},tx);return{target,source,permissions,updated};});
+ PermissionService.invalidateTenantCache(t);await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"Role",entityId:id,before:{permissionsCount:result.target.permissions.length},after:{copiedFromRoleId:sourceId,copiedFromRoleName:result.source.name,permissionsCount:result.permissions.length},ipAddress:req.ip||null});return res.json({success:true,message:"تم نسخ الصلاحيات بنجاح",data:result.updated});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||400).json({success:false,error:e.message});}
 });
 
 /**
  * POST /api/rbac/roles/:id/restore-defaults
  * Restore a custom role's permissions to a standard system template (or clear to empty).
  */
-router.post("/roles/:id/restore-defaults", requirePermission("users.roles.manage"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { id } = req.params;
-    const templateRoleName = typeof req.body?.templateRoleName === "string" ? req.body.templateRoleName.trim().toUpperCase() : "";
-    if (!id) {
-      res.status(400).json({ success: false, error: "معرف الدور مطلوب" });
-      return;
-    }
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لاستعادة الصلاحيات" });
-      return;
-    }
-    const targetRole = await RoleService.getRoleById(id, tenantId);
-    if (!targetRole || targetRole.tenantId !== tenantId) {
-      res.status(404).json({ success: false, error: "الدور غير موجود" });
-      return;
-    }
-    if (targetRole.isSystemRole) {
-      res.status(403).json({ success: false, error: "أدوار النظام القياسية محمية وتعمل بصلاحياتها الافتراضية بالفعل" });
-      return;
-    }
-    if (templateRoleName === "PLATFORM_OWNER") {
-      res.status(400).json({ success: false, error: "لا يمكن استعادة صلاحيات دور المنصة" });
-      return;
-    }
-    const tenantKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
-    const defaultPermissions = templateRoleName
-      ? PermissionService.getSystemRolePermissions(templateRoleName).filter((key) => tenantKeys.has(key))
-      : [];
-    const updated = await RoleService.updateRole(tenantId, id, { permissions: defaultPermissions });
-    await recordRbacAuditLog({
-      tenantId,
-      branchId: authReq.user?.branchId || null,
-      userId: authReq.user?.userId || null,
-      action: "UPDATE",
-      entity: "Role",
-      entityId: id,
-      before: { permissionsCount: targetRole.permissions.length },
-      after: { restoredDefaultTemplate: templateRoleName || "EMPTY", permissionsCount: defaultPermissions.length },
-      ipAddress: req.ip || null
-    });
-    res.json({
-      success: true,
-      message: "تمت استعادة الصلاحيات الافتراضية للدور بنجاح",
-      data: updated
-    });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
-  }
+router.post("/roles/:id/restore-defaults",requirePermission("users.roles.manage"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params,template=typeof req.body?.templateRoleName==="string"?req.body.templateRoleName.trim().toUpperCase():"";if(!id)return res.status(400).json({success:false,error:"معرف الدور مطلوب"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لاستعادة الصلاحيات"});
+ const result=await prisma.$transaction(async(tx:any)=>{const target=await RoleService.getRoleById(id,t,tx);if(!target||target.tenantId!==t)throw Object.assign(new Error("الدور غير موجود"),{statusCode:404});if(target.isSystemRole)throw new GrantCeilingError(403,"ROLE_HIERARCHY_FORBIDDEN","لا يمكن تعديل دور نظام أعلى من رتبة الفاعل.");if(template==="PLATFORM_OWNER")throw Object.assign(new Error("لا يمكن استعادة صلاحيات دور المنصة"),{statusCode:400});const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));const permissions=template?PermissionService.getSystemRolePermissions(template).filter(k=>keys.has(k)):[];await GrantCeilingService.assertActorCanGrantPermissions(a.user as any,t,permissions,a.user?.branchId||null,tx);const updated=await RoleService.updateRole(t,id,{permissions},tx);return{target,permissions,updated};});
+ PermissionService.invalidateTenantCache(t);await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"Role",entityId:id,before:{permissionsCount:result.target.permissions.length},after:{restoredDefaultTemplate:template||"EMPTY",permissionsCount:result.permissions.length},ipAddress:req.ip||null});return res.json({success:true,message:"تمت استعادة الصلاحيات الافتراضية للدور بنجاح",data:result.updated});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||400).json({success:false,error:e.message});}
 });
 
 router.delete("/roles/:id", requirePermission("users.roles.manage"), async (req, res: Response) => {
@@ -475,169 +303,35 @@ router.get("/matrix", requirePermission("users.roles.manage"), async (req, res: 
  * PUT /api/rbac/matrix/:roleId
  * Persist the complete permission set for a tenant-owned custom role.
  */
-router.put("/matrix/:roleId", requirePermission("users.roles.manage"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { roleId } = req.params;
-    const { permissions } = req.body;
-
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    if (!roleId || !isTenantPermissionList(permissions)) {
-      res.status(400).json({ success: false, error: "تتضمن الصلاحيات مفاتيح غير معتمدة أو صلاحيات خاصة بالمنصة" });
-      return;
-    }
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ مصفوفة الصلاحيات" });
-      return;
-    }
-
-    const existing = await RoleService.getRoleById(roleId, tenantId);
-    if (!existing) {
-      res.status(404).json({ success: false, error: "الدور غير موجود" });
-      return;
-    }
-    if (existing.isSystemRole) {
-      res.status(403).json({ success: false, error: "لا يمكن تعديل صلاحيات أدوار النظام المحمية" });
-      return;
-    }
-    if (existing.tenantId !== tenantId) {
-      res.status(404).json({ success: false, error: "الدور غير موجود" });
-      return;
-    }
-
-    const updated = await RoleService.updateRole(tenantId, roleId, { permissions });
-    await recordRbacAuditLog({
-      tenantId,
-      branchId: authReq.user?.branchId || null,
-      userId: authReq.user?.userId || null,
-      action: "UPDATE",
-      entity: "RolePermission",
-      entityId: roleId,
-      before: { permissionsCount: existing.permissions.length },
-      after: { permissionsCount: permissions.length },
-      ipAddress: req.ip || null
-    });
-    res.json({ success: true, data: updated });
-  } catch (error: any) {
-    res.status(400).json({ success: false, error: error.message });
-  }
+router.put("/matrix/:roleId",requirePermission("users.roles.manage"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{roleId}=req.params,{permissions}=req.body;if(!roleId||!isTenantPermissionList(permissions))return res.status(400).json({success:false,error:"تتضمن الصلاحيات مفاتيح غير معتمدة أو صلاحيات خاصة بالمنصة"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحفظ مصفوفة الصلاحيات"});
+ const result=await prisma.$transaction(async(tx:any)=>{const old=await RoleService.getRoleById(roleId,t,tx);if(!old)throw Object.assign(new Error("الدور غير موجود"),{statusCode:404});if(old.isSystemRole)throw new GrantCeilingError(403,"ROLE_HIERARCHY_FORBIDDEN","لا يمكن تعديل دور نظام أعلى من رتبة الفاعل.");if(old.tenantId!==t)throw Object.assign(new Error("الدور غير موجود"),{statusCode:404});await GrantCeilingService.assertActorCanGrantPermissions(a.user as any,t,permissions,a.user?.branchId||null,tx);return{old,updated:await RoleService.updateRole(t,roleId,{permissions},tx)};});
+ PermissionService.invalidateTenantCache(t);await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"RolePermission",entityId:roleId,before:{permissionsCount:result.old.permissions.length},after:{permissionsCount:permissions.length},ipAddress:req.ip||null});return res.json({success:true,data:result.updated});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||400).json({success:false,error:e.message});}
 });
 
 /**
  * POST /api/rbac/users/:id/overrides
  * Set custom permission override
  */
-router.post("/users/:id/overrides", requirePermission("users.permissions.override"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { id } = req.params;
-    const { permissionKey, effect } = req.body;
-
-    if (!id || !permissionKey || !["ALLOW", "DENY"].includes(effect)) {
-      res.status(400).json({ success: false, error: "بيانات الاستثناء غير صالحة" });
-      return;
-    }
-    const tenantPermissionKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
-    if (!tenantPermissionKeys.has(permissionKey)) {
-      res.status(400).json({ success: false, error: "لا يمكن منح استثناء لصلاحية غير معتمدة أو خاصة بالمنصة" });
-      return;
-    }
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ استثناء الصلاحية" });
-      return;
-    }
-    if (authReq.user?.userId === id && effect === "ALLOW") {
-      res.status(403).json({ success: false, error: "SELF_ESCALATION_FORBIDDEN: لا يمكن للمستخدم منح نفسه صلاحيات إضافية" });
-      return;
-    }
-    const targetUser = await (prisma as any).user.findFirst({
-      where: { id, tenantUsers: { some: { tenantId } } },
-      select: { id: true }
-    });
-    if (!targetUser) {
-      res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
-      return;
-    }
-
-    await RoleService.setUserPermissionOverride(tenantId, id, permissionKey, effect);
-    await recordRbacAuditLog({
-      tenantId,
-      branchId: authReq.user?.branchId || null,
-      userId: authReq.user?.userId || null,
-      action: "UPDATE",
-      entity: "UserPermissionOverride",
-      entityId: `${id}:${permissionKey}`,
-      after: { targetUserId: id, permissionKey, effect },
-      ipAddress: req.ip || null
-    });
-
-    res.json({
-      success: true,
-      message: `تم ضبط استثناء الصلاحية (${permissionKey}) إلى ${effect} بنجاح`
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
-  }
+router.post("/users/:id/overrides",requirePermission("users.permissions.override"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params,{permissionKey,effect}=req.body;if(!id||!permissionKey||!["ALLOW","DENY"].includes(effect))return res.status(400).json({success:false,error:"بيانات الاستثناء غير صالحة"});const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));if(!keys.has(permissionKey))return res.status(400).json({success:false,error:"لا يمكن منح استثناء لصلاحية غير معتمدة أو خاصة بالمنصة"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحفظ استثناء الصلاحية"});
+ const targetUser=await (prisma as any).user.findFirst({where:{id,tenantUsers:{some:{tenantId:t}}},select:{id:true}});
+ if(!targetUser)return res.status(404).json({success:false,error:"المستخدم غير موجود أو غير نشط ضمن المؤسسة"});
+ await prisma.$transaction(async(tx:any)=>{const branch=await targetGuard(tx,a.user,id,t);const before=await effectiveInTx(t,id,branch,tx);await RoleService.setUserPermissionOverride(t,id,permissionKey,effect,tx);const after=await effectiveInTx(t,id,branch,tx);await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);});
+ PermissionService.invalidateUserCache(t,id);await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:`${id}:${permissionKey}`,after:{targetUserId:id,permissionKey,effect},ipAddress:req.ip||null});return res.json({success:true,message:"تم ضبط استثناء الصلاحية بنجاح"});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,error:e.message});}
 });
 
 /**
  * DELETE /api/rbac/users/:id/overrides/:permissionKey
  * Remove permission override
  */
-router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.permissions.override"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { id, permissionKey } = req.params;
-
-    if (!id || !permissionKey) {
-      res.status(400).json({ success: false, error: "المعطيات غير مكتملة" });
-      return;
-    }
-    const tenantPermissionKeys = new Set(PermissionService.getTenantPermissions().map(({ key }) => key));
-    if (!tenantPermissionKeys.has(permissionKey)) {
-      res.status(400).json({ success: false, error: "لا يمكن حذف استثناء لصلاحية غير معتمدة أو خاصة بالمنصة" });
-      return;
-    }
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحذف استثناء الصلاحية" });
-      return;
-    }
-    const targetUser = await (prisma as any).user.findFirst({
-      where: { id, tenantUsers: { some: { tenantId } } },
-      select: { id: true }
-    });
-    if (!targetUser) {
-      res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
-      return;
-    }
-
-    await RoleService.removeUserPermissionOverride(tenantId, id, permissionKey);
-
-    res.json({
-      success: true,
-      message: "تم إلغاء الاستثناء واستعادة الصلاحية الافتراضية للدور"
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
-  }
+router.delete("/users/:id/overrides/:permissionKey",requirePermission("users.permissions.override"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id,permissionKey}=req.params;if(!id||!permissionKey)return res.status(400).json({success:false,error:"المعطيات غير مكتملة"});const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));if(!keys.has(permissionKey))return res.status(400).json({success:false,error:"لا يمكن حذف استثناء لصلاحية غير معتمدة أو خاصة بالمنصة"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحذف استثناء الصلاحية"});
+ await prisma.$transaction(async(tx:any)=>{const branch=await targetGuard(tx,a.user,id,t);const before=await effectiveInTx(t,id,branch,tx);await RoleService.removeUserPermissionOverride(t,id,permissionKey,tx);const after=await effectiveInTx(t,id,branch,tx);await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);});
+ PermissionService.invalidateUserCache(t,id);return res.json({success:true,message:"تم إلغاء الاستثناء واستعادة الصلاحية الافتراضية للدور"});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,error:e.message});}
 });
 
 /**
@@ -648,55 +342,11 @@ router.delete("/users/:id/overrides/:permissionKey", requirePermission("users.pe
  * POST /api/rbac/users/:id/restore-defaults
  * Remove all individual permission overrides for a user, restoring role defaults.
  */
-router.post("/users/:id/restore-defaults", requirePermission("users.permissions.override"), async (req, res: Response) => {
-  try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    if (!tenantId) {
-      res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-      return;
-    }
-    const { id } = req.params;
-    if (!id) {
-      res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
-      return;
-    }
-    if (!hasReadyDatabase()) {
-      res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لاستعادة الصلاحيات" });
-      return;
-    }
-    const targetUser = await (prisma as any).user.findFirst({
-      where: { id, tenantUsers: { some: { tenantId } } },
-      select: { id: true }
-    });
-    if (!targetUser) {
-      res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
-      return;
-    }
-    const validKeys = PermissionService.getTenantPermissions().map(({ key }) => key);
-    if ((prisma as any).userPermissionOverride && typeof (prisma as any).userPermissionOverride.deleteMany === "function") {
-      await (prisma as any).userPermissionOverride.deleteMany({
-        where: { tenantId, userId: id, permission: { key: { in: validKeys } } }
-      });
-    }
-    PermissionService.invalidateUserCache(tenantId, id);
-    await recordRbacAuditLog({
-      tenantId,
-      branchId: authReq.user?.branchId || null,
-      userId: authReq.user?.userId || null,
-      action: "UPDATE",
-      entity: "UserPermissionOverride",
-      entityId: id,
-      after: { restoredRoleDefaults: true },
-      ipAddress: req.ip || null
-    });
-    res.json({
-      success: true,
-      message: "تمت إزالة جميع الاستثناءات الفردية واستعادة الصلاحيات الافتراضية للمستخدم"
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
-  }
+router.post("/users/:id/restore-defaults",requirePermission("users.permissions.override"),async(req,res:Response)=>{
+ try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params;if(!id)return res.status(400).json({success:false,error:"معرف المستخدم مطلوب"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لاستعادة الصلاحيات"});const valid=PermissionService.getTenantPermissions().map(({key})=>key);
+ await prisma.$transaction(async(tx:any)=>{const branch=await targetGuard(tx,a.user,id,t);const before=await effectiveInTx(t,id,branch,tx);if(!tx.userPermissionOverride?.deleteMany)throw new Error("OVERRIDE_PERSISTENCE_UNAVAILABLE");await tx.userPermissionOverride.deleteMany({where:{tenantId:t,userId:id,permission:{key:{in:valid}}}});const after=await effectiveInTx(t,id,branch,tx);await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);});
+ PermissionService.invalidateUserCache(t,id);await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:id,after:{restoredRoleDefaults:true},ipAddress:req.ip||null});return res.json({success:true,message:"تمت إزالة جميع الاستثناءات الفردية واستعادة الصلاحيات الافتراضية للمستخدم"});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,error:e.message});}
 });
 
 router.get("/users/:id/permission-breakdown", requirePermission("users.roles.manage"), async (req, res: Response) => {
