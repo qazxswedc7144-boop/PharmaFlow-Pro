@@ -206,12 +206,12 @@ describe('TokenProvider logout reset', () => {
     expect(source).toContain('Business data in Dexie / IndexedDB is intentionally never touched.');
   });
 
-  it('calls the supplied blockade onLogout callback exactly once', () => {
+  it('calls the supplied blockade onLogout callback exactly once', async () => {
     const onLogout = vi.fn();
     const handler = createSubscriptionBlockadeLogoutHandler(onLogout);
     handler();
     handler();
-    expect(onLogout).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(onLogout).toHaveBeenCalledOnce());
   });
 
   it('uses only the fallback logout when no parent callback is supplied', async () => {
