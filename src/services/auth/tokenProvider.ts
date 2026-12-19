@@ -271,6 +271,7 @@ export class TokenProvider {
       this.refreshAbortController?.abort();
       this.refreshAbortController = null;
       this.refreshPromise = null;
+      this.logoutPromise = null;
       useAuthStore.getState().login(user, accessToken, tenantContext, refreshToken);
       this.syncLegacyStorageKeys(user, accessToken, refreshToken);
     } else {
@@ -383,7 +384,8 @@ export class TokenProvider {
     // Clear local authority immediately; server revocation is best-effort and must not delay logout.
     this.clearSession();
 
-    this.logoutPromise = (async () => {
+    let logoutRequest: Promise<void>;
+    logoutRequest = (async () => {
       if (revokeOnServer && currentRefresh && typeof navigator !== 'undefined' && navigator.onLine) {
         try {
           const controller = new AbortController();
@@ -406,10 +408,11 @@ export class TokenProvider {
         }
       }
     })().finally(() => {
-      this.logoutPromise = null;
+      if (this.logoutPromise === logoutRequest) this.logoutPromise = null;
     });
 
-    return this.logoutPromise;
+    this.logoutPromise = logoutRequest;
+    return logoutRequest;
   }
 
   /**
