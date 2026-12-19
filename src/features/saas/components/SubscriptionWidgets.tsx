@@ -1,5 +1,5 @@
 // src/features/saas/components/SubscriptionWidgets.tsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   ShieldAlert, CheckCircle, XCircle, ArrowUpRight,
@@ -206,7 +206,11 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
  * reports, export, settings, and support.
  */
 export function SubscriptionBlockadeBackdrop({ onUpgrade, onLogout, isSubscriptionRoute = false }: { onUpgrade: () => void; onLogout?: () => void | Promise<void>; isSubscriptionRoute?: boolean }) {
+  const logoutTriggeredRef = useRef(false);
   const handleLogout = useCallback(() => {
+    if (logoutTriggeredRef.current) return;
+    logoutTriggeredRef.current = true;
+
     if (onLogout) {
       // The parent owns the single central logout path.
       void Promise.resolve(onLogout()).catch((error) => {
