@@ -216,14 +216,14 @@ export function createSubscriptionBlockadeLogoutHandler(
 
     if (onLogout) {
       // The parent owns the single central logout path.
-      void Promise.resolve(onLogout()).catch((error) => {
+      void Promise.resolve().then(onLogout).catch((error) => {
         console.error('[BlockadeBackdrop] Central logout failed:', error);
       });
       return;
     }
 
     // Standalone fallback: invoke TokenProvider exactly once, then navigate to Login.
-    void fallbackLogout().catch((error) => {
+    void Promise.resolve().then(fallbackLogout).catch((error) => {
       console.error('[BlockadeBackdrop] Fallback logout failed:', error);
     }).finally(() => {
       window.location.hash = '#/login';
