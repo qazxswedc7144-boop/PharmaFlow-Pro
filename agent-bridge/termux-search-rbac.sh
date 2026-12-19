@@ -2,9 +2,9 @@
 set -Eeuo pipefail
 
 TASK_ID="RBAC-PR-1"
-ROOT="\${1:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-OUT_DIR="\${HOME}/.cache/pharmaflow-agent-bridge"
-OUT_FILE="\${OUT_DIR}/RBAC-PR-1-search.txt"
+ROOT="${1:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
+OUT_DIR="${HOME}/.cache/pharmaflow-agent-bridge"
+OUT_FILE="${OUT_DIR}/RBAC-PR-1-search.txt"
 
 if [[ ! -d "$ROOT" ]]; then
   printf 'ERROR: repository directory not found: %s\n' "$ROOT" >&2
@@ -41,7 +41,7 @@ ROOT="$(cd "$ROOT" && pwd)"
       -print0 |
   while IFS= read -r -d '' file; do
     if grep -IqE 'Ensure[[:space:]]+t|RBAC-PR-1' "$file"; then
-      printf '\n--- FILE: %s ---\n' "\${file#"$ROOT"/}"
+      printf '\n--- FILE: %s ---\n' "${file#"$ROOT"/}"
       grep -In -i -C 5 -E 'Ensure[[:space:]]+t|RBAC-PR-1' "$file" || true
     fi
   done
