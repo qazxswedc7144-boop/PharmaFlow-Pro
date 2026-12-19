@@ -30,6 +30,7 @@ import {
   PERMISSION_MATRIX_OPTION_CLASS,
   PERMISSION_MATRIX_CHECKBOX_CLASS
 } from './UsersTab';
+import { shouldShowCashReportActions } from '../navigation/SettingsHeader';
 
 const mockedUseLiveQuery = useLiveQuery as unknown as ReturnType<typeof vi.fn>;
 
@@ -318,6 +319,22 @@ describe('UsersTab mobile UX', () => {
     expect(handler).toContain("setActiveView('users')");
     expect(handler).toContain('فشل حفظ الصلاحيات:');
     expect(handler).toContain('canSaveUserPermissions');
+  });
+
+  it('shows cash-report header actions only while the cash movement report is active', () => {
+    const headerSource = readFileSync(new URL('../navigation/SettingsHeader.tsx', import.meta.url), 'utf8');
+    const settingsModuleSource = readFileSync(new URL('../../pages/SettingsModule.tsx', import.meta.url), 'utf8');
+    const usersSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(shouldShowCashReportActions('cash-report', {} as any)).toBe(true);
+    expect(shouldShowCashReportActions('permissions', {} as any)).toBe(false);
+    expect(shouldShowCashReportActions(null, {} as any)).toBe(false);
+    expect(headerSource).toContain('MoreVertical');
+    expect(headerSource).toContain('تصدير Excel (CSV)');
+    expect(headerSource).toContain('تصدير PDF');
+    expect(headerSource).toContain('مشاركة كملف PDF');
+    expect(headerSource).toContain('بحث متقدم');
+    expect(settingsModuleSource).toContain("usersInternalView === 'cash-report'");
+    expect(usersSource).toContain('onActionsChange={onCashReportActionsChange}');
   });
 
 });

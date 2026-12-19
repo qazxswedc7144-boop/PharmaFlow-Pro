@@ -1,8 +1,13 @@
 import React from 'react';
-import { LogOut, Settings, LucideIcon, LoaderCircle } from 'lucide-react';
+import { LogOut, Settings, LucideIcon, LoaderCircle, MoreVertical, Printer, FileSpreadsheet, FileDown, Share2, Calendar } from 'lucide-react';
+import type { CashReportHeaderActions } from '../tabs/SafeMovementReportUI';
 import { BackButton } from '@/components/shared/BackButton';
 import { useAuth } from '@features/auth/hooks/useAuth';
 import { resolveSettingsBackDestination, shouldShowSettingsLogout } from '../../navigation/settingsNavigation';
+
+export function shouldShowCashReportActions(internalView: 'permissions' | 'cash-report' | null | undefined, actions?: CashReportHeaderActions | null): boolean {
+  return internalView === 'cash-report' && Boolean(actions);
+}
 
 interface SettingsHeaderProps {
   searchQuery?: string;
@@ -19,6 +24,8 @@ interface SettingsHeaderProps {
   activeSectionHasInternalView?: boolean;
   onBackFromActiveSection?: () => void;
   showSearch?: boolean;
+  activeInternalView?: 'permissions' | 'cash-report' | null;
+  cashReportActions?: CashReportHeaderActions | null;
 }
 
 export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
@@ -31,6 +38,8 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   activeSectionIcon,
   activeSectionHasInternalView = false,
   onBackFromActiveSection,
+  activeInternalView,
+  cashReportActions,
 }) => {
   const handleBack = () => {
     if (activeSectionHasInternalView && onBackFromActiveSection) {
@@ -51,6 +60,30 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   const IconComponent = activeSectionIcon || Settings;
   const { signOut } = useAuth();
   const [isSigningOut, setIsSigningOut] = React.useState(false);
+  const [isCashReportMenuOpen, setIsCashReportMenuOpen] = React.useState(false);
+  const cashReportMenuRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (cashReportMenuRef.current && !cashReportMenuRef.current.contains(event.target as Node)) setIsCashReportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
+  }, []);
+
+  const renderCashReportActions = () => shouldShowCashReportActions(activeInternalView, cashReportActions) && cashReportActions ? (
+    <div ref={cashReportMenuRef} className="relative flex shrink-0 items-center gap-1" dir="rtl">
+      <button type="button" onClick={cashReportActions.onPrint} aria-label="طباعة تقرير حركة الصندوق" title="طباعة التقرير" className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-300/30 bg-emerald-950/30 text-white hover:bg-emerald-900/60"><Printer size={17} /></button>
+      <button type="button" onClick={() => setIsCashReportMenuOpen((open) => !open)} aria-label="إجراءات تقرير حركة الصندوق" aria-expanded={isCashReportMenuOpen} title="المزيد من الإجراءات" className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-300/30 bg-emerald-950/30 text-white hover:bg-emerald-900/60"><MoreVertical size={19} /></button>
+      {isCashReportMenuOpen && <div role="menu" aria-label="إجراءات تقرير حركة الصندوق" className="absolute left-0 top-full z-[250] mt-2 w-56 rounded-2xl border border-slate-100 bg-white p-2 text-right text-slate-700 shadow-2xl">
+        <button type="button" role="menuitem" onClick={() => { cashReportActions.onExportCSV(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><FileSpreadsheet size={16} className="text-emerald-600" /><span>تصدير Excel (CSV)</span></button>
+        <button type="button" role="menuitem" onClick={() => { cashReportActions.onExportPDF(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><FileDown size={16} className="text-rose-600" /><span>تصدير PDF</span></button>
+        <button type="button" role="menuitem" onClick={() => { cashReportActions.onSharePDF(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><Share2 size={16} className="text-[#1E4D4D]" /><span>مشاركة كملف PDF</span></button>
+        <button type="button" role="menuitem" onClick={() => { cashReportActions.onPrint(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><Printer size={16} /><span>طباعة التقرير</span></button>
+        <button type="button" role="menuitem" onClick={() => { cashReportActions.onOpenAdvancedSearch(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><Calendar size={16} className="text-[#1E4D4D]" /><span>بحث متقدم</span></button>
+      </div>}
+    </div>
+  ) : null;
 
   const handleSignOut = async () => {
     if (isSigningOut) return;
@@ -76,9 +109,8 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-950/70 text-emerald-300 shadow-inner" aria-hidden="true">
             <IconComponent size={20} className="shrink-0" />
           </div>
-          <h1 className="min-w-0 flex-1 text-sm sm:text-base md:text-lg font-black text-white font-cairo leading-tight truncate">
-            {displayTitle}
-          </h1>
+          <h1 className="min-w-0 flex-1 text-sm sm:text-base md:text-lg font-black text-white font-cairo leading-tight truncate">{displayTitle}</h1>
+          {renderCashReportActions()}
         </div>
       </header>
     );
@@ -105,7 +137,9 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
           </div>
         </div>
 
-        {shouldShowSettingsLogout(isMobileDrillDown, isMobileViewport) && (
+        <div className="flex shrink-0 items-center gap-2">
+          {renderCashReportActions()}
+          {shouldShowSettingsLogout(isMobileDrillDown, isMobileViewport) && (
           <button
             type="button"
             onClick={() => { void handleSignOut(); }}
@@ -117,7 +151,8 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
             {isSigningOut ? <LoaderCircle size={16} className="animate-spin" /> : <LogOut size={16} />}
             <span className="inline text-[10px] sm:text-xs">تسجيل الخروج</span>
           </button>
-        )}
+          )}
+        </div>
       </div>
     </header>
   );

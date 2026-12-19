@@ -1,119 +1,245 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Search } from 'lucide-react';
+import { ExportService } from '@/services/data/exportService';
+import { useReportPdfShare } from '@/features/reports/utils/reportPdfShare';
+import { useUIStore } from '@/store/useUIStore';
 
-type Movement = {
-  id: string;
-  date: string;
-  amount: number;
-  direction: 'in' | 'out';
-  note: string;
-  balance: number;
-};
+type Movement = { id: string; date: string; amount: number; direction: 'in' | 'out'; note: string; balance: number };
 
-interface SafeMovementReportUIProps {
-  user?: { name?: string; username?: string } | null;
-  movements: Movement[];
-  balance: number;
+export interface CashReportHeaderActions {
+  onExportCSV: () => void;
+  onExportPDF: () => void;
+  onSharePDF: () => void;
+  onPrint: () => void;
+  onOpenAdvancedSearch: () => void;
 }
 
+interface SafeMovementReportUIProps {
+  user?: { id?: string; name?: string; username?: string } | null;
+  movements: Movement[];
+  balance: number;
+  onActionsChange?: (actions: CashReportHeaderActions | null) => void;
+}
 
-const formatAmount = (value: number) => new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-}).format(value);
+const REPORT_TITLE = 'تقرير حركة الصندوق';
+const REPORT_COLUMNS = ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان / المرجع', 'الرصيد التراكمي'];
+const formatAmount = (value: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 
 export function normalizeReportDate(value: string): string | null {
   const match = /^([0-9]{4})[/-]([0-9]{2})[/-]([0-9]{2})$/.exec(String(value || '').trim());
   if (!match) return null;
-
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
   if (year < 1 || month < 1 || month > 12) return null;
-
   const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   if (day < 1 || day > daysInMonth[month - 1]) return null;
-
-  return `${match[1]}-${match[2]}-${match[3]}`;
+  return match[1] + '-' + match[2] + '-' + match[3];
 }
 
-export function filterReportMovements(
-  sourceMovements: Movement[],
-  filters: { search: string; direction: 'all' | 'in' | 'out'; fromDate: string; toDate: string }
-): Movement[] {
-  const normalizedFromDate = normalizeReportDate(filters.fromDate);
-  const normalizedToDate = normalizeReportDate(filters.toDate);
+export function formatReportDateDisplay(value: string): string {
+  const normalized = normalizeReportDate(value);
+  return normalized ? normalized.replace(/-/g, '/') : 'YYYY/MM/DD';
+}
 
+export function filterReportMovements(sourceMovements: Movement[], filters: {
+  search: string; direction: 'all' | 'in' | 'out'; fromDate: string; toDate: string
+}): Movement[] {
+  const from = normalizeReportDate(filters.fromDate);
+  const to = normalizeReportDate(filters.toDate);
+  const query = filters.search.trim().toLowerCase();
   return sourceMovements.filter((item) => {
-    const matchesSearch = !filters.search || item.note.toLowerCase().includes(filters.search.toLowerCase()) || item.id.toLowerCase().includes(filters.search.toLowerCase());
+    const matchesSearch = !query || item.note.toLowerCase().includes(query) || item.id.toLowerCase().includes(query);
     const matchesDirection = filters.direction === 'all' || item.direction === filters.direction;
     const movementDate = normalizeReportDate(item.date.slice(0, 10));
-    const matchesFrom = !normalizedFromDate || Boolean(movementDate && movementDate >= normalizedFromDate);
-    const matchesTo = !normalizedToDate || Boolean(movementDate && movementDate <= normalizedToDate);
+    const matchesFrom = !from || Boolean(movementDate && movementDate >= from);
+    const matchesTo = !to || Boolean(movementDate && movementDate <= to);
     return matchesSearch && matchesDirection && matchesFrom && matchesTo;
   });
 }
 
-const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movements: sourceMovements, balance }) => {
+export const ReportDatePickerField: React.FC<{
+  id: string; label: string; value: string; onChange: (value: string) => void
+}> = ({ id, label, value, onChange }) => (
+  <label htmlFor={id} className="block min-w-0">
+    <span className="mb-1.5 block text-xs font-bold text-slate-600">{label}</span>
+    <span className="relative block h-12">
+      <span dir="ltr" className="pointer-events-none absolute inset-0 flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-left text-sm font-bold tracking-wide text-[#1E4D4D]">
+        {formatReportDateDisplay(value)}
+      </span>
+      <input id={id} type="date" lang="en-US" dir="ltr" aria-label={label}
+        value={normalizeReportDate(value) || ''} onChange={(event) => onChange(event.target.value)}
+        className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0" />
+    </span>
+  </label>
+);
+
+const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movements: sourceMovements, balance, onActionsChange }) => {
   const [search, setSearch] = useState('');
   const [direction, setDirection] = useState<'all' | 'in' | 'out'>('all');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [draftFromDate, setDraftFromDate] = useState('');
+  const [draftToDate, setDraftToDate] = useState('');
+  const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
 
   const movements = useMemo(
     () => filterReportMovements(sourceMovements, { search, direction, fromDate, toDate }),
     [sourceMovements, search, direction, fromDate, toDate]
   );
+  const exportRows = useMemo(() => movements.map((item) => [
+    item.date, item.direction === 'in' ? 'مقبوضات' : 'مصروفات',
+    (item.direction === 'in' ? '+' : '−') + formatAmount(item.amount), item.note, formatAmount(item.balance)
+  ]), [movements]);
 
-  const currentBalance = balance;
+  const shareReportPDF = useReportPdfShare({
+    title: REPORT_TITLE, columns: REPORT_COLUMNS, rows: exportRows, filename: 'CashMovementReport',
+    meta: { startDate: fromDate || undefined, endDate: toDate || undefined, recordCount: movements.length },
+    scopeKey: String(user?.id || user?.username || ''),
+    addToast: (message, type) => useUIStore.getState().addToast(message, type)
+  });
+
+  const openAdvancedSearch = useCallback(() => {
+    setDraftFromDate(fromDate); setDraftToDate(toDate); setIsAdvancedSearchOpen(true);
+  }, [fromDate, toDate]);
+
+  const handleExportCSV = useCallback(() => {
+    const rows = movements.map((item) => ({
+      'التاريخ': item.date,
+      'نوع الحركة': item.direction === 'in' ? 'مقبوضات' : 'مصروفات',
+      'المبلغ': (item.direction === 'in' ? '+' : '−') + formatAmount(item.amount),
+      'البيان / المرجع': item.note,
+      'الرصيد التراكمي': formatAmount(item.balance)
+    }));
+    void ExportService.exportToCSV(rows, 'CashMovementReport', REPORT_COLUMNS).catch((error) => {
+      useUIStore.getState().addToast(error instanceof Error ? 'تعذر تصدير CSV: ' + error.message : 'تعذر تصدير CSV.', 'error');
+    });
+  }, [movements]);
+
+  const handleExportPDF = useCallback(() => {
+    void ExportService.exportToPDFFile(REPORT_TITLE, REPORT_COLUMNS, exportRows, 'CashMovementReport', {
+      startDate: fromDate || undefined, endDate: toDate || undefined, recordCount: movements.length
+    });
+  }, [exportRows, fromDate, toDate, movements.length]);
+
+  const handlePrint = useCallback(() => { if (typeof window !== 'undefined') window.print(); }, []);
+  const actions = useMemo<CashReportHeaderActions>(() => ({
+    onExportCSV: handleExportCSV, onExportPDF: handleExportPDF, onSharePDF: shareReportPDF,
+    onPrint: handlePrint, onOpenAdvancedSearch: openAdvancedSearch
+  }), [handleExportCSV, handleExportPDF, shareReportPDF, handlePrint, openAdvancedSearch]);
+
+  useEffect(() => {
+    onActionsChange?.(actions);
+    return () => onActionsChange?.(null);
+  }, [actions, onActionsChange]);
+
+  const applyDateRange = () => {
+    const from = draftFromDate ? normalizeReportDate(draftFromDate) : '';
+    const to = draftToDate ? normalizeReportDate(draftToDate) : '';
+    if ((draftFromDate && !from) || (draftToDate && !to)) {
+      useUIStore.getState().addToast('يرجى اختيار تاريخ صحيح للفترة.', 'error'); return;
+    }
+    if (from && to && from > to) {
+      useUIStore.getState().addToast('تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.', 'error'); return;
+    }
+    setFromDate(from || ''); setToDate(to || ''); setIsAdvancedSearchOpen(false);
+  };
+
+  const periodLabel = fromDate || toDate
+    ? 'من ' + formatReportDateDisplay(fromDate) + ' إلى ' + formatReportDateDisplay(toDate)
+    : 'كل الفترات';
 
   return (
-    <section dir="rtl" className="space-y-4 pb-24 font-cairo text-right">
-      <style>{`
-        @media print {
-          body * { visibility: hidden !important; }
-          .safe-report-print, .safe-report-print * { visibility: visible !important; }
-          .safe-report-print { position: absolute; inset: 0; width: 100%; padding: 16px; }
-          .safe-report-no-print { display: none !important; }
-        }
-      `}</style>
+    <section dir="rtl" className="space-y-3 pb-24 font-cairo text-right">
+      <style>{'@media print { body * { visibility: hidden !important; } .safe-report-print, .safe-report-print * { visibility: visible !important; } .safe-report-print { position: absolute; inset: 0; width: 100%; padding: 16px; } .safe-report-no-print { display: none !important; } }'}</style>
       <div className="safe-report-no-print rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-800">
         تعرض هذه الشاشة الحركات المسجلة المرتبطة بالمستخدم أو الصندوق. صافي الحركات لا يمثل رصيداً افتتاحياً أو رصيداً محاسبياً معتمداً.
       </div>
 
-      <div className="safe-report-no-print grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-4">
-        <label className="relative md:col-span-2"><span className="mb-1.5 block text-xs font-bold text-slate-600">بحث في البيان أو المرجع</span><Search className="absolute right-3 top-9 h-4 w-4 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="اكتب كلمة للبحث..." className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-3 pr-9 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white" /></label>
-        <label><span className="mb-1.5 block text-xs font-bold text-slate-600">نوع الحركة</span><select value={direction} onChange={(e) => setDirection(e.target.value as 'all' | 'in' | 'out')} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D]"><option value="all">كل الحركات</option><option value="in">مقبوضات</option><option value="out">مصروفات</option></select></label>
-        <div className="grid grid-cols-2 gap-2">
-          <label>
-            <span className="mb-1.5 block text-xs font-bold text-slate-600">من تاريخ</span>
-            <input type="text" dir="ltr" inputMode="numeric" placeholder="YYYY/MM/DD" aria-label="من تاريخ" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2.5 text-left text-xs outline-none focus:border-[#1E4D4D]" />
+      <div className="safe-report-no-print space-y-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_150px]">
+          <label className="relative min-w-0">
+            <span className="mb-1 block text-xs font-bold text-slate-600">بحث في البيان أو المرجع</span>
+            <Search className="absolute right-3 top-9 h-4 w-4 text-slate-400" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="اكتب كلمة للبحث..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-3 pr-9 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white" />
           </label>
-          <label>
-            <span className="mb-1.5 block text-xs font-bold text-slate-600">إلى تاريخ</span>
-            <input type="text" dir="ltr" inputMode="numeric" placeholder="YYYY/MM/DD" aria-label="إلى تاريخ" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2.5 text-left text-xs outline-none focus:border-[#1E4D4D]" />
+          <label className="min-w-0">
+            <span className="mb-1 block text-xs font-bold text-slate-600">نوع الحركة</span>
+            <select value={direction} onChange={(event) => setDirection(event.target.value as 'all' | 'in' | 'out')}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D]">
+              <option value="all">كل الحركات</option><option value="in">مقبوضات</option><option value="out">مصروفات</option>
+            </select>
           </label>
         </div>
+        <button type="button" onClick={openAdvancedSearch} aria-label="تعديل فترة التقرير"
+          className="inline-flex max-w-full items-center rounded-lg bg-slate-50 px-3 py-2 text-left text-[11px] font-bold text-[#1E4D4D] hover:bg-emerald-50" dir="ltr">
+          {periodLabel}
+        </button>
       </div>
 
       <div className="safe-report-print space-y-3">
-        <div className="hidden items-center justify-between print:flex"><h1 className="text-lg font-bold">تقرير حركة الصندوق</h1><span className="text-sm">{user?.name || user?.username || ''}</span></div>
-        <div className="hidden print:block text-xs text-slate-500">صافي الحركات المسجلة ضمن السجلات المرتبطة.</div>
-        <div className={`hidden overflow-hidden rounded-2xl md:block print:block ${movements.length > 0 ? 'border border-slate-200 bg-white' : ''}`}>
+        <div className="hidden items-center justify-between print:flex">
+          <div><h1 className="text-lg font-bold">{REPORT_TITLE}</h1><p className="mt-1 text-xs text-slate-500" dir="ltr">{periodLabel}</p></div>
+          <span className="text-sm">{user?.name || user?.username || ''}</span>
+        </div>
+        <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block print:block">
           <table className="w-full border-collapse text-right">
-            <thead className="bg-slate-50 text-xs font-bold text-slate-600"><tr><th className="p-3">التاريخ</th><th className="p-3">المبلغ</th><th className="p-3">الملاحظات / البيان</th><th className="p-3">الرصيد التراكمي</th></tr></thead>
-            <tbody>{movements.map((item) => <tr key={item.id} className="border-t border-slate-100 text-xs"><td className="p-3 text-slate-600" dir="ltr">{item.date}</td><td className={`p-3 font-extrabold ${item.direction === 'in' ? 'text-emerald-700' : 'text-rose-600'}`} dir="ltr">{item.direction === 'in' ? '+' : '−'}{formatAmount(item.amount)}</td><td className="p-3 text-slate-700">{item.note}</td><td className="p-3 font-bold text-slate-800" dir="ltr">{formatAmount(item.balance)}</td></tr>)}</tbody>
+            <thead className="bg-slate-50 text-xs font-bold text-slate-600"><tr>
+              <th className="p-3">التاريخ</th><th className="p-3">نوع الحركة</th><th className="p-3">المبلغ</th>
+              <th className="p-3">الملاحظات / البيان</th><th className="p-3">الرصيد التراكمي</th>
+            </tr></thead>
+            <tbody>{movements.map((item) => <tr key={item.id} className="border-t border-slate-100 text-xs">
+              <td className="p-3 text-slate-600" dir="ltr">{item.date}</td>
+              <td className="p-3 text-slate-600">{item.direction === 'in' ? 'مقبوضات' : 'مصروفات'}</td>
+              <td className={'p-3 font-extrabold ' + (item.direction === 'in' ? 'text-emerald-700' : 'text-rose-600')} dir="ltr">{item.direction === 'in' ? '+' : '−'}{formatAmount(item.amount)}</td>
+              <td className="p-3 text-slate-700">{item.note}</td><td className="p-3 font-bold text-slate-800" dir="ltr">{formatAmount(item.balance)}</td>
+            </tr>)}</tbody>
           </table>
           {movements.length === 0 && <p className="p-8 text-center text-sm text-slate-400">لا توجد حركات مطابقة لخيارات التصفية</p>}
         </div>
-        <div className="space-y-2 md:hidden print:hidden">{movements.map((item) => <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center justify-between gap-3"><span className="text-xs text-slate-500" dir="ltr">{item.date}</span><span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold ${item.direction === 'in' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{item.direction === 'in' ? <ArrowDownLeft className="h-3 w-3" /> : <ArrowUpRight className="h-3 w-3" />}{item.direction === 'in' ? 'داخل' : 'خارج'}</span></div><p className="mt-3 text-sm font-bold text-slate-800">{item.note}</p><div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3"><div><p className="text-[10px] text-slate-400">المبلغ</p><p className={`mt-1 text-sm font-extrabold ${item.direction === 'in' ? 'text-emerald-700' : 'text-rose-600'}`} dir="ltr">{item.direction === 'in' ? '+' : '−'}{formatAmount(item.amount)}</p></div><div className="text-left"><p className="text-[10px] text-slate-400">الرصيد التراكمي</p><p className="mt-1 text-sm font-bold text-slate-800" dir="ltr">{formatAmount(item.balance)}</p></div></div></article>)}</div>
-        {movements.length === 0 && <div className="p-8 text-center text-sm text-slate-400 md:hidden" role="status">لا توجد حركات مطابقة لخيارات التصفية</div>}
+        <div className="space-y-2 md:hidden print:hidden">
+          {movements.map((item) => <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-3"><span className="text-xs text-slate-500" dir="ltr">{item.date}</span>
+              <span className={'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold ' + (item.direction === 'in' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700')}>
+                {item.direction === 'in' ? <ArrowDownLeft className="h-3 w-3" /> : <ArrowUpRight className="h-3 w-3" />}{item.direction === 'in' ? 'داخل' : 'خارج'}
+              </span></div>
+            <p className="mt-3 text-sm font-bold text-slate-800">{item.note}</p>
+            <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
+              <div><p className="text-[10px] text-slate-400">المبلغ</p><p className={'mt-1 text-sm font-extrabold ' + (item.direction === 'in' ? 'text-emerald-700' : 'text-rose-600')} dir="ltr">{item.direction === 'in' ? '+' : '−'}{formatAmount(item.amount)}</p></div>
+              <div className="text-left"><p className="text-[10px] text-slate-400">الرصيد التراكمي</p><p className="mt-1 text-sm font-bold text-slate-800" dir="ltr">{formatAmount(item.balance)}</p></div>
+            </div>
+          </article>)}
+          {movements.length === 0 && <div className="p-8 text-center text-sm text-slate-400" role="status">لا توجد حركات مطابقة لخيارات التصفية</div>}
+        </div>
       </div>
 
       <footer className="safe-report-no-print fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] backdrop-blur sm:static sm:rounded-2xl sm:border sm:shadow-sm">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3"><div><p className="text-xs text-slate-500">صافي الحركات المسجلة</p><p className="mt-1 text-lg font-extrabold text-[#1E4D4D]" dir="ltr">{formatAmount(currentBalance)}</p></div><span className="rounded-full bg-amber-50 px-3 py-1.5 text-[10px] font-bold text-amber-700">Live Data</span></div>
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
+          <div><p className="text-xs text-slate-500">صافي الحركات المسجلة</p><p className="mt-1 text-lg font-extrabold text-[#1E4D4D]" dir="ltr">{formatAmount(balance)}</p></div>
+          <span className="rounded-full bg-amber-50 px-3 py-1.5 text-[10px] font-bold text-amber-700">Live Data</span>
+        </div>
       </footer>
+
+      {isAdvancedSearchOpen && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="cash-report-advanced-title">
+          <button type="button" aria-label="إغلاق البحث المتقدم" onClick={() => setIsAdvancedSearchOpen(false)} className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" />
+          <div className="relative z-[210] flex w-full max-w-sm flex-col gap-5 overflow-hidden rounded-[28px] border border-slate-100 bg-white p-5 text-right shadow-2xl" dir="rtl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 id="cash-report-advanced-title" className="text-sm font-black text-[#1E4D4D]">البحث والفلترة المتقدمة</h2>
+              <button type="button" onClick={() => setIsAdvancedSearchOpen(false)} aria-label="إغلاق" className="rounded-xl bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-500">إغلاق</button>
+            </div>
+            <div className="grid grid-cols-1 gap-3">
+              <ReportDatePickerField id="cash-report-from-date" label="من تاريخ" value={draftFromDate} onChange={setDraftFromDate} />
+              <ReportDatePickerField id="cash-report-to-date" label="إلى تاريخ" value={draftToDate} onChange={setDraftToDate} />
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={applyDateRange} className="h-11 flex-1 rounded-xl bg-[#1E4D4D] text-xs font-black text-white">تطبيق الفترة</button>
+              <button type="button" onClick={() => { setDraftFromDate(''); setDraftToDate(''); }} className="h-11 rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600">مسح</button>
+              <button type="button" onClick={() => setIsAdvancedSearchOpen(false)} className="h-11 rounded-xl bg-slate-100 px-4 text-xs font-bold text-slate-600">إلغاء</button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

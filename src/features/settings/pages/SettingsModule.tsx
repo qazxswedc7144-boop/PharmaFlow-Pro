@@ -7,6 +7,7 @@ import { SETTINGS_GROUPS, SETTINGS_SECTIONS, normalizeSettingsSectionId } from '
 import { SettingsHeader } from '../components/navigation/SettingsHeader';
 import { SettingsGroupCard } from '../components/navigation/SettingsGroupCard';
 import { SettingsSidebar } from '../components/navigation/SettingsSidebar';
+import type { CashReportHeaderActions } from '../components/tabs/SafeMovementReportUI';
 import {
   handleSettingsPopState,
   isSettingsDetailHistoryState,
@@ -44,11 +45,16 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isUsersTabInternalView, setIsUsersTabInternalView] = useState(false);
+  const [usersInternalView, setUsersInternalView] = useState<'permissions' | 'cash-report' | null>(null);
+  const [cashReportHeaderActions, setCashReportHeaderActions] = useState<CashReportHeaderActions | null>(null);
   const usersTabBackRef = useRef<(() => void) | null>(null);
-  const handleUsersInternalViewChange = useCallback((isInternalView: boolean, returnToUsers: () => void) => {
+  const handleUsersInternalViewChange = useCallback((isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null) => {
     setIsUsersTabInternalView(isInternalView);
+    setUsersInternalView(internalView || null);
     usersTabBackRef.current = returnToUsers;
+    if (internalView !== 'cash-report') setCashReportHeaderActions(null);
   }, []);
+  const handleCashReportActionsChange = useCallback((actions: CashReportHeaderActions | null) => setCashReportHeaderActions(actions), []);
   const detailHistoryInitializedRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -132,6 +138,8 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   useEffect(() => {
     if (activeTab !== 'users') {
       setIsUsersTabInternalView(false);
+      setUsersInternalView(null);
+      setCashReportHeaderActions(null);
       usersTabBackRef.current = null;
     }
   }, [activeTab]);
@@ -139,6 +147,8 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const handleSelectSection = (sectionId: string) => {
     if (sectionId !== 'users') {
       setIsUsersTabInternalView(false);
+      setUsersInternalView(null);
+      setCashReportHeaderActions(null);
       usersTabBackRef.current = null;
     }
     if (isMobileViewport) {
@@ -195,6 +205,8 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
           activeSectionIcon={mobileView === 'detail' ? activeSectionMeta.icon : undefined}
           activeSectionHasInternalView={activeTab === 'users' && isUsersTabInternalView}
           onBackFromActiveSection={() => usersTabBackRef.current?.()}
+          activeInternalView={activeTab === 'users' ? usersInternalView : null}
+          cashReportActions={activeTab === 'users' && usersInternalView === 'cash-report' ? cashReportHeaderActions : null}
         />
       </div>
 
@@ -264,7 +276,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
               <div className="w-full box-border">
                 <Suspense fallback={<LoadingSkeleton />}>
-                  <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} />
+                  <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} onCashReportActionsChange={activeTab === 'users' ? handleCashReportActionsChange : undefined} />
                 </Suspense>
               </div>
             </motion.div>
@@ -313,7 +325,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
             <div className="w-full box-border">
               <Suspense fallback={<LoadingSkeleton />}>
-                <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} />
+                <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} onCashReportActionsChange={activeTab === 'users' ? handleCashReportActionsChange : undefined} />
               </Suspense>
             </div>
           </main>

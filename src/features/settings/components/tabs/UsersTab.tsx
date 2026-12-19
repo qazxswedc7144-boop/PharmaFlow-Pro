@@ -10,7 +10,7 @@ import { authService } from '@features/auth/services/authService';
 import { useUIStore } from '@/store/useUIStore';
 import { useAuthStore } from '@/store/authStore';
 import { hashLocalPassword } from '@features/auth/services/localPasswordService';
-import SafeMovementReportUI from './SafeMovementReportUI';
+import SafeMovementReportUI, { type CashReportHeaderActions } from './SafeMovementReportUI';
 
 export type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
 export interface OrganizationBranchOption {
@@ -340,15 +340,17 @@ export async function savePermissionsWithFeedback(
 }
 
 interface UsersTabProps {
-  onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void) => void;
+  onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null) => void;
+  onCashReportActionsChange?: (actions: CashReportHeaderActions | null) => void;
 }
 
-export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange }) => {
+export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCashReportActionsChange }) => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
 
   useEffect(() => {
-    onInternalViewChange?.(activeView !== 'users', () => setActiveView('users'));
-  }, [activeView, onInternalViewChange]);
+    onInternalViewChange?.(activeView !== 'users', () => setActiveView('users'), activeView === 'users' ? null : activeView);
+    if (activeView !== 'cash-report') onCashReportActionsChange?.(null);
+  }, [activeView, onInternalViewChange, onCashReportActionsChange]);
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
@@ -1093,6 +1095,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange }) => {
         user={selectedUser}
         movements={reportMovements}
         balance={reportBalance}
+        onActionsChange={onCashReportActionsChange}
       />
     );
   }
