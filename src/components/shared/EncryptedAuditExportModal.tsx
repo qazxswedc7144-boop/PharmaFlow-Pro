@@ -20,6 +20,9 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
   logs
 }) => {
   const currentUser = authService.getCurrentUser();
+  const legacyUser = currentUser as (typeof currentUser & { email?: string; username?: string; name?: string }) | null;
+  const exporterEmail = String(currentUser?.User_Email || legacyUser?.email || '').trim();
+  const exporterName = String(currentUser?.User_Name || legacyUser?.username || legacyUser?.name || '').trim();
   const [password, setPassword] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
@@ -56,9 +59,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
     try {
       const timeRangeLabel = timeRange === 'TODAY' ? 'اليوم' : timeRange === 'WEEK' ? 'الأسبوع الحالي' : timeRange === 'MONTH' ? 'الشهر الحالي' : 'كافة السجلات';
       setErrorMessage('');
-      const email = String(currentUser?.User_Email || (currentUser as any)?.email || '').trim();
-      const username = String((currentUser as any)?.username || currentUser?.User_Name || (currentUser as any)?.name || '').trim();
-      const exportedBy = !email || email.toLowerCase().endsWith('@local.host') ? (username || 'غير متوفر') : email;
+      const exportedBy = !exporterEmail || exporterEmail.toLowerCase().endsWith('@local.host') ? (exporterName || 'غير متوفر') : exporterEmail;
       const result = await EncryptedAuditExportService.exportEncryptedAuditPDF({
         logs: filteredLogs,
         password: password,
@@ -233,7 +234,7 @@ export const EncryptedAuditExportModal: React.FC<EncryptedAuditExportModalProps>
                   </div>
                   <div className="flex justify-between items-center text-[11px] font-bold text-slate-600 dark:text-slate-400">
                     <span>المسؤول المصدّر للتقرير:</span>
-                    <span className="text-emerald-700 dark:text-emerald-300">{(() => { const email = String(currentUser?.User_Email || currentUser?.email || '').trim(); const username = String(currentUser?.username || currentUser?.User_Name || currentUser?.name || '').trim(); return !email || email.toLowerCase().endsWith('@local.host') ? (username || 'غير متوفر') : email; })()}</span>
+                    <span className="text-emerald-700 dark:text-emerald-300">{!exporterEmail || exporterEmail.toLowerCase().endsWith('@local.host') ? (exporterName || 'غير متوفر') : exporterEmail}</span>
                   </div>
                   <div className="flex justify-between items-center text-[11px] font-bold text-slate-600 dark:text-slate-400">
                     <span>التوقيع والبصمة الرقمية:</span>

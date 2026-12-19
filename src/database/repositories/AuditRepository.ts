@@ -18,6 +18,7 @@ export function normalizeAuditChangeType(value: unknown): 'ADD' | 'UPDATE' | 'DE
   const action = String(value ?? '').trim().toUpperCase();
   if (action === 'CREATE' || action === 'ADD') return 'ADD';
   if (action === 'EDIT' || action === 'UPDATE') return 'UPDATE';
+  if (action === 'DELETE') return 'DELETE';
   return 'OTHER';
 }
 function normalizeEntry(item: any): (FinancialAuditEntry & { id: string; tenantId: string; branchId: string }) | null {
