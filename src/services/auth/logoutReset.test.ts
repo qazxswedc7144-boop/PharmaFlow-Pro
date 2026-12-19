@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { TokenProvider } from './tokenProvider';
+import { createSubscriptionBlockadeLogoutHandler } from '../../features/saas/components/SubscriptionWidgets';
 
 const authState = vi.hoisted(() => {
   const state: any = {
@@ -155,6 +156,24 @@ describe('TokenProvider logout reset', () => {
     const source = readFileSync(new URL('./tokenProvider.ts', import.meta.url), 'utf8');
     expect(source).not.toMatch(/\bdb\.(?:delete|deleteDatabase|close|sales|purchases|customers|suppliers|products|stock)\b/);
     expect(source).toContain('Business data in Dexie / IndexedDB is intentionally never touched.');
+  });
+
+  it('calls the supplied blockade onLogout callback exactly once', () => {
+    const onLogout = vi.fn();
+    const handler = createSubscriptionBlockadeLogoutHandler(onLogout);
+    handler();
+    handler();
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
+
+  it('uses only the fallback logout when no parent callback is supplied', async () => {
+    const fallbackLogout = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('window', { location: { hash: '#/blocked' } });
+    const handler = createSubscriptionBlockadeLogoutHandler(undefined, fallbackLogout);
+    handler();
+    handler();
+    await vi.waitFor(() => expect(fallbackLogout).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect((window as any).location.hash).toBe('#/login'));
   });
 
   it('provides a single visible blockade logout action and routes through the parent callback when supplied', () => {
