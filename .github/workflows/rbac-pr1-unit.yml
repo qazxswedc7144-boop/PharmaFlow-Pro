@@ -36,5 +36,8 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
       - name: Run RBAC PR-1 regression tests
-        run: npx vitest run server/services/rbac/policy.engine.test.ts server/tests/security-routes-hardening.test.ts server/tests/rbac-routes-grant-ceiling.test.ts server/tests/organization-owner-and-roles-hardening.test.ts --reporter=verbose
+        run: npx vitest run server/services/rbac/policy.engine.test.ts server/tests/security-routes-hardening.test.ts server/tests/rbac-routes-grant-ceiling.test.ts server/tests/organization-owner-and-roles-hardening.test.ts server/tests/rbac-users-muhaseb-upgrade.test.ts --reporter=verbose

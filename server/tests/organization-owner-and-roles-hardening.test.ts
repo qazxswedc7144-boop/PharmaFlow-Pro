@@ -11,12 +11,21 @@ const mocks = vi.hoisted(() => ({
   getRoleById: vi.fn(), assignUserRoles: vi.fn(), invalidateUserCache: vi.fn(),
   getTenantPermissions: vi.fn(), audit: vi.fn()
 }));
-class GrantCeilingError extends Error {
-  readonly statusCode: number; readonly code: string; readonly missingPermissions?: string[];
-  constructor(statusCode: number, code: string, message: string, missingPermissions?: string[]) {
-    super(message); this.name = "GrantCeilingError"; this.statusCode = statusCode; this.code = code; this.missingPermissions = missingPermissions;
+const { GrantCeilingError } = vi.hoisted(() => {
+  class GrantCeilingError extends Error {
+    readonly statusCode: number;
+    readonly code: string;
+    readonly missingPermissions?: string[];
+    constructor(statusCode: number, code: string, message: string, missingPermissions?: string[]) {
+      super(message);
+      this.name = "GrantCeilingError";
+      this.statusCode = statusCode;
+      this.code = code;
+      this.missingPermissions = missingPermissions;
+    }
   }
-}
+  return { GrantCeilingError };
+});
 vi.mock("../middleware/auth.middleware.js", () => ({
   authenticateToken: (req: any, _res: any, next: () => void) => {
     req.user = { userId: state.actorId, username: "actor", role: state.actorRole, tenantId: "tenant-1", branchId: "branch-1" }; next();

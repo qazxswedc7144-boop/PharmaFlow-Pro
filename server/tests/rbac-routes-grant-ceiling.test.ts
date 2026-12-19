@@ -10,12 +10,27 @@ const state=vi.hoisted(()=>({
  targetRole:"CASHIER",targetPermissions:["sales.invoice.view"],baseTargetPermissions:["sales.invoice.view","sales.invoice.delete"],commits:0,effectiveCalls:[] as any[]
 }));
 const spies=vi.hoisted(()=>({invalidateUser:vi.fn(),invalidateTenant:vi.fn(),audit:vi.fn()}));
-class GrantCeilingError extends Error{statusCode=403;code:string;missingPermissions?:string[];constructor(code:string,missing:string[]=[]){super("Grant ceiling denied");this.name="GrantCeilingError";this.code=code;this.missingPermissions=missing;}}
+const { GrantCeilingError } = vi.hoisted(() => {
+ class GrantCeilingError extends Error {
+  readonly statusCode: number;
+  readonly code: string;
+  readonly missingPermissions?: string[];
+  constructor(statusCode: number, code: string, message: string, missingPermissions?: string[]) {
+   super(message);
+   this.name = "GrantCeilingError";
+   this.statusCode = statusCode;
+   this.code = code;
+   this.missingPermissions = missingPermissions;
+  }
+ }
+ return { GrantCeilingError };
+});
 vi.mock("../middleware/auth.middleware.js",()=>({authenticateToken:(req:any,_res:any,next:()=>void)=>{req.user={...state.actor};next();}}));
 vi.mock("../middleware/tenant.middleware.js",()=>({tenantContextMiddleware:(req:any,_res:any,next:()=>void)=>{req.tenantId=state.actor.tenantId;next();}}));
 vi.mock("../middleware/permission.middleware.js",()=>({requirePermission:()=> (_req:any,_res:any,next:()=>void)=>next()}));
 vi.mock("../database/prisma.js",()=>({prisma:{
  isConnected:()=>true,
+ user:{findFirst:async({where}:any)=>({id:where.id})},
  $transaction:async(cb:(tx:any)=>Promise<any>)=>{const data={roles:structuredClone(state.roles),targetPermissions:new Set(state.targetPermissions)};
  const tx={data,user:{findFirst:async({where}:any)=>({id:where.id})},tenantUser:{findUnique:async()=>({role:state.targetRole,isActive:true})},
  userPermissionOverride:{deleteMany:async()=>{data.targetPermissions=new Set(state.baseTargetPermissions);return{count:1};}}};
@@ -38,9 +53,9 @@ vi.mock("../services/rbac/authorization.service.js",()=>({AuthorizationService:{
  getUserEffectivePermissions:async(_t:string,_id:string,_role:any,branch:any,options:any)=>{state.effectiveCalls.push({branch,options});return new Set(options.tx.data.targetPermissions);}
 }}));
 vi.mock("../services/rbac/grant-ceiling.service.js",()=>({GrantCeilingError,GrantCeilingService:{
- assertActorCanGrantPermissions:async(actor:any,_t:string,permissions:string[])=>{const missing=permissions.filter(p=>!actor.permissions.includes(p));if(missing.length)throw new GrantCeilingError("GRANT_CEILING_EXCEEDED",missing);},
- assertActorCanManageTarget:async(actor:any,id:string,role:string)=>{if(actor.userId===id)throw new GrantCeilingError("SELF_ESCALATION_FORBIDDEN");if(role==="OWNER"&&!["OWNER","PLATFORM_OWNER"].includes(actor.role))throw new GrantCeilingError("ROLE_HIERARCHY_FORBIDDEN");},
- assertNoPrivilegeGainAboveActor:async(actor:any,_id:string,_t:string,before:Set<string>,after:Set<string>)=>{const missing=[...after].filter(p=>!before.has(p)&&!actor.permissions.includes(p));if(missing.length)throw new GrantCeilingError("GRANT_CEILING_EXCEEDED",missing);}
+ assertActorCanGrantPermissions:async(actor:any,_t:string,permissions:string[])=>{const missing=permissions.filter(p=>!actor.permissions.includes(p));if(missing.length)throw new GrantCeilingError(403,"GRANT_CEILING_EXCEEDED","Grant ceiling denied",missing);},
+ assertActorCanManageTarget:async(actor:any,id:string,role:string)=>{if(actor.userId===id)throw new GrantCeilingError(403,"SELF_ESCALATION_FORBIDDEN","Grant ceiling denied",[]);if(role==="OWNER"&&!["OWNER","PLATFORM_OWNER"].includes(actor.role))throw new GrantCeilingError(403,"ROLE_HIERARCHY_FORBIDDEN","Grant ceiling denied",[]);},
+ assertNoPrivilegeGainAboveActor:async(actor:any,_id:string,_t:string,before:Set<string>,after:Set<string>)=>{const missing=[...after].filter(p=>!before.has(p)&&!actor.permissions.includes(p));if(missing.length)throw new GrantCeilingError(403,"GRANT_CEILING_EXCEEDED","Grant ceiling denied",missing);}
 }}));
 vi.mock("../services/rbac/rbac-audit.helper.js",()=>({recordRbacAuditLog:spies.audit}));
 import rbacRouter from "../routes/rbac.routes.js";
