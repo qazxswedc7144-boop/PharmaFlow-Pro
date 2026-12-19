@@ -120,6 +120,30 @@ describe('TokenProvider logout reset', () => {
     expect(storageValues.has('pharma-auth-storage')).toBe(false);
   });
 
+  it('does not let an old refresh overwrite a newly established session', async () => {
+    TokenProvider.setSession({ id: 'employee-old', role: 'CASHIER' } as any, 'old-access', 'old-refresh');
+    let resolveFetch!: (value: any) => void;
+    vi.mocked(fetch).mockImplementation(() => new Promise((resolve) => {
+      resolveFetch = resolve;
+    }) as any);
+
+    const refresh = TokenProvider.refreshAccessToken();
+    TokenProvider.setSession({ id: 'manager-new', role: 'OWNER' } as any, 'new-access', 'new-refresh');
+    resolveFetch({
+      ok: true,
+      json: async () => ({
+        accessToken: 'stale-access',
+        refreshToken: 'stale-refresh',
+        user: { id: 'employee-old', role: 'CASHIER' }
+      })
+    });
+
+    await expect(refresh).rejects.toThrow('STALE_REFRESH_RESPONSE');
+    expect(authState.state.user.id).toBe('manager-new');
+    expect(authState.state.token).toBe('new-access');
+    expect(TokenProvider.getRefreshToken()).toBe('new-refresh');
+  });
+
   it.each([
     { label: 'manager', role: 'OWNER' },
     { label: 'employee', role: 'CASHIER' }
