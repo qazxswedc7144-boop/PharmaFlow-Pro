@@ -16,6 +16,7 @@ import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { SubscriptionContactFooter, UNIFIED_SUPPORT_NUMBER } from './SubscriptionContactFooter';
 import { SubscriptionWelcomeModal, SubscriptionOnboardingModal } from './SubscriptionWelcomeModal';
 import { useAuthStore } from '@/store/authStore';
+import { TokenProvider } from '@/services/auth/tokenProvider';
 import { configurationService } from '@/services/config/configurationService';
 
 export { SubscriptionContactFooter, SubscriptionWelcomeModal, SubscriptionOnboardingModal };
@@ -204,7 +205,23 @@ export function SubscriptionWarningInterceptor({ onUpgrade }: { onUpgrade?: () =
  * Strictly blocks new commercial mutations while maintaining full access to read-only views,
  * reports, export, settings, and support.
  */
-export function SubscriptionBlockadeBackdrop({ onUpgrade, isSubscriptionRoute = false }: { onUpgrade: () => void; isSubscriptionRoute?: boolean }) {
+export function SubscriptionBlockadeBackdrop({ onUpgrade, onLogout, isSubscriptionRoute = false }: { onUpgrade: () => void; onLogout?: () => void | Promise<void>; isSubscriptionRoute?: boolean }) {
+  const handleLogout = useCallback(() => {
+    if (onLogout) {
+      // The parent owns the single central logout path.
+      void Promise.resolve(onLogout()).catch((error) => {
+        console.error('[BlockadeBackdrop] Central logout failed:', error);
+      });
+      return;
+    }
+
+    // Standalone fallback: invoke TokenProvider exactly once, then navigate to Login.
+    void TokenProvider.logout().catch((error) => {
+      console.error('[BlockadeBackdrop] Fallback logout failed:', error);
+    }).finally(() => {
+      window.location.hash = '#/login';
+    });
+  }, [onLogout]);
   const [entitlement, setEntitlement] = useState<SubscriptionEntitlement | null>(null);
 
   const refresh = useCallback(async () => {
@@ -320,6 +337,15 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade, isSubscriptionRoute = 
             <span>اشترك الآن (طلب الترقية والتفعيل)</span>
           </button>
           
+          <button
+            id="btn-blockade-logout"
+            type="button"
+            onClick={handleLogout}
+            className="w-full border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-black py-3 rounded-2xl text-xs cursor-pointer transition-all"
+          >
+            تسجيل الخروج والعودة لصفحة الدخول
+          </button>
+
           <div className="text-center">
             <span className="text-[10px] text-slate-400 font-bold block">
               يرجى التواصل مع الإدارة لترقية الاشتراك واستئناف كافة الصلاحيات فوراً.
