@@ -270,6 +270,7 @@ export class TokenProvider {
       this.sessionEpoch += 1;
       this.refreshAbortController?.abort();
       this.refreshAbortController = null;
+      this.refreshPromise = null;
       useAuthStore.getState().login(user, accessToken, tenantContext, refreshToken);
       this.syncLegacyStorageKeys(user, accessToken, refreshToken);
     } else {
