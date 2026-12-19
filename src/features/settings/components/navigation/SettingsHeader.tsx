@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogOut, Settings, LucideIcon, LoaderCircle, MoreVertical, Printer, FileSpreadsheet, FileDown, Share2, Calendar } from 'lucide-react';
+import { LogOut, Settings, LucideIcon, LoaderCircle, MoreVertical, Printer, FileSpreadsheet, FileDown, Share2, Calendar, Wallet, KeyRound } from 'lucide-react';
 import type { CashReportHeaderActions } from '../tabs/SafeMovementReportUI';
 import { BackButton } from '@/components/shared/BackButton';
 import { useAuth } from '@features/auth/hooks/useAuth';
@@ -7,6 +7,26 @@ import { resolveSettingsBackDestination, shouldShowSettingsLogout } from '../../
 
 export function shouldShowCashReportActions(internalView: 'permissions' | 'cash-report' | null | undefined, actions?: CashReportHeaderActions | null): boolean {
   return internalView === 'cash-report' && Boolean(actions);
+}
+
+export function resolveSettingsHeaderContent(
+  activeSectionTitle: string | undefined,
+  activeSectionDescription: string | undefined,
+  activeSectionIcon: React.ElementType | undefined,
+  activeInternalView: 'permissions' | 'cash-report' | null | undefined,
+  activeInternalUserName?: string | null,
+): { title: string; subtitle: string; icon: React.ElementType } {
+  if (activeInternalView === 'cash-report') {
+    return { title: 'حركة الصندوق', subtitle: `المستخدم: ${activeInternalUserName || 'غير محدد'}`, icon: Wallet };
+  }
+  if (activeInternalView === 'permissions') {
+    return { title: 'مصفوفة الصلاحيات', subtitle: `المستخدم: ${activeInternalUserName || 'غير محدد'}`, icon: KeyRound };
+  }
+  return {
+    title: activeSectionTitle || 'الإعدادات',
+    subtitle: activeSectionDescription || 'إدارة وضبط إعدادات النظام',
+    icon: activeSectionIcon || Settings,
+  };
 }
 
 interface SettingsHeaderProps {
@@ -25,6 +45,7 @@ interface SettingsHeaderProps {
   onBackFromActiveSection?: () => void;
   showSearch?: boolean;
   activeInternalView?: 'permissions' | 'cash-report' | null;
+  activeInternalUserName?: string | null;
   cashReportActions?: CashReportHeaderActions | null;
 }
 
@@ -39,6 +60,7 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   activeSectionHasInternalView = false,
   onBackFromActiveSection,
   activeInternalView,
+  activeInternalUserName,
   cashReportActions,
 }) => {
   const handleBack = () => {
@@ -55,9 +77,9 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   };
 
   const backTitle = activeSectionHasInternalView ? "العودة إلى المستخدمين" : isMobileDrillDown ? "العودة لقائمة الإعدادات" : "العودة للرئيسية";
-  const displayTitle = activeSectionTitle || "الإعدادات";
-  const displaySubtitle = activeSectionDescription || "إدارة وضبط إعدادات النظام";
-  const IconComponent = activeSectionIcon || Settings;
+  const { title: displayTitle, subtitle: displaySubtitle, icon: IconComponent } = resolveSettingsHeaderContent(
+    activeSectionTitle, activeSectionDescription, activeSectionIcon, activeInternalView, activeInternalUserName
+  );
   const { signOut } = useAuth();
   const [isSigningOut, setIsSigningOut] = React.useState(false);
   const [isCashReportMenuOpen, setIsCashReportMenuOpen] = React.useState(false);
@@ -109,7 +131,10 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-950/70 text-emerald-300 shadow-inner" aria-hidden="true">
             <IconComponent size={20} className="shrink-0" />
           </div>
-          <h1 className="min-w-0 flex-1 text-sm sm:text-base md:text-lg font-black text-white font-cairo leading-tight truncate">{displayTitle}</h1>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-sm sm:text-base md:text-lg font-black text-white font-cairo leading-tight truncate">{displayTitle}</h1>
+            {activeInternalView && <p className="mt-0.5 block min-w-0 truncate text-[10px] font-medium text-emerald-100/85 font-cairo">{displaySubtitle}</p>}
+          </div>
           {renderCashReportActions()}
         </div>
       </header>
@@ -131,7 +156,7 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
             <h1 className="text-sm sm:text-base md:text-lg font-black text-white font-cairo leading-tight truncate">
               {displayTitle}
             </h1>
-            <p className="text-[11px] sm:text-xs text-emerald-100/75 font-cairo hidden sm:block truncate mt-0.5 font-medium">
+            <p className={`text-[11px] sm:text-xs text-emerald-100/75 font-cairo truncate mt-0.5 font-medium ${activeInternalView ? 'block' : 'hidden sm:block'}`}>
               {displaySubtitle}
             </p>
           </div>

@@ -1,8 +1,9 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import SafeMovementReportUI, {
-  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField
+  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField, getClearedReportFilters
 } from './SafeMovementReportUI';
 
 const sampleMovement = {
@@ -15,16 +16,34 @@ function renderReport(movements = [sampleMovement]) {
 }
 
 describe('SafeMovementReportUI', () => {
-  it('keeps date fields out of the central search card and shows only the selected period summary', () => {
+  it('keeps the main search card limited to the text search field', () => {
     const markup = renderReport();
     expect(markup).toContain('بحث في البيان أو المرجع');
-    expect(markup).toContain('نوع الحركة');
-    expect(markup).toContain('كل الفترات');
-    expect(markup).not.toContain('aria-label="من تاريخ"');
-    expect(markup).not.toContain('aria-label="إلى تاريخ"');
+    expect(markup).not.toContain('كل الفترات');
+    expect(markup).not.toContain('تعديل فترة التقرير');
+    expect(markup).not.toContain('aria-label="نوع الحركة"');
+    expect(markup).not.toContain('<select');
     expect(markup).not.toContain('cash-report-from-date');
     expect(markup).not.toContain('cash-report-to-date');
     expect(markup).not.toContain('type="date"');
+  });
+
+  it('places two native date pickers side-by-side and movement type below them in the advanced modal', () => {
+    const source = readFileSync(new URL('./SafeMovementReportUI.tsx', import.meta.url), 'utf8');
+    const modalStart = source.indexOf('{isAdvancedSearchOpen && (');
+    const modalSource = source.slice(modalStart);
+    expect(modalSource).toContain('grid grid-cols-2 gap-2.5');
+    expect(source).toContain('type="date"');
+    expect(source).toContain('YYYY/MM/DD');
+    expect(modalSource).toContain('ReportDatePickerField id="cash-report-from-date"');
+    expect(modalSource).toContain('ReportDatePickerField id="cash-report-to-date"');
+    expect(modalSource).toContain('aria-label="نوع الحركة"');
+    expect(modalSource).not.toContain('aria-label="إغلاق"');
+    expect(modalSource.indexOf('grid grid-cols-2 gap-2.5')).toBeLessThan(modalSource.indexOf('aria-label="نوع الحركة"'));
+  });
+
+  it('clears both date fields and resets movement type to all movements', () => {
+    expect(getClearedReportFilters()).toEqual({ fromDate: '', toDate: '', direction: 'all' });
   });
 
   it('renders native calendar fields under a stable YYYY/MM/DD display layer', () => {
@@ -60,6 +79,9 @@ describe('SafeMovementReportUI', () => {
     expect(filterReportMovements(dated, { search: '', direction: 'all', fromDate: '2026/12/10', toDate: '2026-12-10' }).map(x => x.id)).toEqual(['inside', 'outgoing']);
     expect(filterReportMovements(dated, { search: 'inside', direction: 'in', fromDate: '2026-12-10', toDate: '2026-12-10' }).map(x => x.id)).toEqual(['inside']);
     expect(filterReportMovements(dated, { search: '', direction: 'all', fromDate: '2026/12', toDate: '' })).toHaveLength(4);
+    const outgoingOnly = filterReportMovements(dated, { search: '', direction: 'out', fromDate: '2026-12-10', toDate: '2026-12-10' });
+    expect(outgoingOnly.map(x => x.id)).toEqual(['outgoing']);
+    expect(outgoingOnly[0].balance).toBe(dated[3].balance);
   });
 
   it('renders report data and existing balance summary', () => {

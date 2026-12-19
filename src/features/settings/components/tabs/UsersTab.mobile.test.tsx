@@ -30,7 +30,7 @@ import {
   PERMISSION_MATRIX_OPTION_CLASS,
   PERMISSION_MATRIX_CHECKBOX_CLASS
 } from './UsersTab';
-import { shouldShowCashReportActions } from '../navigation/SettingsHeader';
+import { resolveSettingsHeaderContent, shouldShowCashReportActions } from '../navigation/SettingsHeader';
 
 const mockedUseLiveQuery = useLiveQuery as unknown as ReturnType<typeof vi.fn>;
 
@@ -336,5 +336,28 @@ describe('UsersTab mobile UX', () => {
     expect(settingsModuleSource).toContain("usersInternalView === 'cash-report'");
     expect(usersSource).toContain('onActionsChange={onCashReportActionsChange}');
   });
+
+  it('switches the settings header for cash report and permissions, then restores the users list title', () => {
+    const cashHeader = resolveSettingsHeaderContent('المستخدمون والصلاحيات', 'إدارة المستخدمين', undefined, 'cash-report', 'موظف تجريبي');
+    expect(cashHeader.title).toBe('حركة الصندوق');
+    expect(cashHeader.subtitle).toBe('المستخدم: موظف تجريبي');
+    expect(cashHeader.title).not.toContain('المستخدمون والصلاحيات');
+
+    const permissionsHeader = resolveSettingsHeaderContent('المستخدمون والصلاحيات', 'إدارة المستخدمين', undefined, 'permissions', 'موظف تجريبي');
+    expect(permissionsHeader.title).toBe('مصفوفة الصلاحيات');
+    expect(permissionsHeader.subtitle).toBe('المستخدم: موظف تجريبي');
+    expect(permissionsHeader.title).not.toContain('المستخدمون والصلاحيات');
+
+    const restoredHeader = resolveSettingsHeaderContent('المستخدمون والصلاحيات', 'إدارة المستخدمين', undefined, null, null);
+    expect(restoredHeader.title).toBe('المستخدمون والصلاحيات');
+    expect(restoredHeader.subtitle).toBe('إدارة المستخدمين');
+
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    const settingsModuleSource = readFileSync(new URL('../../pages/SettingsModule.tsx', import.meta.url), 'utf8');
+    expect(componentSource).toContain('selectedUser?.name || selectedUser?.username || null');
+    expect(componentSource).not.toContain('مصفوفة الصلاحيات — المستخدم:');
+    expect(settingsModuleSource).toContain('activeInternalUserName={activeTab === \'users\' ? usersInternalUserName : null}');
+  });
+
 
 });

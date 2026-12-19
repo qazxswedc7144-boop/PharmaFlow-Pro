@@ -340,18 +340,23 @@ export async function savePermissionsWithFeedback(
 }
 
 interface UsersTabProps {
-  onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null) => void;
+  onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null, internalUserName?: string | null) => void;
   onCashReportActionsChange?: (actions: CashReportHeaderActions | null) => void;
 }
 
 export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCashReportActionsChange }) => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
+  const [selectedUser, setSelectedUser] = useState<any>(null);
 
   useEffect(() => {
-    onInternalViewChange?.(activeView !== 'users', () => setActiveView('users'), activeView === 'users' ? null : activeView);
+    onInternalViewChange?.(
+      activeView !== 'users',
+      () => setActiveView('users'),
+      activeView === 'users' ? null : activeView,
+      activeView === 'users' ? null : (selectedUser?.name || selectedUser?.username || null),
+    );
     if (activeView !== 'cash-report') onCashReportActionsChange?.(null);
-  }, [activeView, onInternalViewChange, onCashReportActionsChange]);
-  const [selectedUser, setSelectedUser] = useState<any>(null);
+  }, [activeView, selectedUser?.name, selectedUser?.username, onInternalViewChange, onCashReportActionsChange]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
@@ -1174,9 +1179,6 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
         </>
       ) : (
         <section className="space-y-2">
-          <p className="px-1 text-xs font-extrabold text-[#1E4D4D]" aria-label="مصفوفة صلاحيات المستخدم">
-            مصفوفة الصلاحيات — المستخدم: {selectedUser?.name || '—'}
-          </p>
           {permissionsLoading && (
             <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
               جاري تحميل الصلاحيات الفعلية من الخادم...

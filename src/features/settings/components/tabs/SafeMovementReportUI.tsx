@@ -73,6 +73,10 @@ export const ReportDatePickerField: React.FC<{
   </label>
 );
 
+export function getClearedReportFilters(): { fromDate: string; toDate: string; direction: 'all' } {
+  return { fromDate: '', toDate: '', direction: 'all' };
+}
+
 const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movements: sourceMovements, balance, onActionsChange }) => {
   const [search, setSearch] = useState('');
   const [direction, setDirection] = useState<'all' | 'in' | 'out'>('all');
@@ -80,6 +84,7 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
   const [toDate, setToDate] = useState('');
   const [draftFromDate, setDraftFromDate] = useState('');
   const [draftToDate, setDraftToDate] = useState('');
+  const [draftDirection, setDraftDirection] = useState<'all' | 'in' | 'out'>('all');
   const [isAdvancedSearchOpen, setIsAdvancedSearchOpen] = useState(false);
 
   const movements = useMemo(
@@ -99,8 +104,11 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
   });
 
   const openAdvancedSearch = useCallback(() => {
-    setDraftFromDate(fromDate); setDraftToDate(toDate); setIsAdvancedSearchOpen(true);
-  }, [fromDate, toDate]);
+    setDraftFromDate(fromDate);
+    setDraftToDate(toDate);
+    setDraftDirection(direction);
+    setIsAdvancedSearchOpen(true);
+  }, [fromDate, toDate, direction]);
 
   const handleExportCSV = useCallback(() => {
     const rows = movements.map((item) => ({
@@ -141,12 +149,25 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
     if (from && to && from > to) {
       useUIStore.getState().addToast('تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.', 'error'); return;
     }
-    setFromDate(from || ''); setToDate(to || ''); setIsAdvancedSearchOpen(false);
+    setFromDate(from || '');
+    setToDate(to || '');
+    setDirection(draftDirection);
+    setIsAdvancedSearchOpen(false);
+  };
+
+  const clearAdvancedFilters = () => {
+    const cleared = getClearedReportFilters();
+    setDraftFromDate(cleared.fromDate);
+    setDraftToDate(cleared.toDate);
+    setDraftDirection(cleared.direction);
+    setFromDate(cleared.fromDate);
+    setToDate(cleared.toDate);
+    setDirection(cleared.direction);
   };
 
   const periodLabel = fromDate || toDate
     ? 'من ' + formatReportDateDisplay(fromDate) + ' إلى ' + formatReportDateDisplay(toDate)
-    : 'كل الفترات';
+    : '';
 
   return (
     <section dir="rtl" className="space-y-3 pb-24 font-cairo text-right">
@@ -155,31 +176,18 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
         تعرض هذه الشاشة الحركات المسجلة المرتبطة بالمستخدم أو الصندوق. صافي الحركات لا يمثل رصيداً افتتاحياً أو رصيداً محاسبياً معتمداً.
       </div>
 
-      <div className="safe-report-no-print space-y-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_150px]">
-          <label className="relative min-w-0">
-            <span className="mb-1 block text-xs font-bold text-slate-600">بحث في البيان أو المرجع</span>
-            <Search className="absolute right-3 top-9 h-4 w-4 text-slate-400" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="اكتب كلمة للبحث..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-3 pr-9 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white" />
-          </label>
-          <label className="min-w-0">
-            <span className="mb-1 block text-xs font-bold text-slate-600">نوع الحركة</span>
-            <select value={direction} onChange={(event) => setDirection(event.target.value as 'all' | 'in' | 'out')}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-[#1E4D4D]">
-              <option value="all">كل الحركات</option><option value="in">مقبوضات</option><option value="out">مصروفات</option>
-            </select>
-          </label>
-        </div>
-        <button type="button" onClick={openAdvancedSearch} aria-label="تعديل فترة التقرير"
-          className="inline-flex max-w-full items-center rounded-lg bg-slate-50 px-3 py-2 text-left text-[11px] font-bold text-[#1E4D4D] hover:bg-emerald-50" dir="ltr">
-          {periodLabel}
-        </button>
+      <div className="safe-report-no-print rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+        <label className="relative block min-w-0">
+          <span className="mb-1 block text-xs font-bold text-slate-600">بحث في البيان أو المرجع</span>
+          <Search className="absolute right-3 top-9 h-4 w-4 text-slate-400" />
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="اكتب كلمة للبحث..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-3 pr-9 text-sm outline-none focus:border-[#1E4D4D] focus:bg-white" />
+        </label>
       </div>
 
       <div className="safe-report-print space-y-3">
         <div className="hidden items-center justify-between print:flex">
-          <div><h1 className="text-lg font-bold">{REPORT_TITLE}</h1><p className="mt-1 text-xs text-slate-500" dir="ltr">{periodLabel}</p></div>
+          <div><h1 className="text-lg font-bold">{REPORT_TITLE}</h1>{periodLabel && <p className="mt-1 text-xs text-slate-500" dir="ltr">{periodLabel}</p>}</div>
           <span className="text-sm">{user?.name || user?.username || ''}</span>
         </div>
         <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block print:block">
@@ -224,17 +232,23 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="cash-report-advanced-title">
           <button type="button" aria-label="إغلاق البحث المتقدم" onClick={() => setIsAdvancedSearchOpen(false)} className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" />
           <div className="relative z-[210] flex w-full max-w-sm flex-col gap-5 overflow-hidden rounded-[28px] border border-slate-100 bg-white p-5 text-right shadow-2xl" dir="rtl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="border-b border-slate-100 pb-3">
               <h2 id="cash-report-advanced-title" className="text-sm font-black text-[#1E4D4D]">البحث والفلترة المتقدمة</h2>
-              <button type="button" onClick={() => setIsAdvancedSearchOpen(false)} aria-label="إغلاق" className="rounded-xl bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-500">إغلاق</button>
             </div>
-            <div className="grid grid-cols-1 gap-3">
+            <div className="grid grid-cols-2 gap-2.5">
               <ReportDatePickerField id="cash-report-from-date" label="من تاريخ" value={draftFromDate} onChange={setDraftFromDate} />
               <ReportDatePickerField id="cash-report-to-date" label="إلى تاريخ" value={draftToDate} onChange={setDraftToDate} />
             </div>
+            <label className="block min-w-0">
+              <span className="mb-1.5 block text-xs font-bold text-slate-600">نوع الحركة</span>
+              <select aria-label="نوع الحركة" value={draftDirection} onChange={(event) => setDraftDirection(event.target.value as 'all' | 'in' | 'out')}
+                className="h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:border-[#1E4D4D]">
+                <option value="all">كل الحركات</option><option value="in">مقبوضات</option><option value="out">مصروفات</option>
+              </select>
+            </label>
             <div className="flex gap-2">
-              <button type="button" onClick={applyDateRange} className="h-11 flex-1 rounded-xl bg-[#1E4D4D] text-xs font-black text-white">تطبيق الفترة</button>
-              <button type="button" onClick={() => { setDraftFromDate(''); setDraftToDate(''); }} className="h-11 rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600">مسح</button>
+              <button type="button" onClick={applyDateRange} className="h-11 flex-1 rounded-xl bg-[#1E4D4D] text-xs font-black text-white">تطبيق الفلاتر</button>
+              <button type="button" onClick={clearAdvancedFilters} className="h-11 rounded-xl border border-slate-200 px-4 text-xs font-bold text-slate-600">مسح</button>
               <button type="button" onClick={() => setIsAdvancedSearchOpen(false)} className="h-11 rounded-xl bg-slate-100 px-4 text-xs font-bold text-slate-600">إلغاء</button>
             </div>
           </div>

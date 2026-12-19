@@ -46,11 +46,13 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const [isSaving, setIsSaving] = useState(false);
   const [isUsersTabInternalView, setIsUsersTabInternalView] = useState(false);
   const [usersInternalView, setUsersInternalView] = useState<'permissions' | 'cash-report' | null>(null);
+  const [usersInternalUserName, setUsersInternalUserName] = useState<string | null>(null);
   const [cashReportHeaderActions, setCashReportHeaderActions] = useState<CashReportHeaderActions | null>(null);
   const usersTabBackRef = useRef<(() => void) | null>(null);
-  const handleUsersInternalViewChange = useCallback((isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null) => {
+  const handleUsersInternalViewChange = useCallback((isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null, internalUserName?: string | null) => {
     setIsUsersTabInternalView(isInternalView);
     setUsersInternalView(internalView || null);
+    setUsersInternalUserName(internalView ? internalUserName || null : null);
     usersTabBackRef.current = returnToUsers;
     if (internalView !== 'cash-report') setCashReportHeaderActions(null);
   }, []);
@@ -139,6 +141,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
     if (activeTab !== 'users') {
       setIsUsersTabInternalView(false);
       setUsersInternalView(null);
+      setUsersInternalUserName(null);
       setCashReportHeaderActions(null);
       usersTabBackRef.current = null;
     }
@@ -148,6 +151,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
     if (sectionId !== 'users') {
       setIsUsersTabInternalView(false);
       setUsersInternalView(null);
+      setUsersInternalUserName(null);
       setCashReportHeaderActions(null);
       usersTabBackRef.current = null;
     }
@@ -206,6 +210,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
           activeSectionHasInternalView={activeTab === 'users' && isUsersTabInternalView}
           onBackFromActiveSection={() => usersTabBackRef.current?.()}
           activeInternalView={activeTab === 'users' ? usersInternalView : null}
+          activeInternalUserName={activeTab === 'users' ? usersInternalUserName : null}
           cashReportActions={activeTab === 'users' && usersInternalView === 'cash-report' ? cashReportHeaderActions : null}
         />
       </div>
