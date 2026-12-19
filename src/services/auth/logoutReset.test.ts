@@ -73,6 +73,7 @@ describe('TokenProvider logout reset', () => {
     );
 
     expect(TokenProvider.isAuthenticated()).toBe(true);
+    storageValues.set('pharma-auth-storage', JSON.stringify({ state: { token: 'persisted-access' } }));
     for (const key of [
       'pharmaflow_token', 'pharmaflow_refresh_token', 'pharmaflow_user',
       'pf_enterprise_auth', 'pharma-auth-storage'
@@ -100,6 +101,7 @@ describe('TokenProvider logout reset', () => {
       resolveFetch = resolve;
     }) as any);
 
+    authState.state.login.mockClear();
     const refresh = TokenProvider.refreshAccessToken();
     await TokenProvider.logout({ revokeOnServer: false });
 
