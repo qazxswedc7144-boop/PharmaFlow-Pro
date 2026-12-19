@@ -1,99 +1,87 @@
 import { db } from '@/core/db';
-import { authService } from '@features/auth/services/authService';
-
-export type AuditActionType = 'CREATE' | 'EDIT' | 'DELETE' | 'REVERSE' | 'PRINT' | 'EXPORT' | 'LOGIN' | 'LOGOUT';
-
+import { TokenProvider } from '@/services/auth/tokenProvider';
+export type AuditActionType = 'CREATE' | 'EDIT' | 'DELETE' | 'REVERSE' | 'PRINT' | 'EXPORT' | 'LOGIN' | 'LOGOUT' | 'OTHER';
+export type NormalizedAuditChangeType = 'ADD' | 'UPDATE' | 'DELETE' | 'OTHER';
 export interface AdvancedAuditLogEntry {
-  id: string; // db primary key
-  timestamp: string;
-  action: AuditActionType;
-  module: string;
-  transactionUuid: string;
-  userId: string;
-  userEmail: string;
-  branchId: string;
-  branchName: string;
-  device: string;
-  beforeValues: string;
-  afterValues: string;
-  // Backward compatibility keys
-  Table_Name?: string;
-  Record_ID?: string;
-  Old_Value?: string;
-  New_Value?: string;
-  Modified_By?: string;
-  Modified_At?: string;
+  id: string; timestamp: string; action: AuditActionType; Change_Type: NormalizedAuditChangeType;
+  module: string; transactionUuid: string; userId: string; userEmail: string; tenantId: string; branchId: string;
+  branchName: string; device: string; beforeValues: string; afterValues: string;
+  Table_Name?: string; Record_ID?: string; Column_Name?: string; Old_Value?: string; New_Value?: string;
+  Modified_By?: string; Modified_At?: string;
 }
-
+export function normalizeAuditChangeType(value: unknown): NormalizedAuditChangeType {
+  const action = String(value ?? '').trim().toUpperCase();
+  if (action === 'CREATE' || action === 'ADD') return 'ADD';
+  if (action === 'EDIT' || action === 'UPDATE') return 'UPDATE';
+  if (action === 'DELETE') return 'DELETE';
+  return 'OTHER';
+}
+function getAuditSession() {
+  try {
+    const session = TokenProvider.getCurrentSession(), user = session?.user as any;
+    const tenantId = typeof session?.tenantId === 'string' ? session.tenantId.trim() : '';
+    const userTenantId = typeof user?.tenantId === 'string' ? user.tenantId.trim() : typeof user?.tenant_id === 'string' ? user.tenant_id.trim() : '';
+    const sessionBranchId = typeof session?.branchId === 'string' ? session.branchId.trim() : '';
+    const userBranchId = typeof user?.branchId === 'string' ? user.branchId.trim() : typeof user?.branch_id === 'string' ? user.branch_id.trim() : '';
+    if (!session?.isAuthenticated || typeof session.token !== 'string' || !session.token.trim() || !user ||
+      !tenantId || !userTenantId || tenantId !== userTenantId || (sessionBranchId && userBranchId && sessionBranchId !== userBranchId)) return null;
+    return { user, tenantId, branchId: sessionBranchId || userBranchId || '', userId: String(user.id || user.user_id || '').trim() };
+  } catch { return null; }
+}
 export const AuditService = {
-  log: async (params: {
-    action: AuditActionType;
-    module: string;
-    transactionUuid: string;
-    before?: any;
-    after?: any;
-    recordId?: string;
-  }, tx?: any): Promise<void> => {
+  log: async (params: { action: AuditActionType; module: string; transactionUuid: string; before?: any; after?: any; recordId?: string }, tx?: any): Promise<void> => {
     try {
-      const user = (authService?.getCurrentUser() || { id: 'unknown', User_Email: 'SYSTEM', branchId: 'unknown', Branch_Name: 'Main' }) as any;
+      const session = getAuditSession();
+      if (!session) throw new Error('FAIL_CLOSED: Active authenticated tenant session required for audit write.');
       const now = new Date().toISOString();
-      const userEmail = user.email || user.User_Email || 'SYSTEM';
-
+      const userEmail = String(session.user.email || session.user.User_Email || 'غير متوفر');
+      const beforeValues = params.before == null ? '' : typeof params.before === 'string' ? params.before : JSON.stringify(params.before);
+      const afterValues = params.after == null ? '' : typeof params.after === 'string' ? params.after : JSON.stringify(params.after);
+      const changeType = normalizeAuditChangeType(params.action);
       const entry: AdvancedAuditLogEntry = {
-        id: db.generateId('AUD'),
-        timestamp: now,
-        action: params.action,
-        module: params.module,
-        transactionUuid: params.transactionUuid,
-        userId: user.id || user.UserId || 'unknown',
-        userEmail: userEmail,
-        branchId: user.branchId || user.BranchId || 'unknown',
-        branchName: user.branchName || user.Branch_Name || 'Main',
-        device: typeof navigator !== 'undefined' ? navigator.userAgent : 'Server',
-        beforeValues: params.before ? (typeof params.before === 'string' ? params.before : JSON.stringify(params.before)) : '',
-        afterValues: params.after ? (typeof params.after === 'string' ? params.after : JSON.stringify(params.after)) : '',
-        
-        // Backward compatibility mappings
-        Table_Name: params.module,
-        Record_ID: params.recordId || params.transactionUuid,
-        Old_Value: params.before ? (typeof params.before === 'string' ? params.before : JSON.stringify(params.before)) : '',
-        New_Value: params.after ? (typeof params.after === 'string' ? params.after : JSON.stringify(params.after)) : '',
-        Modified_By: userEmail,
-        Modified_At: now
+        id: db.generateId('AUD'), timestamp: now, action: params.action, Change_Type: changeType,
+        module: params.module, transactionUuid: params.transactionUuid, userId: session.userId || 'unknown',
+        userEmail, tenantId: session.tenantId, branchId: session.branchId, branchName: session.user.branchName || session.user.Branch_Name || '',
+        device: typeof navigator !== 'undefined' ? navigator.userAgent : 'Server', beforeValues, afterValues,
+        Table_Name: params.module, Record_ID: params.recordId || params.transactionUuid, Column_Name: params.action,
+        Old_Value: beforeValues, New_Value: afterValues, Modified_By: userEmail, Modified_At: now
       };
-
-      const auditLogsTable = tx ? tx.table('auditLogs') : db.auditLogs;
-      await auditLogsTable.add(entry);
-      console.log(`[AuditService] Action Logger Saved: ${params.action} - ${params.module}`);
-    } catch (e) {
-      console.error('Failed to write into auditLogs table inside AuditService:', e);
-      // Transaction-scoped audit writes are part of the business operation: fail the
-      // workflow so Dexie can roll back all related changes if the audit write fails.
-      if (tx) throw e;
+      await (tx ? tx.table('auditLogs') : db.auditLogs).add(entry);
+    } catch (error) {
+      console.error('Failed to write audit log:', error);
+      if (tx) throw error; // Preserve existing non-transactional behavior; transaction writes still roll back.
     }
   },
-
   getAll: async (): Promise<AdvancedAuditLogEntry[]> => {
+    const session = getAuditSession();
+    if (!session) return [];
     try {
-      const raw = await db.Audit_Log.orderBy('timestamp').reverse().toArray();
-      // Map legacy items to ensure we don't crash on null properties
-      return raw.map((item: any) => ({
-        id: item.id || item.Log_ID || String(Math.random()),
-        timestamp: item.timestamp || item.Modified_At || new Date().toISOString(),
-        action: (item.action || item.Change_Type || 'EDIT') as AuditActionType,
-        module: item.module || item.Table_Name || 'GENERAL',
-        transactionUuid: item.transactionUuid || item.Record_ID || '',
-        userId: item.userId || 'unknown',
-        userEmail: item.userEmail || item.Modified_By || 'SYSTEM',
-        branchId: item.branchId || 'unknown',
-        branchName: item.branchName || 'Main',
-        device: item.device || item.Device_Info || 'Web browser',
-        beforeValues: item.beforeValues || item.Old_Value || '',
-        afterValues: item.afterValues || item.New_Value || ''
-      }));
-    } catch (e) {
-      console.error('Failed to get Audit Logs:', e);
-      return [];
-    }
+      const [modern, legacy] = await Promise.all([db.auditLogs.toArray(), db.Audit_Log.toArray()]);
+      const seen = new Set<string>();
+      return [...modern, ...legacy].map((item: any) => {
+        const id = String(item?.id || item?.Log_ID || '').trim();
+        if (!id) return null;
+        const timestamp = item.Modified_At || item.timestamp || '';
+        const changeType = normalizeAuditChangeType(item.Change_Type || item.action || item.status);
+        return {
+          ...item, id, timestamp, action: item.action || (changeType === 'ADD' ? 'CREATE' : changeType === 'UPDATE' ? 'EDIT' : changeType === 'DELETE' ? 'DELETE' : 'OTHER'),
+          Change_Type: changeType, module: item.module || item.Table_Name || 'GENERAL',
+          transactionUuid: item.transactionUuid || item.Record_ID || '', userId: item.userId || item.user_id || 'unknown',
+          userEmail: item.userEmail || item.Modified_By || 'غير متوفر', branchName: item.branchName || '',
+          device: item.device || item.Device_Info || 'Web browser', beforeValues: item.beforeValues || item.Old_Value || '',
+          afterValues: item.afterValues || item.New_Value || '', Table_Name: item.Table_Name || item.module || 'GENERAL',
+          Record_ID: item.Record_ID || item.transactionUuid || '', Column_Name: item.Column_Name || item.action || '',
+          Old_Value: item.Old_Value || item.beforeValues || '', New_Value: item.New_Value || item.afterValues || '',
+          Modified_By: item.Modified_By || item.userEmail || 'غير متوفر', Modified_At: timestamp,
+          tenantId: item.tenantId || item.tenant_id || item.Tenant_ID, branchId: item.branchId || item.branch_id || item.Branch_ID || ''
+        } as AdvancedAuditLogEntry;
+      }).filter((item: any): item is AdvancedAuditLogEntry => {
+        if (!item || item.tenantId !== session.tenantId || (session.branchId && item.branchId !== session.branchId)) return false;
+        if (seen.has(item.id)) return false; seen.add(item.id); return true;
+      }).sort((a, b) => {
+        const aTime = Date.parse(a.Modified_At || a.timestamp), bTime = Date.parse(b.Modified_At || b.timestamp);
+        return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
+      });
+    } catch (error) { console.error('Failed to read audit logs:', error); return []; }
   }
 };
