@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   removeUserPermissionOverride: vi.fn(),
   userFindFirst: vi.fn(),
   getUserEffectivePermissions: vi.fn(),
+  can: vi.fn(),
   invalidateTenantCache: vi.fn(),
   prisma: {
     isConnected: () => true,
@@ -58,7 +59,7 @@ vi.mock("../services/rbac/role.service.js", () => ({
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
-  AuthorizationService: { getUserEffectivePermissions: mocks.getUserEffectivePermissions }
+  AuthorizationService: { can: async () => true, getUserEffectivePermissions: mocks.getUserEffectivePermissions }
 }));
 
 import rbacRouter from "../routes/rbac.routes.js";

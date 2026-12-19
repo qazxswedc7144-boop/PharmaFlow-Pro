@@ -99,6 +99,7 @@ vi.mock("../database/prisma.js", () => ({
       await previous;
       try {
         return await cb({
+      $queryRawUnsafe: async () => [],
       branchUser: {
         deleteMany: mocks.branchUserDeleteMany,
         create: mocks.branchUserCreate
@@ -135,6 +136,11 @@ vi.mock("../database/prisma.js", () => ({
           role: state.targetMembershipRole,
           isActive: state.membershipActive.get(where?.userId) ?? state.targetMembershipActive
         }),
+        findUnique: async ({ where }: any) => ({
+          role: state.targetMembershipRole,
+          isActive: state.membershipActive.get(where?.tenantId_userId?.userId) ?? state.targetMembershipActive
+        }),
+        findMany: async () => [],
         count: async () => state.activeAdminsCount,
         updateMany: mocks.tenantUserUpdateMany
       },
@@ -142,6 +148,7 @@ vi.mock("../database/prisma.js", () => ({
         delete: vi.fn(async () => ({ id: "custom-role-1" }))
       },
       userPermissionOverride: {
+        findMany: async () => [],
         deleteMany: mocks.overrideDeleteMany
       }
         });

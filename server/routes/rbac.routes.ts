@@ -25,7 +25,12 @@ function sendGrantError(error: unknown, res: Response): boolean {
  res.status(error.statusCode).json({success:false,code:error.code,error:error.message,message:error.message,...(error.missingPermissions?{missingPermissions:error.missingPermissions}:{})});
  return true;
 }
-async function targetGuard(tx:any, actor:any, id:string, tenantId:string):Promise<string|null>{
+async function assertCanManageUserOverrides(actor:any, targetUserId:string, tenantId:string):Promise<void>{
+ if(actor?.userId===targetUserId)return;
+ const allowed=await AuthorizationService.can(actor,"users.permissions.override",{tenantId,branchId:actor?.branchId||null});
+ if(!allowed)throw new GrantCeilingError(403,"PERMISSION_DENIED","The actor cannot manage user permission overrides.");
+}
+async function targetGuard(tx:any, actor:any, id:string, tenantId:string, selfPermissionKeys?:string[], allowRecoveryKeys=false):Promise<string|null>{
  const user=await tx.user.findFirst({
   where:{id,tenantUsers:{some:{tenantId}}},
   select:{id:true,tenantUsers:{where:{tenantId},select:{role:true,isActive:true}}}
@@ -38,7 +43,12 @@ async function targetGuard(tx:any, actor:any, id:string, tenantId:string):Promis
  const targetBranch=typeof tx.branchUser?.findFirst === "function"
   ? await tx.branchUser.findFirst({where:{tenantId,userId:id,branch:{tenantId,isActive:true}},orderBy:{isDefault:"desc"},select:{branchId:true}})
   : null;
- await GrantCeilingService.assertActorCanManageTarget(actor,id,membership.role,tenantId,tx);
+ if(actor?.userId===id){
+  if(!selfPermissionKeys)throw new GrantCeilingError(403,"SELF_ESCALATION_FORBIDDEN","Self role and membership changes remain forbidden.");
+  await GrantCeilingService.assertActorCanManageSelfOperationalPermissions(actor,tenantId,selfPermissionKeys,tx,allowRecoveryKeys);
+ }else{
+  await GrantCeilingService.assertActorCanManageTarget(actor,id,membership.role,tenantId,tx);
+ }
  return targetBranch?.branchId||null;
 }
 async function effectiveInTx(tenantId:string,id:string,branchId:string|null,tx:any):Promise<Set<string>>{
@@ -314,24 +324,69 @@ router.put("/matrix/:roleId",requirePermission("users.roles.manage"),async(req,r
  * POST /api/rbac/users/:id/overrides
  * Set custom permission override
  */
-router.post("/users/:id/overrides",requirePermission("users.permissions.override"),async(req,res:Response)=>{
- try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params,{permissionKey,effect}=req.body;if(!id||!permissionKey||!["ALLOW","DENY"].includes(effect))return res.status(400).json({success:false,error:"بيانات الاستثناء غير صالحة"});const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));if(!keys.has(permissionKey))return res.status(400).json({success:false,error:"لا يمكن منح استثناء لصلاحية غير معتمدة أو خاصة بالمنصة"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحفظ استثناء الصلاحية"});
- const targetUser=await (prisma as any).user.findFirst({where:{id,tenantUsers:{some:{tenantId:t}}},select:{id:true}});
- if(!targetUser)return res.status(404).json({success:false,error:"المستخدم غير موجود أو غير نشط ضمن المؤسسة"});
- await prisma.$transaction(async(tx:any)=>{const branch=await targetGuard(tx,a.user,id,t);const before=await effectiveInTx(t,id,branch,tx);await RoleService.setUserPermissionOverride(t,id,permissionKey,effect,tx);const after=await effectiveInTx(t,id,branch,tx);await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);});
- PermissionService.invalidateUserCache(t,id);await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:`${id}:${permissionKey}`,after:{targetUserId:id,permissionKey,effect},ipAddress:req.ip||null});return res.json({success:true,message:"تم ضبط استثناء الصلاحية بنجاح"});
- }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,error:e.message});}
+router.post("/users/:id/overrides",async(req,res:Response)=>{
+ try{
+  const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;
+  if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});
+  const{id}=req.params,{permissionKey,effect}=req.body;
+  if(!id||!permissionKey||!["ALLOW","DENY"].includes(effect))return res.status(400).json({success:false,error:"بيانات الاستثناء غير صالحة"});
+  const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));
+  if(!keys.has(permissionKey)||permissionKey==="*"||permissionKey.startsWith("platform."))return res.status(400).json({success:false,error:"لا يمكن منح استثناء لصلاحية غير معتمدة أو خاصة بالمنصة"});
+  if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحفظ استثناء الصلاحية"});
+  await assertCanManageUserOverrides(a.user,id,t);
+  const isSelf=a.user?.userId===id;
+  const isRecoveryKey=["users.permissions.override","users.roles.manage"].includes(permissionKey);
+  await prisma.$transaction(async(tx:any)=>{
+   const branch=await targetGuard(tx,a.user,id,t,isSelf?[permissionKey]:undefined,isSelf&&isRecoveryKey);
+   const before=await effectiveInTx(t,id,branch,tx);
+   if(isSelf&&isRecoveryKey&&effect!=="DENY")throw new GrantCeilingError(403,"SELF_PERMISSION_KEY_FORBIDDEN","Recovery permissions cannot be self-granted through ALLOW/DENY.");
+   await RoleService.setUserPermissionOverride(t,id,permissionKey,effect,tx);
+   const after=await effectiveInTx(t,id,branch,tx);
+   if(isSelf){
+    await GrantCeilingService.assertLastActiveOwnerRecoveryPermissions(t,id,after,tx);
+    if(isRecoveryKey)throw new GrantCeilingError(403,"SELF_PERMISSION_KEY_FORBIDDEN","Recovery permissions are protected from self-editing.");
+    await recordRbacAuditLog({tenantId:t,branchId:branch,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:`${id}:${permissionKey}`,before:{effectivePermissions:[...before]},after:{effectivePermissions:[...after],permissionKey,effect},ipAddress:req.ip||null},tx);
+   }else{
+    await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);
+   }
+  },{isolationLevel:"Serializable"});
+  PermissionService.invalidateUserCache(t,id);
+  if(!isSelf)await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:`${id}:${permissionKey}`,after:{targetUserId:id,permissionKey,effect},ipAddress:req.ip||null});
+  return res.json({success:true,message:"تم ضبط استثناء الصلاحية بنجاح"});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,code:e.code||e.message,error:e.message});}
 });
 
 /**
  * DELETE /api/rbac/users/:id/overrides/:permissionKey
  * Remove permission override
  */
-router.delete("/users/:id/overrides/:permissionKey",requirePermission("users.permissions.override"),async(req,res:Response)=>{
- try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id,permissionKey}=req.params;if(!id||!permissionKey)return res.status(400).json({success:false,error:"المعطيات غير مكتملة"});const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));if(!keys.has(permissionKey))return res.status(400).json({success:false,error:"لا يمكن حذف استثناء لصلاحية غير معتمدة أو خاصة بالمنصة"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحذف استثناء الصلاحية"});
- await prisma.$transaction(async(tx:any)=>{const branch=await targetGuard(tx,a.user,id,t);const before=await effectiveInTx(t,id,branch,tx);await RoleService.removeUserPermissionOverride(t,id,permissionKey,tx);const after=await effectiveInTx(t,id,branch,tx);await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);});
- PermissionService.invalidateUserCache(t,id);return res.json({success:true,message:"تم إلغاء الاستثناء واستعادة الصلاحية الافتراضية للدور"});
- }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,error:e.message});}
+router.delete("/users/:id/overrides/:permissionKey",async(req,res:Response)=>{
+ try{
+  const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;
+  if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});
+  const{id,permissionKey}=req.params;
+  if(!id||!permissionKey)return res.status(400).json({success:false,error:"المعطيات غير مكتملة"});
+  const keys=new Set(PermissionService.getTenantPermissions().map(({key})=>key));
+  if(!keys.has(permissionKey)||permissionKey==="*"||permissionKey.startsWith("platform."))return res.status(400).json({success:false,error:"لا يمكن حذف استثناء لصلاحية غير معتمدة أو خاصة بالمنصة"});
+  if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لحذف استثناء الصلاحية"});
+  await assertCanManageUserOverrides(a.user,id,t);
+  const isSelf=a.user?.userId===id;
+  const isRecoveryKey=["users.permissions.override","users.roles.manage"].includes(permissionKey);
+  await prisma.$transaction(async(tx:any)=>{
+   const branch=await targetGuard(tx,a.user,id,t,isSelf?[permissionKey]:undefined,isSelf&&isRecoveryKey);
+   const before=await effectiveInTx(t,id,branch,tx);
+   await RoleService.removeUserPermissionOverride(t,id,permissionKey,tx);
+   const after=await effectiveInTx(t,id,branch,tx);
+   if(isSelf){
+    await GrantCeilingService.assertLastActiveOwnerRecoveryPermissions(t,id,after,tx);
+    await recordRbacAuditLog({tenantId:t,branchId:branch,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:`${id}:${permissionKey}`,before:{effectivePermissions:[...before]},after:{effectivePermissions:[...after],removedOverride:permissionKey},ipAddress:req.ip||null},tx);
+   }else{
+    await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);
+   }
+  },{isolationLevel:"Serializable"});
+  PermissionService.invalidateUserCache(t,id);
+  return res.json({success:true,message:"تم إلغاء الاستثناء واستعادة الصلاحية الافتراضية للدور"});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,code:e.code||e.message,error:e.message});}
 });
 
 /**
@@ -342,11 +397,35 @@ router.delete("/users/:id/overrides/:permissionKey",requirePermission("users.per
  * POST /api/rbac/users/:id/restore-defaults
  * Remove all individual permission overrides for a user, restoring role defaults.
  */
-router.post("/users/:id/restore-defaults",requirePermission("users.permissions.override"),async(req,res:Response)=>{
- try{const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});const{id}=req.params;if(!id)return res.status(400).json({success:false,error:"معرف المستخدم مطلوب"});if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لاستعادة الصلاحيات"});const valid=PermissionService.getTenantPermissions().map(({key})=>key);
- await prisma.$transaction(async(tx:any)=>{const branch=await targetGuard(tx,a.user,id,t);const before=await effectiveInTx(t,id,branch,tx);if(!tx.userPermissionOverride?.deleteMany)throw new Error("OVERRIDE_PERSISTENCE_UNAVAILABLE");await tx.userPermissionOverride.deleteMany({where:{tenantId:t,userId:id,permission:{key:{in:valid}}}});const after=await effectiveInTx(t,id,branch,tx);await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);});
- PermissionService.invalidateUserCache(t,id);await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:id,after:{restoredRoleDefaults:true},ipAddress:req.ip||null});return res.json({success:true,message:"تمت إزالة جميع الاستثناءات الفردية واستعادة الصلاحيات الافتراضية للمستخدم"});
- }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,error:e.message});}
+router.post("/users/:id/restore-defaults",async(req,res:Response)=>{
+ try{
+  const a=req as AuthenticatedRequest,t=(a.user?.tenantId||(req as any).tenantId) as string|undefined;
+  if(!t)return res.status(403).json({success:false,error:"سياق المؤسسة غير متوفر"});
+  const{id}=req.params;
+  if(!id)return res.status(400).json({success:false,error:"معرف المستخدم مطلوب"});
+  if(!hasReadyDatabase())return res.status(503).json({success:false,error:"قاعدة البيانات غير متاحة لاستعادة الصلاحيات"});
+  await assertCanManageUserOverrides(a.user,id,t);
+  const isSelf=a.user?.userId===id;
+  await prisma.$transaction(async(tx:any)=>{
+   const currentOverrides=await RoleService.getUserPermissionOverrides(t,id,tx);
+   const selfKeys=currentOverrides.map((item:any)=>item.permissionKey).filter(Boolean);
+   const branch=await targetGuard(tx,a.user,id,t,isSelf?selfKeys:undefined,isSelf);
+   const before=await effectiveInTx(t,id,branch,tx);
+   const valid=PermissionService.getTenantPermissions().map(({key})=>key);
+   if(!tx.userPermissionOverride?.deleteMany)throw new Error("OVERRIDE_PERSISTENCE_UNAVAILABLE");
+   await tx.userPermissionOverride.deleteMany({where:{tenantId:t,userId:id,permission:{key:{in:valid}}}});
+   const after=await effectiveInTx(t,id,branch,tx);
+   if(isSelf){
+    await GrantCeilingService.assertLastActiveOwnerRecoveryPermissions(t,id,after,tx);
+    await recordRbacAuditLog({tenantId:t,branchId:branch,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:id,before:{effectivePermissions:[...before],overrideKeys:selfKeys},after:{effectivePermissions:[...after],restoredRoleDefaults:true},ipAddress:req.ip||null},tx);
+   }else{
+    await GrantCeilingService.assertNoPrivilegeGainAboveActor(a.user as any,id,t,before,after,a.user?.branchId||null,tx);
+   }
+  },{isolationLevel:"Serializable"});
+  PermissionService.invalidateUserCache(t,id);
+  if(!isSelf)await recordRbacAuditLog({tenantId:t,branchId:a.user?.branchId||null,userId:a.user?.userId||null,action:"UPDATE",entity:"UserPermissionOverride",entityId:id,after:{restoredRoleDefaults:true},ipAddress:req.ip||null});
+  return res.json({success:true,message:"تمت إزالة جميع الاستثناءات الفردية واستعادة الصلاحيات الافتراضية للمستخدم"});
+ }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,code:e.code||e.message,error:e.message});}
 });
 
 router.get("/users/:id/permission-breakdown", requirePermission("users.roles.manage"), async (req, res: Response) => {

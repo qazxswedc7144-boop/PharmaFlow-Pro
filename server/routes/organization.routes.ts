@@ -930,21 +930,26 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     const statusChanged = currentActive !== isActive;
     const currentBranchIds = (target.branchUsers || []).map((item: any) => item.branchId);
     const branchChanged = currentBranchId !== branchId || currentBranchIds.length !== 1;
+    const userContext = authReq.user as any;
+    const isSelfTarget = userContext?.userId === id;
+    if (isSelfTarget && (profileChanged || statusChanged || branchChanged || roleChanged)) {
+      throw new GrantCeilingError(403, "SELF_ESCALATION_FORBIDDEN", "Self-service permission changes cannot modify profile, status, branch, or role.");
+    }
     const permissionChecks: string[] = [];
     if (profileChanged) permissionChecks.push("users.update");
     if (statusChanged) permissionChecks.push(isActive ? "users.update" : "users.delete");
     if (branchChanged) permissionChecks.push("users.branch.assign");
     if (roleChanged) permissionChecks.push("users.roles.manage");
     if (overrideChanged) permissionChecks.push("users.permissions.override");
-    const userContext = authReq.user as any;
     const actorRole = String(userContext?.role || "").toUpperCase();
     const isTenantWide = ELEVATED_TENANT_ROLES.has(actorRole) || actorRole === "PLATFORM_OWNER";
     const actorBranchId = typeof userContext?.branchId === "string" && userContext.branchId.trim() ? userContext.branchId.trim() : null;
-    if (!isTenantWide && (!actorBranchId || branchId !== actorBranchId)) {
+    if (!isTenantWide && !isSelfTarget && (!actorBranchId || branchId !== actorBranchId)) {
       const allowed = await AuthorizationService.can(userContext, "users.branch.assign", { tenantId, branchId });
       if (!allowed) return res.status(403).json({ success: false, error: "BRANCH_ACCESS_DENIED", requiredPermission: "users.branch.assign", message: "لا تملك صلاحية نقل أو إدارة موظف ضمن فرع آخر." });
     }
     for (const permission of permissionChecks) {
+      if (isSelfTarget && permission === "users.permissions.override") continue;
       const scopeBranchId = permission === "users.branch.assign" ? branchId : (userContext?.branchId || null);
       if (!(await AuthorizationService.can(userContext, permission, { tenantId, branchId: scopeBranchId }))) {
         return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission: permission, message: "لا تملك الصلاحية اللازمة لتعديل أحد حقول الموظف." });
@@ -961,14 +966,66 @@ router.put("/users/:id/manage", async (req, res: Response) => {
       if (unsafeRole) return res.status(400).json({ success: false, error: "لا يمكن إسناد دور يحتوي على صلاحيات المنصة أو صلاحيات الطوارئ إلى موظف مؤسسة" });
       if (selectedRoles.filter((role) => role?.isSystemRole).length !== 1) return res.status(400).json({ success: false, error: "يجب اختيار دور نظامي أساسي واحد فقط مع أي أدوار إضافية" });
     }
-    await (prisma as any).$transaction(async (tx: any) => {
+    const auditWrittenInTransaction = await (prisma as any).$transaction(async (tx: any) => {
       const currentMembership = await tx.tenantUser.findFirst({ where: { tenantId, userId: id }, select: { role: true, isActive: true } });
-      if (!currentMembership) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
-      await assertActorCanManageTargetInTransaction(userContext, id, currentMembership.role, tenantId, tx);
-      const addingSelfAllow = overrideChanged && [...desiredOverrides.entries()].some(([key, effect]) =>
-        effect === "ALLOW" && currentOverrideMap.get(key) !== "ALLOW");
-      if (userContext?.userId === id && (roleChanged || addingSelfAllow)) {
-        await GrantCeilingService.assertActorCanManageTarget(userContext, id, currentMembership.role, tenantId, tx);
+      if (!currentMembership || currentMembership.isActive !== true) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
+      if (!isSelfTarget) await assertActorCanManageTargetInTransaction(userContext, id, currentMembership.role, tenantId, tx);
+      else if (overrideChanged) {
+        const liveRoleIds = (await RoleService.getUserRoles(tenantId, id, tx)).map((binding) => binding.roleId).sort();
+        if (liveRoleIds.length !== desiredRoleIds.length || liveRoleIds.some((roleId, index) => roleId !== desiredRoleIds[index])) {
+          throw new GrantCeilingError(403, "SELF_ESCALATION_FORBIDDEN", "Self role changes are always forbidden.");
+        }
+        const liveBranch = await tx.branchUser.findFirst({
+          where: { tenantId, userId: id, branch: { tenantId, isActive: true } },
+          orderBy: { isDefault: "desc" }, select: { branchId: true }
+        });
+        if ((liveBranch?.branchId || null) !== branchId) {
+          throw new GrantCeilingError(403, "SELF_ESCALATION_FORBIDDEN", "Self branch changes are always forbidden.");
+        }
+        await GrantCeilingService.assertActorCanManageSelfOperationalPermissions(userContext, tenantId, [], tx);
+        const selfBeforePermissions = await targetEffectivePermissions(tenantId, id, liveBranch?.branchId || null, tx);
+        const requestedSelfKeys: string[] = [];
+        for (const [permissionKey, effect] of desiredOverrides) {
+          const desiredAllowed = effect === "ALLOW";
+          if (!GrantCeilingService.isOwnerSelfOperationalPermissionAllowed(permissionKey)) {
+            if (desiredAllowed !== selfBeforePermissions.has(permissionKey)) {
+              if (["users.permissions.override", "users.roles.manage"].includes(permissionKey) && !desiredAllowed) {
+                const simulatedAfter = new Set(selfBeforePermissions);
+                simulatedAfter.delete(permissionKey);
+                await GrantCeilingService.assertLastActiveOwnerRecoveryPermissions(tenantId, id, simulatedAfter, tx);
+              }
+              throw new GrantCeilingError(403, "SELF_PERMISSION_KEY_FORBIDDEN", "Sensitive and administrative permissions cannot be changed through self-service.", [permissionKey]);
+            }
+            continue;
+          }
+          if (desiredAllowed !== selfBeforePermissions.has(permissionKey)) requestedSelfKeys.push(permissionKey);
+        }
+        await GrantCeilingService.assertActorCanManageSelfOperationalPermissions(userContext, tenantId, requestedSelfKeys, tx);
+        for (const permissionKey of requestedSelfKeys) {
+          const effect = desiredOverrides.get(permissionKey)!;
+          const permission = await tx.permission.upsert({
+            where: { key: permissionKey },
+            create: { key: permissionKey, module: permissionKey.split(".")[0] || "general", action: permissionKey.split(".")[2] || "custom" },
+            update: {}
+          });
+          await tx.userPermissionOverride.upsert({
+            where: { userId_permissionId_tenantId: { userId: id, permissionId: permission.id, tenantId } },
+            create: { tenantId, userId: id, permissionId: permission.id, effect },
+            update: { effect }
+          });
+        }
+        if (requestedSelfKeys.length > 0) {
+          const selfAfterPermissions = await targetEffectivePermissions(tenantId, id, liveBranch?.branchId || null, tx);
+          await GrantCeilingService.assertLastActiveOwnerRecoveryPermissions(tenantId, id, selfAfterPermissions, tx);
+          await recordRbacAuditLog({
+            tenantId, branchId: liveBranch?.branchId || null, userId: userContext.userId, action: "UPDATE",
+            entity: "UserPermissionOverride", entityId: id,
+            before: { effectivePermissions: [...selfBeforePermissions] },
+            after: { effectivePermissions: [...selfAfterPermissions], changedKeys: requestedSelfKeys },
+            ipAddress: req.ip || null
+          }, tx);
+        }
+        return true;
       }
       const branchAssignment = typeof tx.branchUser?.findFirst === "function"
         ? await tx.branchUser.findFirst({
@@ -977,7 +1034,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
           })
         : null;
       const targetBranchId = branchAssignment?.branchId || currentBranchId || null;
-      const beforePermissions = roleChanged || overrideChanged ? await targetEffectivePermissions(tenantId, id, targetBranchId, tx) : null;
+      const beforePermissions = !isSelfTarget && (roleChanged || overrideChanged) ? await targetEffectivePermissions(tenantId, id, targetBranchId, tx) : null;
       const currentRole = String(currentMembership.role || "").toUpperCase();
       const desiredOwner = roleChanged && selectedRoles.some((role: any) => String(role?.name || "").toUpperCase() === "OWNER");
       if (roleChanged) {
@@ -1001,7 +1058,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
         await tx.branchUser.create({ data: { tenantId, branchId, userId: id, isDefault: true } });
       }
       if (roleChanged || branchChanged) await RoleService.assignUserRoles(tenantId, id, desiredRoleIds, branchId, tx);
-      if (overrideChanged) {
+      if (overrideChanged && !isSelfTarget) {
         const validKeys = [...tenantPermissionKeys];
         if (validKeys.length) await tx.userPermissionOverride.deleteMany({ where: { tenantId, userId: id, permission: { key: { in: validKeys } } } });
         for (const [permissionKey, effect] of desiredOverrides) {
@@ -1026,9 +1083,10 @@ router.put("/users/:id/manage", async (req, res: Response) => {
         tenantId, branchId, userId: authReq.user?.userId || null, action: "UPDATE",
         entity: "UserCashboxAssignment", entityId: id, after: { cashboxId: cleanCashboxId }, ipAddress: req.ip || null
       });
+      return false;
     }, { isolationLevel: "Serializable" });
     PermissionService.invalidateUserCache(tenantId, id);
-    await recordRbacAuditLog({
+    if (!isSelfTarget && !auditWrittenInTransaction) await recordRbacAuditLog({
       tenantId, branchId, userId: authReq.user?.userId || null, action: "UPDATE", entity: "User", entityId: id,
       after: { username, isActive, branchId, roleIds: desiredRoleIds, overridesCount: desiredOverrides.size, ...(cleanCashboxId ? { cashboxId: cleanCashboxId } : {}) },
       ipAddress: req.ip || null
