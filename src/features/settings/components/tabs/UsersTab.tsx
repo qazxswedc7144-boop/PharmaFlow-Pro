@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users, UserPlus, Edit3, Trash2, X, Eye, EyeOff,
-  ArrowRight, Shield, KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
+  KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
 } from 'lucide-react';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { useLiveQuery } from 'dexie-react-hooks';
