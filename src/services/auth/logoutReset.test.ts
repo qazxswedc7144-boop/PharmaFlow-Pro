@@ -131,6 +131,28 @@ describe('TokenProvider logout reset', () => {
     expect(TokenProvider.isAuthenticated()).toBe(false);
   });
 
+  it('keeps authentication enabled when localStorage reads throw', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => { throw new Error('storage blocked'); },
+      setItem: () => { throw new Error('storage blocked'); },
+      removeItem: () => { throw new Error('storage blocked'); }
+    });
+    expect(() => TokenProvider.isAuthEnabled()).not.toThrow();
+    expect(TokenProvider.isAuthEnabled()).toBe(true);
+  });
+
+  it('coalesces concurrent logout calls into one server revocation request', async () => {
+    TokenProvider.setSession({ id: 'manager-2', role: 'OWNER' } as any, 'access', 'refresh');
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({}) } as Response);
+    await Promise.all([
+      TokenProvider.logout(),
+      TokenProvider.logout()
+    ]);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(TokenProvider.isAuthenticated()).toBe(false);
+  });
+
   it('remains logged out when persisted storage is unavailable or throws', () => {
     TokenProvider.setSession({ id: 'employee-2', role: 'CASHIER' } as any, 'access', 'refresh');
     vi.stubGlobal('localStorage', {
