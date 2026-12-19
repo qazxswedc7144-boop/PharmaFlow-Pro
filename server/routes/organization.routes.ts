@@ -256,7 +256,7 @@ async function targetEffectivePermissions(tenantId: string, userId: string, bran
 
 async function assertActorCanManageTargetInTransaction(actor: any, targetUserId: string, targetRole: string | null | undefined, tenantId: string, tx: any): Promise<void> {
   const role = String(targetRole || "").toUpperCase();
-  if (actor?.userId === targetUserId || role === "OWNER") {
+  if (role === "OWNER") {
     await GrantCeilingService.assertActorCanManageTarget(actor, targetUserId, targetRole, tenantId, tx);
   }
 }
@@ -936,13 +936,6 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     if (branchChanged) permissionChecks.push("users.branch.assign");
     if (roleChanged) permissionChecks.push("users.roles.manage");
     if (overrideChanged) permissionChecks.push("users.permissions.override");
-    if (authReq.user?.userId === id) {
-      const addingSelfAllow = overrideChanged && [...desiredOverrides.entries()].some(([key, effect]) =>
-        effect === "ALLOW" && currentOverrideMap.get(key) !== "ALLOW");
-      if (roleChanged || addingSelfAllow) return res.status(403).json({
-        success: false, error: "SELF_ESCALATION_FORBIDDEN", message: "لا يسمح للمستخدم بتعديل أدواره أو منح نفسه صلاحيات إضافية."
-      });
-    }
     const userContext = authReq.user as any;
     const actorRole = String(userContext?.role || "").toUpperCase();
     const isTenantWide = ELEVATED_TENANT_ROLES.has(actorRole) || actorRole === "PLATFORM_OWNER";
@@ -972,6 +965,11 @@ router.put("/users/:id/manage", async (req, res: Response) => {
       const currentMembership = await tx.tenantUser.findFirst({ where: { tenantId, userId: id }, select: { role: true, isActive: true } });
       if (!currentMembership) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
       await assertActorCanManageTargetInTransaction(userContext, id, currentMembership.role, tenantId, tx);
+      const addingSelfAllow = overrideChanged && [...desiredOverrides.entries()].some(([key, effect]) =>
+        effect === "ALLOW" && currentOverrideMap.get(key) !== "ALLOW");
+      if (userContext?.userId === id && (roleChanged || addingSelfAllow)) {
+        await GrantCeilingService.assertActorCanManageTarget(userContext, id, currentMembership.role, tenantId, tx);
+      }
       const branchAssignment = typeof tx.branchUser?.findFirst === "function"
         ? await tx.branchUser.findFirst({
             where: { tenantId, userId: id, branch: { tenantId, isActive: true } },
@@ -1174,6 +1172,9 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
       if (!membership || membership.isActive !== true) throw new Error("EMPLOYEE_MEMBERSHIP_NOT_FOUND");
       if (!branch) throw new Error("INVALID_BRANCH_SCOPE");
       await assertActorCanManageTargetInTransaction(authReq.user as any, id, membership.role, tenantId, tx);
+      if (authReq.user?.userId === id) {
+        await GrantCeilingService.assertActorCanManageTarget(authReq.user as any, id, membership.role, tenantId, tx);
+      }
       const targetBranchAssignment = typeof tx.branchUser?.findFirst === "function"
         ? await tx.branchUser.findFirst({
             where: { tenantId, userId: id, branch: { tenantId, isActive: true } },
