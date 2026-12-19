@@ -4,6 +4,9 @@ import { User, AuthSession, AuthHeaders, TenantAuthContext } from '@/types/auth.
 
 export class TokenProvider {
   private static refreshPromise: Promise<string> | null = null;
+  private static refreshAbortController: AbortController | null = null;
+  private static sessionEpoch = 0;
+  private static logoutPromise: Promise<void> | null = null;
 
   /**
    * Retrieves active access token from the canonical authStore (with storage fallback)
@@ -250,6 +253,10 @@ export class TokenProvider {
     }
 
     if (user && accessToken) {
+      // A newly established session invalidates every refresh request started by an older session.
+      this.sessionEpoch += 1;
+      this.refreshAbortController?.abort();
+      this.refreshAbortController = null;
       useAuthStore.getState().login(user, accessToken, tenantContext, refreshToken);
       this.syncLegacyStorageKeys(user, accessToken, refreshToken);
     } else {
@@ -262,38 +269,43 @@ export class TokenProvider {
    * Coalesces concurrent 401s into a single refresh HTTP request
    */
   public static async refreshAccessToken(): Promise<string> {
-    if (this.refreshPromise) {
-      return this.refreshPromise;
+    if (this.refreshPromise) return this.refreshPromise;
+
+    const requestEpoch = this.sessionEpoch;
+    const currentRefresh = this.getRefreshToken();
+    if (!currentRefresh) {
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (isOffline) return this.getAccessToken() || '';
+      await this.logout({ revokeOnServer: false });
+      throw new Error('NO_REFRESH_TOKEN');
     }
 
-    this.refreshPromise = (async () => {
-      const currentRefresh = this.getRefreshToken();
-      if (!currentRefresh) {
-        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-        if (isOffline) {
-          return this.getAccessToken() || '';
-        }
-        await this.logout({ revokeOnServer: false });
-        throw new Error('NO_REFRESH_TOKEN');
-      }
+    const controller = new AbortController();
+    this.refreshAbortController = controller;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let request: Promise<string>;
 
+    request = (async () => {
       try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 10000);
-
+        timeoutId = setTimeout(() => controller.abort(), 10000);
+        const session = this.getCurrentSession();
         const response = await fetch('/api/auth/refresh', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(this.getCurrentSession().tenantId ? { 'X-Tenant-ID': this.getCurrentSession().tenantId! } : {}),
-            ...(this.getCurrentSession().branchId ? { 'X-Branch-ID': this.getCurrentSession().branchId! } : {})
+            ...(session.tenantId ? { 'X-Tenant-ID': session.tenantId } : {}),
+            ...(session.branchId ? { 'X-Branch-ID': session.branchId } : {})
           },
           body: JSON.stringify({ refreshToken: currentRefresh }),
           signal: controller.signal
         });
-        clearTimeout(timeoutId);
 
         const data = (await response.json().catch(() => ({}))) || {};
+        // Never allow a late refresh response to resurrect a logged-out or replaced session.
+        if (requestEpoch !== this.sessionEpoch || controller.signal.aborted) {
+          throw new Error('STALE_REFRESH_RESPONSE');
+        }
+
         const newAccess = data.accessToken || data.token;
         const newRefresh = data.refreshToken || currentRefresh;
         const newUser = data.user || useAuthStore.getState().user;
@@ -302,16 +314,25 @@ export class TokenProvider {
           throw new Error('INVALID_REFRESH_PAYLOAD');
         }
 
+        if (requestEpoch !== this.sessionEpoch || controller.signal.aborted) {
+          throw new Error('STALE_REFRESH_RESPONSE');
+        }
+
+        this.refreshAbortController = null;
         this.setSession(newUser, newAccess, newRefresh);
         return newAccess;
       } catch (err: any) {
+        if (requestEpoch !== this.sessionEpoch || err?.message === 'STALE_REFRESH_RESPONSE') {
+          throw new Error('STALE_REFRESH_RESPONSE');
+        }
+
         const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-        const isNetworkErr = err.name === 'AbortError' ||
-          err.message?.includes('Network Error') || 
-          err.message?.includes('Failed to fetch');
+        const isNetworkErr = err?.name === 'AbortError' ||
+          err?.message?.includes('Network Error') ||
+          err?.message?.includes('Failed to fetch');
 
         if (isOffline || isNetworkErr) {
-          console.warn('📶 [TokenProvider] Network unavailable during refresh. Preserving offline session.');
+          console.warn('[TokenProvider] Network unavailable during refresh. Preserving the current session.');
           return this.getAccessToken() || '';
         }
 
@@ -319,15 +340,18 @@ export class TokenProvider {
           observabilityService.recordError(err, { feature: 'AUTH' }, 'AUTH', 'WARNING').catch(() => {});
         });
 
-        console.error('🔒 [TokenProvider] Refresh token rejected by server:', err.message || err);
+        console.error('[TokenProvider] Refresh token rejected by server:', err?.message || err);
         await this.logout({ revokeOnServer: false });
         throw new Error('AUTH_EXPIRED');
       } finally {
-        this.refreshPromise = null;
+        if (timeoutId !== undefined) clearTimeout(timeoutId);
+        if (this.refreshAbortController === controller) this.refreshAbortController = null;
+        if (this.refreshPromise === request) this.refreshPromise = null;
       }
     })();
 
-    return this.refreshPromise;
+    this.refreshPromise = request;
+    return request;
   }
 
   /**
@@ -335,37 +359,70 @@ export class TokenProvider {
    * Terminates active server session if online, clears authStore & token storage.
    * DOES NOT clear or delete local Dexie business data (Invoices, Customers, Stock).
    */
-  public static async logout(options?: { revokeOnServer?: boolean }): Promise<void> {
+  public static logout(options?: { revokeOnServer?: boolean }): Promise<void> {
+    if (this.logoutPromise) return this.logoutPromise;
+
     const revokeOnServer = options?.revokeOnServer !== false;
     const currentRefresh = this.getRefreshToken();
 
-    if (revokeOnServer && currentRefresh && typeof navigator !== 'undefined' && navigator.onLine) {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...this.getAuthHeaders()
-          },
-          body: JSON.stringify({ refreshToken: currentRefresh }),
-          signal: controller.signal
-        }).catch(() => {});
-        clearTimeout(timeoutId);
-      } catch {
-        // Safe ignore
-      }
-    }
-
+    // Clear local authority immediately; server revocation is best-effort and must not delay logout.
     this.clearSession();
+
+    this.logoutPromise = (async () => {
+      if (revokeOnServer && currentRefresh && typeof navigator !== 'undefined' && navigator.onLine) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 5000);
+          try {
+            await fetch('/api/auth/logout', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...this.getAuthHeaders()
+              },
+              body: JSON.stringify({ refreshToken: currentRefresh }),
+              signal: controller.signal
+            }).catch(() => {});
+          } finally {
+            clearTimeout(timeoutId);
+          }
+        } catch {
+          // Local logout remains authoritative if the server cannot be reached.
+        }
+      }
+    })().finally(() => {
+      this.logoutPromise = null;
+    });
+
+    return this.logoutPromise;
   }
 
   /**
-   * Clears in-memory and persisted tokens and session state
+   * Clears in-memory and persisted auth state only.
+   * Business data in Dexie / IndexedDB is intentionally never touched.
    */
   public static clearSession(): void {
-    useAuthStore.getState().logout();
+    this.sessionEpoch += 1;
+    this.refreshAbortController?.abort();
+    this.refreshAbortController = null;
+    this.refreshPromise = null;
+
+    try {
+      useAuthStore.getState().logout();
+    } catch (error) {
+      console.warn('[TokenProvider] Auth store logout encountered a storage error:', error);
+    }
+
     this.syncLegacyStorageKeys(null, null, null);
+
+    // Zustand persist writes this key during logout; remove it explicitly afterwards.
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('pharma-auth-storage');
+      }
+    } catch (error) {
+      console.warn('[TokenProvider] Could not remove persisted auth storage:', error);
+    }
   }
+
 }
