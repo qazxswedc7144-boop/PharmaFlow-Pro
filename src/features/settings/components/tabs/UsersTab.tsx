@@ -361,6 +361,52 @@ export async function savePermissionsWithFeedback(
   }
 }
 
+
+export const USERS_TAB_LOCAL_SYNC_WARNING =
+  'تم تحديث البيانات على الخادم، لكن تعذر تحديث النسخة المحلية — يرجى إعادة تحميل الصفحة.';
+
+export async function saveServerThenLocal(
+  updateServer: () => Promise<unknown>,
+  updateLocal: () => Promise<unknown>,
+  onLocalFailure: (error: unknown, message: string) => void
+): Promise<boolean> {
+  await updateServer();
+  try {
+    await updateLocal();
+    return true;
+  } catch (error) {
+    onLocalFailure(error, USERS_TAB_LOCAL_SYNC_WARNING);
+    return false;
+  }
+}
+
+export async function persistEditedUserLocally(
+  database: any,
+  userId: string,
+  getSession: () => any,
+  update: Record<string, unknown>,
+  requestedCashboxId?: string
+): Promise<void> {
+  await database.transaction('rw', database.users, database.cashboxes, async () => {
+    const activeSession = getSession();
+    if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
+    const persistedUser = await database.users.get(userId);
+    if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
+      throw new Error('رفض التعديل: المستخدم لا يتبع المؤسسة النشطة.');
+    }
+    if (requestedCashboxId) {
+      const assignedCashbox = await database.cashboxes.get(requestedCashboxId);
+      if (assignedCashbox && assignedCashbox.tenantId !== activeSession.tenantId) {
+        throw new Error('رفض التعديل: الصندوق المحدد لا يتبع المؤسسة النشطة.');
+      }
+    }
+    await database.users.update(userId, {
+      ...update,
+      tenantId: persistedUser.tenantId
+    });
+  });
+}
+
 interface UsersTabProps {
   onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null, internalUserName?: string | null) => void;
   onCashReportActionsChange?: (actions: CashReportHeaderActions | null) => void;
@@ -833,58 +879,72 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
       const resolvedBranchName = chosenBranch?.name || formData.branch || 'الفرع الرئيسي';
 
       if (editingUser) {
-        if (formData.password && formData.password.length < 6) {
+        const trimmedPassword = formData.password.trim();
+        if (trimmedPassword && trimmedPassword.length < 6) {
           throw new Error('كلمة المرور الجديدة يجب ألا تقل عن 6 أحرف.');
         }
+        // Web Crypto must finish before Dexie opens its transaction.
+        const updatedPasswordHash = trimmedPassword
+          ? await hashLocalPassword(formData.password)
+          : undefined;
+        const requestedCashboxId = shouldShowCashboxField(formData.role)
+          ? (formData.cashboxId || defaultCashboxId)
+          : editingUser.cashboxId;
 
-        if (hasServerAuth && resolvedBranchId) {
-          const roleId = mapLocalRoleToSystemRoleId(formData.role, editingUser.serverRole);
-          await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/manage`, {
-            username: formData.username.trim(),
-            isActive: formData.status === 'active',
-            roleIds: [roleId],
-            branchId: resolvedBranchId,
-            cashboxId: formData.cashboxId || defaultCashboxId
-          }, { timeoutMs: 30000, retries: 0 });
-          if (formData.password.trim()) {
-            await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/password`, {
-              newPassword: formData.password
-            });
+        const updateServer = async () => {
+          if (hasServerAuth && resolvedBranchId) {
+            const roleId = mapLocalRoleToSystemRoleId(formData.role, editingUser.serverRole);
+            await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/manage`, {
+              username: formData.username.trim(),
+              isActive: formData.status === 'active',
+              roleIds: [roleId],
+              branchId: resolvedBranchId,
+              cashboxId: formData.cashboxId || defaultCashboxId
+            }, { timeoutMs: 30000, retries: 0 });
+            if (trimmedPassword) {
+              await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/password`, {
+                newPassword: formData.password
+              });
+            }
           }
-        }
+        };
 
-        // Re-read ownership inside the write transaction to prevent stale-session races.
-        await db.transaction('rw', db.users, db.cashboxes, async () => {
-          const activeSession = getAuthorizedTenantSession();
-          if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
-          const persistedUser = await db.users.get(editingUser.id);
-          if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
-            throw new Error('رفض التعديل: المستخدم لا يتبع المؤسسة النشطة.');
-          }
-          const requestedCashboxId = shouldShowCashboxField(formData.role)
-            ? (formData.cashboxId || defaultCashboxId)
-            : persistedUser.cashboxId;
-          const assignedCashbox = requestedCashboxId
-            ? await db.cashboxes.get(requestedCashboxId)
-            : undefined;
-          if (assignedCashbox && assignedCashbox.tenantId !== activeSession.tenantId) {
-            throw new Error('رفض التعديل: الصندوق المحدد لا يتبع المؤسسة النشطة.');
-          }
-
-          // Persist only a salted PBKDF2 hash; never store plaintext credentials.
-          await db.users.update(editingUser.id, {
+        const updateLocal = () => persistEditedUserLocally(
+          db,
+          editingUser.id,
+          () => getAuthorizedTenantSession(),
+          {
             name: formData.name,
             role: formData.role,
-            branchId: resolvedBranchId || persistedUser.branchId,
+            branchId: resolvedBranchId || editingUser.branchId,
             branch: resolvedBranchName,
             status: formData.status,
             cashboxId: requestedCashboxId,
-            tenantId: persistedUser.tenantId,
-            ...(formData.password ? { passwordHash: await hashLocalPassword(formData.password), password: undefined } : {})
-          });
-        });
+            ...(updatedPasswordHash ? { passwordHash: updatedPasswordHash, password: undefined } : {})
+          },
+          requestedCashboxId
+        );
+
+        if (hasServerAuth && resolvedBranchId) {
+          const localSaved = await saveServerThenLocal(
+            updateServer,
+            updateLocal,
+            (_error, message) => {
+              window.dispatchEvent(new CustomEvent('SYNC_WAKEUP'));
+              useUIStore.getState().addToast(message, 'warning');
+            }
+          );
+          if (!localSaved) {
+            setFormData((current) => ({ ...current, password: '' }));
+            setIsModalOpen(false);
+            return;
+          }
+        } else {
+          await updateServer();
+          await updateLocal();
+        }
         useUIStore.getState().addToast(
-          formData.password
+          trimmedPassword
             ? 'تم تحديث بيانات المستخدم وكلمة المرور بنجاح.'
             : 'تم تحديث بيانات المستخدم بنجاح.',
           'success'
