@@ -129,7 +129,8 @@ vi.mock("../database/prisma.js", () => ({
           role: where?.id === state.actor.userId ? state.actor.role : state.targetMembershipRole,
           isActive: state.membershipActive.get(where?.id) ?? true
         }),
-        updateMany: vi.fn(async () => ({ count: 1 }))
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        update: mocks.userUpdate
       },
       tenantUser: {
         findFirst: async ({ where }: any) => ({
@@ -150,7 +151,10 @@ vi.mock("../database/prisma.js", () => ({
       userPermissionOverride: {
         findMany: async () => [],
         deleteMany: mocks.overrideDeleteMany
-      }
+      },
+      refreshToken: { updateMany: mocks.refreshTokenUpdateMany },
+      session: { deleteMany: mocks.sessionDeleteMany },
+      auditLog: { create: async ({ data }: any) => { state.auditLogs.push(data); return data; } }
         });
       } finally {
         release();
@@ -334,6 +338,8 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
   });
 
   it("Scenario 1 & 2: resets password with bcrypt hash, revokes sessions, and writes AuditLog", async () => {
+    // This fixture is an ordinary employee; elevated target resets have dedicated negative tests.
+    state.targetMembershipRole = "CASHIER";
     const res = await fetch(`${baseUrl}/api/organization/users/user-sales/password`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },

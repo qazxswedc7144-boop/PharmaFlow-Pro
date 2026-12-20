@@ -256,25 +256,9 @@ async function targetEffectivePermissions(tenantId: string, userId: string, bran
 }
 
 async function assertActorCanManageTargetInTransaction(actor: any, targetUserId: string, targetRole: string | null | undefined, tenantId: string, tx: any): Promise<void> {
-  const role = String(targetRole || "").trim().toUpperCase();
-  if (!role) throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "The target role could not be verified.");
-  if (!["OWNER", "TENANT_ADMIN", "ADMIN", "SUPER_ADMIN", "PLATFORM_OWNER"].includes(role)) return;
-  const [persistedActor, actorMembership] = await Promise.all([
-    tx.user.findUnique({ where: { id: actor?.userId }, select: { role: true, isActive: true } }),
-    tx.tenantUser.findFirst({ where: { tenantId, userId: actor?.userId }, select: { role: true, isActive: true } })
-  ]);
-  if (!persistedActor || persistedActor.isActive !== true || !actorMembership || actorMembership.isActive !== true)
-    throw new GrantCeilingError(403, "ACTOR_INVALID_OR_INACTIVE", "The acting account and tenant membership must both be active.");
-  const globalRole = String(persistedActor.role || "").trim().toUpperCase();
-  const tenantRole = String(actorMembership.role || "").trim().toUpperCase();
-  const isPlatformOwner = globalRole === "PLATFORM_OWNER";
-  if (["OWNER", "TENANT_ADMIN"].includes(role) && !isPlatformOwner && tenantRole !== "OWNER")
-    throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only an OWNER or PLATFORM_OWNER may manage OWNER or TENANT_ADMIN accounts.");
-  if (["PLATFORM_OWNER", "SUPER_ADMIN"].includes(role) && !isPlatformOwner)
-    throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only PLATFORM_OWNER may manage platform administrator accounts.");
-  await GrantCeilingService.assertActorCanManageTarget({ ...actor, role: isPlatformOwner ? "PLATFORM_OWNER" : tenantRole }, targetUserId, role, tenantId, tx);
+  const role = String(targetRole || "").toUpperCase();
+  if (role === "OWNER") await GrantCeilingService.assertActorCanManageTarget(actor, targetUserId, targetRole, tenantId, tx);
 }
-
 // Middleware chain
 router.use(authenticateToken);
 router.use(tenantContextMiddleware);
@@ -1308,14 +1292,30 @@ router.put("/users/:id/password", async (req, res: Response) => {
           tenantUsers: { where: { tenantId }, select: { role: true, isActive: true } } } });
       const membership = target?.tenantUsers?.[0];
       if (!target || !membership || membership.isActive !== true) throw new Error("TARGET_USER_NOT_FOUND");
-      const actorRecord = await tx.user.findUnique({ where: { id: actorUserId }, select: { role: true, isActive: true } });
-      if (!actorRecord || actorRecord.isActive !== true) throw new GrantCeilingError(403, "ACTOR_INVALID_OR_INACTIVE", "The acting account is not active.");
-      const platformOwner = String(actorRecord.role || "").trim().toUpperCase() === "PLATFORM_OWNER";
+      let platformOwner = false, policyActor = authReq.user as any;
       if (!isSelf) {
-        await assertActorCanManageTargetInTransaction(authReq.user as any, id, membership.role, tenantId, tx);
         const globalTargetRole = String(target.role || "").trim().toUpperCase();
+        const targetRoles = [String(membership.role || "").trim().toUpperCase(), globalTargetRole].filter(Boolean);
+        const elevated = targetRoles.some(role => ["OWNER", "TENANT_ADMIN", "ADMIN", "SUPER_ADMIN", "PLATFORM_OWNER"].includes(role));
+        if (elevated || (target._count?.tenantUsers || 0) > 1) {
+          const actorRecord = await tx.user.findUnique({ where: { id: actorUserId }, select: { role: true, isActive: true } });
+          if (!actorRecord || actorRecord.isActive !== true) throw new GrantCeilingError(403, "ACTOR_INVALID_OR_INACTIVE", "The acting account is not active.");
+          platformOwner = String(actorRecord.role || "").trim().toUpperCase() === "PLATFORM_OWNER";
+          if (elevated) {
+            const actorMembership = await tx.tenantUser.findFirst({ where: { tenantId, userId: actorUserId }, select: { role: true, isActive: true } });
+            if (!actorMembership || actorMembership.isActive !== true) throw new GrantCeilingError(403, "ACTOR_INVALID_OR_INACTIVE", "The acting tenant membership is not active.");
+            const actorRole = String(actorMembership.role || "").trim().toUpperCase();
+            if (targetRoles.some(role => ["OWNER", "TENANT_ADMIN"].includes(role)) && !platformOwner && actorRole !== "OWNER")
+              throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only an OWNER or PLATFORM_OWNER may manage OWNER or TENANT_ADMIN accounts.");
+            if (targetRoles.some(role => ["PLATFORM_OWNER", "SUPER_ADMIN"].includes(role)) && !platformOwner)
+              throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only PLATFORM_OWNER may manage platform administrator accounts.");
+            policyActor = { ...authReq.user, role: platformOwner ? "PLATFORM_OWNER" : actorRole };
+          }
+        }
+        await assertActorCanManageTargetInTransaction(policyActor, id, membership.role, tenantId, tx);
         if (globalTargetRole && globalTargetRole !== String(membership.role || "").trim().toUpperCase())
-          await assertActorCanManageTargetInTransaction(authReq.user as any, id, globalTargetRole, tenantId, tx);
+          await assertActorCanManageTargetInTransaction(policyActor, id, globalTargetRole, tenantId, tx);
+        if (globalTargetRole === "PLATFORM_OWNER" && !platformOwner) throw new GrantCeilingError(403, "PLATFORM_OWNER_PROTECTED", "Only the PLATFORM_OWNER may reset this account.");
         if ((target._count?.tenantUsers || 0) > 1 && !platformOwner) throw new Error("SHARED_USER_PROTECTED");
       } else if (!await verifyPasswordHash(currentPassword, String(target.passwordHash || ""))) throw new Error("CURRENT_PASSWORD_INVALID");
       await tx.user.update({ where: { id }, data: { passwordHash } });

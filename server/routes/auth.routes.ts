@@ -396,9 +396,6 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
 
     const hasAssignedRole = typeof role === "string" && role.trim().length > 0 && role.trim().toUpperCase() !== "NO_ACCESS";
     const requestedRole = hasAssignedRole ? String(role).trim().toUpperCase() : null;
-    const validRoles = Object.values(Role);
-    if (hasAssignedRole && !validRoles.includes(role as Role))
-      return res.status(400).json({ error: "INVALID_INPUT", message: `Role is required and must be one of: ${validRoles.join(", ")}.` });
     if (hasAssignedRole) {
       try {
         await prisma.$transaction(async (tx) => {
@@ -426,6 +423,11 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
           error: "PRIVILEGE_ESCALATION_FORBIDDEN", code: error.code, message: error.message });
         throw error;
       }
+    }
+
+    const validRoles = Object.values(Role);
+    if (hasAssignedRole && !validRoles.includes(role as Role)) {
+      return res.status(400).json({ error: "INVALID_INPUT", message: `Role is required and must be one of: ${validRoles.join(", ")}.` });
     }
 
     if (!branchId || typeof branchId !== "string" || branchId.trim() === "") {
