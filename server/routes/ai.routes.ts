@@ -5,6 +5,8 @@ import { requireAnyPermission, requirePermission } from "../middleware/permissio
 import rateLimit from "express-rate-limit";
 import { prisma } from "../database/prisma.js";
 import { ServerAIPromptGuard } from "../services/ai-prompt-guard.js";
+import { createGeminiClient, buildPostHogAiParams } from "../services/ai/posthogGemini.js";
+import { phLog } from "../services/observability/posthogLogs.js";
 
 export const aiRouter = Router();
 aiRouter.use(authenticateToken);
@@ -54,9 +56,7 @@ async function getAiClient(): Promise<any> {
     if (!apiKey) {
       console.warn("⚠️ Warning: GEMINI_API_KEY is not defined in the environment. AI features will fallback gracefully.");
     }
-    const mod = await Function("return import('@google/genai')")();
-    const GoogleGenAI = mod.GoogleGenAI;
-    aiInstance = new GoogleGenAI({
+    aiInstance = await createGeminiClient({
       apiKey: apiKey || "MOCK_KEY_OFFLINE",
       httpOptions: {
         headers: {
@@ -295,7 +295,8 @@ aiRouter.post("/generate-content", authenticateToken, async (req: AuthenticatedR
       config: {
         ...(config || {}),
         systemInstruction: finalSystemInstruction
-      }
+      },
+      ...buildPostHogAiParams({ feature: "generate-content", tenantId, userId })
     });
 
     // 4. Trace the exact tokens, model inputs/outputs, and compute standard cost
@@ -323,11 +324,14 @@ aiRouter.post("/generate-content", authenticateToken, async (req: AuthenticatedR
       console.error("⚠️ Background DB write for AI Usage tracker failed:", logErr);
     }
 
+    phLog("info", "ai_generate_content_completed", { model: selectedModel, tokens_in: tokensIn, tokens_out: tokensOut });
+
     return res.json({
       text: response.text || "",
       candidates: response.candidates || []
     });
   } catch (error: any) {
+    phLog("error", "ai_generate_content_failed", { error_name: String(error?.name || "Error") });
     console.error("❌ [API_AI] Error in generate-content:", error);
     // 6. Sanitize all AI errors and never expose stack traces, keys, or configurations
     return res.status(500).json({
@@ -409,7 +413,8 @@ aiRouter.post("/generate", authenticateToken, async (req: AuthenticatedRequest, 
       config: {
         systemInstruction: `${GOOGLE_PLAY_COMPLIANCE_INSTRUCTION}\n\n${systemInstruction || ""}`,
         temperature: typeof temperature === 'number' ? temperature : 0.2
-      }
+      },
+      ...buildPostHogAiParams({ feature: "generate", tenantId, userId })
     });
 
     let promptTokens = estimateTokensCount(prompt);
@@ -527,7 +532,8 @@ aiRouter.post("/stream", authenticateToken, async (req: AuthenticatedRequest, re
       config: {
         systemInstruction: `${GOOGLE_PLAY_COMPLIANCE_INSTRUCTION}\n\n${systemInstruction || ""}`,
         temperature: typeof temperature === 'number' ? temperature : 0.2
-      }
+      },
+      ...buildPostHogAiParams({ feature: "stream", tenantId, userId })
     });
 
     for await (const chunk of responseStream) {
@@ -586,9 +592,7 @@ aiRouter.post("/test-key", authenticateToken, requireAnyPermission(["api.keys.ma
     }
 
     // Creating a test connection using the specified API key dynamically
-    const mod = await Function("return import('@google/genai')")();
-    const GoogleGenAI = mod.GoogleGenAI;
-    const client = new GoogleGenAI({
+    const client = await createGeminiClient({
       apiKey: testKey,
       httpOptions: {
         headers: {
@@ -602,7 +606,8 @@ aiRouter.post("/test-key", authenticateToken, requireAnyPermission(["api.keys.ma
       contents: "Say 'Success' briefly in Arabic.",
       config: {
         systemInstruction: "You are testing the AI client connection. Answer in exactly 1-2 words in Arabic."
-      }
+      },
+      ...buildPostHogAiParams({ feature: "test-key", tenantId, userId })
     });
 
     // Trace usage of key test as 5 input / 5 output tokens

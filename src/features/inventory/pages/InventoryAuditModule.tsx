@@ -1,5 +1,6 @@
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import posthog from 'posthog-js';
 import { db } from '@/core/db';
 import { AuditItem, DailyAuditTask } from '@/types';
 import { NotificationService } from '@/context/NotificationContext';
@@ -137,6 +138,11 @@ const InventoryAuditModule: React.FC<InventoryAuditModuleProps> = ({ lang, onNav
       return;
     }
     await db.finalizeAudit(task.id, { items: task.items, completed: true });
+    posthog.capture('inventory_audit_finalized', {
+      items_counted: task.items.length,
+      items_matched: task.items.filter(i => i.status === 'matched').length,
+      items_mismatched: task.items.filter(i => i.status === 'mismatch').length
+    });
     setIsFinished(true);
   };
 

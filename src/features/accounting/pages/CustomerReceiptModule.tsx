@@ -1,6 +1,7 @@
 import { formatDateEN } from '@/utils/dateFormat';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import posthog from 'posthog-js';
 import { useAccounting, useUI } from '@/contexts/AppContext';
 import { Sale } from '@/types';
 import { SalesRepository } from '@/database/repositories/SalesRepository';
@@ -118,6 +119,11 @@ const CustomerReceiptModule: React.FC<{ onNavigate?: (view: string) => void }> =
         allocations
       });
 
+      posthog.capture('customer_receipt_recorded', {
+        amount: totalPaidAmount,
+        invoices_allocated: Object.keys(allocations).length,
+        currency
+      });
       addToast("تمت التسوية بنجاح ✅", "success");
       refreshGlobal();
       onNavigate?.('dashboard');
