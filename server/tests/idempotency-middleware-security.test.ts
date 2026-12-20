@@ -37,6 +37,33 @@ describe("Idempotency middleware eligibility and error disclosure", () => {
     expect(shouldApplyIdempotency({ method: "DELETE", path: "/api/invoices/1" } as any)).toBe(true);
   });
 
+  it("excludes sync-pull aliases using originalUrl when mounted under /api", () => {
+    for (const originalUrl of [
+      "/api/sync/pull",
+      "/api/v1/sync/pull",
+      "/sync/pull",
+      "/v1/sync/pull",
+    ]) {
+      expect(shouldApplyIdempotency({
+        method: "POST",
+        path: originalUrl.startsWith("/api/") ? originalUrl.slice(4) : originalUrl,
+        originalUrl,
+      } as any)).toBe(false);
+    }
+
+    // Express strips /api from req.path for middleware mounted with app.use("/api", ...).
+    expect(shouldApplyIdempotency({
+      method: "POST",
+      path: "/sync/pull",
+      originalUrl: "/api/sync/pull?cursor=123",
+    } as any)).toBe(false);
+    expect(shouldApplyIdempotency({
+      method: "POST",
+      path: "/v1/sync/pull",
+      originalUrl: "/api/v1/sync/pull",
+    } as any)).toBe(false);
+  });
+
   it("never returns stack traces or internal error messages in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     state.handlePreRequest.mockRejectedValueOnce(Object.assign(new Error("database credentials leaked"), {
