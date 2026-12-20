@@ -260,7 +260,10 @@ describe('UsersTab mobile UX', () => {
     expect(headerSource).toContain('<IconComponent size={20}');
     expect(headerSource).toContain('activeSectionHasInternalView && onBackFromActiveSection');
     expect(settingsModuleSource).toContain('activeSectionHasInternalView={activeTab === \'users\' && isUsersTabInternalView}');
-    expect(settingsModuleSource).toContain('onBackFromActiveSection={() => usersTabBackRef.current?.()}');
+    expect(settingsModuleSource).toContain('onBackFromActiveSection={() => {');
+    expect(settingsModuleSource).toContain('if (isSettingsInternalViewHistoryState(window.history.state)) {');
+    expect(settingsModuleSource).toContain('window.history.back();');
+    expect(settingsModuleSource).toContain('usersTabBackRef.current?.();');
   });
 
   it('keeps the permission save action fixed above the mobile safe area with one 96px content clearance', () => {

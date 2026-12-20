@@ -104,7 +104,8 @@ describe('SafeMovementReportUI', () => {
     expect(source).not.toContain('window.print()');
     expect(source).toContain('تعذر تصدير PDF:');
     expect(source).toContain('تعذرت طباعة التقرير:');
-    expect(source).toContain('filename: buildCashReportFilename(user)');
+    expect(source).toContain('const reportFilename = buildCashReportFilename(user)');
+    expect(source).toContain('filename: reportFilename');
     expect(source).toContain('buildCashReportFilename(user), REPORT_COLUMNS');
   });
 
