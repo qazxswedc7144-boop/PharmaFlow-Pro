@@ -265,10 +265,6 @@ async function initialize(
   const app = express();
   app.use(express.json({ limit: "10mb" }));
   app.use(requestContextPlugin);
-  app.use((req, res, next) => {
-    if (!shouldApplyIdempotency(req)) return next();
-    return idempotencyMiddleware(req, res, next);
-  });
   // Import only the production route trees required by this suite. Each
   // Vitest invocation runs in its own Node process, so this also bounds the
   // module graph and memory retained by the worker.
@@ -276,8 +272,15 @@ async function initialize(
   const { authRouter } = await import("../../routes/auth.routes.js");
   app.use("/api/v1/auth", authV1Router);
   app.use("/api/auth", authRouter);
+
+  // Match production ordering: authenticate first, establish trusted tenant
+  // context second, then allow idempotency to scope locks/replays to that context.
   app.use("/api", authenticateToken);
   app.use("/api", tenantContextMiddleware);
+  app.use("/api", (req, res, next) => {
+    if (!shouldApplyIdempotency(req)) return next();
+    return idempotencyMiddleware(req, res, next);
+  });
   app.use("/api", subscriptionGuard);
 
   if (options.includeSyncRoutes) {
