@@ -106,7 +106,7 @@ describe("report print document", () => {
       footerRow: ["الإجمالي", "100 YER"]
     });
     expect(html).toContain("صيدلية الإعدادات");
-    expect(html).toContain("th { background: #1E4D4D; color: #ffffff; font-weight: 700; border-color: #1E4D4D; }");
+    expect(html).toContain("th { background: #1E4D4D !important; background-color: #1E4D4D !important; color: #ffffff !important; font-weight: 700 !important; border-color: #1E4D4D !important; opacity: 1 !important; }");
     expect(html).toContain("tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }");
     expect(html).toContain("tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }");
     expect(html).toContain("عدد السجلات: 1");
@@ -337,6 +337,99 @@ describe("real PDF file generation and sharing", () => {
     expect(renderedPages[renderedPages.length - 1]).toContain('<tfoot>');
     expect(renderedPages[0]).not.toContain('<tfoot>');
     expect(renderedPages[1]).not.toContain('<tfoot>');
+  });
+
+});
+
+
+describe("cash report PDF export and print safety", () => {
+  it("uses high-contrast inline and important header styles in rasterized PDF output", async () => {
+    stubPdfDomEnvironment();
+    vi.mocked(db.getSetting).mockResolvedValueOnce({ pharmacyName: "صيدلية الاختبار" } as any);
+    vi.mocked(html2canvas).mockClear();
+    await ExportService.createPDFFile("تقرير حركة الصندوق", ["التاريخ"], [["2026/12/20"]], "تقرير_حركة_الصندوق");
+    const root = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
+    expect(root?.innerHTML).toContain('style="background:#1E4D4D;color:#ffffff;font-weight:700;border:1px solid #1E4D4D;padding:10px 8px;text-align:right;opacity:1;"');
+    const styleText = root?.children?.find((child: any) => typeof child.textContent === "string")?.textContent || "";
+    expect(styleText).toContain("color:#ffffff !important");
+    expect(styleText).toContain("background-color:#1E4D4D !important");
+  });
+
+  it("downloads a valid Arabic-named PDF through an anchor without invoking print", async () => {
+    const file = new File(["%PDF-1.4 test"], "تقرير_حركة_الصندوق_مدير.pdf", { type: "application/pdf" });
+    const click = vi.fn();
+    const anchor: any = { style: {}, href: "", download: "", click, remove: vi.fn(), setAttribute: vi.fn() };
+    vi.stubGlobal("document", { createElement: vi.fn(() => anchor), body: { appendChild: vi.fn() } });
+    const print = vi.fn();
+    vi.stubGlobal("window", { print, setTimeout: vi.fn() });
+    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:cash-report"), revokeObjectURL: vi.fn() });
+    const create = vi.spyOn(ExportService, "createPDFFile").mockResolvedValue(file);
+    const result = await ExportService.downloadPDFFile("تقرير", ["البيان"], [["قيمة"]], "تقرير_حركة_الصندوق");
+    expect(result).toBe(file);
+    expect(create).toHaveBeenCalledWith("تقرير", ["البيان"], [["قيمة"]], "تقرير_حركة_الصندوق", {});
+    expect(anchor.download).toBe("تقرير_حركة_الصندوق_مدير.pdf");
+    expect(click).toHaveBeenCalledOnce();
+    expect(print).not.toHaveBeenCalled();
+    create.mockRestore();
+  });
+
+  it("keeps the print iframe isolated and preserves legacy export error swallowing by default", async () => {
+    const source = await readFile(new URL("./exportService.ts", import.meta.url), "utf8");
+    const printStart = source.indexOf("printReportDocument: async");
+    const legacyStart = source.indexOf("exportToPDFFile: async");
+    const legacyEnd = source.indexOf("محرك الطباعة الموحد عبر نافذة منبثقة", legacyStart);
+    const printMethod = source.slice(printStart, legacyStart);
+    const legacyMethod = source.slice(legacyStart, legacyEnd);
+    expect(printMethod).toContain("buildReportPrintHtml(title, columns, rows, filename, meta)");
+    expect(printMethod).toContain("printDocument.write(html)");
+    expect(printMethod).toContain("reject(error)");
+    expect(printMethod).toContain("printWindow.print()");
+    expect(legacyMethod).toContain("catch (error)");
+    expect(legacyMethod).toContain("alert(");
+  });
+
+  it("keeps direct download separate from print and validates the created PDF", async () => {
+    const source = await readFile(new URL("./exportService.ts", import.meta.url), "utf8");
+    const start = source.indexOf("downloadPDFFile: async");
+    const end = source.indexOf("printReportDocument: async", start);
+    const method = source.slice(start, end);
+    expect(method).toContain("ExportService.createPDFFile");
+    expect(method).toContain("validatePdfFile(file)");
+    expect(method).toContain("downloadPdfFile(file)");
+    expect(method).not.toContain("window.print()");
+    expect(method).not.toContain("iframe");
+  });
+
+  it("writes the full RTL report into the print iframe and propagates iframe print failures", async () => {
+    vi.mocked(db.getSetting).mockResolvedValueOnce({ pharmacyName: "صيدلية الاختبار", address: "العنوان" } as any);
+    const write = vi.fn();
+    const frameDocument: any = {
+      readyState: "complete",
+      fonts: { ready: Promise.resolve() },
+      open: vi.fn(),
+      write,
+      close: vi.fn()
+    };
+    const print = vi.fn(() => { throw new Error("PRINT_TEST_FAILURE"); });
+    const frameWindow: any = { addEventListener: vi.fn(), focus: vi.fn(), print };
+    const frame: any = {
+      style: {},
+      contentDocument: frameDocument,
+      contentWindow: frameWindow,
+      setAttribute: vi.fn(),
+      remove: vi.fn(),
+      addEventListener: vi.fn()
+    };
+    vi.stubGlobal("document", { createElement: vi.fn(() => frame), body: { appendChild: vi.fn() } });
+    vi.stubGlobal("window", { setTimeout: vi.fn() });
+
+    await expect(ExportService.printReportDocument("تقرير حركة الصندوق", ["البيان"], [["حركة"]], "تقرير_حركة_الصندوق"))
+      .rejects.toThrow("PRINT_TEST_FAILURE");
+    expect(write).toHaveBeenCalledWith(expect.stringContaining('<html lang="ar" dir="rtl">'));
+    expect(write).toHaveBeenCalledWith(expect.stringContaining("صيدلية الاختبار"));
+    expect(write).toHaveBeenCalledWith(expect.stringContaining("حركة"));
+    expect(print).toHaveBeenCalledOnce();
+    expect(frame.remove).toHaveBeenCalledOnce();
   });
 
 });

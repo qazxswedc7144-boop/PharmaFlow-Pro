@@ -113,7 +113,7 @@ tr { break-inside: avoid; page-break-inside: avoid; }
   th, td { padding: 3px 2px; font-size: 8px; }
 }
 th, td { border: 1px solid #cbd5e1; padding: 6px 5px; text-align: right; vertical-align: top; overflow-wrap: anywhere; }
-th { background: #1E4D4D; color: #ffffff; font-weight: 700; border-color: #1E4D4D; }
+th { background: #1E4D4D !important; background-color: #1E4D4D !important; color: #ffffff !important; font-weight: 700 !important; border-color: #1E4D4D !important; opacity: 1 !important; }
 tr.even { background: #f8fafc; }
 tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }
 tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }
@@ -337,7 +337,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
           meta.summaryRows.map(([label,value]) => '<div style="border:1px solid #cbd5e1;padding:9px;border-radius:6px"><strong>' + sanitizeHTML(label) + '</strong><div>' + sanitizeHTML(value) + '</div></div>').join('') +
           '</section>'
         : '';
-      const head = '<thead><tr>' + columns.map(column => '<th>' + sanitizeHTML(column) + '</th>').join('') + '</tr></thead>';
+      const head = '<thead><tr>' + columns.map(column => '<th style="background:#1E4D4D;color:#ffffff;font-weight:700;border:1px solid #1E4D4D;padding:10px 8px;text-align:right;opacity:1;">' + sanitizeHTML(column) + '</th>').join('') + '</tr></thead>';
       const body = chunk.length
         ? '<tbody>' + chunk.map(row => '<tr>' + columns.map((_, index) => '<td>' + sanitizeHTML(row?.[index] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody>'
         : '<tbody><tr><td colspan="' + Math.max(columns.length,1) + '" style="text-align:center;padding:30px">لا توجد بيانات مسجلة</td></tr></tbody>';
@@ -356,7 +356,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
         '<table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + footer + '</table>' +
         '<footer style="margin-top:16px;padding-top:8px;border-top:1px solid #cbd5e1;text-align:center;color:#64748b;font-size:10px">PharmaFlow</footer>';
       const style = document.createElement("style");
-      style.textContent = '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}th,td{border:1px solid #cbd5e1;padding:9px 7px;text-align:right;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}th{background:#1E4D4D;color:#ffffff;font-weight:700;border-color:#1E4D4D}tbody tr:nth-child(even){background:#f8fafc}tfoot .summary-row{background:#edf5f5;color:#1E4D4D;font-weight:700}tfoot td{background:#edf5f5;color:#1E4D4D;font-weight:700;border-top:2px solid #1E4D4D}';
+      style.textContent = '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}th,td{border:1px solid #cbd5e1;padding:9px 7px;text-align:right;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}th{background:#1E4D4D !important;background-color:#1E4D4D !important;color:#ffffff !important;font-weight:700 !important;border-color:#1E4D4D !important;opacity:1 !important}tbody tr:nth-child(even){background:#f8fafc}tfoot .summary-row{background:#edf5f5;color:#1E4D4D;font-weight:700}tfoot td{background:#edf5f5;color:#1E4D4D;font-weight:700;border-top:2px solid #1E4D4D}';
       root.appendChild(style);
       document.body.appendChild(root);
       try {
@@ -455,6 +455,96 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
     }
     downloadPdfFile(file);
     return { status: "downloaded", reason: "FILE_SHARING_UNAVAILABLE" };
+  },
+
+  /** Download a validated binary PDF directly without invoking any print UI. */
+  downloadPDFFile: async (
+    title: string,
+    columns: string[],
+    rows: any[][],
+    filename: string,
+    meta: ReportPdfMeta = {}
+  ): Promise<File> => {
+    const file = await ExportService.createPDFFile(title, columns, rows, filename, meta);
+    await validatePdfFile(file);
+    downloadPdfFile(file);
+    return file;
+  },
+
+  /** Print the complete RTL report through an isolated iframe and propagate setup/print errors. */
+  printReportDocument: async (
+    title: string,
+    columns: string[],
+    rows: any[][],
+    filename: string,
+    meta: ReportPdfMeta = {}
+  ): Promise<void> => {
+    const html = await buildReportPrintHtml(title, columns, rows, filename, meta);
+    const frame = document.createElement("iframe");
+    frame.setAttribute("title", "Report print document");
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.position = "fixed";
+    frame.style.right = "0";
+    frame.style.bottom = "0";
+    frame.style.width = "1px";
+    frame.style.height = "1px";
+    frame.style.border = "0";
+    frame.style.opacity = "0";
+    frame.style.pointerEvents = "none";
+    document.body.appendChild(frame);
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        frame.remove();
+      };
+      const fail = (error: unknown) => {
+        cleanup();
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
+      const printWhenReady = async () => {
+        try {
+          const printDocument = frame.contentDocument;
+          const printWindow = frame.contentWindow;
+          if (!printDocument || !printWindow) throw new Error("PRINT_FRAME_UNAVAILABLE");
+          if (printDocument.fonts?.ready) {
+            try { await printDocument.fonts.ready; } catch { /* Use system Arabic fonts. */ }
+          }
+          printWindow.addEventListener("afterprint", cleanup, { once: true });
+          printWindow.focus();
+          printWindow.print();
+          void db.addAuditLog("SYSTEM", "OTHER", filename, "تم تجهيز تقرير حركة الصندوق للطباعة").catch((error) => {
+            console.error("[ExportService] Print audit log failed:", error);
+          });
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+          window.setTimeout(cleanup, 60000);
+        } catch (error) {
+          fail(error);
+        }
+      };
+      try {
+        const printDocument = frame.contentDocument;
+        if (!printDocument) throw new Error("PRINT_FRAME_UNAVAILABLE");
+        printDocument.open();
+        printDocument.write(html);
+        printDocument.close();
+        if (printDocument.readyState === "complete") {
+          void printWhenReady();
+        } else {
+          frame.addEventListener("load", () => { void printWhenReady(); }, { once: true });
+        }
+      } catch (error) {
+        fail(error);
+      }
+    });
   },
 
   /**

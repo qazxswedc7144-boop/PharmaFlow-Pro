@@ -22,6 +22,12 @@ interface SafeMovementReportUIProps {
 }
 
 const REPORT_TITLE = 'تقرير حركة الصندوق';
+
+export function buildCashReportFilename(user?: { name?: string | null; username?: string | null } | null): string {
+  const rawUser = user?.name?.trim() || user?.username?.trim() || '';
+  const safeUser = rawUser.replace(/\s+/g, '_').replace(/[\\/:*?"<>|]+/g, '').replace(/^_+|_+$/g, '');
+  return safeUser ? `تقرير_حركة_الصندوق_${safeUser}` : 'تقرير_حركة_الصندوق';
+}
 const REPORT_COLUMNS = ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان / المرجع', 'الرصيد التراكمي'];
 const formatAmount = (value: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 
@@ -97,7 +103,7 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
   ]), [movements]);
 
   const shareReportPDF = useReportPdfShare({
-    title: REPORT_TITLE, columns: REPORT_COLUMNS, rows: exportRows, filename: 'CashMovementReport',
+    title: REPORT_TITLE, columns: REPORT_COLUMNS, rows: exportRows, filename: buildCashReportFilename(user),
     meta: { startDate: fromDate || undefined, endDate: toDate || undefined, recordCount: movements.length },
     scopeKey: String(user?.id || user?.username || ''),
     addToast: (message, type) => useUIStore.getState().addToast(message, type)
@@ -118,18 +124,25 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
       'البيان / المرجع': item.note,
       'الرصيد التراكمي': formatAmount(item.balance)
     }));
-    void ExportService.exportToCSV(rows, 'CashMovementReport', REPORT_COLUMNS).catch((error) => {
+    void ExportService.exportToCSV(rows, buildCashReportFilename(user), REPORT_COLUMNS).catch((error) => {
       useUIStore.getState().addToast(error instanceof Error ? 'تعذر تصدير CSV: ' + error.message : 'تعذر تصدير CSV.', 'error');
     });
-  }, [movements]);
+  }, [movements, user]);
+
+  const reportFilename = buildCashReportFilename(user);
+  const reportMeta = { startDate: fromDate || undefined, endDate: toDate || undefined, recordCount: movements.length };
 
   const handleExportPDF = useCallback(() => {
-    void ExportService.exportToPDFFile(REPORT_TITLE, REPORT_COLUMNS, exportRows, 'CashMovementReport', {
-      startDate: fromDate || undefined, endDate: toDate || undefined, recordCount: movements.length
+    void ExportService.downloadPDFFile(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta).catch((error) => {
+      useUIStore.getState().addToast(error instanceof Error ? 'تعذر تصدير PDF: ' + error.message : 'تعذر تصدير PDF.', 'error');
     });
-  }, [exportRows, fromDate, toDate, movements.length]);
+  }, [exportRows, reportFilename, reportMeta.startDate, reportMeta.endDate, reportMeta.recordCount]);
 
-  const handlePrint = useCallback(() => { if (typeof window !== 'undefined') window.print(); }, []);
+  const handlePrint = useCallback(() => {
+    void ExportService.printReportDocument(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta).catch((error) => {
+      useUIStore.getState().addToast(error instanceof Error ? 'تعذرت طباعة التقرير: ' + error.message : 'تعذرت طباعة التقرير.', 'error');
+    });
+  }, [exportRows, reportFilename, reportMeta.startDate, reportMeta.endDate, reportMeta.recordCount]);
   const actions = useMemo<CashReportHeaderActions>(() => ({
     onExportCSV: handleExportCSV, onExportPDF: handleExportPDF, onSharePDF: shareReportPDF,
     onPrint: handlePrint, onOpenAdvancedSearch: openAdvancedSearch

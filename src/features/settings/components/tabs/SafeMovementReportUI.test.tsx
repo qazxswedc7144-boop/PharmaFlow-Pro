@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import SafeMovementReportUI, {
-  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField, getClearedReportFilters
+  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField, getClearedReportFilters, buildCashReportFilename
 } from './SafeMovementReportUI';
 
 const sampleMovement = {
@@ -90,4 +90,32 @@ describe('SafeMovementReportUI', () => {
     expect(markup).toContain('500.25');
     expect(markup).toContain('تقرير حركة الصندوق');
   });
+  it('builds a safe Arabic filename with name priority, username fallback, and empty fallback', () => {
+    expect(buildCashReportFilename({ name: " عبدالله / مدير ", username: "fallback" })).toBe("تقرير_حركة_الصندوق_عبدالله__مدير");
+    expect(buildCashReportFilename({ name: "  ", username: "Cashier:01" })).toBe("تقرير_حركة_الصندوق_Cashier01");
+    expect(buildCashReportFilename({ name: '***', username: '///' })).toBe("تقرير_حركة_الصندوق");
+    expect(buildCashReportFilename(null)).toBe("تقرير_حركة_الصندوق");
+  });
+
+  it('wires direct PDF download and dedicated iframe printing with user-facing error handling', () => {
+    const source = readFileSync(new URL('./SafeMovementReportUI.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('ExportService.downloadPDFFile(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta)');
+    expect(source).toContain('ExportService.printReportDocument(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta)');
+    expect(source).not.toContain('window.print()');
+    expect(source).toContain('تعذر تصدير PDF:');
+    expect(source).toContain('تعذرت طباعة التقرير:');
+    expect(source).toContain('filename: buildCashReportFilename(user)');
+    expect(source).toContain('buildCashReportFilename(user), REPORT_COLUMNS');
+  });
+
+  it('preserves original movement balances after report filtering without recalculation', () => {
+    const source = [
+      { ...sampleMovement, id: 'first', balance: 900.75, date: '2026-12-10' },
+      { ...sampleMovement, id: 'second', balance: 825.25, date: '2026-12-11' }
+    ];
+    const filtered = filterReportMovements(source, { search: '', direction: 'all', fromDate: '2026-12-11', toDate: '' });
+    expect(filtered).toEqual([source[1]]);
+    expect(filtered[0].balance).toBe(825.25);
+  });
+
 });

@@ -95,7 +95,6 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
 
   const renderCashReportActions = () => shouldShowCashReportActions(activeInternalView, cashReportActions) && cashReportActions ? (
     <div ref={cashReportMenuRef} className="relative flex shrink-0 items-center gap-1" dir="rtl">
-      <button type="button" onClick={cashReportActions.onPrint} aria-label="طباعة تقرير حركة الصندوق" title="طباعة التقرير" className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-300/30 bg-emerald-950/30 text-white hover:bg-emerald-900/60"><Printer size={17} /></button>
       <button type="button" onClick={() => setIsCashReportMenuOpen((open) => !open)} aria-label="إجراءات تقرير حركة الصندوق" aria-expanded={isCashReportMenuOpen} title="المزيد من الإجراءات" className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-300/30 bg-emerald-950/30 text-white hover:bg-emerald-900/60"><MoreVertical size={19} /></button>
       {isCashReportMenuOpen && <div role="menu" aria-label="إجراءات تقرير حركة الصندوق" className="absolute left-0 top-full z-[250] mt-2 w-56 rounded-2xl border border-slate-100 bg-white p-2 text-right text-slate-700 shadow-2xl">
         <button type="button" role="menuitem" onClick={() => { cashReportActions.onExportCSV(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><FileSpreadsheet size={16} className="text-emerald-600" /><span>تصدير Excel (CSV)</span></button>

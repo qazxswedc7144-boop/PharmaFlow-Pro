@@ -253,7 +253,7 @@ describe('UsersTab mobile UX', () => {
     expect(componentSource).not.toContain('مستخدم)');
     expect(componentSource).not.toContain('showInactiveUsers');
     expect(componentSource).toContain('filterVisibleUsers(allUsers, false)');
-    expect(componentSource).toContain('onInternalViewChange?.(activeView !== \'users\'');
+    expect(componentSource).toMatch(/onInternalViewChange\?\.\(\s*activeView !== 'users'/);
     expect(headerSource).toContain('<IconComponent size={20}');
     expect(headerSource).toContain('activeSectionHasInternalView && onBackFromActiveSection');
     expect(settingsModuleSource).toContain('activeSectionHasInternalView={activeTab === \'users\' && isUsersTabInternalView}');
@@ -329,6 +329,13 @@ describe('UsersTab mobile UX', () => {
     expect(shouldShowCashReportActions('permissions', {} as any)).toBe(false);
     expect(shouldShowCashReportActions(null, {} as any)).toBe(false);
     expect(headerSource).toContain('MoreVertical');
+    const cashActionsStart = headerSource.indexOf('const renderCashReportActions');
+    const cashActionsEnd = headerSource.indexOf('const handleSignOut', cashActionsStart);
+    const cashActionsSource = headerSource.slice(cashActionsStart, cashActionsEnd);
+    expect(cashActionsSource).not.toContain('aria-label="طباعة تقرير حركة الصندوق"');
+    expect(cashActionsSource).toContain('<MoreVertical size={19} />');
+    expect(cashActionsSource).toContain('<Printer size={16} />');
+    expect(cashActionsSource).toContain('طباعة التقرير');
     expect(headerSource).toContain('تصدير Excel (CSV)');
     expect(headerSource).toContain('تصدير PDF');
     expect(headerSource).toContain('مشاركة كملف PDF');
