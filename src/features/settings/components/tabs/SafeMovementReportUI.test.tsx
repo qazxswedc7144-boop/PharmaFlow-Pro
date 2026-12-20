@@ -1,4 +1,3 @@
-import React from 'react';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -144,7 +143,8 @@ describe('SafeMovementReportUI', () => {
     expect(filterReportMovements(dated, { search: '', direction: 'all', fromDate: '2026/12', toDate: '' })).toHaveLength(4);
     const outgoingOnly = filterReportMovements(dated, { search: '', direction: 'out', fromDate: '2026-12-10', toDate: '2026-12-10' });
     expect(outgoingOnly.map(x => x.id)).toEqual(['outgoing']);
-    expect(outgoingOnly[0].balance).toBe(dated[3].balance);
+    expect(outgoingOnly[0]?.balance).toBeDefined();
+    expect(outgoingOnly[0]?.balance).toBe(dated[3]?.balance);
   });
 
   it('renders report data and existing balance summary', () => {
@@ -179,7 +179,7 @@ describe('SafeMovementReportUI', () => {
     ];
     const filtered = filterReportMovements(source, { search: '', direction: 'all', fromDate: '2026-12-11', toDate: '' });
     expect(filtered).toEqual([source[1]]);
-    expect(filtered[0].balance).toBe(825.25);
+    expect(filtered[0]?.balance).toBe(825.25);
   });
 
   it('passes branch, user, role and cashbox metadata through PDF, share and print paths without timestamp overrides', () => {
