@@ -1,10 +1,15 @@
-import { formatDateEN } from '@/utils/dateFormat';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import React, { useState, useEffect } from 'react';
 import {
   calculateTenantSubscriptionDaysRemaining,
   getTenantSubscriptionStatus,
   matchesTenantSubscriptionFilter,
+  formatSaaSDate,
+  getSaaSProductionVisibility,
+  getPlatformOwnerTenantSubscriptionSummary,
+  normalizeSubscriptionDurationInput,
+  parseSubscriptionDurationMonths,
+  resolveSaaSActiveTab,
   type TenantSubscriptionFilter,
 } from './saasLifecycle';
 import { 
@@ -57,6 +62,8 @@ interface SaaSModuleProps {
 export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
   // Tab Navigation: 'dev' (Developers & Integrations Hub) or 'saas' (Global SaaS Operations)
   const [activeTab, setActiveTab] = useState<'dev' | 'saas'>('saas');
+  const productionVisibility = getSaaSProductionVisibility(import.meta.env.PROD);
+  const visibleTab = resolveSaaSActiveTab(import.meta.env.PROD, activeTab);
 
   // Tenant Information
   const tenantId = getCurrentUserSession()?.tenantId || "";
@@ -92,7 +99,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
   const [metricsError, setMetricsError] = useState<string>('');
   const [activationTenantId, setActivationTenantId] = useState('');
   const [activationPlanCode, setActivationPlanCode] = useState<SubscriptionPlanCode>('BASIC');
-  const [activationDurationMonths, setActivationDurationMonths] = useState(1);
+  const [activationDurationMonths, setActivationDurationMonths] = useState('1');
   const [isActivatingSubscription, setIsActivatingSubscription] = useState(false);
   const [subscriptionFilter, setSubscriptionFilter] = useState<TenantSubscriptionFilter>('all');
   const [selectedHistoryTenantId, setSelectedHistoryTenantId] = useState<string | null>(null);
@@ -226,7 +233,8 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
       NotificationService.warning('اختر المؤسسة المطلوب تفعيل اشتراكها.');
       return;
     }
-    if (!Number.isInteger(activationDurationMonths) || activationDurationMonths < 1 || activationDurationMonths > 60) {
+    const durationMonths = parseSubscriptionDurationMonths(activationDurationMonths);
+    if (durationMonths === null) {
       NotificationService.warning('مدة الاشتراك يجب أن تكون عدداً صحيحاً بين 1 و60 شهراً.');
       return;
     }
@@ -235,7 +243,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
       const response: any = await unifiedTransport.post('/api/saas/activate-subscription', {
         tenantId: activationTenantId,
         planCode: activationPlanCode,
-        durationMonths: activationDurationMonths,
+        durationMonths,
       });
       if (response?.success === false) throw new Error(response.message || 'تعذر تفعيل الاشتراك.');
       NotificationService.success(response?.message || 'تم تفعيل الاشتراك وتحديث الترخيص السحابي.');
@@ -518,34 +526,30 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
   const filteredTenantRows = tenantRows.filter((tenant: any) =>
     matchesTenantSubscriptionFilter({ isActive: tenant.isActive === true, endDate: tenant.endDate }, subscriptionFilter)
   );
+  const platformOwnerTenantSummary = getPlatformOwnerTenantSubscriptionSummary(
+    subLimitData?.isPlatformOwnerExempt === true,
+    tenantId,
+    tenantRows,
+  );
 
   return (
     <div className="space-y-7 text-right" dir="rtl">
       {/* SaaS Hub Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-l from-slate-900 via-indigo-950 to-indigo-900 p-6 rounded-[24px] shadow-lg border border-indigo-500/20 text-white">
-        <div>
-          <div className="flex items-center gap-3">
-            <ModuleBackButton onClick={() => onNavigate ? onNavigate('dashboard') : window.history.back()} variant="dark" />
-            <span className="p-2 bg-indigo-500/20 text-indigo-400 rounded-xl">
-              <Building size={28} />
-            </span>
-            <h1 className="text-2xl font-black tracking-tight font-sans">بوابة المؤسسات والهيكل الهجين (SaaS SaaS Hub)</h1>
+      <div className="flex flex-col gap-3 rounded-[24px] border border-indigo-500/20 bg-gradient-to-l from-slate-900 via-indigo-950 to-indigo-900 p-4 text-white shadow-lg sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="flex min-w-0 items-start gap-3">
+          <ModuleBackButton onClick={() => onNavigate ? onNavigate('dashboard') : window.history.back()} variant="dark" />
+          <span className="shrink-0 rounded-xl bg-indigo-500/20 p-2 text-indigo-400">
+            <Building size={24} />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-lg font-black tracking-tight font-sans sm:text-2xl">إدارة المنصة والاشتراكات</h1>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">حوكمة المؤسسات وتفعيل التراخيص السحابية</p>
           </div>
-          <p className="text-slate-400 text-xs mt-1.5 leading-relaxed">
-            النظام المركزي لحوكمة عزل متعدد المستأجرين (Multi-Tenant SaaS)، تتبع قيود رخصة التشغيل، مراقبة الاستخدام، وتوليد حسابات الفروع والمؤسسات الشريكة.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <span className="text-xs bg-indigo-500/15 text-indigo-300 font-bold px-3 py-1.5 rounded-xl border border-indigo-500/30">
-            بيانات المؤسسة المرتبطة بالجلسة
-          </span>
-          <span className="text-xs bg-emerald-500/15 text-emerald-300 font-bold px-3 py-1.5 rounded-xl border border-emerald-500/30">
-            Tenant: {tenantId}
-          </span>
         </div>
       </div>
 
-      {/* Tabs Switcher */}
+      {/* Developer tools are unavailable in production. */}
+      {productionVisibility.showDevTab && (
       <div className="flex gap-4 border-b border-slate-100 dark:border-gray-800 pb-1">
         <button 
           onClick={() => setActiveTab('saas')}
@@ -570,10 +574,11 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
           <span>المطورين وتكامل المستشفى المتبادل (Clinical Interop & Dev Key)</span>
         </button>
       </div>
+      )}
 
       {/* RENDER ACTIVE TAB */}
       <AnimatePresence mode="wait">
-        {activeTab === 'saas' ? (
+        {visibleTab === 'saas' ? (
           <motion.div 
             key="saas-tab"
             initial={{ opacity: 0, y: 10 }}
@@ -632,12 +637,34 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                     <Award size={22} />
                     <h3 className="text-base font-black">تفاصيل اشتراك المؤسسة والترخيص</h3>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {subLimitData.isPlatformOwnerExempt === true && (
+                    <div className="mb-3 space-y-2 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs dark:border-indigo-900 dark:bg-indigo-950/30">
+                      <span className="inline-flex rounded-full border border-indigo-300 bg-indigo-100 px-2.5 py-1 font-black text-indigo-800 dark:border-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200">
+                        إعفاء مالك المنصة — PLATFORM_OWNER
+                      </span>
+                      {platformOwnerTenantSummary.tenantStatus === 'active' ? (
+                        <p className="font-bold text-slate-700 dark:text-slate-200">
+                          اشتراك المؤسسة الفعلي نشط{platformOwnerTenantSummary.planName ? ` — ${platformOwnerTenantSummary.planName}` : ''}؛ ويغطي موظفي المؤسسة وفق سجل الاشتراك المحفوظ.
+                        </p>
+                      ) : (
+                        <p role="status" className="font-bold text-amber-800 dark:text-amber-200">
+                          حسابك معفى كمالك للمنصة، لكن المؤسسة نفسها لا تملك اشتراكاً نشطاً للموظفين بعد
+                          {platformOwnerTenantSummary.tenantStatus === 'missing' ? ' (لم يُعثر على سجل اشتراك للمؤسسة).' : '.'}
+                        </p>
+                      )}
+                      {platformOwnerTenantSummary.tenantStatus !== 'missing' && (
+                        <p className="text-slate-600 dark:text-slate-300">
+                          حالة اشتراك المؤسسة الفعلية: {platformOwnerTenantSummary.tenantStatus === 'active' ? 'نشط' : platformOwnerTenantSummary.tenantStatus === 'expired' ? 'منتهي' : 'موقوف'}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">اسم المؤسسة</span><strong>{subLimitData.tenantName || 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">الباقة</span><strong>{subLimitData.planName || subLimitData.plan || 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حالة الاشتراك</span><strong>{subLimitData.subscriptionStatus || 'غير متحقق منها'}</strong></div>
-                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ البداية</span><strong>{subLimitData.startsAt ? formatDateEN(subLimitData.startsAt) : 'غير محدد'}</strong></div>
-                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ الانتهاء</span><strong>{subLimitData.expiresAt ? formatDateEN(subLimitData.expiresAt) : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ البداية</span><strong>{subLimitData.startsAt ? formatSaaSDate(subLimitData.startsAt) : 'غير محدد'}</strong></div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">تاريخ الانتهاء</span><strong>{subLimitData.expiresAt ? formatSaaSDate(subLimitData.expiresAt) : 'غير محدد'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد الفروع</span><strong>{typeof subLimitData.maxBranches === 'number' ? (subLimitData.maxBranches === -1 ? 'غير محدود' : subLimitData.maxBranches) : 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد المستخدمين</span><strong>{typeof subLimitData.maxUsers === 'number' ? (subLimitData.maxUsers === -1 ? 'غير محدود' : subLimitData.maxUsers) : 'غير متوفر'}</strong></div>
                     <div className="rounded-xl bg-slate-50 p-3 dark:bg-gray-900"><span className="block text-xs text-slate-500">حد العمليات</span><strong>{subLimitData.transactionLimit === -1 ? 'غير محدود' : subLimitData.transactionLimit}</strong></div>
@@ -652,7 +679,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                 <div>
                   <h3 className="text-lg font-black text-slate-800 dark:text-white flex items-center gap-2">
                     <Sliders size={20} className="text-indigo-600" />
-                    لوحة مؤشرات مالك المنصة السحابية الموحدة (Platform Owner Metrics)
+                    مؤشرات المنصة
                   </h3>
                   <p className="text-xs text-slate-400 dark:text-gray-400">ملخص مؤشرات المؤسسات والفروع والاشتراكات المسجلة في الخادم.</p>
                 </div>
@@ -685,7 +712,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
               {platformMetrics && (
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-5">
                   <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-slate-100 dark:border-gray-700/60 shadow-xs flex flex-col justify-between">
-                    <span className="text-[11px] text-slate-400 font-bold block">إجمالي المستأجرين (Tenants)</span>
+                    <span className="text-[11px] text-slate-400 font-bold block">إجمالي المؤسسات</span>
                     <div className="flex justify-between items-end mt-2">
                       <span className="text-2xl font-black text-slate-800 dark:text-white font-mono">{platformMetrics.totalTenants}</span>
                       <span className="p-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-500 rounded-lg">
@@ -695,7 +722,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                   </div>
 
                   <div className="bg-white dark:bg-gray-800 p-5 rounded-2xl border border-slate-100 dark:border-gray-700/60 shadow-xs flex flex-col justify-between">
-                    <span className="text-[11px] text-slate-400 font-bold block">متجر / فرع نشط (Branches)</span>
+                    <span className="text-[11px] text-slate-400 font-bold block">الفروع النشطة</span>
                     <div className="flex justify-between items-end mt-2">
                       <span className="text-2xl font-black text-slate-800 dark:text-white font-mono">{platformMetrics.totalBranches}</span>
                       <span className="p-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-500 rounded-lg">
@@ -744,7 +771,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                       <span className="block">المؤسسة</span>
                       <select required value={activationTenantId} onChange={(event) => setActivationTenantId(event.target.value)} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-900">
                         <option value="">اختر المؤسسة</option>
-                        {platformMetrics.tenants.map((item: { id: string; name: string }) => <option key={item.id} value={item.id}>{item.name} — {item.id}</option>)}
+                        {platformMetrics.tenants.map((item: { id: string; name: string }) => <option key={item.id} value={item.id}>{item.name}</option>)}
                       </select>
                     </label>
                     <label className="space-y-1 text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -756,10 +783,17 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                     </label>
                     <label className="space-y-1 text-xs font-bold text-slate-600 dark:text-slate-300">
                       <span className="block">المدة (1–60 شهراً)</span>
-                      <input type="number" min={1} max={60} step={1} required value={activationDurationMonths} onChange={(event) => setActivationDurationMonths(Number(event.target.value))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-mono dark:border-slate-700 dark:bg-slate-900" />
+                      <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={3} required value={activationDurationMonths} onChange={(event) => setActivationDurationMonths(normalizeSubscriptionDurationInput(event.target.value))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-mono dark:border-slate-700 dark:bg-slate-900" />
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {([{ label: 'شهر (1)', months: 1 }, { label: '6 أشهر (6)', months: 6 }, { label: 'سنة (12)', months: 12 }, { label: '5 سنوات (60)', months: 60 }] as const).map((preset) => (
+                          <button key={preset.months} type="button" onClick={() => setActivationDurationMonths(String(preset.months))} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[10px] font-black text-indigo-700 transition hover:border-indigo-400 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-900/60">
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
                     </label>
                     <div className="flex items-end">
-                      <button type="submit" disabled={isActivatingSubscription || !activationTenantId || !Number.isInteger(activationDurationMonths) || activationDurationMonths < 1 || activationDurationMonths > 60} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-xs font-black text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+                      <button type="submit" disabled={isActivatingSubscription || !activationTenantId || parseSubscriptionDurationMonths(activationDurationMonths) === null} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-xs font-black text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
                         <RefreshCw size={15} className={isActivatingSubscription ? 'animate-spin' : ''} />
                         {isActivatingSubscription ? 'جارٍ التفعيل...' : 'تفعيل / تجديد الاشتراك'}
                       </button>
@@ -776,7 +810,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                 <div>
                   <h3 className="text-base font-black text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
                     <Plus size={18} />
-                    مسجل وتأهيل المؤسسات الجديد (SaaS Onboarding Register Wizard)
+                    تسجيل مؤسسة جديدة
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">تأهيل فوري لمستأجر جديد - يشمل إنشاء الكيان المعزول وتأطير رخصة التجربة والفرع والمدراء في تدفق ذي خطوة واحدة.</p>
                 </div>
@@ -855,7 +889,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                     ) : (
                       <>
                         <CheckCircle2 size={16} />
-                        <span>تأهيل وتسجيل المستأجر فوراً (Onboard Tenant)</span>
+                        <span>تأهيل وتسجيل المؤسسة فوراً</span>
                       </>
                     )}
                   </button>
@@ -933,7 +967,6 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="min-w-0 space-y-1">
                               <strong className="block break-words text-xs font-black text-slate-800 dark:text-slate-100">{tenant.name}</strong>
-                              <code className="block break-all text-[10px] text-slate-400">{tenant.id}</code>
                               <span className="block text-[10px] text-slate-500 dark:text-slate-400">
                                 {tenant.planName || 'لا توجد خطة مسجلة'} · {typeof usage === 'number' ? `${usage} حركة` : 'الاستخدام غير متاح'}
                               </span>
@@ -950,7 +983,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                                 {status === 'active' && daysRemaining !== null ? `متبقي ${daysRemaining} يوماً` : status === 'expired' ? 'انتهت المدة' : 'الاشتراك موقوف'}
                               </span>
                               <span className="text-[10px] text-slate-400">
-                                {tenant.endDate ? new Date(tenant.endDate).toLocaleDateString('ar-YE') : 'لا يوجد تاريخ انتهاء'}
+                                {tenant.endDate ? formatSaaSDate(tenant.endDate) : 'لا يوجد تاريخ انتهاء'}
                               </span>
                             </div>
                           </div>
@@ -1009,9 +1042,9 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                             </div>
                             <div className="mt-2 grid grid-cols-2 gap-2 text-slate-500 dark:text-slate-400">
                               <span>السعر: {entry.price}</span>
-                              <span>البداية: {entry.startDate ? new Date(entry.startDate).toLocaleDateString('ar-YE') : '—'}</span>
-                              <span>النهاية: {entry.endDate ? new Date(entry.endDate).toLocaleDateString('ar-YE') : '—'}</span>
-                              <span>تاريخ الإنشاء: {entry.createdAt ? new Date(entry.createdAt).toLocaleDateString('ar-YE') : '—'}</span>
+                              <span>البداية: {entry.startDate ? formatSaaSDate(entry.startDate) : '—'}</span>
+                              <span>النهاية: {entry.endDate ? formatSaaSDate(entry.endDate) : '—'}</span>
+                              <span>تاريخ الإنشاء: {entry.createdAt ? formatSaaSDate(entry.createdAt) : '—'}</span>
                             </div>
                           </div>
                         ))}
@@ -1028,7 +1061,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
             </div>
 
             {/* QA Simulator & Bypasses Controller */}
-            <ReviewerSaaSTester />
+            {productionVisibility.showQaTester && <ReviewerSaaSTester />}
           </motion.div>
         ) : (
           <motion.div 

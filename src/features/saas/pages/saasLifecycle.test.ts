@@ -3,6 +3,12 @@ import {
   calculateTenantSubscriptionDaysRemaining,
   getTenantSubscriptionStatus,
   matchesTenantSubscriptionFilter,
+  formatSaaSDate,
+  getSaaSProductionVisibility,
+  getPlatformOwnerTenantSubscriptionSummary,
+  normalizeSubscriptionDurationInput,
+  parseSubscriptionDurationMonths,
+  resolveSaaSActiveTab,
 } from './saasLifecycle';
 
 const NOW = new Date('2026-12-10T00:00:00.000Z').getTime();
@@ -39,5 +45,53 @@ describe('SaaS tenant subscription lifecycle filters', () => {
     expect(calculateTenantSubscriptionDaysRemaining(null, NOW)).toBeNull();
     expect(getTenantSubscriptionStatus({ isActive: true, endDate: 'invalid' }, NOW)).toBe('expired');
     expect(matchesTenantSubscriptionFilter({ isActive: true, endDate: null }, 'ended', NOW)).toBe(true);
+  });
+});
+
+
+describe('SaaS lifecycle UI helpers', () => {
+  it('normalizes duration input and validates the 1–60 month range', () => {
+    expect(normalizeSubscriptionDurationInput('060')).toBe('60');
+    expect(normalizeSubscriptionDurationInput('0006')).toBe('6');
+    expect(parseSubscriptionDurationMonths('60')).toBe(60);
+    expect(parseSubscriptionDurationMonths('1')).toBe(1);
+    expect(parseSubscriptionDurationMonths('0')).toBeNull();
+    expect(parseSubscriptionDurationMonths('')).toBeNull();
+    expect(parseSubscriptionDurationMonths('61')).toBeNull();
+    expect(parseSubscriptionDurationMonths('-1')).toBeNull();
+    expect(parseSubscriptionDurationMonths('1.5')).toBeNull();
+  });
+
+  it('formats dates as YYYY/MM/DD with Western digits', () => {
+    expect(formatSaaSDate('2026-12-20T23:59:59.000Z')).toBe('2026/12/20');
+    expect(formatSaaSDate(new Date('2026-01-05T00:00:00.000Z'))).toBe('2026/01/05');
+    expect(formatSaaSDate('not-a-date')).toBe('—');
+    expect(formatSaaSDate(null)).toBe('—');
+  });
+
+  it('hides developer tab and QA tester in production', () => {
+    expect(getSaaSProductionVisibility(true)).toEqual({ showDevTab: false, showQaTester: false });
+    expect(getSaaSProductionVisibility(false)).toEqual({ showDevTab: true, showQaTester: true });
+    expect(resolveSaaSActiveTab(true, 'dev')).toBe('saas');
+    expect(resolveSaaSActiveTab(false, 'dev')).toBe('dev');
+  });
+
+  it('keeps platform-owner exemption separate from the persisted tenant subscription', () => {
+    const active = getPlatformOwnerTenantSubscriptionSummary(true, 'tenant-1', [
+      { id: 'tenant-1', name: 'Default Pharmacy', planName: 'BUSINESS', isActive: true, endDate: '2027-01-01T00:00:00.000Z' },
+    ], NOW);
+    expect(active.isPlatformOwnerExempt).toBe(true);
+    expect(active.tenantStatus).toBe('active');
+    expect(active.tenantName).toBe('Default Pharmacy');
+    expect(active.planName).toBe('BUSINESS');
+
+    const inactive = getPlatformOwnerTenantSubscriptionSummary(true, 'tenant-1', [
+      { id: 'tenant-1', name: 'Default Pharmacy', isActive: false, endDate: atDays(20) },
+    ], NOW);
+    expect(inactive.tenantStatus).toBe('suspended');
+
+    const missing = getPlatformOwnerTenantSubscriptionSummary(true, 'tenant-missing', [], NOW);
+    expect(missing.tenantStatus).toBe('missing');
+    expect(missing.isPlatformOwnerExempt).toBe(true);
   });
 });
