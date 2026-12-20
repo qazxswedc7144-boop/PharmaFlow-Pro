@@ -538,6 +538,8 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
   });
 
   it("Scenario 11: admin retains full access and can read immutable audit logs (no DELETE/PUT route)", async () => {
+    // The password-reset target is a regular employee, not a TENANT_ADMIN.
+    state.targetMembershipRole = "CASHIER";
     const res = await fetch(`${baseUrl}/api/organization/users/user-sales/password`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
