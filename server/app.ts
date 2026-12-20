@@ -117,11 +117,6 @@ export function buildApp(options: BuildAppOptions = {}): express.Express {
   app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
   app.use(requestContextPlugin);
-  app.use((req, res, next) => {
-    if (!shouldApplyIdempotency(req)) return next();
-    return idempotencyMiddleware(req, res, next);
-  });
-
   // =========================================================================
   // 3. PUBLIC ROUTES (No Auth Required)
   // =========================================================================
@@ -240,6 +235,11 @@ export function buildApp(options: BuildAppOptions = {}): express.Express {
   // PLATFORM_OWNER admin operations must run before tenantContextMiddleware; that middleware rejects missing tenantId.
   app.use("/api/admin", adminRouter);
   app.use("/api", tenantContextMiddleware);
+  // Idempotency runs only after authentication and trusted tenant context are established.
+  app.use("/api", (req, res, next) => {
+    if (!shouldApplyIdempotency(req)) return next();
+    return idempotencyMiddleware(req, res, next);
+  });
   app.use("/api", subscriptionGuard);
 
   // All internal modules are safely protected below:

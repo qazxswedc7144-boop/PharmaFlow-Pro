@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
+  tenantContext: { tenantId: "tenant-test" } as { tenantId: string } | null,
   handlePreRequest: vi.fn(),
   resolveRequest: vi.fn(),
   releaseLock: vi.fn(),
+}));
+
+vi.mock("../context/tenantContext.js", () => ({
+  getTenantContext: () => state.tenantContext,
 }));
 
 vi.mock("../modules/idempotency/idempotency.service.js", () => ({
@@ -15,11 +20,13 @@ vi.mock("../modules/idempotency/idempotency.service.js", () => ({
 }));
 
 import { idempotencyMiddleware, shouldApplyIdempotency } from "../modules/idempotency/idempotency.middleware.js";
+import { authenticateToken } from "../middleware/auth.middleware.js";
 
 describe("Idempotency middleware eligibility and error disclosure", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.clearAllMocks();
+    state.tenantContext = { tenantId: "tenant-test" };
   });
 
   it("only enables write methods and explicitly excludes sync pull", () => {
@@ -41,6 +48,7 @@ describe("Idempotency middleware eligibility and error disclosure", () => {
       method: "POST",
       path: "/api/invoices/create",
       originalUrl: "/api/invoices/create",
+      user: { userId: "user-test" },
       body: { tenantId: "tenant-test" },
     };
     const res: any = {
@@ -79,6 +87,7 @@ describe("Idempotency middleware eligibility and error disclosure", () => {
       method: "POST",
       path: "/api/invoices/post",
       originalUrl: "/api/invoices/post",
+      user: { userId: "user-test" },
       body: { invoiceId: "inv-1", tenantId: "tenant-test" },
     };
     const originalSend = vi.fn(() => {
@@ -125,6 +134,7 @@ describe("Idempotency middleware eligibility and error disclosure", () => {
         method: "POST",
         path: "/api/invoices/post",
         originalUrl: "/api/invoices/post",
+        user: { userId: "user-test" },
         body: { invoiceId: "inv-1", tenantId: "tenant-test" },
       };
       const originalSend = vi.fn();
@@ -142,5 +152,52 @@ describe("Idempotency middleware eligibility and error disclosure", () => {
       expect(state.releaseLock).not.toHaveBeenCalled();
     }
   });
+  it("fails closed for unauthenticated requests despite attacker-supplied tenant headers", async () => {
+    state.tenantContext = { tenantId: "tenant-B" };
+    const req: any = {
+      headers: { "idempotency-key": "shared-key", "x-tenant-id": "tenant-B" },
+      method: "POST", path: "/api/invoices/post", originalUrl: "/api/invoices/post",
+      body: { tenantId: "tenant-B" },
+    };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+    const next = vi.fn();
+    await idempotencyMiddleware(req, res, next);
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+    expect(state.handlePreRequest).not.toHaveBeenCalled();
+  });
+
+  it("uses tenant-A trusted context and ignores tenant-B spoofing for replay lookup", async () => {
+    state.tenantContext = { tenantId: "tenant-A" };
+    state.handlePreRequest.mockResolvedValueOnce({
+      status: "REPLAY", code: 200, body: { tenantId: "tenant-A", secret: "A-only" },
+    });
+    const req: any = {
+      headers: { "idempotency-key": "shared-key", "x-tenant-id": "tenant-B" },
+      method: "POST", path: "/api/invoices/post", originalUrl: "/api/invoices/post",
+      user: { userId: "user-A" }, body: { tenantId: "tenant-B" },
+    };
+    const res: any = { setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+    await idempotencyMiddleware(req, res, vi.fn());
+    expect(state.handlePreRequest).toHaveBeenCalledWith(
+      "shared-key", "/api/invoices/post", "POST", { tenantId: "tenant-B" }, "user-A", "tenant-A"
+    );
+    expect(res.json).toHaveBeenCalledWith({ tenantId: "tenant-A", secret: "A-only" });
+  });
+
+  it("rejects invalid/expired bearer sessions before idempotency can replay or lock", () => {
+    const req: any = {
+      headers: { "idempotency-key": "valid-session-key", authorization: "Bearer invalid-or-expired-token" },
+      method: "POST", path: "/api/invoices/post", originalUrl: "/api/invoices/post",
+      body: { tenantId: "tenant-A" },
+    };
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+    const next = vi.fn();
+    authenticateToken(req, res, () => { void idempotencyMiddleware(req, res, next); });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+    expect(state.handlePreRequest).not.toHaveBeenCalled();
+  });
+
 });
 

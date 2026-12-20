@@ -1,9 +1,7 @@
 // server/modules/idempotency/idempotency.middleware.ts
 import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
 import { IdempotencyService } from "./idempotency.service.js";
 import { getTenantContext } from "../../context/tenantContext.js";
-import { getJwtSecret } from "../../security/jwtSecrets.js";
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -57,35 +55,16 @@ export async function idempotencyMiddleware(req: Request, res: Response, next: N
   }
 
   const authReq = req as AuthenticatedRequest;
-  let userId = authReq.user?.userId || null;
-  let tenantId = getTenantContext()?.tenantId || authReq.tenantId || authReq.user?.tenantId || null;
+  const userId = authReq.user?.userId || null;
+  const tenantId = getTenantContext()?.tenantId || null;
 
-  // Resilient JWT decode fallback if loaded globally before main authenticateToken
-  if ((!userId || !tenantId) && req.headers["authorization"]) {
-    try {
-      const authHeader = req.headers["authorization"];
-      const token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.split(" ")[1] : null;
-      if (token) {
-        const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
-        if (!userId) userId = decoded?.userId || null;
-        if (!tenantId) tenantId = decoded?.tenantId || null;
-      }
-    } catch {
-      // safe fallback
-    }
-  }
-
-  if (!tenantId) {
-    const headerTenant = req.headers["x-tenant-id"] || req.headers["tenant-id"];
-    if (typeof headerTenant === "string" && headerTenant.trim()) {
-      tenantId = headerTenant.trim();
-    }
-  }
-
-  if (!tenantId && req.body && typeof req.body === "object") {
-    if (typeof req.body.tenantId === "string" && req.body.tenantId.trim()) {
-      tenantId = req.body.tenantId.trim();
-    }
+  // Mounted after authenticateToken and tenantContextMiddleware: fail closed when trusted
+  // identity is missing, and never derive tenant scope from request-controlled values.
+  if (!userId || !tenantId) {
+    return res.status(401).json({
+      error: "UNAUTHORIZED",
+      message: "Authenticated user and trusted tenant context are required."
+    });
   }
 
   const endpoint = req.originalUrl || req.path;

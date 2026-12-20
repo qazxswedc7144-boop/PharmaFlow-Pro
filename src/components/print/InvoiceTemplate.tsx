@@ -1,6 +1,5 @@
 import { formatDateTimeEN } from '@/utils/dateFormat';
 import React from 'react';
-import { sanitizeHTML } from '@/services/print/sanitizeHTML';
 import { CurrencyService } from '@/services/localization/CurrencyService';
 
 export interface InvoiceItem {
@@ -53,9 +52,8 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({
   const vatAmount = total * (taxRate / (1 + taxRate)); // inclusive tax calculation
   const netTotal = total - vatAmount;
 
-  // Render raw notes safely using SanitizeHTML constraint
-  const rawNoteHTML = data.notes || data.Notes || '';
-  const sanitizedNote = sanitizeHTML(rawNoteHTML);
+  // Render untrusted notes as React text nodes, never as parsed HTML.
+  const noteText = String(data.notes || data.Notes || '');
 
   // QR Code payload text
   const qrDataText = `الشركة: ${invoiceConfig.pharmacyName}\nرقم المستند: #${refId}\nالتاريخ: ${displayDate}\nالإجمالي: ${total.toFixed(2)} ${currencySymbol}\nالضريبة: ${vatAmount.toFixed(2)} ${currencySymbol}`;
@@ -128,8 +126,8 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({
               ))}
               {type === 'VOUCHER' && (
                 <div className={`text-center py-2 italic ${fontSizeDetails}`}>
-                  {sanitizedNote ? (
-                    <div dangerouslySetInnerHTML={{ __html: sanitizedNote }} />
+                  {noteText ? (
+                    <div className="whitespace-pre-wrap break-words">{noteText}</div>
                   ) : (
                     "سند نقدي مرجعي من النظام"
                   )}
@@ -330,14 +328,13 @@ export const InvoiceTemplate: React.FC<InvoiceTemplateProps> = ({
         )}
 
         {/* Invoice Notes / Statement */}
-        {(sanitizedNote || type === 'VOUCHER') && (
+        {(noteText || type === 'VOUCHER') && (
           <div className="mb-8 p-6 bg-slate-50 rounded-2xl border border-slate-100 text-xs text-slate-600">
             <p className="font-black text-slate-400 mb-2 uppercase tracking-wider text-[10px]">ملاحظات وبيان وعاء الضريبة</p>
-            {sanitizedNote ? (
-              <div 
-                className="prose prose-slate prose-sm text-right"
-                dangerouslySetInnerHTML={{ __html: sanitizedNote }} 
-              />
+            {noteText ? (
+              <div className="prose prose-slate prose-sm text-right whitespace-pre-wrap break-words">
+                {noteText}
+              </div>
             ) : (
               <p className="font-bold">سند رسمي مسجل في الدفاتر المالية المعتمدة للشركة.</p>
             )}
