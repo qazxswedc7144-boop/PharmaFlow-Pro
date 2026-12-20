@@ -8,6 +8,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ADD_NEW_BRANCH_OPTION,
   ADD_NEW_CASHBOX_OPTION,
+  formatMovementLocalDate,
+  resolveSelectedUserBranch,
+  resolveSelectedUserCashboxName,
   canSaveUserPermissions,
   resolveServerEffectivePermissionsPayload,
   DEFAULT_NEW_USER_ROLE,
@@ -366,5 +369,28 @@ describe('UsersTab mobile UX', () => {
     expect(settingsModuleSource).toContain('activeInternalUserName={activeTab === \'users\' ? usersInternalUserName : null}');
   });
 
+
+  it('resolves branch and cashbox identity for the selected user report', () => {
+    const branches = [
+      { id: 'branch-1', code: 'B1', name: 'فرع صنعاء', location: 'شارع حدة', phone: '01111111' },
+      { id: 'branch-2', code: 'B2', name: 'فرع عدن', location: 'المعلا', phone: '02222222' }
+    ];
+    expect(resolveSelectedUserBranch({ branchId: 'branch-2', branch: 'فرع صنعاء' }, branches)).toEqual(branches[1]);
+    expect(resolveSelectedUserBranch({ branchId: 'legacy', branch: 'فرع صنعاء' }, branches)).toEqual(branches[0]);
+    expect(resolveSelectedUserCashboxName({ cashboxId: 'box-2' }, [{ id: 'box-2', name: 'صندوق المبيعات' }])).toBe('صندوق المبيعات');
+    expect(resolveSelectedUserCashboxName({ cashboxId: 'cashbox-main' }, [])).toBe('الصندوق الرئيسي');
+    const source = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('location?: string | null');
+    expect(source).toContain('phone?: string | null');
+    expect(source).toContain('branch={selectedUserBranch}');
+    expect(source).toContain('cashboxName={selectedUserCashboxName}');
+  });
+
+  it('formats plain dates and early local timestamps without UTC day shifts', () => {
+    expect(formatMovementLocalDate('2026-12-20')).toBe('2026-12-20');
+    expect(formatMovementLocalDate('2026/12/20')).toBe('2026-12-20');
+    expect(formatMovementLocalDate(new Date(2026, 11, 20, 0, 0))).toBe('2026-12-20');
+    expect(formatMovementLocalDate(new Date(2026, 11, 20, 2, 59))).toBe('2026-12-20');
+  });
 
 });

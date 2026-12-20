@@ -18,6 +18,28 @@ export interface OrganizationBranchOption {
   code: string;
   name: string;
   isActive?: boolean;
+  location?: string | null;
+  phone?: string | null;
+}
+
+export function formatMovementLocalDate(rawDate: unknown): string {
+  if (typeof rawDate === 'string') {
+    const plainDate = /^([0-9]{4})[/-]([0-9]{2})[/-]([0-9]{2})$/.exec(rawDate.trim());
+    if (plainDate) return plainDate[1] + '-' + plainDate[2] + '-' + plainDate[3];
+  }
+  const parsedDate = rawDate instanceof Date ? rawDate : new Date(rawDate as string | number);
+  if (Number.isNaN(parsedDate.getTime())) return String(rawDate ?? '').slice(0, 10);
+  return parsedDate.getFullYear() + '-' + String(parsedDate.getMonth() + 1).padStart(2, '0') + '-' + String(parsedDate.getDate()).padStart(2, '0');
+}
+
+export function resolveSelectedUserBranch(selectedUser: any, branches: OrganizationBranchOption[]): OrganizationBranchOption | null {
+  if (!selectedUser) return null;
+  return branches.find(branch => branch.id === selectedUser.branchId) || branches.find(branch => branch.name === selectedUser.branch) || null;
+}
+
+export function resolveSelectedUserCashboxName(selectedUser: any, cashboxes: Array<{ id: string; name: string }>): string | null {
+  if (!selectedUser) return null;
+  return cashboxes.find(cashbox => cashbox.id === selectedUser.cashboxId)?.name || (selectedUser.cashboxId === 'cashbox-main' ? 'الصندوق الرئيسي' : null);
 }
 
 const MODULES = [
@@ -503,10 +525,9 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
       .map((item: any) => {
         const direction = (item.type === 'دخل' ? 'in' : 'out') as 'in' | 'out';
         runningBalance += direction === 'in' ? Number(item.amount) || 0 : -(Number(item.amount) || 0);
-        const parsedDate = new Date(item.date);
         return {
           id: String(item.transaction_id || item.id),
-          date: Number.isNaN(parsedDate.getTime()) ? String(item.date || '').slice(0, 10) : parsedDate.toISOString().slice(0, 10),
+          date: formatMovementLocalDate(item.date),
           amount: Number(item.amount) || 0,
           direction,
           note: item.notes || item.name || item.category || '—',
@@ -516,6 +537,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
   }, [cashMovements]);
   const reportBalance = reportMovements[reportMovements.length - 1]?.balance ?? 0;
   const defaultCashboxId = cashboxes.find((cashbox: any) => cashbox.name === 'الصندوق الرئيسي')?.id || cashboxes[0]?.id || 'cashbox-main';
+  const selectedUserBranch = resolveSelectedUserBranch(selectedUser, branches);
+  const selectedUserCashboxName = resolveSelectedUserCashboxName(selectedUser, cashboxes);
 
   const getAuthorizedTenantSession = (targetUser?: any) => {
     const session = getCurrentUserSession();
@@ -1100,6 +1123,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
         user={selectedUser}
         movements={reportMovements}
         balance={reportBalance}
+        branch={selectedUserBranch}
+        cashboxName={selectedUserCashboxName}
         onActionsChange={onCashReportActionsChange}
       />
     );

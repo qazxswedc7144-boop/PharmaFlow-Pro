@@ -46,6 +46,18 @@ export async function resolveReportPharmacyName(
   return configuredName || "PharmaFlow";
 }
 
+function buildReportIdentityMarkup(meta: ReportPdfMeta, configured: ReportPrintInvoiceConfig | null, pharmacyName: string, timestampLabel: string): { header: string; metadata: string } {
+  const branchName = typeof meta.branchName === 'string' ? meta.branchName.trim() : '';
+  const address = (typeof meta.branchAddress === 'string' ? meta.branchAddress.trim() : '') || configured?.address?.trim() || '';
+  const phone = (typeof meta.branchPhone === 'string' ? meta.branchPhone.trim() : '') || configured?.phone?.trim() || '';
+  const header = '<header class="pharmacy-header"><h1>' + sanitizeHTML(pharmacyName) + '</h1>' + (branchName ? '<p>' + sanitizeHTML(branchName) + '</p>' : '') + (address ? '<p>' + sanitizeHTML(address) + '</p>' : '') + (phone ? '<p>الهاتف: ' + sanitizeHTML(phone) + '</p>' : '') + (configured?.taxNumber ? '<p>الرقم الضريبي: ' + sanitizeHTML(configured.taxNumber) + '</p>' : '') + '</header>';
+  const printedAt = sanitizeHTML(meta.printedAt || formatDateTimeEN(new Date()));
+  const metadataItems = [meta.userName ? '<span>المستخدم: ' + sanitizeHTML(meta.userName) + '</span>' : '', meta.userRole ? '<span>الدور: ' + sanitizeHTML(meta.userRole) + '</span>' : '', meta.cashboxName ? '<span>الصندوق: ' + sanitizeHTML(meta.cashboxName) + '</span>' : '', (meta.startDate || meta.endDate) ? '<span>الفترة: ' + sanitizeHTML(meta.startDate ? formatDateEN(meta.startDate) : '—') + ' إلى ' + sanitizeHTML(meta.endDate ? formatDateEN(meta.endDate) : '—') + '</span>' : '', meta.recordCount !== undefined ? '<span>عدد السجلات: ' + sanitizeHTML(meta.recordCount) + '</span>' : '', meta.currency ? '<span>العملة: ' + sanitizeHTML(meta.currency) + '</span>' : '', '<span>' + sanitizeHTML(timestampLabel) + ': ' + printedAt + '</span>'].filter(Boolean).join('');
+  return { header, metadata: '<div class="print-meta">' + metadataItems + '</div>' };
+}
+function reportDocumentStyles(): string {
+  return ['@page { margin: 10mm; }','* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }','html, body { direction: rtl; text-align: right; font-family: Tahoma, Arial, sans-serif; color: #17212b; background: #fff; margin: 0; padding: 0; }','body { font-size: 11px; }','.pharmacy-header { text-align: center; border-bottom: 2px solid #1e4d4d; padding-bottom: 8px; margin-bottom: 12px; }','.pharmacy-header h1 { margin: 0 0 4px; font-size: 18px; }','.pharmacy-header p { margin: 2px 0; }','.report-title { margin: 10px 0 12px; text-align: center; font-size: 16px; }','.print-meta { display: flex; justify-content: flex-start; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 10px; font-size: 10px; direction: rtl; text-align: right; }','table { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }','thead { display: table-header-group; }','tr { break-inside: avoid; page-break-inside: avoid; }','.empty-row td { text-align: center; padding: 18px 8px; color: #64748b; }','th, td { border: 1px solid #cbd5e1; padding: 6px 5px; text-align: right; vertical-align: top; overflow-wrap: anywhere; }','th { background: #E6F2F1 !important; background-color: #E6F2F1 !important; color: #0F3D3E !important; font-weight: 700 !important; border: 1px solid #B8D4D2; border-bottom: 2.5px solid #1E4D4D !important; opacity: 1 !important; }','tr.even { background: #f8fafc; }','tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }','tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }','.report-footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; color: #64748b; font-size: 9px; }','@media print { html, body { width: 100% !important; max-width: 100% !important; overflow: visible !important; } table { width: 100% !important; } th, td { overflow-wrap: anywhere; word-break: normal; } body { overflow: visible !important; } }','@media print and (max-width: 148mm) { body { font-size: 9px; } .pharmacy-header h1 { font-size: 15px; } .report-title { font-size: 13px; } th, td { padding: 3px 2px; font-size: 8px; } }','@media screen { body { padding: 14px; } }','@media (max-width: 600px) { body { font-size: 10px; } th, td { padding: 4px 3px; } }'].join('\n');
+}
 /** Build the complete, escaped RTL HTML document used by the report print iframe. */
 export async function buildReportPrintHtml(
   title: string,
@@ -56,13 +68,8 @@ export async function buildReportPrintHtml(
 ): Promise<string> {
   const configured = await db.getSetting("invoice_config") as ReportPrintInvoiceConfig | null;
   const pharmacyName = await resolveReportPharmacyName(meta, configured);
-  const invoice = {
-    pharmacyName,
-    address: configured?.address || "",
-    phone: configured?.phone || "",
-    taxNumber: configured?.taxNumber || "",
-    footerNote: configured?.footerNote || ""
-  };
+  const invoice = { pharmacyName, taxNumber: configured?.taxNumber || "", footerNote: configured?.footerNote || "" };
+  const identity = buildReportIdentityMarkup(meta, configured, pharmacyName, meta.timestampLabel || "تاريخ الطباعة");
   const headerCells = columns.map(column => `<th scope="col">${sanitizeHTML(column)}</th>`).join("");
   const bodyRows = rows.length
     ? rows.map((row, rowIndex) => `<tr class="${rowIndex % 2 ? "even" : "odd"}">${columns.map((_, columnIndex) =>
@@ -72,15 +79,6 @@ export async function buildReportPrintHtml(
   const footerCells = meta.footerRow?.length
     ? `<tfoot><tr class="summary-row">${columns.map((_, index) => `<td>${sanitizeHTML(meta.footerRow?.[index] ?? "")}</td>`).join("")}</tr></tfoot>`
     : "";
-  const printedAt = sanitizeHTML(meta.printedAt || formatDateTimeEN(new Date()));
-  const metadataItems = [
-    `<span>تاريخ الطباعة: ${printedAt}</span>`,
-    meta.recordCount !== undefined ? `<span>عدد السجلات: ${sanitizeHTML(meta.recordCount)}</span>` : "",
-    (meta.startDate || meta.endDate)
-      ? `<span>الفترة: ${sanitizeHTML(meta.startDate ? formatDateEN(meta.startDate) : "—")} إلى ${sanitizeHTML(meta.endDate ? formatDateEN(meta.endDate) : "—")}</span>`
-      : "",
-    meta.branchName ? `<span>الفرع: ${sanitizeHTML(meta.branchName)}</span>` : ""
-  ].filter(Boolean).join("");
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -88,50 +86,13 @@ export async function buildReportPrintHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${sanitizeHTML(filename)}</title>
 <style>
-@page { margin: 10mm; }
-* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-html, body { direction: rtl; text-align: right; font-family: Tahoma, Arial, sans-serif; color: #17212b; background: #fff; margin: 0; padding: 0; }
-body { font-size: 11px; }
-.pharmacy-header { text-align: center; border-bottom: 2px solid #1e4d4d; padding-bottom: 8px; margin-bottom: 12px; }
-.pharmacy-header h1 { margin: 0 0 4px; font-size: 18px; }
-.pharmacy-header p { margin: 2px 0; }
-.report-title { margin: 10px 0 12px; text-align: center; font-size: 16px; }
-.print-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 10px; }
-table { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }
-thead { display: table-header-group; }
-tr { break-inside: avoid; page-break-inside: avoid; }
-.empty-row td { text-align: center; padding: 18px 8px; color: #64748b; }
-@media print {
-  html, body { width: 100% !important; max-width: 100% !important; overflow: visible !important; }
-  table { width: 100% !important; }
-  th, td { overflow-wrap: anywhere; word-break: normal; }
-}
-@media print and (max-width: 148mm) {
-  body { font-size: 9px; }
-  .pharmacy-header h1 { font-size: 15px; }
-  .report-title { font-size: 13px; }
-  th, td { padding: 3px 2px; font-size: 8px; }
-}
-th, td { border: 1px solid #cbd5e1; padding: 6px 5px; text-align: right; vertical-align: top; overflow-wrap: anywhere; }
-th { background: #1E4D4D !important; background-color: #1E4D4D !important; color: #ffffff !important; font-weight: 700 !important; border-color: #1E4D4D !important; opacity: 1 !important; }
-tr.even { background: #f8fafc; }
-tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }
-tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }
-.report-footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; color: #64748b; font-size: 9px; }
-@media print { body { overflow: visible !important; } }
-@media screen { body { padding: 14px; } }
-@media (max-width: 600px) { body { font-size: 10px; } th, td { padding: 4px 3px; } }
+${reportDocumentStyles()}
 </style>
 </head>
 <body>
-<header class="pharmacy-header">
-<h1>${sanitizeHTML(pharmacyName)}</h1>
-${invoice.address ? `<p>${sanitizeHTML(invoice.address)}</p>` : ""}
-${invoice.phone ? `<p>الهاتف: ${sanitizeHTML(invoice.phone)}</p>` : ""}
-${invoice.taxNumber ? `<p>الرقم الضريبي: ${sanitizeHTML(invoice.taxNumber)}</p>` : ""}
-</header>
+${identity.header}
 <h2 class="report-title">${sanitizeHTML(title)}</h2>
-<div class="print-meta">${metadataItems}</div>
+${identity.metadata}
 <table dir="rtl"><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody>${footerCells}</table>
 ${invoice.footerNote ? `<footer class="report-footer">${sanitizeHTML(invoice.footerNote)}</footer>` : `<footer class="report-footer">PharmaFlow</footer>`}
 </body></html>`;
@@ -148,6 +109,12 @@ export interface ReportPdfMeta {
   printedAt?: string;
   footerRow?: string[];
   recordCount?: number;
+  branchAddress?: string;
+  branchPhone?: string;
+  userName?: string;
+  userRole?: string;
+  cashboxName?: string;
+  timestampLabel?: string;
 }
 
 export type PdfShareResult =
@@ -320,43 +287,34 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
     if (sourceRows.length === 0) chunks.push([]);
     else for (let i = 0; i < sourceRows.length; i += initialChunkSize) chunks.push(sourceRows.slice(i, i + initialChunkSize));
     let pageCount = 0;
-    const resolvedPharmacyName = await resolveReportPharmacyName(meta);
+    const invoiceConfig = await db.getSetting("invoice_config") as ReportPrintInvoiceConfig | null;
+    const effectiveMeta: ReportPdfMeta = { ...meta, timestampLabel: meta.timestampLabel || "تاريخ التصدير" };
+    const resolvedPharmacyName = await resolveReportPharmacyName(effectiveMeta, invoiceConfig);
 
     const renderChunk = async (chunk: any[][], isFinalChunk = false): Promise<void> => {
       const root = document.createElement("section");
       root.setAttribute("dir", "rtl");
       root.lang = "ar";
       root.style.cssText = "position:fixed;left:-10000px;top:0;width:900px;max-width:900px;background:#fff;color:#17212b;padding:34px;box-sizing:border-box;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;";
-      const pharmacyName = resolvedPharmacyName;
-      const header = '<header style="border-bottom:3px solid #1e4d4d;padding-bottom:16px;margin-bottom:18px;text-align:center">' +
-        '<div style="font-size:22px;font-weight:700;margin-bottom:8px">' + sanitizeHTML(pharmacyName) + '</div>' +
-        '<h1 style="font-size:30px;margin:0 0 12px;font-weight:700">' + sanitizeHTML(title) + '</h1>' +
-        '</header>';
+      const identity = buildReportIdentityMarkup(effectiveMeta, invoiceConfig, resolvedPharmacyName, effectiveMeta.timestampLabel || "تاريخ التصدير");
+      const header = identity.header + '<h2 class="report-title">' + sanitizeHTML(title) + '</h2>' + identity.metadata;
       const summary = meta.summaryRows?.length
         ? '<section style="margin:0 0 18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">' +
           meta.summaryRows.map(([label,value]) => '<div style="border:1px solid #cbd5e1;padding:9px;border-radius:6px"><strong>' + sanitizeHTML(label) + '</strong><div>' + sanitizeHTML(value) + '</div></div>').join('') +
           '</section>'
         : '';
-      const head = '<thead><tr>' + columns.map(column => '<th style="background:#1E4D4D;color:#ffffff;font-weight:700;border:1px solid #1E4D4D;padding:10px 8px;text-align:right;opacity:1;">' + sanitizeHTML(column) + '</th>').join('') + '</tr></thead>';
+      const head = '<thead><tr>' + columns.map(column => '<th style="background:#E6F2F1 !important;background-color:#E6F2F1 !important;color:#0F3D3E !important;font-weight:700 !important;border:1px solid #B8D4D2;border-bottom:2.5px solid #1E4D4D !important;padding:10px 8px;text-align:right;opacity:1 !important;">' + sanitizeHTML(column) + '</th>').join('') + '</tr></thead>';
       const body = chunk.length
         ? '<tbody>' + chunk.map(row => '<tr>' + columns.map((_, index) => '<td>' + sanitizeHTML(row?.[index] ?? '') + '</td>').join('') + '</tr>').join('') + '</tbody>'
         : '<tbody><tr><td colspan="' + Math.max(columns.length,1) + '" style="text-align:center;padding:30px">لا توجد بيانات مسجلة</td></tr></tbody>';
       const footer = isFinalChunk && meta.footerRow?.length
         ? '<tfoot><tr class="summary-row">' + columns.map((_, index) => '<td>' + sanitizeHTML(meta.footerRow?.[index] ?? '') + '</td>').join('') + '</tr></tfoot>'
         : '';
-      const printedAt = meta.printedAt || formatDateTimeEN(new Date());
-      const metadataItems = [
-        meta.recordCount !== undefined ? '<span>عدد السجلات: ' + sanitizeHTML(meta.recordCount) + '</span>' : '',
-        (meta.startDate || meta.endDate) ? '<span>الفترة: ' + sanitizeHTML(meta.startDate ? formatDateEN(meta.startDate) : '—') + ' إلى ' + sanitizeHTML(meta.endDate ? formatDateEN(meta.endDate) : '—') + '</span>' : '',
-        meta.branchName ? '<span>الفرع: ' + sanitizeHTML(meta.branchName) + '</span>' : '',
-        meta.currency ? '<span>العملة: ' + sanitizeHTML(meta.currency) + '</span>' : ''
-      ].filter(Boolean).join(' ');
       root.innerHTML = header + summary +
-        '<div style="font-size:11px;text-align:left;margin:0 0 8px">تاريخ الطباعة: ' + sanitizeHTML(printedAt) + ' ' + metadataItems + '</div>' +
         '<table style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + footer + '</table>' +
-        '<footer style="margin-top:16px;padding-top:8px;border-top:1px solid #cbd5e1;text-align:center;color:#64748b;font-size:10px">PharmaFlow</footer>';
+        '<footer class="report-footer">PharmaFlow</footer>';
       const style = document.createElement("style");
-      style.textContent = '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}th,td{border:1px solid #cbd5e1;padding:9px 7px;text-align:right;vertical-align:top;overflow-wrap:anywhere;line-height:1.45}th{background:#1E4D4D !important;background-color:#1E4D4D !important;color:#ffffff !important;font-weight:700 !important;border-color:#1E4D4D !important;opacity:1 !important}tbody tr:nth-child(even){background:#f8fafc}tfoot .summary-row{background:#edf5f5;color:#1E4D4D;font-weight:700}tfoot td{background:#edf5f5;color:#1E4D4D;font-weight:700;border-top:2px solid #1E4D4D}';
+      style.textContent = reportDocumentStyles() + '\nth,td{padding:9px 7px;line-height:1.45}tbody tr:nth-child(even){background:#f8fafc}';
       root.appendChild(style);
       document.body.appendChild(root);
       try {

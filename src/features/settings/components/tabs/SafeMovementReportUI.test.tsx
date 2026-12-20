@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import SafeMovementReportUI, {
-  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField, getClearedReportFilters, buildCashReportFilename
+  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField, getClearedReportFilters, buildCashReportFilename, REPORT_COLUMNS
 } from './SafeMovementReportUI';
 
 const sampleMovement = {
@@ -116,6 +116,24 @@ describe('SafeMovementReportUI', () => {
     const filtered = filterReportMovements(source, { search: '', direction: 'all', fromDate: '2026-12-11', toDate: '' });
     expect(filtered).toEqual([source[1]]);
     expect(filtered[0].balance).toBe(825.25);
+  });
+
+  it('passes branch, user, role and cashbox metadata through PDF, share and print paths without timestamp overrides', () => {
+    const source = readFileSync(new URL('./SafeMovementReportUI.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('branchName: branch?.name || undefined');
+    expect(source).toContain('branchAddress: branch?.location || undefined');
+    expect(source).toContain('branchPhone: branch?.phone || undefined');
+    expect(source).toContain('userName: user?.name || user?.username || undefined');
+    expect(source).toContain('userRole: user?.role || undefined');
+    expect(source).toContain('cashboxName: cashboxName || undefined');
+    expect(source).toContain('meta: reportMeta');
+    expect(source).toContain('exportToCSV(rows, buildCashReportFilename(user), REPORT_COLUMNS)');
+    expect(source).toContain('downloadPDFFile(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta)');
+    expect(source).toContain('printReportDocument(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta)');
+    expect(source).not.toContain('timestampLabel:');
+    expect(REPORT_COLUMNS).toEqual(['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان / المرجع', 'الرصيد التراكمي']);
+    expect(source).toContain('REPORT_COLUMNS.map');
+    expect(source).toContain('item.balance');
   });
 
 });

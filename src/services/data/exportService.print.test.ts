@@ -90,7 +90,7 @@ describe("report print document", () => {
     expect(html).not.toContain("اتجاه المستند: RTL");
   });
 
-  it("renders the unified dark header, totals footer, and compact report metadata", async () => {
+  it("renders the unified light mint-teal header, totals footer, and compact report metadata", async () => {
     vi.mocked(db.getSetting).mockResolvedValueOnce({
       pharmacyName: "صيدلية الإعدادات",
       address: "",
@@ -106,7 +106,7 @@ describe("report print document", () => {
       footerRow: ["الإجمالي", "100 YER"]
     });
     expect(html).toContain("صيدلية الإعدادات");
-    expect(html).toContain("th { background: #1E4D4D !important; background-color: #1E4D4D !important; color: #ffffff !important; font-weight: 700 !important; border-color: #1E4D4D !important; opacity: 1 !important; }");
+    expect(html).toContain("th { background: #E6F2F1 !important; background-color: #E6F2F1 !important; color: #0F3D3E !important; font-weight: 700 !important; border: 1px solid #B8D4D2; border-bottom: 2.5px solid #1E4D4D !important; opacity: 1 !important; }");
     expect(html).toContain("tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }");
     expect(html).toContain("tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }");
     expect(html).toContain("عدد السجلات: 1");
@@ -135,8 +135,8 @@ describe("report print document", () => {
     expect(renderedHtml).toContain("صيدلية PDF");
     const renderedRoot = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
     const styleText = renderedRoot?.children?.find((child: any) => typeof child.textContent === "string")?.textContent || "";
-    expect(styleText).toContain("background:#edf5f5");
-    expect(styleText).toContain("color:#1E4D4D");
+    expect(styleText).toContain("background: #edf5f5");
+    expect(styleText).toContain("color: #1E4D4D");
   });
 
   it("renders an explicit empty-state row when the report has no data", async () => {
@@ -349,10 +349,11 @@ describe("cash report PDF export and print safety", () => {
     vi.mocked(html2canvas).mockClear();
     await ExportService.createPDFFile("تقرير حركة الصندوق", ["التاريخ"], [["2026/12/20"]], "تقرير_حركة_الصندوق");
     const root = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
-    expect(root?.innerHTML).toContain('style="background:#1E4D4D;color:#ffffff;font-weight:700;border:1px solid #1E4D4D;padding:10px 8px;text-align:right;opacity:1;"');
+    expect(root?.innerHTML).toContain('style="background:#E6F2F1 !important;background-color:#E6F2F1 !important;color:#0F3D3E !important;font-weight:700 !important;border:1px solid #B8D4D2;border-bottom:2.5px solid #1E4D4D !important;padding:10px 8px;text-align:right;opacity:1 !important;"');
     const styleText = root?.children?.find((child: any) => typeof child.textContent === "string")?.textContent || "";
-    expect(styleText).toContain("color:#ffffff !important");
-    expect(styleText).toContain("background-color:#1E4D4D !important");
+    expect(styleText).toContain("color: #0F3D3E !important");
+    expect(styleText).toContain("background-color: #E6F2F1 !important");
+    expect(styleText).toContain("border-bottom: 2.5px solid #1E4D4D !important");
   });
 
   it("downloads a valid Arabic-named PDF through an anchor without invoking print", async () => {
@@ -391,7 +392,7 @@ describe("cash report PDF export and print safety", () => {
   it("keeps direct download separate from print and validates the created PDF", async () => {
     const source = await readFile(new URL("./exportService.ts", import.meta.url), "utf8");
     const start = source.indexOf("downloadPDFFile: async");
-    const end = source.indexOf("printReportDocument: async", start);
+    const end = source.indexOf("/** Print the complete", start);
     const method = source.slice(start, end);
     expect(method).toContain("ExportService.createPDFFile");
     expect(method).toContain("validatePdfFile(file)");
@@ -430,6 +431,40 @@ describe("cash report PDF export and print safety", () => {
     expect(write).toHaveBeenCalledWith(expect.stringContaining("حركة"));
     expect(print).toHaveBeenCalledOnce();
     expect(frame.remove).toHaveBeenCalledOnce();
+  });
+
+  it('renders matching branch and user metadata with address/phone fallback and path-specific timestamp labels', async () => {
+    vi.mocked(db.getSetting).mockResolvedValueOnce({
+      pharmacyName: 'صيدلية الاختبار', address: 'العنوان من الإعدادات', phone: '70000000',
+      taxNumber: '', footerNote: ''
+    } as any);
+    const printHtml = await buildReportPrintHtml('تقرير الصندوق', ['التاريخ'], [['2026/12/20']], 'cash-report', {
+      branchName: 'فرع صنعاء', branchAddress: 'عنوان الفرع', branchPhone: '71111111',
+      userName: 'مدير الفرع', userRole: 'مدير', cashboxName: 'الصندوق الرئيسي', recordCount: 1,
+      printedAt: '2026/12/20 10:00'
+    });
+    for (const value of ['صيدلية الاختبار', 'فرع صنعاء', 'عنوان الفرع', '71111111', 'مدير الفرع', 'مدير', 'الصندوق الرئيسي', 'تاريخ الطباعة: 2026/12/20 10:00']) {
+      expect(printHtml).toContain(value);
+    }
+    expect(printHtml).not.toContain('العنوان من الإعدادات');
+    expect(printHtml).not.toContain('70000000');
+
+    stubPdfDomEnvironment();
+    vi.mocked(html2canvas).mockClear();
+    vi.mocked(db.getSetting).mockClear();
+    vi.mocked(db.getSetting).mockResolvedValueOnce({
+      pharmacyName: 'صيدلية PDF', address: 'عنوان الإعدادات', phone: '72222222',
+      taxNumber: '', footerNote: ''
+    } as any);
+    await ExportService.createPDFFile('تقرير الصندوق', ['التاريخ'], [['2026/12/20']], 'cash-report', {
+      branchName: 'فرع عدن', userName: 'محاسب', userRole: 'محاسب', cashboxName: 'صندوق المبيعات', recordCount: 1
+    });
+    const root = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
+    const html = root?.innerHTML || '';
+    for (const value of ['فرع عدن', 'عنوان الإعدادات', '72222222', 'محاسب', 'صندوق المبيعات', 'تاريخ التصدير']) expect(html).toContain(value);
+    expect(html.match(/عنوان الإعدادات/g)).toHaveLength(1);
+    expect(html.match(/72222222/g)).toHaveLength(1);
+    expect(db.getSetting).toHaveBeenCalledTimes(1);
   });
 
 });

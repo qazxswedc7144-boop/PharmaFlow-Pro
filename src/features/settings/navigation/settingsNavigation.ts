@@ -1,4 +1,5 @@
 export const SETTINGS_DETAIL_HISTORY_KEY = '__pharmaFlowSettingsDetail';
+export const SETTINGS_INTERNAL_VIEW_HISTORY_KEY = '__pharmaFlowSettingsInternalView';
 
 type SettingsHistoryLike = Pick<History, 'state' | 'pushState' | 'replaceState'>;
 
@@ -25,6 +26,22 @@ export function isSettingsDetailHistoryState(state: unknown): boolean {
   return typeof sectionId === 'string' && sectionId.length > 0;
 }
 
+export function pushSettingsInternalViewHistory(history: SettingsHistoryLike, sectionId: string, internalView: 'permissions' | 'cash-report', url: string): void {
+  history.pushState({ ...(history.state && typeof history.state === 'object' ? history.state as Record<string, unknown> : {}), [SETTINGS_INTERNAL_VIEW_HISTORY_KEY]: { sectionId, internalView } }, '', url);
+}
+
+export function replaceSettingsInternalViewHistory(history: SettingsHistoryLike, sectionId: string, internalView: 'permissions' | 'cash-report', url: string): void {
+  history.replaceState({ ...(history.state && typeof history.state === 'object' ? history.state as Record<string, unknown> : {}), [SETTINGS_INTERNAL_VIEW_HISTORY_KEY]: { sectionId, internalView } }, '', url);
+}
+
+export function isSettingsInternalViewHistoryState(state: unknown): boolean {
+  if (!state || typeof state !== 'object') return false;
+  const value = (state as Record<string, unknown>)[SETTINGS_INTERNAL_VIEW_HISTORY_KEY];
+  if (!value || typeof value !== 'object') return false;
+  const entry = value as Record<string, unknown>;
+  return entry.sectionId === 'users' && (entry.internalView === 'permissions' || entry.internalView === 'cash-report');
+}
+
 export function shouldShowSettingsLogout(isDrillDown: boolean, isMobileViewport = false): boolean {
   return !isDrillDown && !isMobileViewport;
 }
@@ -33,7 +50,11 @@ export function resolveSettingsBackDestination(isMobileDrillDown: boolean): 'lis
   return isMobileDrillDown ? 'list' : 'dashboard';
 }
 
-export function handleSettingsPopState(isDrillDown: boolean, returnToList: () => void): boolean {
+export function handleSettingsPopState(isDrillDown: boolean, returnToList: () => void, hasInternalView = false, returnToSection?: () => void): boolean {
+  if (hasInternalView && returnToSection) {
+    returnToSection();
+    return true;
+  }
   if (!isDrillDown) return false;
   returnToList();
   return true;

@@ -15,7 +15,9 @@ export interface CashReportHeaderActions {
 }
 
 interface SafeMovementReportUIProps {
-  user?: { id?: string; name?: string; username?: string } | null;
+  user?: { id?: string; name?: string; username?: string; role?: string } | null;
+  branch?: { name?: string | null; location?: string | null; phone?: string | null } | null;
+  cashboxName?: string | null;
   movements: Movement[];
   balance: number;
   onActionsChange?: (actions: CashReportHeaderActions | null) => void;
@@ -28,7 +30,7 @@ export function buildCashReportFilename(user?: { name?: string | null; username?
   const safeUser = rawUser.replace(/\s+/g, '_').replace(/[\\/:*?"<>|]+/g, '').replace(/^_+|_+$/g, '');
   return safeUser ? `تقرير_حركة_الصندوق_${safeUser}` : 'تقرير_حركة_الصندوق';
 }
-const REPORT_COLUMNS = ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان / المرجع', 'الرصيد التراكمي'];
+export const REPORT_COLUMNS = ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان / المرجع', 'الرصيد التراكمي'];
 const formatAmount = (value: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 
 export function normalizeReportDate(value: string): string | null {
@@ -83,7 +85,7 @@ export function getClearedReportFilters(): { fromDate: string; toDate: string; d
   return { fromDate: '', toDate: '', direction: 'all' };
 }
 
-const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movements: sourceMovements, balance, onActionsChange }) => {
+const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, branch, cashboxName, movements: sourceMovements, balance, onActionsChange }) => {
   const [search, setSearch] = useState('');
   const [direction, setDirection] = useState<'all' | 'in' | 'out'>('all');
   const [fromDate, setFromDate] = useState('');
@@ -102,9 +104,21 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
     (item.direction === 'in' ? '+' : '−') + formatAmount(item.amount), item.note, formatAmount(item.balance)
   ]), [movements]);
 
+  const reportFilename = buildCashReportFilename(user);
+  const reportMeta = {
+    startDate: fromDate || undefined,
+    endDate: toDate || undefined,
+    recordCount: movements.length,
+    branchName: branch?.name || undefined,
+    branchAddress: branch?.location || undefined,
+    branchPhone: branch?.phone || undefined,
+    userName: user?.name || user?.username || undefined,
+    userRole: user?.role || undefined,
+    cashboxName: cashboxName || undefined
+  };
   const shareReportPDF = useReportPdfShare({
-    title: REPORT_TITLE, columns: REPORT_COLUMNS, rows: exportRows, filename: buildCashReportFilename(user),
-    meta: { startDate: fromDate || undefined, endDate: toDate || undefined, recordCount: movements.length },
+    title: REPORT_TITLE, columns: REPORT_COLUMNS, rows: exportRows, filename: reportFilename,
+    meta: reportMeta,
     scopeKey: String(user?.id || user?.username || ''),
     addToast: (message, type) => useUIStore.getState().addToast(message, type)
   });
@@ -129,20 +143,17 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
     });
   }, [movements, user]);
 
-  const reportFilename = buildCashReportFilename(user);
-  const reportMeta = { startDate: fromDate || undefined, endDate: toDate || undefined, recordCount: movements.length };
-
   const handleExportPDF = useCallback(() => {
     void ExportService.downloadPDFFile(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta).catch((error) => {
       useUIStore.getState().addToast(error instanceof Error ? 'تعذر تصدير PDF: ' + error.message : 'تعذر تصدير PDF.', 'error');
     });
-  }, [exportRows, reportFilename, reportMeta.startDate, reportMeta.endDate, reportMeta.recordCount]);
+  }, [exportRows, reportFilename, reportMeta.startDate, reportMeta.endDate, reportMeta.recordCount, reportMeta.branchName, reportMeta.branchAddress, reportMeta.branchPhone, reportMeta.userName, reportMeta.userRole, reportMeta.cashboxName]);
 
   const handlePrint = useCallback(() => {
     void ExportService.printReportDocument(REPORT_TITLE, REPORT_COLUMNS, exportRows, reportFilename, reportMeta).catch((error) => {
       useUIStore.getState().addToast(error instanceof Error ? 'تعذرت طباعة التقرير: ' + error.message : 'تعذرت طباعة التقرير.', 'error');
     });
-  }, [exportRows, reportFilename, reportMeta.startDate, reportMeta.endDate, reportMeta.recordCount]);
+  }, [exportRows, reportFilename, reportMeta.startDate, reportMeta.endDate, reportMeta.recordCount, reportMeta.branchName, reportMeta.branchAddress, reportMeta.branchPhone, reportMeta.userName, reportMeta.userRole, reportMeta.cashboxName]);
   const actions = useMemo<CashReportHeaderActions>(() => ({
     onExportCSV: handleExportCSV, onExportPDF: handleExportPDF, onSharePDF: shareReportPDF,
     onPrint: handlePrint, onOpenAdvancedSearch: openAdvancedSearch
@@ -206,8 +217,7 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, movem
         <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block print:block">
           <table className="w-full border-collapse text-right">
             <thead className="bg-slate-50 text-xs font-bold text-slate-600"><tr>
-              <th className="p-3">التاريخ</th><th className="p-3">نوع الحركة</th><th className="p-3">المبلغ</th>
-              <th className="p-3">الملاحظات / البيان</th><th className="p-3">الرصيد التراكمي</th>
+              {REPORT_COLUMNS.map((column) => <th key={column} className="p-3">{column}</th>)}
             </tr></thead>
             <tbody>{movements.map((item) => <tr key={item.id} className="border-t border-slate-100 text-xs">
               <td className="p-3 text-slate-600" dir="ltr">{item.date}</td>
