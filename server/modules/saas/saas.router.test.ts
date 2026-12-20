@@ -225,7 +225,30 @@ describe("SaaS subscription security routes", () => {
     expect(response.status).toBe(404);
   });
 
-  it("forces public registration to TRIAL even when the client submits a paid plan", async () => {
+  it("denies tenant registration to a non-platform user", async () => {
+    mocks.role = "CASHIER";
+    const response = await fetch(`${baseUrl}/api/saas/register-tenant`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "owner", password: "secret-password", tenantName: "مؤسسة جديدة" }),
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.registerTenantWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("denies tenant registration when PLATFORM_OWNER is not database-verified", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = false;
+    const response = await fetch(`${baseUrl}/api/saas/register-tenant`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "owner", password: "secret-password", tenantName: "مؤسسة جديدة" }),
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.registerTenantWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("allows a verified PLATFORM_OWNER and always provisions TRIAL despite a paid client plan", async () => {
+    mocks.role = "PLATFORM_OWNER";
+    mocks.platformOwnerVerified = true;
     const response = await fetch(`${baseUrl}/api/saas/register-tenant`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({

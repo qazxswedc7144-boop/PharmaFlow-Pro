@@ -19,11 +19,13 @@ async function requireVerifiedPlatformOwner(req: Request, res: Response): Promis
 }
 
 /**
- * Public onboarding can only create a TRIAL tenant. A client-supplied paid
- * plan code is intentionally ignored; paid activation is a platform operation.
+ * Tenant creation through SaasService.registerTenantWorkflow is strictly
+ * restricted to a server-verified PLATFORM_OWNER (fail-closed). Every new
+ * tenant is provisioned with planCode: "TRIAL", regardless of client input.
  */
-saasRouter.post("/register-tenant", async (req: Request, res: Response) => {
+saasRouter.post("/register-tenant", authenticateToken, async (req: Request, res: Response) => {
   try {
+    if (!(await requireVerifiedPlatformOwner(req, res))) return;
     const { username, password, tenantName, branchName } = req.body || {};
     if (!username || !password || !tenantName) {
       return res.status(400).json({
