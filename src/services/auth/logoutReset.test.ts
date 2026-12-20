@@ -35,12 +35,19 @@ const authState = vi.hoisted(() => {
 vi.mock('@/store/authStore', () => ({ useAuthStore: authState.hook }));
 
 const storageValues = new Map<string, string>();
-const memoryStorage = {
-  getItem: (key: string) => storageValues.get(key) ?? null,
-  setItem: (key: string, value: string) => { storageValues.set(key, String(value)); },
-  removeItem: (key: string) => { storageValues.delete(key); },
-  clear: () => storageValues.clear()
-};
+const sessionStorageValues = new Map<string, string>();
+const createMemoryStorage = (values: Map<string, string>) => ({
+  getItem: (key: string) => values.get(key) ?? null,
+  setItem: (key: string, value: string) => { values.set(key, String(value)); },
+  removeItem: (key: string) => { values.delete(key); },
+  clear: () => values.clear()
+});
+const memoryStorage = createMemoryStorage(storageValues);
+const memorySessionStorage = createMemoryStorage(sessionStorageValues);
+const authKeys = [
+  'pharmaflow_token', 'pharmaflow_refresh_token', 'pharmaflow_user',
+  'pf_enterprise_auth', 'pharma-auth-storage'
+];
 
 const resetState = () => {
   Object.assign(authState.state, {
@@ -50,11 +57,13 @@ const resetState = () => {
   authState.state.login.mockClear();
   authState.state.logout.mockClear();
   storageValues.clear();
+  sessionStorageValues.clear();
 };
 
 beforeEach(() => {
   resetState();
   vi.stubGlobal('localStorage', memoryStorage);
+  vi.stubGlobal('sessionStorage', memorySessionStorage);
   vi.stubGlobal('navigator', { onLine: false });
   vi.stubGlobal('fetch', vi.fn());
 });
@@ -65,28 +74,124 @@ afterEach(() => {
 });
 
 describe('TokenProvider logout reset', () => {
-  it('clears every legacy and Zustand auth key and makes the session unauthenticated', () => {
-    TokenProvider.setSession(
-      { id: 'manager-1', role: 'OWNER' } as any,
-      'access-manager',
-      'refresh-manager'
-    );
-
+  it('keeps a new session in memory and never writes auth keys to browser storage', () => {
+    TokenProvider.setSession({ id: 'manager-1', role: 'OWNER' } as any, 'access-manager', 'refresh-manager');
     expect(TokenProvider.isAuthenticated()).toBe(true);
-    storageValues.set('pharma-auth-storage', JSON.stringify({ state: { token: 'persisted-access' } }));
-    for (const key of [
-      'pharmaflow_token', 'pharmaflow_refresh_token', 'pharmaflow_user',
-      'pf_enterprise_auth', 'pharma-auth-storage'
-    ]) expect(storageValues.has(key)).toBe(true);
+    expect(TokenProvider.getAccessToken()).toBe('access-manager');
+    expect(TokenProvider.getRefreshToken()).toBe('refresh-manager');
+    for (const key of authKeys) {
+      expect(storageValues.has(key)).toBe(false);
+      expect(sessionStorageValues.has(key)).toBe(false);
+    }
+  });
 
-    TokenProvider.clearSession();
-
-    for (const key of [
-      'pharmaflow_token', 'pharmaflow_refresh_token', 'pharmaflow_user',
-      'pf_enterprise_auth', 'pharma-auth-storage'
-    ]) expect(storageValues.has(key)).toBe(false);
-    expect(authState.state.isAuthenticated).toBe(false);
+  it('ignores stale credentials and removes them from both browser storages', () => {
+    for (const key of authKeys) {
+      storageValues.set(key, `stale-local-${key}`);
+      sessionStorageValues.set(key, `stale-session-${key}`);
+    }
+    expect(TokenProvider.getAccessToken()).toBeNull();
+    expect(TokenProvider.getRefreshToken()).toBeNull();
     expect(TokenProvider.isAuthenticated()).toBe(false);
+    TokenProvider.clearPersistedAuthArtifacts();
+    for (const key of authKeys) {
+      expect(storageValues.has(key)).toBe(false);
+      expect(sessionStorageValues.has(key)).toBe(false);
+    }
+    for (const key of authKeys) {
+      storageValues.set(key, key);
+      sessionStorageValues.set(key, key);
+    }
+    TokenProvider.clearSession();
+    for (const key of authKeys) {
+      expect(storageValues.has(key)).toBe(false);
+      expect(sessionStorageValues.has(key)).toBe(false);
+    }
+  });
+
+  it('continues sessionStorage cleanup when localStorage access throws', () => {
+    for (const key of authKeys) sessionStorageValues.set(key, key);
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get: () => { throw new Error('localStorage access blocked'); }
+    });
+    expect(() => TokenProvider.clearPersistedAuthArtifacts()).not.toThrow();
+    for (const key of authKeys) expect(sessionStorageValues.has(key)).toBe(false);
+  });
+
+  it('continues removing keys after an individual localStorage removeItem failure', () => {
+    for (const key of authKeys) {
+      storageValues.set(key, key);
+      sessionStorageValues.set(key, key);
+    }
+    vi.stubGlobal('localStorage', {
+      getItem: memoryStorage.getItem,
+      setItem: memoryStorage.setItem,
+      removeItem: (key: string) => {
+        if (key === 'pharmaflow_refresh_token') throw new Error('one key blocked');
+        storageValues.delete(key);
+      }
+    });
+    expect(() => TokenProvider.clearPersistedAuthArtifacts()).not.toThrow();
+    expect(storageValues.has('pharmaflow_token')).toBe(false);
+    expect(storageValues.has('pharmaflow_refresh_token')).toBe(true);
+    expect(storageValues.has('pharmaflow_user')).toBe(false);
+    expect(storageValues.has('pf_enterprise_auth')).toBe(false);
+    expect(storageValues.has('pharma-auth-storage')).toBe(false);
+    for (const key of authKeys) expect(sessionStorageValues.has(key)).toBe(false);
+  });
+
+  it('does not clear an active in-memory session during boot artifact cleanup', () => {
+    TokenProvider.setSession({ id: 'manager-boot', role: 'OWNER' } as any, 'boot-access', 'boot-refresh');
+    storageValues.set('pharma-auth-storage', 'stale');
+    sessionStorageValues.set('pf_enterprise_auth', 'stale');
+    TokenProvider.clearPersistedAuthArtifacts();
+    expect(authState.state.isAuthenticated).toBe(true);
+    expect(TokenProvider.isAuthenticated()).toBe(true);
+    expect(TokenProvider.getAccessToken()).toBe('boot-access');
+    expect(TokenProvider.getRefreshToken()).toBe('boot-refresh');
+  });
+
+  it('defines a non-persisted auth store with fail-closed initial state', () => {
+    const source = readFileSync(new URL('../../store/authStore.ts', import.meta.url), 'utf8');
+    expect(source).not.toContain("from 'zustand/middleware'");
+    expect(source).not.toContain('persist(');
+    expect(source).toContain('token: null');
+    expect(source).toContain('refreshToken: null');
+    expect(source).toContain('isAuthenticated: false');
+    expect(source).toContain('permissionsLoaded: false');
+    expect(source).toContain('branchContextLoaded: false');
+  });
+
+  it('starts unauthenticated in a fresh store even when persisted auth data exists', () => {
+    storageValues.set('pharma-auth-storage', JSON.stringify({ state: { token: 'persisted-access' } }));
+    sessionStorageValues.set('pharmaflow_token', 'persisted-access');
+    expect(authState.state.isAuthenticated).toBe(false);
+    expect(authState.state.token).toBeNull();
+    expect(authState.state.refreshToken).toBeNull();
+    expect(TokenProvider.getAccessToken()).toBeNull();
+    expect(TokenProvider.getRefreshToken()).toBeNull();
+    expect(TokenProvider.isAuthenticated()).toBe(false);
+  });
+
+  it('refreshes an active in-memory session without persisted credentials', async () => {
+    TokenProvider.setSession({ id: 'employee-refresh', role: 'CASHIER' } as any, 'before-refresh', 'refresh-current');
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        accessToken: 'after-refresh',
+        refreshToken: 'refresh-next',
+        user: { id: 'employee-refresh', role: 'CASHIER' }
+      })
+    } as Response);
+    await expect(TokenProvider.refreshAccessToken()).resolves.toBe('after-refresh');
+    expect(TokenProvider.getAccessToken()).toBe('after-refresh');
+    expect(TokenProvider.getRefreshToken()).toBe('refresh-next');
+    for (const key of authKeys) {
+      expect(storageValues.has(key)).toBe(false);
+      expect(sessionStorageValues.has(key)).toBe(false);
+    }
   });
 
   it('does not restore a session when refresh resolves after logout', async () => {
@@ -236,6 +341,8 @@ describe('TokenProvider logout reset', () => {
     expect(widget).toContain('TokenProvider.logout()');
     expect(app).toContain('onLogout={handleSubscriptionLogout}');
     expect(app).toContain("window.location.hash = '#/login'");
+    expect(app).toContain('TokenProvider.clearPersistedAuthArtifacts();');
+    expect(app.indexOf('TokenProvider.clearPersistedAuthArtifacts();')).toBeLessThan(app.indexOf('if (preserveNewAuthenticatedSession())'));
   });
 
   it('checks authentication before rendering subscription and onboarding gates', () => {
