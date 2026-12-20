@@ -9,8 +9,19 @@ import { AuthorizationService } from "../services/rbac/authorization.service.js"
 import { GrantCeilingService, GrantCeilingError } from "../services/rbac/grant-ceiling.service.js";
 import { prisma } from "../database/prisma.js";
 import { recordRbacAuditLog } from "../services/rbac/rbac-audit.helper.js";
+import { resolveAuthenticatedRole } from "../services/auth/tenant-session-role.js";
 
 const router = Router();
+
+async function resolveTenantTargetRole(tenantId: string, userId: string): Promise<string | null | undefined> {
+  const [membership, targetUser] = await Promise.all([
+    prisma.tenantUser.findFirst({ where: { tenantId, userId, isActive: true }, select: { role: true } }),
+    prisma.user.findFirst({ where: { id: userId, isActive: true }, select: { role: true } })
+  ]);
+  if (!membership || !targetUser) return undefined;
+  const activeMembershipCount = await prisma.tenantUser.count({ where: { userId, isActive: true } });
+  return resolveAuthenticatedRole(targetUser.role, membership.role, activeMembershipCount);
+}
 
 function isTenantPermissionList(value: unknown): value is string[] {
   if (!Array.isArray(value) || value.some((key) => typeof key !== "string")) return false;
@@ -435,13 +446,13 @@ router.get("/users/:id/permission-breakdown", requirePermission("users.roles.man
     const userId = req.params.id;
     if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
     if (!userId) return res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
-    const requesterRole = authReq.user?.role;
-    if (!requesterRole) return res.status(403).json({ success: false, error: "دور المستخدم الطالب غير متوفر" });
+    const targetRole = await resolveTenantTargetRole(tenantId, userId);
+    if (targetRole === undefined) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
     const branchId = typeof req.query.branchId === "string" && req.query.branchId.trim() ? req.query.branchId.trim() : null;
     const [bindings, overrides, effective] = await Promise.all([
       RoleService.getUserRoles(tenantId, userId),
       RoleService.getUserPermissionOverrides(tenantId, userId),
-      AuthorizationService.getUserEffectivePermissions(tenantId, userId, requesterRole, branchId)
+      AuthorizationService.getUserEffectivePermissions(tenantId, userId, targetRole || null, branchId)
     ]);
     const tenantPermissions = PermissionService.getTenantPermissions();
     const validKeys = new Set(tenantPermissions.map(({ key }) => key));
@@ -513,17 +524,12 @@ router.get("/users/:id/effective-permissions", async (req, res: Response) => {
 
     const requestedBranchId = isSelf
       ? (authReq.user?.branchId || null)
-      : (typeof req.query.branchId === 'string' && req.query.branchId.trim()
-        ? req.query.branchId.trim()
-        : null);
-    if (isSelf && typeof req.query.branchId === "string" &&
-        req.query.branchId.trim() !== String(authReq.user?.branchId || "")) {
+      : (typeof req.query.branchId === 'string' && req.query.branchId.trim() ? req.query.branchId.trim() : null);
+    if (isSelf && typeof req.query.branchId === "string" && req.query.branchId.trim() !== String(authReq.user?.branchId || ""))
       return res.status(403).json({ success: false, error: "BRANCH_SCOPE_MISMATCH" });
-    }
-
-    const permissions = await AuthorizationService.getUserEffectivePermissions(
-      tenantId, id, authReq.user?.role, requestedBranchId
-    );
+    const targetRole = await resolveTenantTargetRole(tenantId, id);
+    if (targetRole === undefined) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
+    const permissions = await AuthorizationService.getUserEffectivePermissions(tenantId, id, targetRole || null, requestedBranchId);
     res.setHeader("Cache-Control", "private, no-store");
     return res.json({
       success: true,

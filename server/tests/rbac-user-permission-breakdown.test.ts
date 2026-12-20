@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   getUserRoles: vi.fn(),
   getRoleById: vi.fn(),
   getUserPermissionOverrides: vi.fn(),
-  getEffective: vi.fn()
+  getEffective: vi.fn(), can: vi.fn(), targetMembership: vi.fn(), targetUser: vi.fn(), activeMembershipCount: vi.fn()
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -24,7 +24,7 @@ vi.mock("../middleware/tenant.middleware.js", () => ({
 vi.mock("../middleware/permission.middleware.js", () => ({
   requirePermission: () => (_req: any, _res: any, next: () => void) => next()
 }));
-vi.mock("../database/prisma.js", () => ({ prisma: { isConnected: () => true } }));
+vi.mock("../database/prisma.js", () => ({ prisma: { isConnected: () => true, tenantUser: { findFirst: mocks.targetMembership, count: mocks.activeMembershipCount }, user: { findFirst: mocks.targetUser } } }));
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: {
     getTenantPermissions: mocks.getTenantPermissions,
@@ -39,7 +39,7 @@ vi.mock("../services/rbac/role.service.js", () => ({
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
-  AuthorizationService: { getUserEffectivePermissions: mocks.getEffective }
+  AuthorizationService: { getUserEffectivePermissions: mocks.getEffective, can: mocks.can }
 }));
 
 import rbacRouter from "../routes/rbac.routes.js";
@@ -77,6 +77,10 @@ describe("RBAC user permission breakdown", () => {
       { permissionKey: "system.admin_reset", effect: "ALLOW" }
     ]);
     mocks.getEffective.mockResolvedValue(new Set(["purchases.invoice.view"]));
+    mocks.can.mockResolvedValue(true);
+    mocks.targetMembership.mockResolvedValue({ role: "CASHIER" });
+    mocks.targetUser.mockResolvedValue({ role: "CASHIER", isActive: true });
+    mocks.activeMembershipCount.mockResolvedValue(1);
     server = appListen();
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     const address = server!.address();
@@ -104,6 +108,19 @@ describe("RBAC user permission breakdown", () => {
       grantedByRoles: ["AUDITOR"], override: "ALLOW", effective: true, source: "ALLOW"
     });
     expect(rows.some((p: any) => p.key.startsWith("platform.") || p.key === "system.admin_reset")).toBe(false);
-    expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "TENANT_ADMIN", "branch-a");
+    expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "CASHIER", "branch-a");
   });
+  it("uses the target user's resolved tenant role for effective-permissions, never the ADMIN requester role", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/effective-permissions`);
+    expect(response.status).toBe(200);
+    expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "CASHIER", null);
+    expect(mocks.getEffective).not.toHaveBeenCalledWith("TENANT-A", "employee-1", "TENANT_ADMIN", null);
+  });
+  it.each(["permission-breakdown", "effective-permissions"])("returns 404 for a target outside the tenant on %s", async endpoint => {
+    mocks.targetMembership.mockResolvedValueOnce(null);
+    const response = await fetch(`${baseUrl}/api/rbac/users/foreign-user/${endpoint}`);
+    expect(response.status).toBe(404);
+    expect(mocks.getEffective).not.toHaveBeenCalled();
+  });
+
 });
