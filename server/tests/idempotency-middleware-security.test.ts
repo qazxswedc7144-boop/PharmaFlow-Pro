@@ -174,7 +174,9 @@ describe("Idempotency middleware eligibility and error disclosure", () => {
       await idempotencyMiddleware(req, res, vi.fn());
       res.send(JSON.stringify(body));
 
-      expect(originalSend).toHaveBeenCalledTimes(1);
+      // Response finalization persists the idempotency result asynchronously;
+      // wait for the original response to be sent without weakening the assertion.
+      await vi.waitFor(() => expect(originalSend).toHaveBeenCalledTimes(1));
       expect(state.resolveRequest).toHaveBeenCalledWith(`idem-${statusCode}`, statusCode, body, "tenant-test");
       expect(state.releaseLock).not.toHaveBeenCalled();
     }
