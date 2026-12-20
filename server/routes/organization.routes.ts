@@ -1312,9 +1312,9 @@ router.put("/users/:id/password", async (req, res: Response) => {
             policyActor = { ...authReq.user, role: platformOwner ? "PLATFORM_OWNER" : actorRole };
           }
         }
-        await assertActorCanManageTargetInTransaction(policyActor, id, membership.role, tenantId, tx);
+        await GrantCeilingService.assertActorCanManageTarget(policyActor, id, membership.role, tenantId, tx);
         if (globalTargetRole && globalTargetRole !== String(membership.role || "").trim().toUpperCase())
-          await assertActorCanManageTargetInTransaction(policyActor, id, globalTargetRole, tenantId, tx);
+          await GrantCeilingService.assertActorCanManageTarget(policyActor, id, globalTargetRole, tenantId, tx);
         if (globalTargetRole === "PLATFORM_OWNER" && !platformOwner) throw new GrantCeilingError(403, "PLATFORM_OWNER_PROTECTED", "Only the PLATFORM_OWNER may reset this account.");
         if ((target._count?.tenantUsers || 0) > 1 && !platformOwner) throw new Error("SHARED_USER_PROTECTED");
       } else if (!await verifyPasswordHash(currentPassword, String(target.passwordHash || ""))) throw new Error("CURRENT_PASSWORD_INVALID");
