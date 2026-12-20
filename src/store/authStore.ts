@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import { User } from '@/types';
 import { canWithEffectivePermissions } from '@/utils/permissions';
 
@@ -42,9 +41,7 @@ interface AuthState {
   canAccessBranch: (targetBranchId?: string | null) => boolean;
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set, get) => ({
+export const useAuthStore = create<AuthState>()((set, get) => ({
       user: null,
       token: null,
       refreshToken: null,
@@ -196,24 +193,4 @@ export const useAuthStore = create<AuthState>()(
           state.activeBranchIds.includes(targetBranchId)
         );
       }
-    }),
-    {
-      name: 'pharma-auth-storage',
-      version: 3,
-      partialize: (state) => ({
-        ...state,
-        permissions: [],
-        permissionsLoaded: false,
-        activeBranchIds: [],
-        branchContextLoaded: false
-      }),
-      migrate: (persisted: any) => ({
-        ...persisted,
-        permissions: [],
-        permissionsLoaded: false,
-        activeBranchIds: [],
-        branchContextLoaded: false
-      })
-    }
-  )
-);
+    }));

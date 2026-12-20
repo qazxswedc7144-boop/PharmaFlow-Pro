@@ -8,44 +8,49 @@ export class TokenProvider {
   private static sessionEpoch = 0;
   private static logoutPromise: Promise<void> | null = null;
 
-  /**
-   * Retrieves active access token from the canonical authStore (with storage fallback)
-   */
-  public static getAccessToken(): string | null {
-    const storeToken = useAuthStore.getState().token;
-    if (storeToken) {
-      if (import.meta.env.PROD && storeToken.startsWith('local-')) return null;
-      return storeToken;
-    }
+  /** Remove legacy persisted authentication artifacts without touching the in-memory session. */
+  public static clearPersistedAuthArtifacts(): void {
+    const keys = [
+      'pharmaflow_token',
+      'pharmaflow_refresh_token',
+      'pharmaflow_user',
+      'pf_enterprise_auth',
+      'pharma-auth-storage'
+    ];
+
     try {
-      if (typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem('pharmaflow_token');
-        return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
+      const storage = localStorage;
+      for (const key of keys) {
+        try { storage.removeItem(key); } catch { /* Continue with remaining keys. */ }
       }
     } catch {
-      // Storage may be blocked; never infer a session from inaccessible persisted data.
+      // A blocked localStorage must not prevent sessionStorage cleanup.
     }
-    return null;
+
+    try {
+      const storage = sessionStorage;
+      for (const key of keys) {
+        try { storage.removeItem(key); } catch { /* Continue with remaining keys. */ }
+      }
+    } catch {
+      // Storage access may be unavailable in restricted browser contexts.
+    }
   }
 
-  /**
-   * Retrieves active refresh token
-   */
+  /** Retrieves the active access token exclusively from the in-memory auth store. */
+  public static getAccessToken(): string | null {
+    const storeToken = useAuthStore.getState().token;
+    if (!storeToken) return null;
+    if (import.meta.env.PROD && storeToken.startsWith('local-')) return null;
+    return storeToken;
+  }
+
+  /** Retrieves the active refresh token exclusively from the in-memory auth store. */
   public static getRefreshToken(): string | null {
     const storeRefresh = useAuthStore.getState().refreshToken;
-    if (storeRefresh) {
-      if (import.meta.env.PROD && storeRefresh.startsWith('local-')) return null;
-      return storeRefresh;
-    }
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const stored = localStorage.getItem('pharmaflow_refresh_token');
-        return import.meta.env.PROD && stored?.startsWith('local-') ? null : stored;
-      }
-    } catch {
-      // Storage may be blocked; never infer a refresh credential from inaccessible data.
-    }
-    return null;
+    if (!storeRefresh) return null;
+    if (import.meta.env.PROD && storeRefresh.startsWith('local-')) return null;
+    return storeRefresh;
   }
 
   /** Detect local bypass credentials that must never represent a production session. */
@@ -202,48 +207,16 @@ export class TokenProvider {
     return session.isAuthenticated && !!session.token;
   }
 
-  /**
-   * Synchronizes legacy storage keys for backward compatibility
-   */
+  /** Legacy compatibility hook: credentials are never written to browser storage. */
   public static syncLegacyStorageKeys(user: User | null, token: string | null, refreshToken?: string | null): void {
-    if (typeof localStorage === 'undefined') return;
-
-    try {
-      if (token) {
-        localStorage.setItem('pharmaflow_token', token);
-      } else {
-        localStorage.removeItem('pharmaflow_token');
-      }
-
-      if (refreshToken) {
-        localStorage.setItem('pharmaflow_refresh_token', refreshToken);
-      } else if (refreshToken === null) {
-        localStorage.removeItem('pharmaflow_refresh_token');
-      }
-
-      if (user) {
-        localStorage.setItem('pharmaflow_user', JSON.stringify(user));
-        // Sync pf_enterprise_auth for packages/shared/auth-client compatibility
-        localStorage.setItem('pf_enterprise_auth', JSON.stringify({
-          accessToken: token,
-          refreshToken: refreshToken || null,
-          user: {
-            id: user.id || (user as any).user_id || '',
-            username: user.username || (user as any).User_Name || '',
-            role: user.role || (user as any).Role || 'CASHIER'
-          }
-        }));
-      } else {
-        localStorage.removeItem('pharmaflow_user');
-        localStorage.removeItem('pf_enterprise_auth');
-      }
-    } catch (e) {
-      console.warn('[TokenProvider] Failed syncing legacy storage keys:', e);
-    }
+    void user;
+    void token;
+    void refreshToken;
+    this.clearPersistedAuthArtifacts();
   }
 
   /**
-   * Atomically updates session in authStore & legacy storage
+   * Atomically updates the active in-memory session
    */
   public static setSession(
     user: User | null, 
@@ -273,7 +246,7 @@ export class TokenProvider {
       this.refreshPromise = null;
       this.logoutPromise = null;
       useAuthStore.getState().login(user, accessToken, tenantContext, refreshToken);
-      this.syncLegacyStorageKeys(user, accessToken, refreshToken);
+      this.clearPersistedAuthArtifacts();
     } else {
       this.clearSession();
     }
@@ -416,7 +389,7 @@ export class TokenProvider {
   }
 
   /**
-   * Clears in-memory and persisted auth state only.
+   * Clears the in-memory auth session and purges persisted auth artifacts.
    * Business data in Dexie / IndexedDB is intentionally never touched.
    */
   public static clearSession(): void {
@@ -428,23 +401,10 @@ export class TokenProvider {
     try {
       useAuthStore.getState().logout();
     } catch (error) {
-      console.warn('[TokenProvider] Auth store logout encountered a storage error:', error);
+      console.warn('[TokenProvider] Auth store logout failed:', error);
     }
 
-    try {
-      this.syncLegacyStorageKeys(null, null, null);
-    } catch (error) {
-      console.warn('[TokenProvider] Could not clear legacy auth keys:', error);
-    }
-
-    // Zustand persist writes this key during logout; remove it explicitly afterwards.
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('pharma-auth-storage');
-      }
-    } catch (error) {
-      console.warn('[TokenProvider] Could not remove persisted auth storage:', error);
-    }
+    this.clearPersistedAuthArtifacts();
   }
 
 }

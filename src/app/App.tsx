@@ -120,6 +120,8 @@ export async function runBootAuthenticationFlow(
   sessionPreserved: boolean;
   localBypassActivated: boolean;
 }> {
+  // Purge stale browser credentials only; never clear a newly created in-memory session.
+  TokenProvider.clearPersistedAuthArtifacts();
   let authEnabled = true; // SAFE DEFAULT
   try {
     const item = await Promise.race([
