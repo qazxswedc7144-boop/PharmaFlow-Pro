@@ -1,9 +1,7 @@
 // server/modules/idempotency/idempotency.middleware.ts
 import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
 import { IdempotencyService } from "./idempotency.service.js";
 import { getTenantContext } from "../../context/tenantContext.js";
-import { getJwtSecret } from "../../security/jwtSecrets.js";
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -13,6 +11,10 @@ export interface AuthenticatedRequest extends Request {
     tenantId?: string;
   };
   tenantId?: string;
+  tenantContext?: {
+    tenantId?: string | null;
+    userId?: string | null;
+  };
 }
 
 /**
@@ -23,7 +25,9 @@ export function shouldApplyIdempotency(req: Pick<Request, "method" | "path" | "o
   const method = req.method.toUpperCase();
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) return false;
 
-  const rawPath = (req.path || req.originalUrl || "/").split("?")[0] || "/";
+  // Express strips the mounted "/api" prefix from req.path inside app.use("/api", ...).
+  // originalUrl preserves the public route; fall back to path for direct/unit invocation.
+  const rawPath = (req.originalUrl || req.path || "/").split("?")[0] || "/";
   let requestPath = rawPath;
 
   // Remove trailing slashes without regular expressions.
@@ -33,8 +37,12 @@ export function shouldApplyIdempotency(req: Pick<Request, "method" | "path" | "o
 
   // Sync pull is a read operation despite using POST for its transport contract.
   const normalizedPath = requestPath.toLowerCase();
-  return normalizedPath !== "/api/sync/pull" &&
-    normalizedPath !== "/api/v1/sync/pull";
+  return !new Set([
+    "/api/sync/pull",
+    "/api/v1/sync/pull",
+    "/sync/pull",
+    "/v1/sync/pull",
+  ]).has(normalizedPath);
 }
 
 export async function idempotencyMiddleware(req: Request, res: Response, next: NextFunction) {
@@ -57,45 +65,31 @@ export async function idempotencyMiddleware(req: Request, res: Response, next: N
   }
 
   const authReq = req as AuthenticatedRequest;
-  let userId = authReq.user?.userId || null;
-  let tenantId = getTenantContext()?.tenantId || authReq.tenantId || authReq.user?.tenantId || null;
+  const tenantContext = getTenantContext();
+  const userId = authReq.user?.userId || tenantContext?.userId || authReq.tenantContext?.userId || null;
+  // tenantContextMiddleware attaches its verified context to the request before next().
+  // Prefer AsyncLocalStorage, but retain that same server-created context if an adapter
+  // boundary does not preserve the ALS store. Never read tenant scope from headers/body.
+  const tenantId = tenantContext?.tenantId || authReq.tenantContext?.tenantId || null;
 
-  // Resilient JWT decode fallback if loaded globally before main authenticateToken
-  if ((!userId || !tenantId) && req.headers["authorization"]) {
-    try {
-      const authHeader = req.headers["authorization"];
-      const token = authHeader && authHeader.startsWith("Bearer ") ? authHeader.split(" ")[1] : null;
-      if (token) {
-        const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
-        if (!userId) userId = decoded?.userId || null;
-        if (!tenantId) tenantId = decoded?.tenantId || null;
-      }
-    } catch {
-      // safe fallback
-    }
+  // Authentication is deliberately owned by authenticateToken, mounted before this
+  // middleware. If a bearer header is present but no user was attached, let that
+  // authentication layer reject it; do not attempt replay or lock lookup here.
+  if (!userId && req.headers.authorization) {
+    return next();
   }
 
-  if (!tenantId) {
-    const headerTenant = req.headers["x-tenant-id"] || req.headers["tenant-id"];
-    if (typeof headerTenant === "string" && headerTenant.trim()) {
-      tenantId = headerTenant.trim();
-    }
-  }
-
-  if (!tenantId && req.body && typeof req.body === "object") {
-    if (typeof req.body.tenantId === "string" && req.body.tenantId.trim()) {
-      tenantId = req.body.tenantId.trim();
-    }
+  // Requests reaching this middleware without an authenticated user or verified tenant
+  // context fail closed before any idempotency lookup.
+  if (!userId || !tenantId) {
+    return res.status(401).json({
+      error: "UNAUTHORIZED",
+      message: "Authenticated user and trusted tenant context are required."
+    });
   }
 
   const endpoint = req.originalUrl || req.path;
   const method = req.method;
-
-  if (!tenantId) {
-    // 🚨 FIX: If no tenant context is found, we cannot safely enforce idempotency 
-    // without risking collisions or breaking public/pre-auth routes. Proceed without idempotency.
-    return next();
-  }
 
   try {
     const result = await IdempotencyService.handlePreRequest(

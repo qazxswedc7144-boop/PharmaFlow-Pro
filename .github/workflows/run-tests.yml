@@ -176,6 +176,8 @@ jobs:
           src/features/reports/services/enterpriseReportingService.test.ts
           server/tests/reporting.routes.integration.test.ts
           server/services/reporting/report-query.service.test.ts
+          server/tests/idempotency-middleware-security.test.ts
+          src/services/print/sanitizeHTML.test.ts
         env:
           NODE_ENV: test
 
