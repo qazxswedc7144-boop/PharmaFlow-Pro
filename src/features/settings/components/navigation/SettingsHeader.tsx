@@ -83,19 +83,14 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   const { signOut } = useAuth();
   const [isSigningOut, setIsSigningOut] = React.useState(false);
   const [isCashReportMenuOpen, setIsCashReportMenuOpen] = React.useState(false);
-  const cashReportMenuRef = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    const closeOnOutsideClick = (event: MouseEvent) => {
-      if (cashReportMenuRef.current && !cashReportMenuRef.current.contains(event.target as Node)) setIsCashReportMenuOpen(false);
-    };
-    document.addEventListener('mousedown', closeOnOutsideClick);
-    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
-  }, []);
-
   const renderCashReportActions = () => shouldShowCashReportActions(activeInternalView, cashReportActions) && cashReportActions ? (
-    <div ref={cashReportMenuRef} className="relative flex shrink-0 items-center gap-1" dir="rtl">
-      <button type="button" onClick={() => setIsCashReportMenuOpen((open) => !open)} aria-label="إجراءات تقرير حركة الصندوق" aria-expanded={isCashReportMenuOpen} title="المزيد من الإجراءات" className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-300/30 bg-emerald-950/30 text-white hover:bg-emerald-900/60"><MoreVertical size={19} /></button>
+    <div className="relative flex shrink-0 items-center gap-1" dir="rtl">
+      <button type="button" onClick={() => {
+        const opening = !isCashReportMenuOpen;
+        setIsCashReportMenuOpen(opening);
+        if (opening) cashReportActions.onMenuOpen?.();
+      }} aria-label="إجراءات تقرير حركة الصندوق" aria-expanded={isCashReportMenuOpen} title="المزيد من الإجراءات" className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-300/30 bg-emerald-950/30 text-white hover:bg-emerald-900/60"><MoreVertical size={19} /></button>
+      {isCashReportMenuOpen && <div className="fixed inset-0 z-[240]" aria-hidden="true" onPointerDown={() => setIsCashReportMenuOpen(false)} />}
       {isCashReportMenuOpen && <div role="menu" aria-label="إجراءات تقرير حركة الصندوق" className="absolute left-0 top-full z-[250] mt-2 w-56 rounded-2xl border border-slate-100 bg-white p-2 text-right text-slate-700 shadow-2xl">
         <button type="button" role="menuitem" onClick={() => { cashReportActions.onExportCSV(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><FileSpreadsheet size={16} className="text-emerald-600" /><span>تصدير Excel (CSV)</span></button>
         <button type="button" role="menuitem" onClick={() => { cashReportActions.onExportPDF(); setIsCashReportMenuOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold hover:bg-slate-50"><FileDown size={16} className="text-rose-600" /><span>تصدير PDF</span></button>
@@ -122,7 +117,7 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
   if (isMobileDrillDown) {
     return (
       <header
-        className="bg-gradient-to-r from-[#0A3D3A] via-[#0F4F4C] to-[#14534F] text-white border border-emerald-800/50 rounded-2xl sm:rounded-3xl shadow-md shadow-emerald-950/20 p-3 sm:p-4 box-border w-full shrink-0 transition-all"
+        className="bg-gradient-to-r from-[#0A3D3A] via-[#0F4F4C] to-[#14534F] text-white border border-emerald-800/50 rounded-2xl sm:rounded-3xl shadow-md shadow-emerald-950/20 p-3 sm:p-4 box-border w-full shrink-0 min-h-[64px] flex items-center"
         dir="rtl"
       >
         <div className="flex items-center gap-2 sm:gap-3 w-full min-w-0">
@@ -142,7 +137,7 @@ export const SettingsHeader: React.FC<SettingsHeaderProps> = ({
 
   return (
     <header
-      className="bg-gradient-to-r from-[#0A3D3A] via-[#0F4F4C] to-[#14534F] text-white border border-emerald-800/50 rounded-2xl sm:rounded-3xl shadow-md shadow-emerald-950/20 p-3 sm:p-4 box-border w-full shrink-0 transition-all"
+      className="bg-gradient-to-r from-[#0A3D3A] via-[#0F4F4C] to-[#14534F] text-white border border-emerald-800/50 rounded-2xl sm:rounded-3xl shadow-md shadow-emerald-950/20 p-3 sm:p-4 box-border w-full shrink-0"
       dir="rtl"
     >
       <div className="flex items-center justify-between gap-2 sm:gap-4 w-full min-w-0">

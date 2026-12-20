@@ -1,9 +1,17 @@
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const pdfMocks = vi.hoisted(() => ({ createPDFFile: vi.fn(), sharePDFFile: vi.fn() }));
+vi.mock('@/services/data/exportService', () => ({ ExportService: {
+  createPDFFile: pdfMocks.createPDFFile,
+  sharePDFFile: pdfMocks.sharePDFFile,
+  exportToCSV: vi.fn(), downloadPDFFile: vi.fn(), printReportDocument: vi.fn()
+} }));
 import SafeMovementReportUI, {
-  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField, getClearedReportFilters, buildCashReportFilename, REPORT_COLUMNS
+  filterReportMovements, formatReportDateDisplay, normalizeReportDate, ReportDatePickerField, getClearedReportFilters, buildCashReportFilename, REPORT_COLUMNS,
+  createReportPdfPreparationController, shareReportPdfWithController
 } from './SafeMovementReportUI';
 
 const sampleMovement = {
@@ -16,6 +24,61 @@ function renderReport(movements = [sampleMovement]) {
 }
 
 describe('SafeMovementReportUI', () => {
+  beforeEach(() => {
+    pdfMocks.createPDFFile.mockReset();
+    pdfMocks.sharePDFFile.mockReset();
+  });
+
+  it('does not create a PDF when the report mounts', () => {
+    pdfMocks.createPDFFile.mockResolvedValue(new File(['%PDF-'], 'report.pdf', { type: 'application/pdf' }));
+    renderReport();
+    expect(pdfMocks.createPDFFile).not.toHaveBeenCalled();
+  });
+
+  it('starts one background PDF preparation when the actions menu opens', () => {
+    const controller = createReportPdfPreparationController();
+    const input = { title: 'تقرير حركة الصندوق', columns: REPORT_COLUMNS, rows: [], filename: 'report', meta: {} };
+    let resolvePreparation!: (file: File) => void;
+    pdfMocks.createPDFFile.mockReturnValue(new Promise<File>((resolve) => { resolvePreparation = resolve; }));
+    const onMenuOpen = () => { void controller.prepare('snapshot-1', input); };
+    onMenuOpen();
+    expect(pdfMocks.createPDFFile).toHaveBeenCalledTimes(1);
+    expect(pdfMocks.createPDFFile).toHaveBeenCalledWith(input.title, input.columns, input.rows, input.filename, input.meta);
+    resolvePreparation(new File(['%PDF-'], 'report.pdf', { type: 'application/pdf' }));
+  });
+
+  it('waits for pending preparation and shares the resolved PDF after an immediate share tap', async () => {
+    const controller = createReportPdfPreparationController();
+    const input = { title: 'تقرير حركة الصندوق', columns: REPORT_COLUMNS, rows: [], filename: 'report', meta: {} };
+    let resolvePreparation!: (file: File) => void;
+    const file = new File(['%PDF-'], 'report.pdf', { type: 'application/pdf' });
+    pdfMocks.createPDFFile.mockReturnValue(new Promise<File>((resolve) => { resolvePreparation = resolve; }));
+    pdfMocks.sharePDFFile.mockResolvedValue({ status: 'shared' });
+    const toasts: Array<[string, string]> = [];
+    const pending = controller.prepare('snapshot-2', input);
+    const sharing = shareReportPdfWithController(controller, 'snapshot-2', input, (message, type) => toasts.push([message, type]));
+    expect(pdfMocks.createPDFFile).toHaveBeenCalledTimes(1);
+    expect(pdfMocks.sharePDFFile).not.toHaveBeenCalled();
+    resolvePreparation(file);
+    await pending;
+    await sharing;
+    expect(pdfMocks.sharePDFFile).toHaveBeenCalledWith(file, 'تقرير حركة الصندوق');
+    expect(toasts).toEqual([['تمت مشاركة التقرير بصيغة PDF بنجاح', 'success']]);
+  });
+
+  it('creates the PDF on demand when share is tapped before menu warm-up starts', async () => {
+    const controller = createReportPdfPreparationController();
+    const input = { title: 'تقرير حركة الصندوق', columns: REPORT_COLUMNS, rows: [], filename: 'report', meta: {} };
+    const file = new File(['%PDF-'], 'report.pdf', { type: 'application/pdf' });
+    pdfMocks.createPDFFile.mockResolvedValue(file);
+    pdfMocks.sharePDFFile.mockResolvedValue({ status: 'downloaded', reason: 'FILE_SHARING_UNAVAILABLE' });
+    const toasts: Array<[string, string]> = [];
+    await shareReportPdfWithController(controller, 'snapshot-3', input, (message, type) => toasts.push([message, type]));
+    expect(pdfMocks.createPDFFile).toHaveBeenCalledTimes(1);
+    expect(pdfMocks.sharePDFFile).toHaveBeenCalledWith(file, 'تقرير حركة الصندوق');
+    expect(toasts).toEqual([['تم تنزيل ملف PDF للمشاركة', 'success']]);
+  });
+
   it('keeps the main search card limited to the text search field', () => {
     const markup = renderReport();
     expect(markup).toContain('بحث في البيان أو المرجع');

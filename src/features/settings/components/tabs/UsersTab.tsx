@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   Users, UserPlus, Edit3, Trash2, X, Eye, EyeOff,
   KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
@@ -370,7 +370,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
   const [selectedUser, setSelectedUser] = useState<any>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onInternalViewChange?.(
       activeView !== 'users',
       () => setActiveView('users'),
@@ -1203,10 +1203,12 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
           )}
         </>
       ) : (
-        <section className="space-y-2">
+        <section className="relative space-y-2">
           {permissionsLoading && (
-            <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
-              جاري تحميل الصلاحيات الفعلية من الخادم...
+            <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
+              <div role="status" className="rounded-full border border-slate-200 bg-white/95 px-4 py-2 text-xs font-semibold text-slate-700 shadow-md">
+                جاري تحميل الصلاحيات الفعلية من الخادم...
+              </div>
             </div>
           )}
           {permissionsLoadError && (

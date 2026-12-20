@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Search } from 'lucide-react';
-import { ExportService } from '@/services/data/exportService';
-import { useReportPdfShare } from '@/features/reports/utils/reportPdfShare';
+import { ExportService, type ReportPdfMeta } from '@/services/data/exportService';
 import { useUIStore } from '@/store/useUIStore';
 
 type Movement = { id: string; date: string; amount: number; direction: 'in' | 'out'; note: string; balance: number };
@@ -10,6 +9,7 @@ export interface CashReportHeaderActions {
   onExportCSV: () => void;
   onExportPDF: () => void;
   onSharePDF: () => void;
+  onMenuOpen?: () => void;
   onPrint: () => void;
   onOpenAdvancedSearch: () => void;
 }
@@ -31,6 +31,71 @@ export function buildCashReportFilename(user?: { name?: string | null; username?
   return safeUser ? `تقرير_حركة_الصندوق_${safeUser}` : 'تقرير_حركة_الصندوق';
 }
 export const REPORT_COLUMNS = ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان / المرجع', 'الرصيد التراكمي'];
+
+type ReportPdfPreparationInput = {
+  title: string;
+  columns: string[];
+  rows: any[][];
+  filename: string;
+  meta: ReportPdfMeta;
+};
+
+type ReportPdfPreparationController = ReturnType<typeof createReportPdfPreparationController>;
+
+export function createReportPdfPreparationController() {
+  let cache: { snapshotKey: string; promise: Promise<File> | null; file: File | null } = {
+    snapshotKey: '', promise: null, file: null
+  };
+
+  return {
+    prepare(snapshotKey: string, input: ReportPdfPreparationInput): Promise<File> {
+      if (cache.snapshotKey !== snapshotKey) cache = { snapshotKey, promise: null, file: null };
+      if (cache.file) return Promise.resolve(cache.file);
+      if (cache.promise) return cache.promise;
+
+      let pending: Promise<File>;
+      pending = ExportService.createPDFFile(input.title, input.columns, input.rows, input.filename, input.meta)
+        .then((file) => {
+          if (cache.snapshotKey === snapshotKey && cache.promise === pending) {
+            cache.file = file;
+            cache.promise = null;
+          }
+          return file;
+        })
+        .catch((error) => {
+          if (cache.snapshotKey === snapshotKey && cache.promise === pending) cache.promise = null;
+          throw error;
+        });
+      cache.promise = pending;
+      return pending;
+    },
+    getCachedFile(snapshotKey: string): File | null {
+      return cache.snapshotKey === snapshotKey ? cache.file : null;
+    },
+    invalidate(snapshotKey?: string) {
+      cache = { snapshotKey: snapshotKey || '', promise: null, file: null };
+    }
+  };
+}
+
+export async function shareReportPdfWithController(
+  controller: ReportPdfPreparationController,
+  snapshotKey: string,
+  input: ReportPdfPreparationInput,
+  addToast: (message: string, type: 'success' | 'error') => void
+): Promise<void> {
+  try {
+    const cachedFile = controller.getCachedFile(snapshotKey);
+    const file = cachedFile || await controller.prepare(snapshotKey, input);
+    const result = await ExportService.sharePDFFile(file, REPORT_TITLE);
+    if (result.status === 'shared') addToast('تمت مشاركة التقرير بصيغة PDF بنجاح', 'success');
+    else if (result.status === 'downloaded') addToast('تم تنزيل ملف PDF للمشاركة', 'success');
+  } catch (error) {
+    if ((error as { name?: string } | null)?.name === 'AbortError') return;
+    const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+    addToast('تعذرت مشاركة ملف PDF: ' + message, 'error');
+  }
+}
 const formatAmount = (value: number) => new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 
 export function normalizeReportDate(value: string): string | null {
@@ -105,7 +170,7 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, branc
   ]), [movements]);
 
   const reportFilename = buildCashReportFilename(user);
-  const reportMeta = {
+  const reportMeta = useMemo(() => ({
     startDate: fromDate || undefined,
     endDate: toDate || undefined,
     recordCount: movements.length,
@@ -115,13 +180,36 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, branc
     userName: user?.name || user?.username || undefined,
     userRole: user?.role || undefined,
     cashboxName: cashboxName || undefined
-  };
-  const shareReportPDF = useReportPdfShare({
-    title: REPORT_TITLE, columns: REPORT_COLUMNS, rows: exportRows, filename: reportFilename,
-    meta: reportMeta,
-    scopeKey: String(user?.id || user?.username || ''),
-    addToast: (message, type) => useUIStore.getState().addToast(message, type)
-  });
+  }), [fromDate, toDate, movements.length, branch?.name, branch?.location, branch?.phone, user?.name, user?.username, user?.role, cashboxName]);
+
+  const pdfInput = useMemo(() => ({
+    title: REPORT_TITLE, columns: REPORT_COLUMNS, rows: exportRows, filename: reportFilename, meta: reportMeta
+  }), [exportRows, reportFilename, reportMeta]);
+  const reportSnapshotKey = useMemo(
+    () => JSON.stringify({ filename: reportFilename, rows: exportRows, meta: reportMeta }),
+    [reportFilename, exportRows, reportMeta]
+  );
+  const pdfControllerRef = useRef<ReportPdfPreparationController | null>(null);
+  if (!pdfControllerRef.current) pdfControllerRef.current = createReportPdfPreparationController();
+
+  useEffect(() => {
+    pdfControllerRef.current?.invalidate(reportSnapshotKey);
+  }, [reportSnapshotKey]);
+  useEffect(() => () => pdfControllerRef.current?.invalidate(), []);
+
+  const prepareReportPdf = useCallback(
+    () => pdfControllerRef.current!.prepare(reportSnapshotKey, pdfInput),
+    [reportSnapshotKey, pdfInput]
+  );
+  const handleMenuOpen = useCallback(() => {
+    void prepareReportPdf().catch(() => undefined);
+  }, [prepareReportPdf]);
+  const handleSharePDF = useCallback(() => {
+    void shareReportPdfWithController(
+      pdfControllerRef.current!, reportSnapshotKey, pdfInput,
+      (message, type) => useUIStore.getState().addToast(message, type)
+    );
+  }, [reportSnapshotKey, pdfInput]);
 
   const openAdvancedSearch = useCallback(() => {
     setDraftFromDate(fromDate);
@@ -155,9 +243,9 @@ const SafeMovementReportUI: React.FC<SafeMovementReportUIProps> = ({ user, branc
     });
   }, [exportRows, reportFilename, reportMeta.startDate, reportMeta.endDate, reportMeta.recordCount, reportMeta.branchName, reportMeta.branchAddress, reportMeta.branchPhone, reportMeta.userName, reportMeta.userRole, reportMeta.cashboxName]);
   const actions = useMemo<CashReportHeaderActions>(() => ({
-    onExportCSV: handleExportCSV, onExportPDF: handleExportPDF, onSharePDF: shareReportPDF,
-    onPrint: handlePrint, onOpenAdvancedSearch: openAdvancedSearch
-  }), [handleExportCSV, handleExportPDF, shareReportPDF, handlePrint, openAdvancedSearch]);
+    onExportCSV: handleExportCSV, onExportPDF: handleExportPDF, onSharePDF: handleSharePDF,
+    onMenuOpen: handleMenuOpen, onPrint: handlePrint, onOpenAdvancedSearch: openAdvancedSearch
+  }), [handleExportCSV, handleExportPDF, handleSharePDF, handleMenuOpen, handlePrint, openAdvancedSearch]);
 
   useEffect(() => {
     onActionsChange?.(actions);

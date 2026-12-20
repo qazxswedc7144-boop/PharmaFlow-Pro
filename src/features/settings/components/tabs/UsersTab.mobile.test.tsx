@@ -396,4 +396,34 @@ describe('UsersTab mobile UX', () => {
     expect(formatMovementLocalDate(new Date(2026, 11, 20, 2, 59))).toBe('2026-12-20');
   });
 
+  it('keeps the mobile settings header height stable and closes the actions menu with a pointer backdrop', () => {
+    const headerSource = readFileSync(new URL('../navigation/SettingsHeader.tsx', import.meta.url), 'utf8');
+    const mobileStart = headerSource.indexOf('if (isMobileDrillDown)');
+    const mobileEnd = headerSource.indexOf('\n  return (', mobileStart);
+    const mobileHeader = headerSource.slice(mobileStart, mobileEnd);
+    expect(headerSource).not.toContain('transition-all');
+    expect(mobileHeader).toContain('min-h-[64px] flex items-center');
+    expect(headerSource).toContain('onPointerDown={() => setIsCashReportMenuOpen(false)}');
+    expect(headerSource).not.toContain("addEventListener('mousedown'");
+    expect(headerSource).toContain('cashReportActions.onMenuOpen?.()');
+    expect(headerSource).toContain('z-[240]');
+    expect(headerSource).toContain('z-[250]');
+  });
+
+  it('synchronizes the internal header before paint and floats permission loading without changing layout', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    const headerSyncStart = componentSource.indexOf('useLayoutEffect(() => {');
+    const headerSyncEnd = componentSource.indexOf('  const [isModalOpen', headerSyncStart);
+    const headerSync = componentSource.slice(headerSyncStart, headerSyncEnd);
+    expect(headerSync).toContain('onInternalViewChange?.(');
+    expect(headerSync).toContain('onCashReportActionsChange?.(null)');
+    expect(componentSource).toContain('<section className="relative space-y-2">');
+    expect(componentSource).toContain('absolute inset-x-0 top-2 z-20 flex justify-center');
+    expect(componentSource).toContain('pointer-events-none');
+    expect(componentSource).toContain('role="status"');
+    expect(componentSource).toContain('disabled={permissionsLoading || Boolean(permissionsLoadError) || (isServerAuthoritativePermissions && !permissionsLoadedFromServer)}');
+    expect(componentSource).toContain('permissionsLoadError');
+    expect(componentSource).toContain('إعادة المحاولة');
+  });
+
 });
