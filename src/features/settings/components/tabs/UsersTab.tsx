@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   Users, UserPlus, Edit3, Trash2, X, Eye, EyeOff,
-  ArrowRight, Shield, KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
+  KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
 } from 'lucide-react';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -10,7 +10,7 @@ import { authService } from '@features/auth/services/authService';
 import { useUIStore } from '@/store/useUIStore';
 import { useAuthStore } from '@/store/authStore';
 import { hashLocalPassword } from '@features/auth/services/localPasswordService';
-import SafeMovementReportUI from './SafeMovementReportUI';
+import SafeMovementReportUI, { type CashReportHeaderActions } from './SafeMovementReportUI';
 
 export type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
 export interface OrganizationBranchOption {
@@ -18,6 +18,28 @@ export interface OrganizationBranchOption {
   code: string;
   name: string;
   isActive?: boolean;
+  location?: string | null;
+  phone?: string | null;
+}
+
+export function formatMovementLocalDate(rawDate: unknown): string {
+  if (typeof rawDate === 'string') {
+    const plainDate = /^([0-9]{4})[/-]([0-9]{2})[/-]([0-9]{2})$/.exec(rawDate.trim());
+    if (plainDate) return plainDate[1] + '-' + plainDate[2] + '-' + plainDate[3];
+  }
+  const parsedDate = rawDate instanceof Date ? rawDate : new Date(rawDate as string | number);
+  if (Number.isNaN(parsedDate.getTime())) return String(rawDate ?? '').slice(0, 10);
+  return parsedDate.getFullYear() + '-' + String(parsedDate.getMonth() + 1).padStart(2, '0') + '-' + String(parsedDate.getDate()).padStart(2, '0');
+}
+
+export function resolveSelectedUserBranch(selectedUser: any, branches: OrganizationBranchOption[]): OrganizationBranchOption | null {
+  if (!selectedUser) return null;
+  return branches.find(branch => branch.id === selectedUser.branchId) || branches.find(branch => branch.name === selectedUser.branch) || null;
+}
+
+export function resolveSelectedUserCashboxName(selectedUser: any, cashboxes: Array<{ id: string; name: string }>): string | null {
+  if (!selectedUser) return null;
+  return cashboxes.find(cashbox => cashbox.id === selectedUser.cashboxId)?.name || (selectedUser.cashboxId === 'cashbox-main' ? 'الصندوق الرئيسي' : null);
 }
 
 const MODULES = [
@@ -87,6 +109,9 @@ export function mapLocalRoleToSystemRoleId(localRole?: string, existingServerRol
   const upperExisting = String(existingServerRole || '').trim().toUpperCase();
   if (localRole === 'مدير نظام' && upperExisting === 'TENANT_ADMIN') {
     return 'sys-role-tenant-admin';
+  }
+  if (localRole === 'مدير نظام' && upperExisting === 'OWNER') {
+    return 'sys-role-owner';
   }
   const map: Record<string, string> = {
     'صيدلي مسؤول': 'sys-role-pharmacist',
@@ -321,9 +346,39 @@ export function canSaveUserPermissions(state: {
   return true;
 }
 
-export const UsersTab: React.FC = () => {
+export async function savePermissionsWithFeedback(
+  save: () => Promise<unknown>,
+  onSuccess: () => void,
+  onFailure: (error: unknown) => void
+): Promise<boolean> {
+  try {
+    await save();
+    onSuccess();
+    return true;
+  } catch (error) {
+    onFailure(error);
+    return false;
+  }
+}
+
+interface UsersTabProps {
+  onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null, internalUserName?: string | null) => void;
+  onCashReportActionsChange?: (actions: CashReportHeaderActions | null) => void;
+}
+
+export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCashReportActionsChange }) => {
   const [activeView, setActiveView] = useState<'users' | 'permissions' | 'cash-report'>('users');
   const [selectedUser, setSelectedUser] = useState<any>(null);
+
+  useLayoutEffect(() => {
+    onInternalViewChange?.(
+      activeView !== 'users',
+      () => setActiveView('users'),
+      activeView === 'users' ? null : activeView,
+      activeView === 'users' ? null : (selectedUser?.name || selectedUser?.username || null),
+    );
+    if (activeView !== 'cash-report') onCashReportActionsChange?.(null);
+  }, [activeView, selectedUser?.name, selectedUser?.username, onInternalViewChange, onCashReportActionsChange]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
@@ -335,7 +390,6 @@ export const UsersTab: React.FC = () => {
   const [isAddingCashbox, setIsAddingCashbox] = useState(false);
   const [newCashboxName, setNewCashboxName] = useState('');
   const [isCreatingCashbox, setIsCreatingCashbox] = useState(false);
-  const [showInactiveUsers, setShowInactiveUsers] = useState(false);
 
   // Subscribe to the auth store so a tenant switch immediately re-scopes live queries.
   const activeTenantId = useAuthStore(state =>
@@ -349,14 +403,7 @@ export const UsersTab: React.FC = () => {
     // Query the tenant index directly; never load other tenants' staff into memory.
     return db.users.where('tenantId').equals(activeTenantId).toArray();
   }, [activeTenantId]) || [];
-  const users = useMemo(
-    () => filterVisibleUsers(allUsers, showInactiveUsers),
-    [allUsers, showInactiveUsers]
-  );
-  const inactiveUsersCount = useMemo(
-    () => allUsers.filter((u: any) => u.status === 'inactive').length,
-    [allUsers]
-  );
+  const users = useMemo(() => filterVisibleUsers(allUsers, false), [allUsers]);
   const [orphanedRecordsCount, setOrphanedRecordsCount] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -478,10 +525,9 @@ export const UsersTab: React.FC = () => {
       .map((item: any) => {
         const direction = (item.type === 'دخل' ? 'in' : 'out') as 'in' | 'out';
         runningBalance += direction === 'in' ? Number(item.amount) || 0 : -(Number(item.amount) || 0);
-        const parsedDate = new Date(item.date);
         return {
           id: String(item.transaction_id || item.id),
-          date: Number.isNaN(parsedDate.getTime()) ? String(item.date || '').slice(0, 10) : parsedDate.toISOString().slice(0, 10),
+          date: formatMovementLocalDate(item.date),
           amount: Number(item.amount) || 0,
           direction,
           note: item.notes || item.name || item.category || '—',
@@ -491,6 +537,8 @@ export const UsersTab: React.FC = () => {
   }, [cashMovements]);
   const reportBalance = reportMovements[reportMovements.length - 1]?.balance ?? 0;
   const defaultCashboxId = cashboxes.find((cashbox: any) => cashbox.name === 'الصندوق الرئيسي')?.id || cashboxes[0]?.id || 'cashbox-main';
+  const selectedUserBranch = resolveSelectedUserBranch(selectedUser, branches);
+  const selectedUserCashboxName = resolveSelectedUserCashboxName(selectedUser, cashboxes);
 
   const getAuthorizedTenantSession = (targetUser?: any) => {
     const session = getCurrentUserSession();
@@ -999,6 +1047,11 @@ export const UsersTab: React.FC = () => {
       return;
     }
 
+    const addSaveFailureToast = (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${message}`, 'error');
+    };
+
     try {
       const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
 
@@ -1009,51 +1062,58 @@ export const UsersTab: React.FC = () => {
         }
         const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
         const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
-        await unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
-          username: selectedUser.username,
-          isActive: selectedUser.status !== 'inactive',
-          roleIds: [roleId],
-          branchId: targetBranchId,
-          overrides
-        });
-        // In server-authoritative mode, do not write local fallback permissions separately.
-        useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+        await savePermissionsWithFeedback(
+          () => unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
+            username: selectedUser.username,
+            isActive: selectedUser.status !== 'inactive',
+            roleIds: [roleId],
+            branchId: targetBranchId,
+            overrides
+          }),
+          () => {
+            useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+            setActiveView('users');
+          },
+          addSaveFailureToast
+        );
         return;
       }
 
-      await db.transaction('rw', db.users, db.userPermissions, async () => {
-        const activeSession = getAuthorizedTenantSession();
-        if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
-        const persistedUser = await db.users.get(selectedUser.id);
-        if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
-          throw new Error('رفض تعديل الصلاحيات: المستخدم لا يتبع المؤسسة النشطة.');
-        }
-
-        const existing = await db.userPermissions
-          .where('[tenantId+userId]').equals([activeSession.tenantId, selectedUser.id])
-          .first();
-
-        if (existing) {
-          if (existing.tenantId !== activeSession.tenantId) {
-            throw new Error('رفض تعديل الصلاحيات: سجل الصلاحيات لا يتبع المؤسسة النشطة.');
+      await savePermissionsWithFeedback(
+        () => db.transaction('rw', db.users, db.userPermissions, async () => {
+          const activeSession = getAuthorizedTenantSession();
+          if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
+          const persistedUser = await db.users.get(selectedUser.id);
+          if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
+            throw new Error('رفض تعديل الصلاحيات: المستخدم لا يتبع المؤسسة النشطة.');
           }
-          await db.userPermissions.update(existing.id, { permissions: modulesPermissions });
-        } else {
-          await db.userPermissions.add({
-            id: crypto.randomUUID(),
-            userId: selectedUser.id,
-            permissions: modulesPermissions,
-            tenantId: activeSession.tenantId
-          });
-        }
-      });
 
-      useUIStore.getState().addToast(
-        hasServerAuth ? 'تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.' : 'تم حفظ الصلاحيات محلياً بنجاح.',
-        'success'
+          const existing = await db.userPermissions
+            .where('[tenantId+userId]').equals([activeSession.tenantId, selectedUser.id])
+            .first();
+
+          if (existing) {
+            if (existing.tenantId !== activeSession.tenantId) {
+              throw new Error('رفض تعديل الصلاحيات: سجل الصلاحيات لا يتبع المؤسسة النشطة.');
+            }
+            await db.userPermissions.update(existing.id, { permissions: modulesPermissions });
+          } else {
+            await db.userPermissions.add({
+              id: crypto.randomUUID(),
+              userId: selectedUser.id,
+              permissions: modulesPermissions,
+              tenantId: activeSession.tenantId
+            });
+          }
+        }),
+        () => {
+          useUIStore.getState().addToast('تم حفظ الصلاحيات محلياً بنجاح.', 'success');
+          setActiveView('users');
+        },
+        addSaveFailureToast
       );
-    } catch (err: any) {
-      useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${err.message}`, 'error');
+    } catch (err: unknown) {
+      addSaveFailureToast(err);
     }
   };
 
@@ -1063,7 +1123,9 @@ export const UsersTab: React.FC = () => {
         user={selectedUser}
         movements={reportMovements}
         balance={reportBalance}
-        onBack={() => setActiveView('users')}
+        branch={selectedUserBranch}
+        cashboxName={selectedUserCashboxName}
+        onActionsChange={onCashReportActionsChange}
       />
     );
   }
@@ -1080,25 +1142,6 @@ export const UsersTab: React.FC = () => {
               </div>
             ) : null;
           })()}
-          <div className="flex min-h-12 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-xs">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1E4D4D]/10 text-[#1E4D4D]"><Users className="h-4 w-4" /></div>
-            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-600">(النظام والأمان)</span>
-            {inactiveUsersCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowInactiveUsers((prev) => !prev)}
-                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                  showInactiveUsers
-                    ? 'bg-rose-100 text-rose-700'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {showInactiveUsers ? 'إخفاء المعطلين' : `المعطلون (${inactiveUsersCount})`}
-              </button>
-            )}
-            <span className="mr-auto shrink-0 rounded-full bg-[#1E4D4D]/10 px-2.5 py-1 text-[11px] font-bold text-[#1E4D4D]">({users.length} مستخدم)</span>
-          </div>
-
           {shouldShowFirstUserAddButton(users.length) ? (
             <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white px-5 py-12 text-center">
               <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#1E4D4D]/10 text-[#1E4D4D]">
@@ -1160,27 +1203,12 @@ export const UsersTab: React.FC = () => {
           )}
         </>
       ) : (
-        <section className="space-y-4">
-          <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#1E4D4D] p-4 text-white shadow-sm">
-            <div className="flex min-w-0 items-center gap-3">
-              <Shield className="h-6 w-6 shrink-0 text-emerald-200" />
-              <div className="min-w-0"><p className="text-xs text-emerald-100">مصفوفة الصلاحيات</p><h3 className="truncate text-sm font-extrabold">المستخدم: {selectedUser?.name || '—'}</h3></div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSavePermissions}
-                disabled={!canSavePermissionsNow}
-                className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                حفظ الصلاحيات
-              </button>
-              <button type="button" onClick={() => setActiveView('users')} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-3 py-2 text-xs font-bold text-white transition hover:bg-white/20"><ArrowRight className="h-4 w-4" /> رجوع</button>
-            </div>
-          </header>
+        <section className="relative space-y-2">
           {permissionsLoading && (
-            <div role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-700">
-              جاري تحميل الصلاحيات الفعلية من الخادم...
+            <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
+              <div role="status" className="rounded-full border border-slate-200 bg-white/95 px-4 py-2 text-xs font-semibold text-slate-700 shadow-md">
+                جاري تحميل الصلاحيات الفعلية من الخادم...
+              </div>
             </div>
           )}
           {permissionsLoadError && (
@@ -1218,6 +1246,27 @@ export const UsersTab: React.FC = () => {
                 </div>
               );
             })}
+          </div>
+          <div
+            className="pointer-events-none fixed inset-x-0 z-50 mx-auto flex w-full justify-end px-4"
+            dir="rtl"
+            style={{
+              position: 'fixed',
+              bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
+              left: '0px',
+              right: '0px',
+              maxWidth: 'min(calc(100vw - 32px), 480px)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={handleSavePermissions}
+              disabled={!canSavePermissionsNow}
+              aria-label="حفظ الصلاحيات"
+              className="pointer-events-auto rounded-2xl border border-emerald-300/30 bg-[#1E4D4D] px-5 py-3 text-sm font-extrabold text-white shadow-xl shadow-emerald-950/25 transition hover:bg-[#163d3d] focus:outline-none focus:ring-4 focus:ring-emerald-200 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              حفظ الصلاحيات
+            </button>
           </div>
         </section>
       )}

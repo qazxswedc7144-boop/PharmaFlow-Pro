@@ -35,13 +35,16 @@ export class AuthorizationService {
     tenantId: string,
     userId: string,
     _baseRole?: string | null,
-    branchId?: string | null
+    branchId?: string | null,
+    options?: { tx?: any; bypassCache?: boolean }
   ): Promise<Set<string>> {
+    const db = options?.tx ?? prisma;
+    const skipCache = options?.bypassCache === true || Boolean(options?.tx);
     if (!tenantId || !userId) {
       throw new Error('AUTHORIZATION_CONTEXT_REQUIRED');
     }
 
-    const user = await prisma.user.findUnique({
+    const user = await db.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
@@ -56,7 +59,7 @@ export class AuthorizationService {
       throw new Error('AUTHORIZATION_USER_INVALID_OR_INACTIVE');
     }
 
-    const membership = await prisma.tenantUser.findUnique({
+    const membership = await db.tenantUser.findUnique({
       where: {
         tenantId_userId: { tenantId, userId }
       },
@@ -74,7 +77,7 @@ export class AuthorizationService {
       throw new Error('TENANT_MEMBERSHIP_INACTIVE');
     }
 
-    const activeMembershipCount = await prisma.tenantUser.count({
+    const activeMembershipCount = await db.tenantUser.count({
       where: {
         userId,
         isActive: true,
@@ -100,9 +103,9 @@ export class AuthorizationService {
     // The first TENANT_ADMIN/ADMIN membership is the tenant's primary owner
     // for legacy tenants created before the explicit OWNER role was introduced.
     const [tenantUserCount, tenantBranchCount, firstTenantMembership] = await Promise.all([
-      prisma.tenantUser.count({ where: { tenantId } }),
-      prisma.branch.count({ where: { tenantId } }),
-      prisma.tenantUser.findFirst({
+      db.tenantUser.count({ where: { tenantId } }),
+      db.branch.count({ where: { tenantId } }),
+      db.tenantUser.findFirst({
         where: { tenantId },
         orderBy: { createdAt: 'asc' },
         select: { userId: true, role: true }
@@ -122,7 +125,7 @@ export class AuthorizationService {
     const scopedBranchId = branchId || null;
 
     if (scopedBranchId) {
-      const branch = await prisma.branch.findFirst({
+      const branch = await db.branch.findFirst({
         where: {
           id: scopedBranchId,
           tenantId,
@@ -135,7 +138,7 @@ export class AuthorizationService {
         throw new Error('BRANCH_NOT_FOUND_OR_INACTIVE');
       }
 
-      branchMembership = await prisma.branchUser.findFirst({
+      branchMembership = await db.branchUser.findFirst({
         where: {
           userId,
           tenantId,
@@ -159,12 +162,14 @@ export class AuthorizationService {
       tenantAccessMode
     ].join(':');
 
-    const cached = PermissionService.getCachedPermissions(
-      tenantId,
-      userId,
-      scopedBranchId,
-      scopeVersion
-    );
+    const cached = skipCache
+      ? null
+      : PermissionService.getCachedPermissions(
+          tenantId,
+          userId,
+          scopedBranchId,
+          scopeVersion
+        );
 
     if (cached) {
       return new Set(cached.permissions);
@@ -194,7 +199,7 @@ export class AuthorizationService {
       }
     }
 
-    const userRoles = await prisma.userRole.findMany({
+    const userRoles = await db.userRole.findMany({
       where: {
         userId,
         tenantId,
@@ -239,7 +244,7 @@ export class AuthorizationService {
       }
     }
 
-    const databaseOverrides = await prisma.userPermissionOverride.findMany({
+    const databaseOverrides = await db.userPermissionOverride.findMany({
       where: { userId, tenantId },
       include: { permission: true }
     });
@@ -260,15 +265,17 @@ export class AuthorizationService {
       overrides
     );
 
-    PermissionService.setCachedPermissions(
-      tenantId,
-      userId,
-      finalPermissions,
-      rolesCollected,
-      scopedBranchId ? [scopedBranchId] : [],
-      scopedBranchId,
-      scopeVersion
-    );
+    if (!skipCache) {
+      PermissionService.setCachedPermissions(
+        tenantId,
+        userId,
+        finalPermissions,
+        rolesCollected,
+        scopedBranchId ? [scopedBranchId] : [],
+        scopedBranchId,
+        scopeVersion
+      );
+    }
 
     return new Set(finalPermissions);
   }

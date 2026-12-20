@@ -32,7 +32,7 @@ const state = vi.hoisted(() => ({
     ["admin-1", new Set([
       "users.view", "users.create", "users.update", "users.delete",
       "users.branch.assign", "users.roles.manage", "users.permissions.override",
-      "settings.audit.view", "sales.invoice.view", "sales.invoice.create", "sales.invoice.delete"
+      "settings.audit.view", "sales.invoice.view", "sales.invoice.create", "sales.invoice.delete", "sales.pos.access"
     ])],
     ["user-sales", new Set(["sales.invoice.view"])]
   ]),
@@ -99,6 +99,7 @@ vi.mock("../database/prisma.js", () => ({
       await previous;
       try {
         return await cb({
+      $queryRawUnsafe: async () => [],
       branchUser: {
         deleteMany: mocks.branchUserDeleteMany,
         create: mocks.branchUserCreate
@@ -112,6 +113,22 @@ vi.mock("../database/prisma.js", () => ({
           state.branchesInDb.find((b) => b.id === where.id && b.tenantId === where.tenantId && b.isActive) || null
       },
       user: {
+        findFirst: async ({ where }: any) => {
+          if (where?.id === "foreign-user") return null;
+          return {
+            id: where?.id || "user-sales",
+            username: where?.id === "admin-1" ? "main_admin" : "sales_user",
+            passwordHash: state.targetPasswordHash,
+            _count: { tenantUsers: 1 },
+            tenantUsers: [{ role: state.targetMembershipRole, isActive: state.targetMembershipActive }],
+            branchUsers: [{ branchId: "branch-1", isDefault: true }]
+          };
+        },
+        findUnique: async ({ where }: any) => ({
+          id: where?.id,
+          role: where?.id === state.actor.userId ? state.actor.role : state.targetMembershipRole,
+          isActive: state.membershipActive.get(where?.id) ?? true
+        }),
         updateMany: vi.fn(async () => ({ count: 1 }))
       },
       tenantUser: {
@@ -119,11 +136,20 @@ vi.mock("../database/prisma.js", () => ({
           role: state.targetMembershipRole,
           isActive: state.membershipActive.get(where?.userId) ?? state.targetMembershipActive
         }),
+        findUnique: async ({ where }: any) => ({
+          role: state.targetMembershipRole,
+          isActive: state.membershipActive.get(where?.tenantId_userId?.userId) ?? state.targetMembershipActive
+        }),
+        findMany: async () => [],
         count: async () => state.activeAdminsCount,
         updateMany: mocks.tenantUserUpdateMany
       },
       customRole: {
         delete: vi.fn(async () => ({ id: "custom-role-1" }))
+      },
+      userPermissionOverride: {
+        findMany: async () => [],
+        deleteMany: mocks.overrideDeleteMany
       }
         });
       } finally {
@@ -486,6 +512,7 @@ describe("Users, Roles, Matrix, Branch Scope, Security & Audit Upgrade (11 Scena
     expect(restoreRoleRes.status).toBe(200);
 
     // Restore user defaults (clears overrides)
+    state.targetMembershipRole = "CASHIER";
     const restoreUserRes = await fetch(`${baseUrl}/api/rbac/users/user-sales/restore-defaults`, { method: "POST" });
     expect(restoreUserRes.status).toBe(200);
     expect(mocks.overrideDeleteMany).toHaveBeenCalledTimes(1);

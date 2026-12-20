@@ -11,8 +11,16 @@ const mocks = vi.hoisted(() => ({
   setUserPermissionOverride: vi.fn(),
   removeUserPermissionOverride: vi.fn(),
   userFindFirst: vi.fn(),
-  getUserEffectivePermissions: vi.fn()
+  getUserEffectivePermissions: vi.fn(),
+  can: vi.fn(),
+  invalidateTenantCache: vi.fn(),
+  prisma: {
+    isConnected: () => true,
+    user: { findFirst: vi.fn() },
+    $transaction: vi.fn()
+  }
 }));
+mocks.prisma.user.findFirst = mocks.userFindFirst;
 
 vi.mock("../middleware/auth.middleware.js", () => ({
   authenticateToken: (req: any, _res: any, next: () => void) => {
@@ -29,15 +37,14 @@ vi.mock("../middleware/tenant.middleware.js", () => ({
 vi.mock("../middleware/permission.middleware.js", () => ({
   requirePermission: () => (_req: any, _res: any, next: () => void) => next()
 }));
-vi.mock("../database/prisma.js", () => ({
-  prisma: { isConnected: () => true, user: { findFirst: mocks.userFindFirst } }
-}));
+vi.mock("../database/prisma.js", () => ({ prisma: mocks.prisma }));
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: {
     getTenantPermissions: () => [
       { key: "sales.invoice.view", module: "sales", action: "view", description: "view sales" },
       { key: "branches.view", module: "branches", action: "view", description: "view branches" }
-    ]
+    ],
+    invalidateTenantCache: mocks.invalidateTenantCache
   }
 }));
 vi.mock("../services/rbac/role.service.js", () => ({
@@ -52,7 +59,7 @@ vi.mock("../services/rbac/role.service.js", () => ({
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
-  AuthorizationService: { getUserEffectivePermissions: mocks.getUserEffectivePermissions }
+  AuthorizationService: { can: async () => true, getUserEffectivePermissions: mocks.getUserEffectivePermissions }
 }));
 
 import rbacRouter from "../routes/rbac.routes.js";
@@ -70,6 +77,8 @@ describe("RBAC matrix tenant scope and persistence", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mocks.prisma.$transaction.mockImplementation(async (callback: (tx: any) => any) => callback(mocks.prisma));
+    mocks.getUserEffectivePermissions.mockResolvedValue(new Set(["sales.invoice.view", "branches.view"]));
     mocks.activeTenantId = "TENANT-A";
     mocks.getRoles.mockResolvedValue([
       { id: "role-custom-a", tenantId: "TENANT-A", name: "Cashier Custom", isSystemRole: false, permissions: ["sales.invoice.view"] },
@@ -180,7 +189,7 @@ describe("RBAC matrix tenant scope and persistence", () => {
     expect(response.status).toBe(200);
     expect(mocks.updateRole).toHaveBeenCalledWith("TENANT-A", "role-custom-a", {
       permissions: ["sales.invoice.view", "branches.view"]
-    });
+    }, expect.anything());
     expect(body.data.permissions).toEqual(["sales.invoice.view", "branches.view"]);
   });
 

@@ -268,6 +268,15 @@ function MainLayout() {
     });
   }, []);
 
+  const handleSubscriptionLogout = useCallback(async () => {
+    try {
+      await signOut();
+    } finally {
+      // signOut is the AuthContext logout alias and already calls TokenProvider.logout().
+      window.location.hash = '#/login';
+    }
+  }, [signOut]);
+
   // Close transient navigation UI whenever the authenticated identity/session changes.
   const authUserId = user?.id ?? (user as any)?.user_id ?? null;
   const hasAuthenticatedAccessToken = Boolean(accessToken);
@@ -899,7 +908,7 @@ function MainLayout() {
     return '';
   };
 
-  if (!isReady) {
+  if (loading || !isReady) {
     return <div className="min-h-screen bg-[#F8FAFA] flex items-center justify-center font-black text-[#1E4D4D] animate-pulse">جاري التحميل...</div>;
   }
 
@@ -920,7 +929,7 @@ function MainLayout() {
   }
 
   // Enforce secure authentications and reject unauthorized routing
-  if (!user || !accessToken || user.Is_Active === false) {
+  if (!TokenProvider.isAuthenticated() || !user || !accessToken || user.Is_Active === false) {
     return <LoginPage onSuccess={handleLoginSuccess} />;
   }
 
@@ -934,6 +943,7 @@ function MainLayout() {
           <SubscriptionWarningInterceptor />
           <SubscriptionBlockadeBackdrop
             onUpgrade={handleUpgradeTrial}
+            onLogout={handleSubscriptionLogout}
             isSubscriptionRoute={isSubscriptionRecoveryRoute(currentView, viewParams, isPlatformOwner)}
           />
           {isTrialBlockedModalOpen && (

@@ -1,0 +1,43 @@
+name: RBAC PR-1 Unit Tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/services/rbac/**'
+      - 'server/routes/rbac.routes.ts'
+      - 'server/routes/security.routes.ts'
+      - 'server/routes/organization.routes.ts'
+      - 'server/tests/rbac-*.test.ts'
+      - 'server/tests/security-routes-hardening.test.ts'
+      - 'server/tests/organization-owner-and-roles-hardening.test.ts'
+      - 'vitest.config.ts'
+      - '.github/workflows/rbac-pr1-unit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  rbac-pr1-unit:
+    name: RBAC PR-1 Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Run RBAC PR-1 regression tests
+        run: npx vitest run server/services/rbac/policy.engine.test.ts server/tests/security-routes-hardening.test.ts server/tests/rbac-routes-grant-ceiling.test.ts server/tests/organization-owner-and-roles-hardening.test.ts server/tests/rbac-users-muhaseb-upgrade.test.ts --reporter=verbose

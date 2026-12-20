@@ -1,4 +1,4 @@
-import { useState, Suspense, useMemo, useEffect, useRef } from 'react';
+import { useState, Suspense, useMemo, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { LoadingSkeleton } from '../components/shared/SettingsUI';
@@ -7,9 +7,14 @@ import { SETTINGS_GROUPS, SETTINGS_SECTIONS, normalizeSettingsSectionId } from '
 import { SettingsHeader } from '../components/navigation/SettingsHeader';
 import { SettingsGroupCard } from '../components/navigation/SettingsGroupCard';
 import { SettingsSidebar } from '../components/navigation/SettingsSidebar';
+import type { CashReportHeaderActions } from '../components/tabs/SafeMovementReportUI';
 import {
   handleSettingsPopState,
   isSettingsDetailHistoryState,
+  isSettingsInternalViewHistoryState,
+  SETTINGS_INTERNAL_VIEW_HISTORY_KEY,
+  pushSettingsInternalViewHistory,
+  replaceSettingsInternalViewHistory,
   pushSettingsDetailHistory,
   replaceSettingsDetailHistory,
   isMobileSettingsDrillDown,
@@ -43,6 +48,20 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
   const [mobileView, setMobileView] = useState<'list' | 'detail'>(initialTab ? 'detail' : 'list');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isUsersTabInternalView, setIsUsersTabInternalView] = useState(false);
+  const [usersInternalView, setUsersInternalView] = useState<'permissions' | 'cash-report' | null>(null);
+  const [usersInternalUserName, setUsersInternalUserName] = useState<string | null>(null);
+  const [cashReportHeaderActions, setCashReportHeaderActions] = useState<CashReportHeaderActions | null>(null);
+  const usersTabBackRef = useRef<(() => void) | null>(null);
+  const previousUsersInternalViewRef = useRef<'permissions' | 'cash-report' | null>(null);
+  const handleUsersInternalViewChange = useCallback((isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null, internalUserName?: string | null) => {
+    setIsUsersTabInternalView(isInternalView);
+    setUsersInternalView(internalView || null);
+    setUsersInternalUserName(internalView ? internalUserName || null : null);
+    usersTabBackRef.current = returnToUsers;
+    if (internalView !== 'cash-report') setCashReportHeaderActions(null);
+  }, []);
+  const handleCashReportActionsChange = useCallback((actions: CashReportHeaderActions | null) => setCashReportHeaderActions(actions), []);
   const detailHistoryInitializedRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -85,12 +104,37 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
   useEffect(() => {
     const handlePopState = () => {
-      handleSettingsPopState(isMobileSettingsDrillDown(isMobileViewport, mobileView === 'detail'), () => setMobileView('list'));
+      handleSettingsPopState(
+        isMobileSettingsDrillDown(isMobileViewport, mobileView === 'detail'),
+        () => setMobileView('list'),
+        activeTab === 'users' && isUsersTabInternalView,
+        () => usersTabBackRef.current?.()
+      );
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isMobileViewport, mobileView]);
+  }, [isMobileViewport, mobileView, activeTab, isUsersTabInternalView]);
+
+  useEffect(() => {
+    if (activeTab !== 'users') {
+      previousUsersInternalViewRef.current = null;
+      if (isSettingsInternalViewHistoryState(window.history.state)) {
+        const nextState = { ...(window.history.state as Record<string, unknown>) };
+        delete nextState[SETTINGS_INTERNAL_VIEW_HISTORY_KEY];
+        window.history.replaceState(nextState, '', window.location.href);
+      }
+      return;
+    }
+    if (usersInternalView) {
+      if (isSettingsInternalViewHistoryState(window.history.state)) {
+        replaceSettingsInternalViewHistory(window.history, 'users', usersInternalView, window.location.href);
+      } else if (!previousUsersInternalViewRef.current) {
+        pushSettingsInternalViewHistory(window.history, 'users', usersInternalView, window.location.href);
+      }
+    }
+    previousUsersInternalViewRef.current = usersInternalView;
+  }, [activeTab, usersInternalView]);
 
   const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -123,7 +167,24 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
   const ActiveComponent = activeSectionMeta.component;
 
+  useEffect(() => {
+    if (activeTab !== 'users') {
+      setIsUsersTabInternalView(false);
+      setUsersInternalView(null);
+      setUsersInternalUserName(null);
+      setCashReportHeaderActions(null);
+      usersTabBackRef.current = null;
+    }
+  }, [activeTab]);
+
   const handleSelectSection = (sectionId: string) => {
+    if (sectionId !== 'users') {
+      setIsUsersTabInternalView(false);
+      setUsersInternalView(null);
+      setUsersInternalUserName(null);
+      setCashReportHeaderActions(null);
+      usersTabBackRef.current = null;
+    }
     if (isMobileViewport) {
       if (mobileView === 'list') {
         pushSettingsDetailHistory(window.history, sectionId, window.location.href);
@@ -176,11 +237,22 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
           activeSectionTitle={mobileView === 'detail' ? activeSectionMeta.title : undefined}
           activeSectionDescription={mobileView === 'detail' ? activeSectionMeta.description : undefined}
           activeSectionIcon={mobileView === 'detail' ? activeSectionMeta.icon : undefined}
+          activeSectionHasInternalView={activeTab === 'users' && isUsersTabInternalView}
+          onBackFromActiveSection={() => {
+            if (isSettingsInternalViewHistoryState(window.history.state)) {
+              window.history.back();
+            } else {
+              usersTabBackRef.current?.();
+            }
+          }}
+          activeInternalView={activeTab === 'users' ? usersInternalView : null}
+          activeInternalUserName={activeTab === 'users' ? usersInternalUserName : null}
+          cashReportActions={activeTab === 'users' && usersInternalView === 'cash-report' ? cashReportHeaderActions : null}
         />
       </div>
 
       <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
-        <div className="block lg:hidden w-full pb-28">
+        <div className={activeTab === 'users' ? 'block lg:hidden w-full pb-0' : 'block lg:hidden w-full pb-28'}>
           {mobileView === 'list' ? (
             <div className="space-y-3.5">
               {searchQuery && (
@@ -245,7 +317,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
               <div className="w-full box-border">
                 <Suspense fallback={<LoadingSkeleton />}>
-                  <ActiveComponent activeTab={activeTab} />
+                  <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} onCashReportActionsChange={activeTab === 'users' ? handleCashReportActionsChange : undefined} />
                 </Suspense>
               </div>
             </motion.div>
@@ -294,7 +366,7 @@ export default function SettingsModule({ onNavigate, initialTab }: SettingsModul
 
             <div className="w-full box-border">
               <Suspense fallback={<LoadingSkeleton />}>
-                <ActiveComponent activeTab={activeTab} />
+                <ActiveComponent activeTab={activeTab} onInternalViewChange={activeTab === 'users' ? handleUsersInternalViewChange : undefined} onCashReportActionsChange={activeTab === 'users' ? handleCashReportActionsChange : undefined} />
               </Suspense>
             </div>
           </main>

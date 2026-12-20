@@ -1,0 +1,39 @@
+name: Auth Logout Unit Tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/services/auth/tokenProvider.ts'
+      - 'src/services/auth/logoutReset.test.ts'
+      - 'src/features/saas/components/SubscriptionWidgets.tsx'
+      - 'src/app/App.tsx'
+      - '.github/workflows/auth-logout-unit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  auth-logout-unit:
+    name: Auth Logout Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Run auth logout regression tests
+        run: npx vitest run src/services/auth/logoutReset.test.ts --reporter=verbose

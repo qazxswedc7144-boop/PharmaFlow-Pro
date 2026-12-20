@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   handleSettingsPopState,
   isSettingsDetailHistoryState,
+  isSettingsInternalViewHistoryState,
+  pushSettingsInternalViewHistory,
+  replaceSettingsInternalViewHistory,
+  SETTINGS_INTERNAL_VIEW_HISTORY_KEY,
   pushSettingsDetailHistory,
   replaceSettingsDetailHistory,
   shouldShowSettingsLogout,
@@ -149,4 +153,42 @@ describe('Settings mobile flat layout', () => {
     expect(markup).toContain('shadow-none');
     expect(markup).toContain('bg-transparent');
   });
+  it('pushes one internal Users history entry and replaces it when switching internal views', () => {
+    const history = createHistoryMock();
+    history.pushState({ route: 'settings' }, '', '/#/settings');
+    pushSettingsInternalViewHistory(history as unknown as History, 'users', 'permissions', '/#/settings/users');
+    expect(isSettingsInternalViewHistoryState(history.state)).toBe(true);
+    replaceSettingsInternalViewHistory(history as unknown as History, 'users', 'cash-report', '/#/settings/users');
+    expect(history.entries).toHaveLength(3);
+    expect(history.state).toEqual({
+      route: 'settings',
+      [SETTINGS_INTERNAL_VIEW_HISTORY_KEY]: { sectionId: 'users', internalView: 'cash-report' }
+    });
+  });
+
+  it('returns from a Users internal view to the Users section first and settings list second', () => {
+    const history = createHistoryMock();
+    history.pushState({ route: 'settings' }, '', '/#/settings');
+    pushSettingsDetailHistory(history as unknown as History, 'users', '/#/settings/users');
+    pushSettingsInternalViewHistory(history as unknown as History, 'users', 'cash-report', '/#/settings/users/cash-report');
+
+    const returnToUsers = vi.fn();
+    history.back();
+    expect(handleSettingsPopState(true, vi.fn(), true, returnToUsers)).toBe(true);
+    expect(returnToUsers).toHaveBeenCalledOnce();
+    expect(isSettingsInternalViewHistoryState(history.state)).toBe(false);
+
+    const returnToSettingsList = vi.fn();
+    history.back();
+    expect(handleSettingsPopState(true, returnToSettingsList)).toBe(true);
+    expect(returnToSettingsList).toHaveBeenCalledOnce();
+    expect(history.currentUrl).toBe('/#/settings');
+  });
+
+  it('preserves legacy two-argument popstate behavior', () => {
+    const callback = vi.fn();
+    expect(handleSettingsPopState(true, callback)).toBe(true);
+    expect(callback).toHaveBeenCalledOnce();
+  });
+
 });
