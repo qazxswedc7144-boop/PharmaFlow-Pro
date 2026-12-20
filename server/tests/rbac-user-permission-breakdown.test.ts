@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../middleware/auth.middleware.js", () => ({
   authenticateToken: (req: any, _res: any, next: () => void) => {
-    req.user = { userId: "admin-a", role: "TENANT_ADMIN", tenantId: "TENANT-A" };
+    req.user = { userId: "admin-a", role: "ADMIN", tenantId: "TENANT-A" };
     next();
   }
 }));
@@ -114,7 +114,7 @@ describe("RBAC user permission breakdown", () => {
     const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/effective-permissions`);
     expect(response.status).toBe(200);
     expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "CASHIER", null);
-    expect(mocks.getEffective).not.toHaveBeenCalledWith("TENANT-A", "employee-1", "TENANT_ADMIN", null);
+    expect(mocks.getEffective).not.toHaveBeenCalledWith("TENANT-A", "employee-1", "ADMIN", null);
   });
   it.each(["permission-breakdown", "effective-permissions"])("returns 404 for a target outside the tenant on %s", async endpoint => {
     mocks.targetMembership.mockResolvedValueOnce(null);
