@@ -1,6 +1,7 @@
 // server/routes/organization.routes.ts
 import { Router, Response } from "express";
 import bcrypt from "bcryptjs";
+import { verifyPasswordHash } from "../security/passwordHash.js";
 import { authenticateToken, AuthenticatedRequest } from "../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { requirePermission } from "../middleware/permission.middleware.js";
@@ -256,11 +257,8 @@ async function targetEffectivePermissions(tenantId: string, userId: string, bran
 
 async function assertActorCanManageTargetInTransaction(actor: any, targetUserId: string, targetRole: string | null | undefined, tenantId: string, tx: any): Promise<void> {
   const role = String(targetRole || "").toUpperCase();
-  if (role === "OWNER") {
-    await GrantCeilingService.assertActorCanManageTarget(actor, targetUserId, targetRole, tenantId, tx);
-  }
+  if (role === "OWNER") await GrantCeilingService.assertActorCanManageTarget(actor, targetUserId, targetRole, tenantId, tx);
 }
-
 // Middleware chain
 router.use(authenticateToken);
 router.use(tenantContextMiddleware);
@@ -1277,91 +1275,62 @@ router.post("/users/:id/roles", requirePermission("users.roles.manage"), async (
  */
 router.put("/users/:id/password", async (req, res: Response) => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
-    const actorUserId = authReq.user?.userId;
-    const { id } = req.params;
-    const { newPassword, currentPassword } = req.body || {};
-
-    if (!tenantId || !actorUserId) {
-      return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
-    }
-    if (!id || typeof newPassword !== "string" || newPassword.length < 6) {
-      return res.status(400).json({ success: false, error: "كلمة المرور الجديدة مطلوبة ويجب ألا تقل عن 6 أحرف" });
-    }
-    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).user) {
-      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
-    }
-
+    const authReq = req as AuthenticatedRequest, tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const actorUserId = authReq.user?.userId, { id } = req.params, { newPassword, currentPassword } = req.body || {};
+    if (!tenantId || !actorUserId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id || typeof newPassword !== "string" || newPassword.length < 6) return res.status(400).json({ success: false, error: "كلمة المرور الجديدة مطلوبة ويجب ألا تقل عن 6 أحرف" });
+    if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
     const isSelf = actorUserId === id;
     if (!isSelf) {
-      const canUpdate = await AuthorizationService.can(authReq.user as any, "users.update", {
-        tenantId,
-        branchId: authReq.user?.branchId || null
-      });
-      if (!canUpdate) {
-        return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission: "users.update" });
-      }
-    }
-
-    const target = await (prisma as any).user.findFirst({
-      where: { id, tenantUsers: { some: { tenantId } } },
-      select: { id: true, username: true, role: true, passwordHash: true, _count: { select: { tenantUsers: true } } }
-    });
-    if (!target) {
-      return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
-    }
-    if (!isSelf) {
-      const actorIsPlatformOwner = await SaasService.isPlatformOwner(actorUserId);
-      if (String(target.role || "").toUpperCase() === "PLATFORM_OWNER" && !actorIsPlatformOwner) {
-        return res.status(403).json({ success: false, error: "PLATFORM_OWNER_PROTECTED", message: "لا يمكن إعادة تعيين كلمة مرور مالك المنصة." });
-      }
-      if ((target._count?.tenantUsers || 0) > 1 && !actorIsPlatformOwner) {
-        return res.status(409).json({ success: false, error: "SHARED_USER_PROTECTED", message: "لا يمكن تغيير كلمة مرور حساب مشترك بين مؤسسات متعددة من داخل مؤسسة واحدة." });
-      }
-    }
-
-    if (isSelf) {
-      if (typeof currentPassword !== "string" || !currentPassword) {
-        return res.status(400).json({ success: false, error: "كلمة المرور الحالية مطلوبة لتغيير كلمة مرورك" });
-      }
-      const valid = await bcrypt.compare(currentPassword, target.passwordHash);
-      if (!valid) {
-        return res.status(401).json({ success: false, error: "كلمة المرور الحالية غير صحيحة" });
-      }
-    }
-
+      const canUpdate = await AuthorizationService.can(authReq.user as any, "users.update", { tenantId, branchId: authReq.user?.branchId || null });
+      if (!canUpdate) return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission: "users.update" });
+    } else if (typeof currentPassword !== "string" || !currentPassword) return res.status(400).json({ success: false, error: "كلمة المرور الحالية مطلوبة لتغيير كلمة مرورك" });
     const passwordHash = await bcrypt.hash(newPassword, 10);
-    await (prisma as any).user.update({
-      where: { id },
-      data: { passwordHash }
-    });
-
-    // Revoke existing sessions / refresh tokens so old tokens cannot be reused
-    if ((prisma as any).refreshToken && typeof (prisma as any).refreshToken.updateMany === "function") {
-      await (prisma as any).refreshToken.updateMany({ where: { userId: id }, data: { revoked: true } });
-    }
-    if ((prisma as any).session && typeof (prisma as any).session.deleteMany === "function") {
-      await (prisma as any).session.deleteMany({ where: { userId: id } });
-    }
-
+    await (prisma as any).$transaction(async (tx: any) => {
+      const target = await tx.user.findFirst({ where: { id, tenantUsers: { some: { tenantId } } },
+        select: { id: true, username: true, role: true, passwordHash: true, _count: { select: { tenantUsers: true } },
+          tenantUsers: { where: { tenantId }, select: { role: true, isActive: true } } } });
+      const membership = target?.tenantUsers?.[0];
+      if (!target || !membership || membership.isActive !== true) throw new Error("TARGET_USER_NOT_FOUND");
+      let platformOwner = false, policyActor = authReq.user as any;
+      if (!isSelf) {
+        const globalTargetRole = String(target.role || "").trim().toUpperCase();
+        const targetRoles = [String(membership.role || "").trim().toUpperCase(), globalTargetRole].filter(Boolean);
+        const elevated = targetRoles.some(role => ["OWNER", "TENANT_ADMIN", "ADMIN", "SUPER_ADMIN", "PLATFORM_OWNER"].includes(role));
+        if (elevated || (target._count?.tenantUsers || 0) > 1) {
+          const actorRecord = await tx.user.findUnique({ where: { id: actorUserId }, select: { role: true, isActive: true } });
+          if (!actorRecord || actorRecord.isActive !== true) throw new GrantCeilingError(403, "ACTOR_INVALID_OR_INACTIVE", "The acting account is not active.");
+          platformOwner = String(actorRecord.role || "").trim().toUpperCase() === "PLATFORM_OWNER";
+          if (elevated) {
+            const actorMembership = await tx.tenantUser.findFirst({ where: { tenantId, userId: actorUserId }, select: { role: true, isActive: true } });
+            if (!actorMembership || actorMembership.isActive !== true) throw new GrantCeilingError(403, "ACTOR_INVALID_OR_INACTIVE", "The acting tenant membership is not active.");
+            const actorRole = String(actorMembership.role || "").trim().toUpperCase();
+            if (targetRoles.some(role => ["OWNER", "TENANT_ADMIN"].includes(role)) && !platformOwner && actorRole !== "OWNER")
+              throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only an OWNER or PLATFORM_OWNER may manage OWNER or TENANT_ADMIN accounts.");
+            if (targetRoles.some(role => ["PLATFORM_OWNER", "SUPER_ADMIN"].includes(role)) && !platformOwner)
+              throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only PLATFORM_OWNER may manage platform administrator accounts.");
+            policyActor = { ...authReq.user, role: platformOwner ? "PLATFORM_OWNER" : actorRole };
+          }
+        }
+        await GrantCeilingService.assertActorCanManageTarget(policyActor, id, membership.role, tenantId, tx);
+        if (globalTargetRole && globalTargetRole !== String(membership.role || "").trim().toUpperCase())
+          await GrantCeilingService.assertActorCanManageTarget(policyActor, id, globalTargetRole, tenantId, tx);
+        if (globalTargetRole === "PLATFORM_OWNER" && !platformOwner) throw new GrantCeilingError(403, "PLATFORM_OWNER_PROTECTED", "Only the PLATFORM_OWNER may reset this account.");
+        if ((target._count?.tenantUsers || 0) > 1 && !platformOwner) throw new Error("SHARED_USER_PROTECTED");
+      } else if (!await verifyPasswordHash(currentPassword, String(target.passwordHash || ""))) throw new Error("CURRENT_PASSWORD_INVALID");
+      await tx.user.update({ where: { id }, data: { passwordHash } });
+      if (tx.refreshToken?.updateMany) await tx.refreshToken.updateMany({ where: { userId: id }, data: { revoked: true } });
+      if (tx.session?.deleteMany) await tx.session.deleteMany({ where: { userId: id } });
+      await recordRbacAuditLog({ tenantId, branchId: authReq.user?.branchId || null, userId: actorUserId, action: "UPDATE",
+        entity: "User", entityId: id, after: { passwordChanged: true, byAdmin: !isSelf }, ipAddress: req.ip || null }, tx);
+    }, { isolationLevel: "Serializable" });
     PermissionService.invalidateUserCache(tenantId, id);
-    await recordRbacAuditLog({
-      tenantId,
-      branchId: authReq.user?.branchId || null,
-      userId: actorUserId,
-      action: "UPDATE",
-      entity: "User",
-      entityId: id,
-      after: { passwordChanged: true, byAdmin: !isSelf },
-      ipAddress: req.ip || null
-    });
-
-    return res.json({
-      success: true,
-      message: isSelf ? "تم تغيير كلمة المرور بنجاح" : "تمت إعادة تعيين كلمة مرور المستخدم بنجاح"
-    });
+    return res.json({ success: true, message: isSelf ? "تم تغيير كلمة المرور بنجاح" : "تمت إعادة تعيين كلمة مرور المستخدم بنجاح" });
   } catch (error: any) {
+    if (sendGrantCeilingError(error, res)) return;
+    if (error?.message === "TARGET_USER_NOT_FOUND") return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
+    if (error?.message === "CURRENT_PASSWORD_INVALID") return res.status(401).json({ success: false, error: "كلمة المرور الحالية غير صحيحة" });
+    if (error?.message === "SHARED_USER_PROTECTED") return res.status(409).json({ success: false, error: "SHARED_USER_PROTECTED", message: "لا يمكن تغيير كلمة مرور حساب مشترك بين مؤسسات متعددة من داخل مؤسسة واحدة." });
     return res.status(500).json({ success: false, error: error.message });
   }
 });

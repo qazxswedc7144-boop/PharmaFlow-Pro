@@ -14,6 +14,7 @@ import { requirePermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { resolveAuthenticatedRole } from "../services/auth/tenant-session-role.js";
+import { GrantCeilingService, GrantCeilingError } from "../services/rbac/grant-ceiling.service.js";
 
 import { verifyPasswordHash } from '../security/passwordHash.js';
 import { getJwtSecret, getJwtRefreshSecret } from "../security/jwtSecrets.js";
@@ -394,21 +395,39 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
     }
 
     const hasAssignedRole = typeof role === "string" && role.trim().length > 0 && role.trim().toUpperCase() !== "NO_ACCESS";
-    const actorRole = String(req.user?.role || "").toUpperCase();
-    if (hasAssignedRole && (actorRole === "ADMIN" || actorRole === "TENANT_ADMIN") &&
-        ["PLATFORM_OWNER", "TENANT_ADMIN", "SUPER_ADMIN"].includes(String(role).toUpperCase())) {
-      return res.status(403).json({
-        error: "PRIVILEGE_ESCALATION_FORBIDDEN",
-        message: "ADMIN users cannot create platform or tenant administrator accounts."
-      });
+    const requestedRole = hasAssignedRole ? String(role).trim().toUpperCase() : null;
+    if (hasAssignedRole) {
+      try {
+        await prisma.$transaction(async (tx) => {
+          const actorId = req.user?.userId;
+          const [persistedActor, membership] = await Promise.all([
+            tx.user.findUnique({ where: { id: actorId }, select: { id: true, role: true, isActive: true } }),
+            tx.tenantUser.findFirst({ where: { tenantId: targetTenantId, userId: actorId, isActive: true }, select: { role: true, isActive: true } })
+          ]);
+          if (!actorId || !persistedActor || persistedActor.isActive !== true || !membership || membership.isActive !== true)
+            throw new GrantCeilingError(403, "AUTHORIZATION_CONTEXT_REQUIRED", "An active user and tenant membership are required.");
+          const activeMembershipCount = await tx.tenantUser.count({ where: { userId: actorId, isActive: true } });
+          const actorRole = resolveAuthenticatedRole(persistedActor.role, membership.role, activeMembershipCount);
+          const globalRole = String(persistedActor.role || "").trim().toUpperCase();
+          if (!actorRole) throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "The actor has no assignable role in this tenant.");
+          if (["PLATFORM_OWNER", "SUPER_ADMIN"].includes(requestedRole!) && globalRole !== "PLATFORM_OWNER")
+            throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only PLATFORM_OWNER may create platform administrator accounts.");
+          if (["OWNER", "TENANT_ADMIN"].includes(requestedRole!) && globalRole !== "PLATFORM_OWNER" && actorRole !== "OWNER")
+            throw new GrantCeilingError(403, "ROLE_HIERARCHY_FORBIDDEN", "Only an OWNER or PLATFORM_OWNER may create OWNER or TENANT_ADMIN accounts.");
+          await GrantCeilingService.assertActorCanManageTarget(
+            { userId: actorId, role: globalRole === "PLATFORM_OWNER" ? "PLATFORM_OWNER" : actorRole, tenantId: targetTenantId },
+            `register-role-ceiling:${requestedRole}`, requestedRole, targetTenantId, tx);
+        }, { isolationLevel: "Serializable" });
+      } catch (error) {
+        if (error instanceof GrantCeilingError) return res.status(error.statusCode).json({
+          error: "PRIVILEGE_ESCALATION_FORBIDDEN", code: error.code, message: error.message });
+        throw error;
+      }
     }
 
     const validRoles = Object.values(Role);
     if (hasAssignedRole && !validRoles.includes(role as Role)) {
-      return res.status(400).json({
-        error: "INVALID_INPUT",
-        message: `Role is required and must be one of: ${validRoles.join(", ")}.`
-      });
+      return res.status(400).json({ error: "INVALID_INPUT", message: `Role is required and must be one of: ${validRoles.join(", ")}.` });
     }
 
     if (!branchId || typeof branchId !== "string" || branchId.trim() === "") {
