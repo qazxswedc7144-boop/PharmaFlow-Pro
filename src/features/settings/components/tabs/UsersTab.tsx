@@ -361,6 +361,73 @@ export async function savePermissionsWithFeedback(
   }
 }
 
+
+export const USERS_TAB_LOCAL_SYNC_WARNING =
+  'تم تحديث البيانات على الخادم، لكن تعذر تحديث النسخة المحلية — يرجى إعادة تحميل الصفحة.';
+
+export async function saveServerThenLocal(
+  updateServer: () => Promise<unknown>,
+  updateLocal: () => Promise<unknown>,
+  onLocalFailure: (error: unknown, message: string) => void
+): Promise<boolean> {
+  await updateServer();
+  try {
+    await updateLocal();
+    return true;
+  } catch (error) {
+    onLocalFailure(error, USERS_TAB_LOCAL_SYNC_WARNING);
+    return false;
+  }
+}
+
+
+export function isEditingCurrentUser(editingUser: any, currentUserId: unknown): boolean {
+  return Boolean(
+    editingUser?.id &&
+    currentUserId &&
+    String(editingUser.id) === String(currentUserId)
+  );
+}
+
+export async function updateServerManagedUser(
+  transport: any,
+  userId: string,
+  payload: Record<string, unknown>
+): Promise<unknown> {
+  return transport.put(
+    `/api/organization/users/${userId}/manage`,
+    payload,
+    { timeoutMs: 30000, retries: 0 }
+  );
+}
+
+export async function persistEditedUserLocally(
+  database: any,
+  userId: string,
+  getSession: () => any,
+  update: Record<string, unknown>,
+  requestedCashboxId?: string
+): Promise<void> {
+  await database.transaction('rw', database.users, database.cashboxes, async () => {
+    const activeSession = getSession();
+    if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
+    const persistedUser = await database.users.get(userId);
+    if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
+      throw new Error('رفض التعديل: المستخدم لا يتبع المؤسسة النشطة.');
+    }
+    if (requestedCashboxId) {
+      const assignedCashbox = await database.cashboxes.get(requestedCashboxId);
+      if (assignedCashbox && assignedCashbox.tenantId !== activeSession.tenantId) {
+        throw new Error('رفض التعديل: الصندوق المحدد لا يتبع المؤسسة النشطة.');
+      }
+    }
+    await database.users.update(userId, {
+      ...update,
+      tenantId: persistedUser.tenantId
+    });
+  });
+}
+
 interface UsersTabProps {
   onInternalViewChange?: (isInternalView: boolean, returnToUsers: () => void, internalView?: 'permissions' | 'cash-report' | null, internalUserName?: string | null) => void;
   onCashReportActionsChange?: (actions: CashReportHeaderActions | null) => void;
@@ -382,6 +449,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<any>(null);
+  const currentUserId = useAuthStore(state => state.user?.id || state.user?.user_id);
+  const isEditingSelf = isEditingCurrentUser(editingUser, currentUserId);
   const [branches, setBranches] = useState<OrganizationBranchOption[]>([]);
   const [isAddingBranch, setIsAddingBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
@@ -819,7 +888,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!getAuthorizedTenantSession(editingUser || undefined)) return;
+    const authorizedSession = getAuthorizedTenantSession(editingUser || undefined);
+    if (!authorizedSession) return;
 
     try {
       if (!formData.role.trim()) {
@@ -833,58 +903,103 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
       const resolvedBranchName = chosenBranch?.name || formData.branch || 'الفرع الرئيسي';
 
       if (editingUser) {
-        if (formData.password && formData.password.length < 6) {
+        const trimmedUsername = formData.username.trim();
+        if (!trimmedUsername) throw new Error('اسم المستخدم مطلوب.');
+        const usernameChanged = trimmedUsername !== String(editingUser.username || '').trim();
+        const canUpdateOnServer = hasServerAuth && Boolean(resolvedBranchId);
+        if (usernameChanged) {
+          let localDuplicate: any = null;
+          try {
+            localDuplicate = await db.users
+              .where('tenantId')
+              .equals(authorizedSession.tenantId)
+              .filter((user: any) =>
+                user.id !== editingUser.id &&
+                String(user.username || '').trim().toLowerCase() === trimmedUsername.toLowerCase()
+              )
+              .first();
+          } catch (lookupError) {
+            if (!canUpdateOnServer) throw lookupError;
+            console.warn('[UsersTab] Local username duplicate check unavailable; server remains authoritative:', lookupError);
+          }
+          if (localDuplicate) {
+            if (canUpdateOnServer) {
+              useUIStore.getState().addToast(
+                'يوجد اسم مستخدم مطابق في النسخة المحلية؛ سيحسم الخادم صلاحية التغيير.',
+                'warning'
+              );
+            } else {
+              throw new Error('اسم المستخدم مستخدم بالفعل في النسخة المحلية.');
+            }
+          }
+        }
+        const trimmedPassword = formData.password.trim();
+        if (trimmedPassword && trimmedPassword.length < 6) {
           throw new Error('كلمة المرور الجديدة يجب ألا تقل عن 6 أحرف.');
         }
+        // Web Crypto must finish before Dexie opens its transaction.
+        const updatedPasswordHash = trimmedPassword
+          ? await hashLocalPassword(formData.password)
+          : undefined;
+        const requestedCashboxId = shouldShowCashboxField(formData.role)
+          ? (formData.cashboxId || defaultCashboxId)
+          : editingUser.cashboxId;
 
-        if (hasServerAuth && resolvedBranchId) {
-          const roleId = mapLocalRoleToSystemRoleId(formData.role, editingUser.serverRole);
-          await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/manage`, {
-            username: formData.username.trim(),
-            isActive: formData.status === 'active',
-            roleIds: [roleId],
-            branchId: resolvedBranchId,
-            cashboxId: formData.cashboxId || defaultCashboxId
-          }, { timeoutMs: 30000, retries: 0 });
-          if (formData.password.trim()) {
-            await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/password`, {
-              newPassword: formData.password
+        const updateServer = async () => {
+          if (canUpdateOnServer) {
+            const roleId = mapLocalRoleToSystemRoleId(formData.role, editingUser.serverRole);
+            await updateServerManagedUser(unifiedTransport, editingUser.id, {
+              username: trimmedUsername,
+              isActive: formData.status === 'active',
+              roleIds: [roleId],
+              branchId: resolvedBranchId,
+              cashboxId: formData.cashboxId || defaultCashboxId
             });
+            if (trimmedPassword) {
+              await unifiedTransport.put<any>(`/api/organization/users/${editingUser.id}/password`, {
+                newPassword: formData.password
+              });
+            }
           }
-        }
+        };
 
-        // Re-read ownership inside the write transaction to prevent stale-session races.
-        await db.transaction('rw', db.users, db.cashboxes, async () => {
-          const activeSession = getAuthorizedTenantSession();
-          if (!activeSession) throw new Error('انتهت جلسة الإدارة أو تغير سياق المؤسسة.');
-          const persistedUser = await db.users.get(editingUser.id);
-          if (!persistedUser || persistedUser.tenantId !== activeSession.tenantId) {
-            throw new Error('رفض التعديل: المستخدم لا يتبع المؤسسة النشطة.');
-          }
-          const requestedCashboxId = shouldShowCashboxField(formData.role)
-            ? (formData.cashboxId || defaultCashboxId)
-            : persistedUser.cashboxId;
-          const assignedCashbox = requestedCashboxId
-            ? await db.cashboxes.get(requestedCashboxId)
-            : undefined;
-          if (assignedCashbox && assignedCashbox.tenantId !== activeSession.tenantId) {
-            throw new Error('رفض التعديل: الصندوق المحدد لا يتبع المؤسسة النشطة.');
-          }
-
-          // Persist only a salted PBKDF2 hash; never store plaintext credentials.
-          await db.users.update(editingUser.id, {
+        const updateLocal = () => persistEditedUserLocally(
+          db,
+          editingUser.id,
+          () => getAuthorizedTenantSession(),
+          {
             name: formData.name,
+            username: trimmedUsername,
             role: formData.role,
-            branchId: resolvedBranchId || persistedUser.branchId,
+            branchId: resolvedBranchId || editingUser.branchId,
             branch: resolvedBranchName,
             status: formData.status,
             cashboxId: requestedCashboxId,
-            tenantId: persistedUser.tenantId,
-            ...(formData.password ? { passwordHash: await hashLocalPassword(formData.password), password: undefined } : {})
-          });
-        });
+            ...(updatedPasswordHash ? { passwordHash: updatedPasswordHash, password: undefined } : {})
+          },
+          requestedCashboxId
+        );
+
+        if (hasServerAuth && resolvedBranchId) {
+          const localSaved = await saveServerThenLocal(
+            updateServer,
+            updateLocal,
+            (_error, message) => {
+              window.dispatchEvent(new CustomEvent('SYNC_WAKEUP'));
+              useUIStore.getState().addToast(message, 'warning');
+            }
+          );
+          if (!localSaved) {
+            setFormData((current) => ({ ...current, password: '' }));
+            setIsModalOpen(false);
+            return;
+          }
+        } else {
+          await updateServer();
+          await updateLocal();
+        }
         useUIStore.getState().addToast(
-          formData.password
+          trimmedPassword
             ? 'تم تحديث بيانات المستخدم وكلمة المرور بنجاح.'
             : 'تم تحديث بيانات المستخدم بنجاح.',
           'success'
@@ -967,10 +1082,17 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     } catch (err: any) {
       const rawMessage = String(err?.message || '');
       const isTimeoutOrPrismaError = err?.code === 'NETWORK_TIMEOUT' || /timed out|Invalid prisma/i.test(rawMessage);
-      const message = isTimeoutOrPrismaError
-        ? 'استغرق الخادم وقتاً أطول من المتوقع. يرجى تحديث القائمة والتحقق قبل إعادة المحاولة.'
-        : (rawMessage || 'تعذر حفظ المستخدم حالياً.');
-      useUIStore.getState().addToast(`فشل حفظ المستخدم: ${message}`, 'error');
+      const status = Number(err?.response?.status ?? err?.status ?? err?.statusCode);
+      const serverMessage = err?.response?.data?.message || err?.response?.data?.error;
+      const message = status === 409
+        ? String(serverMessage || rawMessage || 'اسم المستخدم مستخدم بالفعل أو لا يمكن تغيير حساب مشترك بين مؤسسات متعددة.')
+        : isTimeoutOrPrismaError
+          ? 'استغرق الخادم وقتاً أطول من المتوقع. يرجى تحديث القائمة والتحقق قبل إعادة المحاولة.'
+          : (rawMessage || 'تعذر حفظ المستخدم حالياً.');
+      useUIStore.getState().addToast(
+        status === 409 ? message : `فشل حفظ المستخدم: ${message}`,
+        'error'
+      );
     }
   };
 
@@ -1282,7 +1404,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               <div className="flex-1 overflow-y-auto px-4 py-2.5 sm:px-0 sm:py-0">
                 <div className="space-y-2.5">
                   <div><label className="mb-1 block text-xs font-bold text-slate-700">الاسم الثلاثي</label><input type="text" required placeholder="الاسم الكامل" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10" /></div>
-                  <div><label className="mb-1 block text-xs font-bold text-slate-700">اسم المستخدم</label><input type="text" required disabled={!!editingUser} dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="username" value={formData.username} onChange={(e) => setFormData({ ...formData, username: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-sm outline-none transition focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10 disabled:opacity-50" /></div>
+                  <div><label className="mb-1 block text-xs font-bold text-slate-700">اسم المستخدم</label><input type="text" required disabled={isEditingSelf} title={isEditingSelf ? "لا يمكن تغيير اسم المستخدم للحساب الشخصي." : undefined} dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="username" value={formData.username} onChange={(e) => setFormData({ ...formData, username: e.target.value })} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-sm outline-none transition focus:border-[#1E4D4D] focus:bg-white focus:ring-4 focus:ring-[#1E4D4D]/10 disabled:opacity-50" />{isEditingSelf && <p className="mt-1 text-[11px] text-amber-700">لا يمكن تغيير اسم المستخدم للحساب الشخصي.</p>}</div>
                   <div>
                     <label className="mb-1 block text-xs font-bold text-slate-700">
                       {editingUser ? 'كلمة المرور الجديدة (اختياري)' : 'كلمة المرور'}
