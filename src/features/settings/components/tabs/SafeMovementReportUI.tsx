@@ -105,7 +105,8 @@ export function normalizeReportDate(value: string): string | null {
   if (year < 1 || month < 1 || month > 12) return null;
   const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  if (day < 1 || day > daysInMonth[month - 1]) return null;
+  const daysInSelectedMonth = daysInMonth[month - 1];
+  if (daysInSelectedMonth === undefined || day < 1 || day > daysInSelectedMonth) return null;
   return match[1] + '-' + match[2] + '-' + match[3];
 }
 
