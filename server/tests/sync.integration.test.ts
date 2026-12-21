@@ -5,6 +5,25 @@ import { randomUUID } from "node:crypto";
 import { definePostgresHttpSuite, request } from "./helpers/postgres-http.integration.helpers.js";
 
 definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
+  it("rejects replication replay for a branch owned by another tenant", async () => {
+    const ctx = getContext();
+    const replay = await request(ctx, `/api/replication/replay?originBranchId=${encodeURIComponent(ctx.branchBId)}`, {
+      token: ctx.tokenA,
+    });
+    expect(replay.status).toBe(403);
+    expect(replay.body.error).toBe("BRANCH_SCOPE_FORBIDDEN");
+  });
+
+  it("rejects replication recovery for a branch owned by another tenant", async () => {
+    const ctx = getContext();
+    const recovery = await request(ctx, "/api/replication/recover", {
+      method: "POST",
+      token: ctx.tokenA,
+      body: { branchId: ctx.branchBId, lastKnownSequence: 0 },
+    });
+    expect(recovery.status).toBe(403);
+  });
+
   it("registers a device and executes Sync Push/Pull over real HTTP with PostgreSQL persistence", async () => {
     const ctx = getContext();
     const logMemory = (stage: string) => {
