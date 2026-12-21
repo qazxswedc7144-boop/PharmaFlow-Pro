@@ -438,23 +438,36 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
           .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
           .map((value) => value.trim())
       ));
+      const cashFlowMovementIds = Array.from(new Set(
+        persistedRecords
+          .map(({ record }) => record.cashFlowMovementId)
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          .map((value) => value.trim())
+      ));
 
       const originalMovementId = `CF-VOUCHER-${voucherId}`;
       const originalMovement = await cashFlowTbl.get(originalMovementId);
 
-      // Legacy CASH vouchers predate cash-flow attribution. Preserve their existing
-      // cancellation behavior only when neither attribution nor a projected movement exists.
-      if (cashboxIds.length === 0) {
-        if (originalMovement) {
+      // Legacy CASH vouchers have neither the explicit projection marker nor a cash movement.
+      // New CASH vouchers are reversible with or without a user-assigned cashbox.
+      if (cashFlowMovementIds.length === 0) {
+        if (cashboxIds.length > 0 || originalMovement) {
           throw new Error(
-            'VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Existing cash movement has no persisted voucher attribution.'
+            'VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Cash voucher has cash-flow data without a persisted projection marker.'
           );
         }
       } else {
-        if (cashboxIds.length !== 1 || originalUserIds.length !== 1 || !ctx.userId) {
-          throw new Error('VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Cash voucher must retain one cashbox and a trusted cancellation actor.');
+        if (
+          cashFlowMovementIds.length !== 1 ||
+          cashFlowMovementIds[0] !== originalMovementId ||
+          cashboxIds.length > 1 ||
+          originalUserIds.length !== 1 ||
+          !ctx.userId
+        ) {
+          throw new Error('VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Cash voucher must retain one trusted actor and a consistent optional cashbox.');
         }
 
+        const expectedCashboxId = cashboxIds[0];
         const expectedOriginalMovementType = authoritativeType === 'RECEIPT' ? 'دخل' : 'خرج';
         if (
           !originalMovement ||
@@ -462,7 +475,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
           originalMovement.transaction_id !== voucherId ||
           originalMovement.tenantId !== expectedTenantId ||
           originalMovement.branchId !== expectedBranchId ||
-          originalMovement.cashboxId !== cashboxIds[0] ||
+          originalMovement.cashboxId !== expectedCashboxId ||
           originalMovement.userId !== originalUserIds[0] ||
           originalMovement.name !== authoritativePartnerId ||
           originalMovement.category !== (authoritativeType === 'RECEIPT' ? 'سند قبض' : 'سند صرف') ||
@@ -487,7 +500,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
           tenantId: expectedTenantId,
           branchId: expectedBranchId,
           userId: ctx.userId,
-          cashboxId: cashboxIds[0]
+          cashboxId: expectedCashboxId
         };
         const existingReversal = await cashFlowTbl.get(reversalId);
         if (existingReversal) {
@@ -495,7 +508,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
             existingReversal.transaction_id !== voucherId ||
             existingReversal.tenantId !== expectedTenantId ||
             existingReversal.branchId !== expectedBranchId ||
-            existingReversal.cashboxId !== cashboxIds[0] ||
+            existingReversal.cashboxId !== expectedCashboxId ||
             existingReversal.name !== authoritativePartnerId ||
             existingReversal.category !== (authoritativeType === 'RECEIPT' ? 'عكس سند قبض' : 'عكس سند صرف') ||
             existingReversal.type !== reversalType ||
