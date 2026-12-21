@@ -444,7 +444,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
 
       // Legacy CASH vouchers predate cash-flow attribution. Preserve their existing
       // cancellation behavior only when neither attribution nor a projected movement exists.
-      if (cashboxIds.length === 0 && originalUserIds.length === 0) {
+      if (cashboxIds.length === 0) {
         if (originalMovement) {
           throw new Error(
             'VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Existing cash movement has no persisted voucher attribution.'
