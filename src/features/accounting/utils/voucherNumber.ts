@@ -6,9 +6,10 @@ const VOUCHER_NUMBER_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
  */
 export const generateReceiptVoucherNumber = (date?: string): string => {
   const dateCandidate = (date || new Date().toISOString()).slice(0, 10).replace(/\D/g, '');
-  const datePart = /^\d{8}$/.test(dateCandidate)
+  const fullDate = /^\d{8}$/.test(dateCandidate)
     ? dateCandidate
     : new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const datePart = fullDate.slice(2);
 
   const secureCrypto = globalThis.crypto;
   if (!secureCrypto) {
@@ -30,7 +31,7 @@ export const generateReceiptVoucherNumber = (date?: string): string => {
   const suffix: string[] = [];
   for (const byte of entropy) {
     // 252 is the largest multiple of 36 below 256, avoiding modulo bias.
-    if (byte < 252) suffix.push(VOUCHER_NUMBER_ALPHABET[byte % VOUCHER_NUMBER_ALPHABET.length]);
+    if (byte < 252) suffix.push(VOUCHER_NUMBER_ALPHABET.charAt(byte % VOUCHER_NUMBER_ALPHABET.length));
     if (suffix.length === 6) break;
   }
 
