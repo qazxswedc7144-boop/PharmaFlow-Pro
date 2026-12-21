@@ -421,7 +421,6 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
               </tbody>
             </table>
           </div>
-          </div>
         </div>
       </div>
     </div>
