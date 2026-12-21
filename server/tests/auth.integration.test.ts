@@ -429,6 +429,40 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     }
   });
 
+  it("persists legacy login and refresh access tokens as database sessions and revokes them on logout", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const login = await request(ctx, "/api/auth/login", {
+      method: "POST",
+      body: { username: ctx.usernameA, password: "Ci-Only-Password-2026!", tenantId: ctx.tenantAId, branchId: ctx.branchAId }
+    });
+    expect(login.status, JSON.stringify(login.body)).toBe(200);
+
+    const loginSession = await prisma.session.findUnique({ where: { token: login.body.accessToken } });
+    expect(loginSession).toMatchObject({ userId: ctx.userAId, token: login.body.accessToken });
+    expect(loginSession!.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    expect(loginSession!.expiresAt.getTime()).toBeLessThan(Date.now() + 4 * 60 * 60 * 1000 + 5000);
+
+    const refreshed = await request(ctx, "/api/auth/refresh", {
+      method: "POST",
+      body: { refreshToken: login.body.refreshToken }
+    });
+    expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
+    const refreshedSession = await prisma.session.findUnique({ where: { token: refreshed.body.accessToken } });
+    expect(refreshedSession).toMatchObject({ userId: ctx.userAId, token: refreshed.body.accessToken });
+    expect(refreshedSession!.expiresAt.getTime()).toBeGreaterThan(Date.now());
+
+    const logout = await request(ctx, "/api/auth/logout", {
+      method: "POST",
+      token: refreshed.body.accessToken,
+      body: { refreshToken: refreshed.body.refreshToken }
+    });
+    expect(logout.status).toBe(200);
+    expect(await prisma.session.findUnique({ where: { token: refreshed.body.accessToken } })).toBeNull();
+    const refreshHash = createHash("sha256").update(refreshed.body.refreshToken).digest("hex");
+    expect(await prisma.refreshToken.findUnique({ where: { token: refreshHash } })).toBeNull();
+  });
+
   it("allows exactly one concurrent legacy refresh rotation and rejects replay", async () => {
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
@@ -738,8 +772,11 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     const actorToken = await promoteFixtureUserToPlatformOwner(ctx);
     process.env.ADMIN_RESET_KEY = "ci-admin-reset-key";
     const refreshToken = "ci-admin-reset-rollback-" + randomUUID();
+    const targetAccessToken = jwt.sign({ userId: ctx.userBId, username: "target-user", role: "CASHIER", tenantId: ctx.tenantBId }, getJwtSecret(), { algorithm: "HS256", expiresIn: "5m" });
     const safeUserId = ctx.userBId.replace(/[^0-9a-f-]/gi, "");
     try {
+      await AuthService.createSession(ctx.userBId, targetAccessToken);
+      const previousSessionCount = await prisma.session.count({ where: { userId: ctx.userBId } });
       await prisma.refreshToken.create({
         data: { userId: ctx.userBId, token: refreshToken, expiresAt: new Date(Date.now() + 3600000) }
       });
@@ -763,6 +800,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       expect(response.status).toBe(500);
       expect(await prisma.user.count({ where: { id: ctx.userBId } })).toBe(1);
       expect(await prisma.refreshToken.count({ where: { userId: ctx.userBId, token: refreshToken } })).toBe(1);
+      expect(await prisma.session.count({ where: { userId: ctx.userBId } })).toBe(previousSessionCount);
       expect(await prisma.auditLog.count({
         where: { userId: ctx.userAId, entity: "User", entityId: ctx.userBId }
       })).toBe(0);
@@ -770,6 +808,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       await prisma.$executeRawUnsafe("DROP TRIGGER IF EXISTS ci_fail_admin_reset_delete ON public.users");
       await prisma.$executeRawUnsafe("DROP FUNCTION IF EXISTS public.ci_fail_admin_reset_delete()");
       await prisma.refreshToken.deleteMany({ where: { userId: ctx.userBId, token: refreshToken } });
+      await prisma.session.deleteMany({ where: { userId: ctx.userBId, token: targetAccessToken } });
       restoreResetKey(originalKey);
       await restoreFixtureAdmin(ctx.userAId);
     }
@@ -781,7 +820,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
     const originalKey = process.env.ADMIN_RESET_KEY;
     const actorToken = await promoteFixtureUserToPlatformOwner(ctx);
     process.env.ADMIN_RESET_KEY = "ci-admin-reset-key";
+    const targetAccessToken = jwt.sign({ userId: ctx.userBId, username: "target-user", role: "CASHIER", tenantId: ctx.tenantBId }, getJwtSecret(), { algorithm: "HS256", expiresIn: "5m" });
     try {
+      await AuthService.createSession(ctx.userBId, targetAccessToken);
       await prisma.refreshToken.create({
         data: {
           userId: ctx.userBId,
@@ -800,6 +841,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       expect(response.body.userId).toBe(ctx.userBId);
       expect(await prisma.user.count({ where: { id: ctx.userBId } })).toBe(0);
       expect(await prisma.refreshToken.count({ where: { userId: ctx.userBId } })).toBe(0);
+      expect(await prisma.session.count({ where: { userId: ctx.userBId } })).toBe(0);
       const audit = await prisma.auditLog.findFirst({
         where: {
           userId: ctx.userAId,

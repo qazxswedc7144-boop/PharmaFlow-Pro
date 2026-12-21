@@ -34,6 +34,14 @@ const refreshTokenLimiter = rateLimit({
   validate: { default: false }
 });
 
+function getAccessTokenExpiresAt(accessToken: string): Date {
+  const decoded = jwt.decode(accessToken);
+  if (!decoded || typeof decoded === "string" || typeof decoded.exp !== "number" || !Number.isFinite(decoded.exp)) {
+    throw new Error("ACCESS_TOKEN_EXPIRY_UNAVAILABLE");
+  }
+  return new Date(decoded.exp * 1000);
+}
+
 authRouter.get("/me", authenticateToken, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId?.trim();
@@ -636,9 +644,23 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
       getJwtRefreshSecret(), { expiresIn: "7d" }
     );
     const refreshTokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
-    await prisma.refreshToken.create({ data: { userId: user.id, token: refreshTokenHash, expiresAt } });
+    const refreshExpiresAt = new Date();
+    refreshExpiresAt.setDate(refreshExpiresAt.getDate() + 7);
+    const accessExpiresAt = getAccessTokenExpiresAt(accessToken);
+    await prisma.$transaction(async (tx) => {
+      await tx.session.create({
+        data: {
+          userId: user.id,
+          token: accessToken,
+          ipAddress: req.ip || null,
+          userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
+          expiresAt: accessExpiresAt
+        }
+      });
+      await tx.refreshToken.create({
+        data: { userId: user.id, token: refreshTokenHash, expiresAt: refreshExpiresAt }
+      });
+    });
     const now = new Date();
     await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: now } });
     await prisma.auditLog.create({
@@ -902,8 +924,9 @@ authRouter.post("/refresh", refreshTokenLimiter, validateRequestBody(RefreshToke
     );
 
     const newRefreshTokenHash = crypto.createHash("sha256").update(newRefreshToken).digest("hex");
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
+    const refreshExpiresAt = new Date();
+    refreshExpiresAt.setDate(refreshExpiresAt.getDate() + 7);
+    const accessExpiresAt = getAccessTokenExpiresAt(accessToken);
 
     // Consume the old token and create its replacement atomically.
     const rotationSucceeded = await prisma.$transaction(async (tx) => {
@@ -925,7 +948,16 @@ authRouter.post("/refresh", refreshTokenLimiter, validateRequestBody(RefreshToke
         data: {
           userId: user.id,
           token: newRefreshTokenHash,
-          expiresAt
+          expiresAt: refreshExpiresAt
+        }
+      });
+      await tx.session.create({
+        data: {
+          userId: user.id,
+          token: accessToken,
+          ipAddress: req.ip || null,
+          userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
+          expiresAt: accessExpiresAt
         }
       });
 
@@ -961,12 +993,19 @@ authRouter.post("/refresh", refreshTokenLimiter, validateRequestBody(RefreshToke
 });
 authRouter.post("/logout", async (req: Request, res: Response) => {
   try {
-    const { refreshToken } = req.body;
-    if (refreshToken) {
-      const refreshTokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
-      await prisma.refreshToken.delete({
-        where: { token: refreshTokenHash }
-      }).catch(() => {});
+    const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+    const accessToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+    const refreshToken = typeof req.body?.refreshToken === "string" ? req.body.refreshToken : "";
+    if (accessToken || refreshToken) {
+      await prisma.$transaction(async (tx) => {
+        if (accessToken) {
+          await tx.session.deleteMany({ where: { token: accessToken } });
+        }
+        if (refreshToken) {
+          const refreshTokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+          await tx.refreshToken.deleteMany({ where: { token: refreshTokenHash } });
+        }
+      });
     }
     return res.json({ success: true, message: "Logged out successfully." });
   } catch (err: any) {
@@ -1049,6 +1088,7 @@ authRouter.post(
           return { kind: "scope_denied" as const };
         }
 
+        await tx.session.deleteMany({ where: { userId: targetUserId } });
         await tx.refreshToken.deleteMany({ where: { userId: targetUserId } });
         await tx.user.delete({ where: { id: targetUserId } });
 
