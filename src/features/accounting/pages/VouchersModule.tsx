@@ -231,8 +231,8 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-1">
         <div className="lg:col-span-1 bg-white rounded-[40px] px-5 sm:px-6 md:px-8 py-5 shadow-sm border border-slate-100 space-y-6 h-fit lg:sticky lg:top-8">
           <div className="flex p-1.5 bg-[#F8FAFA] rounded-3xl border border-slate-100">
-            <button onClick={() => { setVType('RECEIPT'); setForm(f => ({...f, partnerId: ''})); setPartnerSearch(''); }} className={`flex-1 py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'RECEIPT' ? 'bg-emerald-600 text-white shadow-xl' : 'text-slate-400 hover:text-emerald-600'}`}><ArrowDownCircle size={18} />سند قبض</button>
-            <button onClick={() => { setVType('PAYMENT'); setForm(f => ({...f, partnerId: ''})); setPartnerSearch(''); }} className={`flex-1 py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'PAYMENT' ? 'bg-red-500 text-white shadow-xl' : 'text-slate-400 hover:text-red-500'}`}><ArrowUpRight size={18} />سند صرف</button>
+            <button onClick={() => { setVType('RECEIPT'); setForm(f => ({...f, partnerId: '', voucherNumber: generateReceiptVoucherNumber(f.date)})); setPartnerSearch(''); }} className={`flex-1 py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'RECEIPT' ? 'bg-emerald-600 text-white shadow-xl' : 'text-slate-400 hover:text-emerald-600'}`}><ArrowDownCircle size={18} />سند قبض</button>
+            <button onClick={() => { setVType('PAYMENT'); setForm(f => ({...f, partnerId: '', voucherNumber: ''})); setPartnerSearch(''); }} className={`flex-1 py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'PAYMENT' ? 'bg-red-500 text-white shadow-xl' : 'text-slate-400 hover:text-red-500'}`}><ArrowUpRight size={18} />سند صرف</button>
           </div>
 
           <div className="space-y-5">
