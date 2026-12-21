@@ -438,63 +438,75 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
           .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
           .map((value) => value.trim())
       ));
-      if (cashboxIds.length !== 1 || originalUserIds.length !== 1 || !ctx.userId) {
-        throw new Error('VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Cash voucher must retain one cashbox and a trusted cancellation actor.');
-      }
 
       const originalMovementId = `CF-VOUCHER-${voucherId}`;
       const originalMovement = await cashFlowTbl.get(originalMovementId);
-      const expectedOriginalMovementType = authoritativeType === 'RECEIPT' ? 'دخل' : 'خرج';
-      if (
-        !originalMovement ||
-        originalMovement.id !== originalMovementId ||
-        originalMovement.transaction_id !== voucherId ||
-        originalMovement.tenantId !== expectedTenantId ||
-        originalMovement.branchId !== expectedBranchId ||
-        originalMovement.cashboxId !== cashboxIds[0] ||
-        originalMovement.userId !== originalUserIds[0] ||
-        originalMovement.name !== authoritativePartnerId ||
-        originalMovement.category !== (authoritativeType === 'RECEIPT' ? 'سند قبض' : 'سند صرف') ||
-        originalMovement.type !== expectedOriginalMovementType ||
-        typeof originalMovement.amount !== 'number' ||
-        !amountsMatch(originalMovement.amount, authoritativeAmount)
-      ) {
-        throw new Error('VOUCHER_CASHFLOW_ORIGINAL_MISSING_OR_MISMATCHED: Original cash movement is missing or outside the voucher scope.');
-      }
 
-      const reversalId = `CF-VOUCHER-REVERSAL-${voucherId}`;
-      const reversalType = authoritativeType === 'RECEIPT' ? 'خرج' : 'دخل';
-      const reversalRecord = {
-        id: reversalId,
-        transaction_id: voucherId,
-        date: ctx.startedAt || new Date().toISOString(),
-        type: reversalType,
-        category: authoritativeType === 'RECEIPT' ? 'عكس سند قبض' : 'عكس سند صرف',
-        name: authoritativePartnerId,
-        amount: authoritativeAmount,
-        notes: input.reason || `عكس حركة السند ${voucherId}`,
-        tenantId: expectedTenantId,
-        branchId: expectedBranchId,
-        userId: ctx.userId,
-        cashboxId: cashboxIds[0]
-      };
-      const existingReversal = await cashFlowTbl.get(reversalId);
-      if (existingReversal) {
-        if (
-          existingReversal.transaction_id !== voucherId ||
-          existingReversal.tenantId !== expectedTenantId ||
-          existingReversal.branchId !== expectedBranchId ||
-          existingReversal.cashboxId !== cashboxIds[0] ||
-          existingReversal.name !== authoritativePartnerId ||
-          existingReversal.category !== (authoritativeType === 'RECEIPT' ? 'عكس سند قبض' : 'عكس سند صرف') ||
-          existingReversal.type !== reversalType ||
-          typeof existingReversal.amount !== 'number' ||
-          !amountsMatch(existingReversal.amount, authoritativeAmount)
-        ) {
-          throw new Error('VOUCHER_CASHFLOW_REVERSAL_CONFLICT: Existing reversal does not match the cancelled voucher.');
+      // Legacy CASH vouchers predate cash-flow attribution. Preserve their existing
+      // cancellation behavior only when neither attribution nor a projected movement exists.
+      if (cashboxIds.length === 0 && originalUserIds.length === 0) {
+        if (originalMovement) {
+          throw new Error(
+            'VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Existing cash movement has no persisted voucher attribution.'
+          );
         }
       } else {
-        cashFlowReversal = reversalRecord;
+        if (cashboxIds.length !== 1 || originalUserIds.length !== 1 || !ctx.userId) {
+          throw new Error('VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Cash voucher must retain one cashbox and a trusted cancellation actor.');
+        }
+
+        const expectedOriginalMovementType = authoritativeType === 'RECEIPT' ? 'دخل' : 'خرج';
+        if (
+          !originalMovement ||
+          originalMovement.id !== originalMovementId ||
+          originalMovement.transaction_id !== voucherId ||
+          originalMovement.tenantId !== expectedTenantId ||
+          originalMovement.branchId !== expectedBranchId ||
+          originalMovement.cashboxId !== cashboxIds[0] ||
+          originalMovement.userId !== originalUserIds[0] ||
+          originalMovement.name !== authoritativePartnerId ||
+          originalMovement.category !== (authoritativeType === 'RECEIPT' ? 'سند قبض' : 'سند صرف') ||
+          originalMovement.type !== expectedOriginalMovementType ||
+          typeof originalMovement.amount !== 'number' ||
+          !amountsMatch(originalMovement.amount, authoritativeAmount)
+        ) {
+          throw new Error('VOUCHER_CASHFLOW_ORIGINAL_MISSING_OR_MISMATCHED: Original cash movement is missing or outside the voucher scope.');
+        }
+
+        const reversalId = `CF-VOUCHER-REVERSAL-${voucherId}`;
+        const reversalType = authoritativeType === 'RECEIPT' ? 'خرج' : 'دخل';
+        const reversalRecord = {
+          id: reversalId,
+          transaction_id: voucherId,
+          date: ctx.startedAt || new Date().toISOString(),
+          type: reversalType,
+          category: authoritativeType === 'RECEIPT' ? 'عكس سند قبض' : 'عكس سند صرف',
+          name: authoritativePartnerId,
+          amount: authoritativeAmount,
+          notes: input.reason || `عكس حركة السند ${voucherId}`,
+          tenantId: expectedTenantId,
+          branchId: expectedBranchId,
+          userId: ctx.userId,
+          cashboxId: cashboxIds[0]
+        };
+        const existingReversal = await cashFlowTbl.get(reversalId);
+        if (existingReversal) {
+          if (
+            existingReversal.transaction_id !== voucherId ||
+            existingReversal.tenantId !== expectedTenantId ||
+            existingReversal.branchId !== expectedBranchId ||
+            existingReversal.cashboxId !== cashboxIds[0] ||
+            existingReversal.name !== authoritativePartnerId ||
+            existingReversal.category !== (authoritativeType === 'RECEIPT' ? 'عكس سند قبض' : 'عكس سند صرف') ||
+            existingReversal.type !== reversalType ||
+            typeof existingReversal.amount !== 'number' ||
+            !amountsMatch(existingReversal.amount, authoritativeAmount)
+          ) {
+            throw new Error('VOUCHER_CASHFLOW_REVERSAL_CONFLICT: Existing reversal does not match the cancelled voucher.');
+          }
+        } else {
+          cashFlowReversal = reversalRecord;
+        }
       }
     }
 
