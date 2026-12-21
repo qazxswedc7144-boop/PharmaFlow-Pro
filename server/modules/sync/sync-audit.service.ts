@@ -92,7 +92,7 @@ export class SyncAuditService {
     return this.auditLogs
       .filter((l) => {
         if (l.tenantId !== params.tenantId) return false;
-        if (params.branchId && l.branchId && l.branchId !== params.branchId) return false;
+        if (params.branchId !== undefined && (l.branchId ?? null) !== params.branchId) return false;
         if (params.operation && l.operation !== params.operation) return false;
         return true;
       })

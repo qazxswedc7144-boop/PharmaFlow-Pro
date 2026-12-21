@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import bcrypt from "bcryptjs";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { InvoiceCancellationService } from "../modules/accounting/services/invoiceCancellation.service.js";
 import { randomUUID } from "node:crypto";
@@ -10,7 +11,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     const replay = await request(ctx, `/api/replication/replay?originBranchId=${encodeURIComponent(ctx.branchBId)}`, {
       token: ctx.tokenA,
     });
-    expect(replay.status).toBe(403);
+    expect(replay.status, `Unexpected Replication replay response: ${JSON.stringify(replay.body)}`).toBe(403);
     expect(replay.body.error).toBe("BRANCH_SCOPE_FORBIDDEN");
   });
 
@@ -22,6 +23,143 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
       body: { branchId: ctx.branchBId, lastKnownSequence: 0 },
     });
     expect(recovery.status).toBe(403);
+  });
+
+  it("isolates deviceId by tenant and branch while preserving access to the user's own device", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const { DeviceService } = await import("../modules/sync/device.service.js");
+    const foreignDeviceId = `ci-foreign-device-${ctx.suffix}`;
+    const ownDeviceId = `ci-own-device-${ctx.suffix}`;
+
+    await DeviceService.registerDevice({
+      deviceId: foreignDeviceId, deviceName: "Tenant B private terminal",
+      tenantId: ctx.tenantBId, branchId: ctx.branchBId, userId: ctx.userBId, appVersion: "ci"
+    });
+
+    const foreignStatus = await request(ctx, `/api/v1/sync/device/${encodeURIComponent(foreignDeviceId)}/status`, { token: ctx.tokenA });
+    expect(foreignStatus.status).toBe(404);
+    expect(foreignStatus.body?.data).toBeUndefined();
+
+    const foreignRevoke = await request(ctx, "/api/v1/sync/device/revoke", {
+      method: "POST", token: ctx.tokenA, body: { deviceId: foreignDeviceId }
+    });
+    expect(foreignRevoke.status).toBe(404);
+    expect(foreignRevoke.body?.data).toBeUndefined();
+
+    const foreignSequence = await request(ctx, `/api/v1/sync/device/${encodeURIComponent(foreignDeviceId)}/sequence`, {
+      method: "POST", token: ctx.tokenA, body: { syncedSequence: 99, versionVector: { attacker: 99 } }
+    });
+    expect(foreignSequence.status).toBe(404);
+
+    const foreignAck = await request(ctx, "/api/v1/sync/ack", {
+      method: "POST", token: ctx.tokenA, body: { ackId: "ci-cross-tenant-ack", deviceId: foreignDeviceId, sequence: 99 }
+    });
+    expect(foreignAck.status).toBe(404);
+
+    const takeover = await request(ctx, "/api/v1/sync/device/register", {
+      method: "POST", token: ctx.tokenA,
+      body: { deviceId: foreignDeviceId, deviceName: "Attempted Tenant A takeover", branchId: ctx.branchAId, appVersion: "ci" }
+    });
+    expect(takeover.status).toBe(409);
+
+    const persistedForeign = await prisma.deviceRegistration.findUnique({ where: { deviceId: foreignDeviceId } });
+    expect(persistedForeign?.tenantId).toBe(ctx.tenantBId);
+    expect(persistedForeign?.branchId).toBe(ctx.branchBId);
+
+    const ownRegistration = await request(ctx, "/api/v1/sync/device/register", {
+      method: "POST", token: ctx.tokenA,
+      body: { deviceId: ownDeviceId, deviceName: "Tenant A terminal", branchId: ctx.branchAId, appVersion: "ci" }
+    });
+    expect(ownRegistration.status).toBe(200);
+    const ownStatus = await request(ctx, `/api/v1/sync/device/${encodeURIComponent(ownDeviceId)}/status`, { token: ctx.tokenA });
+    expect(ownStatus.status).toBe(200);
+    expect(ownStatus.body?.data?.device?.tenantId).toBe(ctx.tenantAId);
+
+    await prisma.deviceRegistration.deleteMany({ where: { deviceId: { in: [foreignDeviceId, ownDeviceId] } } });
+  });
+
+  it("isolates conflictId resolution by tenant and exact branch while allowing the owner to resolve", async () => {
+    const ctx = getContext();
+    const { SyncConflictService } = await import("../modules/sync/sync-conflict.service.js");
+    const foreignConflict = SyncConflictService.recordConflict({
+      tenantId: ctx.tenantBId, branchId: ctx.branchBId,
+      entityType: "SALE", entityId: `ci-foreign-conflict-${ctx.suffix}`,
+      mutationId: `ci-foreign-mutation-${ctx.suffix}`, category: "VERSION_CONFLICT"
+    });
+    const ownConflict = SyncConflictService.recordConflict({
+      tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+      entityType: "SALE", entityId: `ci-own-conflict-${ctx.suffix}`,
+      mutationId: `ci-own-mutation-${ctx.suffix}`, category: "VERSION_CONFLICT"
+    });
+
+    const denied = await request(ctx, `/api/v1/sync/conflicts/${encodeURIComponent(foreignConflict.id)}/resolve`, {
+      method: "POST", token: ctx.tokenA, body: { strategy: "SERVER_WINS" }
+    });
+    expect(denied.status).toBe(404);
+    expect(denied.body?.data).toBeUndefined();
+    expect(SyncConflictService.getConflict(ctx.tenantBId, foreignConflict.id, ctx.branchBId)?.status).toBe("OPEN");
+
+    const allowed = await request(ctx, `/api/v1/sync/conflicts/${encodeURIComponent(ownConflict.id)}/resolve`, {
+      method: "POST", token: ctx.tokenA, body: { strategy: "SERVER_WINS" }
+    });
+    expect(allowed.status).toBe(200);
+    expect(allowed.body?.data?.status).toBe("RESOLVED");
+    expect(SyncConflictService.getConflict(ctx.tenantAId, ownConflict.id, ctx.branchAId)?.status).toBe("RESOLVED");
+  });
+
+  it("denies sensitive Sync administration to a CASHIER without sync permissions", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const username = `ci_cashier_${ctx.suffix}`;
+    const password = "Ci-Only-Password-2026!";
+    const passwordHash = await bcrypt.hash(password, 4);
+    const cashier = await prisma.user.create({ data: { username, passwordHash, role: "CASHIER", isActive: true } });
+
+    try {
+      await prisma.tenantUser.create({ data: { tenantId: ctx.tenantAId, userId: cashier.id, role: "CASHIER" } });
+      await prisma.branchUser.create({ data: { tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: cashier.id, isDefault: true } });
+
+      const login = await request(ctx, "/api/v1/auth/login", { method: "POST", body: { username, password } });
+      expect(login.status).toBe(200);
+      expect(login.body?.accessToken).toBeTruthy();
+      const cashierToken = login.body.accessToken as string;
+
+      const deviceId = `ci-admin-only-device-${ctx.suffix}`;
+      const { DeviceService } = await import("../modules/sync/device.service.js");
+      await DeviceService.registerDevice({
+        deviceId, deviceName: "Admin-only terminal",
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId, userId: ctx.userAId, appVersion: "ci"
+      });
+      const { SyncConflictService } = await import("../modules/sync/sync-conflict.service.js");
+      const conflict = SyncConflictService.recordConflict({
+        tenantId: ctx.tenantAId, branchId: ctx.branchAId,
+        entityType: "SALE", entityId: `ci-admin-only-conflict-${ctx.suffix}`,
+        mutationId: `ci-admin-only-mutation-${ctx.suffix}`, category: "VERSION_CONFLICT"
+      });
+
+      const responses = [
+        await request(ctx, "/api/v1/sync/device/revoke", {
+          method: "POST", token: cashierToken, body: { deviceId, reason: "permission denial test" }
+        }),
+        await request(ctx, `/api/v1/sync/conflicts/${encodeURIComponent(conflict.id)}/resolve`, {
+          method: "POST", token: cashierToken, body: { strategy: "SERVER_WINS" }
+        }),
+        await request(ctx, "/api/v1/sync/audit-logs", { token: cashierToken }),
+        await request(ctx, "/api/v1/sync/integrity-check", {
+          method: "POST", token: cashierToken, body: { branchId: ctx.branchAId }
+        }),
+        await request(ctx, "/api/v1/sync/compensating-transaction", {
+          method: "POST", token: cashierToken, body: { type: "REVERSING_JOURNAL_ENTRY", payload: { branchId: ctx.branchAId } }
+        })
+      ];
+      expect(responses.map((response) => response.status)).toEqual([403, 403, 403, 403, 403]);
+      expect(SyncConflictService.getConflict(ctx.tenantAId, conflict.id, ctx.branchAId)?.status).toBe("OPEN");
+    } finally {
+      await prisma.branchUser.deleteMany({ where: { userId: cashier.id, tenantId: ctx.tenantAId } });
+      await prisma.tenantUser.deleteMany({ where: { userId: cashier.id, tenantId: ctx.tenantAId } });
+      await prisma.user.deleteMany({ where: { id: cashier.id } });
+    }
   });
 
   it("registers a device and executes Sync Push/Pull over real HTTP with PostgreSQL persistence", async () => {
@@ -1312,7 +1450,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
     expect((await prisma.invoice.findUnique({ where: { id: foreign.id } }))?.status).toBe("CONFIRMED");
   });
 
-}, { includeSyncRoutes: true, includeAccountingRoutes: true });
+}, { includeSyncRoutes: true, includeAccountingRoutes: true, includeReplicationRoutes: true });
 
 describe("InvoiceCancellationService — unit", () => {
   function makeDraftInvoiceTx(overrides: Record<string, unknown> = {}) {
@@ -1556,4 +1694,4 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Partner Sync", (getContext) =>
       const orderedMutationIds = response.body.results.map((result: any) => result.mutationId);
       expect(orderedMutationIds.indexOf(supplierMutationId)).toBeLessThan(orderedMutationIds.indexOf(purchaseMutationId));
     });
-}, { includeSyncRoutes: true });
+}, { includeSyncRoutes: true, includeReplicationRoutes: true });

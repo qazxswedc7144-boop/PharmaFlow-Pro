@@ -102,7 +102,7 @@ async function login(ctx: PostgresHttpContext, username: string): Promise<string
 
 async function initialize(
   ctx: PostgresHttpContext,
-  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean; includeAccountingRoutes?: boolean } = {}
+  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean; includeAccountingRoutes?: boolean; includeReplicationRoutes?: boolean } = {}
 ): Promise<void> {
   // A real connection is mandatory: fail rather than allowing Prisma's offline fallback.
   await prisma.$connect();
@@ -290,6 +290,12 @@ async function initialize(
     app.use("/api/v1/sync", syncV1Router);
   }
 
+  if (options.includeReplicationRoutes) {
+    console.info("[PostgreSQL HTTP] Mounting production Replication router");
+    const { replicationRouter } = await import("../../modules/replication/replication.router.js");
+    app.use("/api/replication", replicationRouter);
+  }
+
   if (options.includeAccountingRoutes) {
     const { accountingRouter } = await import("../../routes/accounting.routes.js");
     app.use("/api/accounting", accountingRouter);
@@ -445,7 +451,7 @@ async function cleanup(ctx: PostgresHttpContext): Promise<void> {
 export function definePostgresHttpSuite(
   name: string,
   registerTests: (getContext: () => PostgresHttpContext) => void,
-  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean; includeAccountingRoutes?: boolean } = {}
+  options: { includeInvoiceRoutes?: boolean; includeSyncRoutes?: boolean; includeAccountingRoutes?: boolean; includeReplicationRoutes?: boolean } = {}
 ): void {
   const suite = enabled ? describe : describe.skip;
   suite(name, { concurrent: false }, () => {

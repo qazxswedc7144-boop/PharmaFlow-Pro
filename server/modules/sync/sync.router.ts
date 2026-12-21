@@ -1,7 +1,7 @@
 // server/modules/sync/sync.router.ts
 // Enterprise Synchronization REST Router for Phase 8.3
 
-import { Router, Request, Response } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import { authenticateToken, AuthenticatedRequest } from "../../middleware/auth.middleware.js";
 import { tenantContextMiddleware } from "../../middleware/tenant.middleware.js";
 import { SyncChangelogService } from "./sync-changelog.service.js";
@@ -13,6 +13,8 @@ import { SyncFinancialIntegrityService } from "./sync-financial-integrity.servic
 import { CompensatingTransactionService } from "./compensating-transaction.service.js";
 import { SyncEnvelope, SyncPullRequest, SYNC_PROTOCOL_VERSION } from "./sync.types.js";
 import { prisma } from "../../database/prisma.js";
+import { requirePermission, requireTenantPermission } from "../../middleware/permission.middleware.js";
+import { AuthorizationService } from "../../services/rbac/authorization.service.js";
 
 export const syncRouter = Router();
 
@@ -20,11 +22,98 @@ export const syncRouter = Router();
 syncRouter.use(authenticateToken);
 syncRouter.use(tenantContextMiddleware);
 
+interface TrustedSyncBranchScope { tenantId: string; userId: string; branchId: string; }
+
+async function resolveTrustedSyncBranchScope(req: Request): Promise<TrustedSyncBranchScope | null> {
+  const authReq = req as AuthenticatedRequest;
+  const tenantId = authReq.user?.tenantId?.trim();
+  const userId = authReq.user?.userId?.trim();
+  const requestTenantId = (req as any).tenantId;
+  if (!tenantId || !userId || (requestTenantId && requestTenantId !== tenantId)) return null;
+  const branchId = authReq.user?.branchId?.trim() ||
+    await AuthorizationService.resolveDefaultBranchId(tenantId, userId);
+  if (!branchId) return null;
+  const [branch, membership] = await Promise.all([
+    prisma.branch.findFirst({ where: { id: branchId, tenantId, isActive: true }, select: { id: true } }),
+    prisma.branchUser.findFirst({ where: { userId, tenantId, branchId }, select: { id: true } })
+  ]);
+  if (!branch || !membership) return null;
+  return { tenantId, userId, branchId };
+}
+
+function requireTrustedSyncBranch(selectRequestedBranch?: (req: Request) => unknown) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const scope = await resolveTrustedSyncBranchScope(req);
+      if (!scope) {
+        res.status(403).json({ success: false, error: "TRUSTED_TENANT_BRANCH_SCOPE_REQUIRED" });
+        return;
+      }
+      const requested = selectRequestedBranch ? selectRequestedBranch(req) : undefined;
+      if (requested !== undefined && requested !== null &&
+          (typeof requested !== "string" || requested.trim() !== scope.branchId)) {
+        res.status(403).json({ success: false, error: "BRANCH_SCOPE_FORBIDDEN" });
+        return;
+      }
+      (req as any).syncScope = scope;
+      next();
+    } catch {
+      res.status(403).json({ success: false, error: "SYNC_BRANCH_SCOPE_VALIDATION_FAILED" });
+    }
+  };
+}
+
+async function resolveRegisteredSyncDevice(
+  req: Request,
+  deviceId: string
+): Promise<{ allowed: true; scope: TrustedSyncBranchScope } | { allowed: false; status: number; error: string }> {
+  const scope = await resolveTrustedSyncBranchScope(req);
+  if (!scope) return { allowed: false, status: 403, error: "TRUSTED_TENANT_BRANCH_SCOPE_REQUIRED" };
+  if (!deviceId?.trim()) return { allowed: false, status: 400, error: "DEVICE_ID_REQUIRED" };
+  if (!(prisma.isConnected && prisma.isConnected())) {
+    return { allowed: false, status: 503, error: "DEVICE_SCOPE_VERIFICATION_UNAVAILABLE" };
+  }
+  let persisted: { tenantId: string; branchId: string } | null;
+  try {
+    persisted = await prisma.deviceRegistration.findUnique({
+      where: { deviceId: deviceId.trim() },
+      select: { tenantId: true, branchId: true }
+    });
+  } catch {
+    return { allowed: false, status: 503, error: "DEVICE_SCOPE_VERIFICATION_UNAVAILABLE" };
+  }
+  if (!persisted || persisted.tenantId !== scope.tenantId) {
+    return { allowed: false, status: 404, error: "DEVICE_NOT_FOUND" };
+  }
+  if (persisted.branchId !== scope.branchId) {
+    return { allowed: false, status: 403, error: "DEVICE_BRANCH_SCOPE_FORBIDDEN" };
+  }
+  return { allowed: true, scope };
+}
+
+function requireRegisteredSyncDevice(selectDeviceId: (req: Request) => string) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const deviceId = selectDeviceId(req);
+      const access = await resolveRegisteredSyncDevice(req, deviceId);
+      if (!access.allowed) {
+        res.status(access.status).json({ success: false, error: access.error });
+        return;
+      }
+      (req as any).syncScope = access.scope;
+      await DeviceService.verifyDevice(access.scope.tenantId, deviceId);
+      next();
+    } catch {
+      res.status(403).json({ success: false, error: "DEVICE_SCOPE_VALIDATION_FAILED" });
+    }
+  };
+}
+
 /**
  * GET /status (or /api/v1/sync/status)
  * Dynamic health and pipeline diagnostics for the synchronization engine.
  */
-syncRouter.get("/status", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/status", requireTenantPermission("sync.view"), requireTenantPermission("sync.all_branches"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -65,7 +154,7 @@ syncRouter.get("/status", async (req: Request, res: Response): Promise<void> => 
  * GET /metrics
  * Structured synchronization metrics and observability
  */
-syncRouter.get("/metrics", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/metrics", requireTenantPermission("sync.view"), requireTenantPermission("sync.all_branches"), async (req: Request, res: Response): Promise<void> => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = authReq.user?.tenantId;
@@ -358,17 +447,13 @@ syncRouter.get("/pull", handlePull);
  * POST /device/register
  * Secure Device Registration Endpoint
  */
-syncRouter.post("/device/register", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/register", requireTrustedSyncBranch((req) => req.body?.branchId), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
-    const authenticatedUserId = authReq.user?.userId || "system";
-
-    const { deviceId, deviceName, branchId, appVersion, schemaVersion } = req.body;
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const authenticatedTenantId = scope.tenantId;
+    const authenticatedUserId = scope.userId;
+    const { deviceId, deviceName, appVersion, schemaVersion } = req.body || {};
+    const branchId = scope.branchId;
 
     if (!deviceId) {
       res.status(400).json({ success: false, error: "deviceId is required for device registration." });
@@ -400,7 +485,8 @@ syncRouter.post("/device/register", async (req: Request, res: Response): Promise
       data: device
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error.message });
+    const status = error?.message === "DEVICE_ID_SCOPE_CONFLICT" ? 409 : 500;
+    res.status(status).json({ success: false, error: status === 409 ? "DEVICE_ID_SCOPE_CONFLICT" : error.message });
   }
 });
 
@@ -408,15 +494,11 @@ syncRouter.post("/device/register", async (req: Request, res: Response): Promise
  * POST /device/revoke
  * Endpoint to revoke or disable a compromised/lost device
  */
-syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/revoke", requirePermission("sync.configure"), requireRegisteredSyncDevice((req) => String(req.body?.deviceId || "")), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
-    const { deviceId, reason } = req.body;
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const authenticatedTenantId = scope.tenantId;
+    const { deviceId, reason } = req.body || {};
 
     if (!deviceId) {
       res.status(400).json({ success: false, error: "deviceId is required for device revocation." });
@@ -432,7 +514,8 @@ syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<v
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
-      userId: authReq.user?.userId,
+      branchId: scope.branchId,
+      userId: scope.userId,
       deviceId,
       operation: "DEVICE_REVOKED",
       result: "SUCCESS",
@@ -454,14 +537,10 @@ syncRouter.post("/device/revoke", async (req: Request, res: Response): Promise<v
  * GET /device/:deviceId/status
  * Check device registration and authorization status
  */
-syncRouter.get("/device/:deviceId/status", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/device/:deviceId/status", requirePermission("sync.view"), requireRegisteredSyncDevice((req) => String(req.params.deviceId || "")), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const authenticatedTenantId = scope.tenantId;
     const deviceId = req.params.deviceId || "";
 
     const verification = await DeviceService.verifyDevice(authenticatedTenantId, deviceId);
@@ -478,16 +557,12 @@ syncRouter.get("/device/:deviceId/status", async (req: Request, res: Response): 
  * POST /device/:deviceId/status
  * Security admin action to update status of a device (ACTIVE / REVOKED / SUSPENDED)
  */
-syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/:deviceId/status", requirePermission("sync.configure"), requireRegisteredSyncDevice((req) => String(req.params.deviceId || "")), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const authenticatedTenantId = scope.tenantId;
     const deviceId = req.params.deviceId || "";
-    const { status, reason } = req.body;
+    const { status, reason } = req.body || {};
 
     if (!status || !["ACTIVE", "REVOKED", "SUSPENDED"].includes(status)) {
       res.status(400).json({ success: false, error: "Valid status required ('ACTIVE', 'REVOKED', 'SUSPENDED')." });
@@ -498,7 +573,8 @@ syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response):
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
-      userId: authReq.user?.userId,
+      branchId: scope.branchId,
+      userId: scope.userId,
       deviceId,
       operation: status === "REVOKED" ? "DEVICE_REVOKED" : "DEVICE_SUSPENDED",
       result: "SUCCESS",
@@ -519,16 +595,10 @@ syncRouter.post("/device/:deviceId/status", async (req: Request, res: Response):
  * GET /conflicts
  * Retrieve open conflicts for the tenant and branch
  */
-syncRouter.get("/conflicts", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/conflicts", requirePermission("sync.view"), requireTrustedSyncBranch((req) => req.query.branchId), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = authReq.user?.tenantId;
-    if (!tenantId || tenantId === "default-tenant" || tenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
-    const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
-
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const { tenantId, branchId } = scope;
     const conflicts = SyncConflictService.getConflicts(tenantId, branchId);
     res.status(200).json({
       success: true,
@@ -543,21 +613,17 @@ syncRouter.get("/conflicts", async (req: Request, res: Response): Promise<void> 
  * POST /conflicts/:conflictId/resolve
  * Resolve conflict manually via management workflow
  */
-syncRouter.post("/conflicts/:conflictId/resolve", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/conflicts/:conflictId/resolve", requirePermission("sync.configure"), requireTrustedSyncBranch(), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = authReq.user?.tenantId;
-    if (!tenantId || tenantId === "default-tenant" || tenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
     const conflictId = req.params.conflictId || "";
-    const { strategy } = req.body;
-
+    const { strategy } = req.body || {};
     const resolved = SyncConflictService.resolveConflict(
+      scope.tenantId,
       conflictId,
       strategy || "MANUAL_MERGE",
-      authReq.user?.username || "admin"
+      (req as AuthenticatedRequest).user?.username || "admin",
+      scope.branchId
     );
 
     if (!resolved) {
@@ -578,17 +644,11 @@ syncRouter.post("/conflicts/:conflictId/resolve", async (req: Request, res: Resp
  * GET /audit-logs
  * Query synchronization security audit records
  */
-syncRouter.get("/audit-logs", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/audit-logs", requirePermission("sync.view"), requireTrustedSyncBranch((req) => req.query.branchId), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const tenantId = authReq.user?.tenantId;
-    if (!tenantId || tenantId === "default-tenant" || tenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
-    const branchId = req.query.branchId ? String(req.query.branchId) : undefined;
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const { tenantId, branchId } = scope;
     const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 100;
-
     const logs = SyncAuditService.getLogs({ tenantId, branchId, limit });
     res.status(200).json({
       success: true,
@@ -613,8 +673,15 @@ syncRouter.post("/ack", async (req: Request, res: Response): Promise<void> => {
     }
     const { ackId, deviceId, sequence } = req.body;
 
-    if (deviceId && sequence !== undefined) {
-      DeviceService.updateDeviceSequence(authenticatedTenantId, deviceId, { ackSequence: Number(sequence) });
+    if (deviceId) {
+      const access = await resolveRegisteredSyncDevice(req, String(deviceId));
+      if (!access.allowed) {
+        res.status(access.status).json({ success: false, error: access.error });
+        return;
+      }
+      if (sequence !== undefined) {
+        DeviceService.updateDeviceSequence(access.scope.tenantId, String(deviceId), { ackSequence: Number(sequence) });
+      }
     }
 
     res.status(200).json({
@@ -630,15 +697,10 @@ syncRouter.post("/ack", async (req: Request, res: Response): Promise<void> => {
  * GET /devices
  * List all registered devices for the authenticated tenant (Multi-Device Fleet)
  */
-syncRouter.get("/devices", async (req: Request, res: Response): Promise<void> => {
+syncRouter.get("/devices", requirePermission("sync.view"), requireTrustedSyncBranch((req) => req.query.branchId), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
-    const devices = DeviceService.getTenantDevices(authenticatedTenantId);
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const devices = DeviceService.getTenantDevices(scope.tenantId, scope.branchId);
 
     res.status(200).json({
       success: true,
@@ -653,14 +715,10 @@ syncRouter.get("/devices", async (req: Request, res: Response): Promise<void> =>
  * POST /device/:deviceId/sequence
  * Update cursor sequence and version vector for a device
  */
-syncRouter.post("/device/:deviceId/sequence", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/device/:deviceId/sequence", requireRegisteredSyncDevice((req) => String(req.params.deviceId || "")), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const authenticatedTenantId = scope.tenantId;
     const deviceId = String(req.params.deviceId || "");
     const { syncedSequence, ackSequence, versionVector } = req.body;
 
@@ -694,20 +752,10 @@ syncRouter.post("/device/:deviceId/sequence", async (req: Request, res: Response
  * POST /integrity-check
  * Verifies financial ledger integrity and accounting invariants
  */
-syncRouter.post("/integrity-check", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/integrity-check", requirePermission("sync.view"), requireTrustedSyncBranch((req) => req.body?.branchId), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
-    const branchId = req.body.branchId || undefined;
-
-    const report = await SyncFinancialIntegrityService.verifyTenantIntegrity(
-      authenticatedTenantId,
-      branchId
-    );
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const report = await SyncFinancialIntegrityService.verifyTenantIntegrity(scope.tenantId, scope.branchId);
 
     res.status(200).json({
       success: true,
@@ -722,18 +770,14 @@ syncRouter.post("/integrity-check", async (req: Request, res: Response): Promise
  * POST /compensating-transaction
  * Creates a formal compensating event (Reversing Journal Entry, Credit Note, Inventory Reconciliation)
  */
-syncRouter.post("/compensating-transaction", async (req: Request, res: Response): Promise<void> => {
+syncRouter.post("/compensating-transaction", requirePermission("sync.configure"), requirePermission("sync.trigger"), requireTrustedSyncBranch((req) => req.body?.payload?.branchId), async (req: Request, res: Response): Promise<void> => {
   try {
-    const authReq = req as AuthenticatedRequest;
-    const authenticatedTenantId = authReq.user?.tenantId;
-    if (!authenticatedTenantId || authenticatedTenantId === "default-tenant" || authenticatedTenantId === "TEN-DEV-001") {
-       res.status(403).json({ success: false, error: "TRUSTED_TENANT_CONTEXT_REQUIRED" });
-       return;
-    }
-    const authenticatedUserId = authReq.user?.userId || "system";
-    const { type, payload } = req.body;
+    const scope = (req as any).syncScope as TrustedSyncBranchScope;
+    const authenticatedTenantId = scope.tenantId;
+    const authenticatedUserId = scope.userId;
+    const { type, payload } = req.body || {};
 
-    if (!type || !payload) {
+    if (!type || !payload || typeof payload !== "object" || Array.isArray(payload)) {
       res.status(400).json({ success: false, error: "type and payload are required." });
       return;
     }
@@ -744,18 +788,21 @@ syncRouter.post("/compensating-transaction", async (req: Request, res: Response)
       result = CompensatingTransactionService.generateReversingJournalEntry({
         ...payload,
         tenantId: authenticatedTenantId,
+        branchId: scope.branchId,
         actorId: authenticatedUserId
       });
     } else if (type === "CREDIT_NOTE") {
       result = CompensatingTransactionService.generateCreditNote({
         ...payload,
         tenantId: authenticatedTenantId,
+        branchId: scope.branchId,
         actorId: authenticatedUserId
       });
     } else if (type === "INVENTORY_RECONCILIATION") {
       result = CompensatingTransactionService.generateInventoryReconciliation({
         ...payload,
         tenantId: authenticatedTenantId,
+        branchId: scope.branchId,
         actorId: authenticatedUserId
       });
     } else {
@@ -765,6 +812,7 @@ syncRouter.post("/compensating-transaction", async (req: Request, res: Response)
 
     await SyncAuditService.logEvent({
       tenantId: authenticatedTenantId,
+      branchId: scope.branchId,
       userId: authenticatedUserId,
       operation: "COMPENSATING_TRANSACTION_CREATED",
       result: "SUCCESS",
