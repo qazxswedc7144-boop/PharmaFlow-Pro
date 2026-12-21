@@ -10,6 +10,7 @@ import { Supplier, Voucher } from '@/types';
 import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
+import { generateReceiptVoucherNumber } from '../utils/voucherNumber';
 
 interface VouchersModuleProps {
   onNavigate?: (view: string) => void;
@@ -40,13 +41,14 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
   const can = useUiPermissionCheck();
   const [vType, setVType] = useState<'RECEIPT' | 'PAYMENT'>(initialType);
   const [searchTerm, setSearchTerm] = useState('');
+  const [archiveFilter, setArchiveFilter] = useState<'ALL' | 'RECEIPT' | 'PAYMENT' | 'TODAY'>('ALL');
   const [history, setHistory] = useState<Voucher[]>([]);
   const [customers, setCustomers] = useState<Supplier[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(false);
   const [partnerSearch, setPartnerSearch] = useState('');
   const [showPartnerDropdown, setShowPartnerDropdown] = useState(false);
-  const [form, setForm] = useState({ partnerId: '', amount: '', notes: '', paymentMethod: 'CASH' as 'CASH' | 'TRANSFER', date: getToday() });
+  const [form, setForm] = useState({ partnerId: '', amount: '', notes: '', voucherNumber: initialType === 'RECEIPT' ? generateReceiptVoucherNumber(getToday()) : '', paymentMethod: 'CASH' as 'CASH' | 'TRANSFER', date: getToday() });
   const [dateInput, setDateInput] = useState(formatVoucherDate(getToday()));
 
   useEffect(() => {
@@ -104,7 +106,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
   const resetForm = () => {
     const today = getToday();
-    setForm({ partnerId: '', amount: '', notes: '', paymentMethod: 'CASH', date: today });
+    setForm({ partnerId: '', amount: '', notes: '', voucherNumber: vType === 'RECEIPT' ? generateReceiptVoucherNumber(today) : '', paymentMethod: 'CASH', date: today });
     setDateInput(formatVoucherDate(today));
     setPartnerSearch('');
     setShowPartnerDropdown(false);
@@ -151,9 +153,9 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
     setLoading(true);
     try {
       if (vType === 'RECEIPT') {
-        await voucherService.createReceipt({ customer_id: finalPartnerId, amount: parseFloat(form.amount), notes: form.notes, date: new Date(form.date).toISOString(), paymentMethod: form.paymentMethod });
+        await voucherService.createReceipt({ customer_id: finalPartnerId, amount: parseFloat(form.amount), notes: form.notes, date: new Date(form.date).toISOString(), paymentMethod: form.paymentMethod, voucherNumber: form.voucherNumber });
       } else {
-        await voucherService.createPayment({ supplier_id: finalPartnerId, amount: parseFloat(form.amount), notes: form.notes, date: new Date(form.date).toISOString(), paymentMethod: form.paymentMethod });
+        await voucherService.createPayment({ supplier_id: finalPartnerId, amount: parseFloat(form.amount), notes: form.notes, date: new Date(form.date).toISOString(), paymentMethod: form.paymentMethod, voucherNumber: form.voucherNumber });
       }
       addToast('تم حفظ السند وتحديث الأرصدة بنجاح', 'success');
       resetForm();
@@ -201,20 +203,25 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
   };
 
   const filteredHistory = useMemo(() => {
-    if (!searchTerm.trim()) return history;
+    const today = getToday();
     const normalizedSearch = normalizePartnerSearchValue(searchTerm);
     return history.filter(voucher => {
+      if (archiveFilter === 'RECEIPT' && voucher.type !== 'RECEIPT') return false;
+      if (archiveFilter === 'PAYMENT' && voucher.type !== 'PAYMENT') return false;
+      if (archiveFilter === 'TODAY' && voucher.date?.slice(0, 10) !== today) return false;
+      if (!searchTerm.trim()) return true;
       const partner = findVoucherPartner(voucher, customers, suppliers);
       return matchesPartnerSearch(partner as any, searchTerm) ||
         normalizePartnerSearchValue(voucher.partnerId).includes(normalizedSearch) ||
         normalizePartnerSearchValue(voucher.notes).includes(normalizedSearch) ||
+        normalizePartnerSearchValue(voucher.voucherNumber).includes(normalizedSearch) ||
         String(voucher.amount ?? '').includes(searchTerm.trim());
     });
-  }, [history, searchTerm, customers, suppliers]);
+  }, [history, searchTerm, archiveFilter, customers, suppliers]);
 
   return (
     <div className="p-2 sm:p-4 space-y-1 pb-24 font-cairo bg-[#F8FAFA] min-h-full w-full" dir="rtl">
-      <header className="bg-[#1E4D4D] text-white p-3 sm:p-5 md:p-6 rounded-2xl sm:rounded-3xl border border-[#1E4D4D] shadow-sm relative z-20 w-full overflow-hidden">
+      <header className="bg-[#1E4D4D] text-white p-3 sm:p-4 rounded-xl border border-[#1E4D4D] relative z-20 w-full">
         <div className="flex items-center justify-between gap-2 sm:gap-3 w-full">
           {onNavigate && <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />}
           <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 text-center px-1">
@@ -229,7 +236,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-1">
-        <div className="lg:col-span-1 bg-white rounded-[40px] px-5 sm:px-6 md:px-8 py-5 shadow-sm border border-slate-100 space-y-6 h-fit lg:sticky lg:top-8">
+        <div className="lg:col-span-1 bg-white rounded-2xl px-3.5 sm:px-4 py-4 border border-slate-200 space-y-4 h-fit lg:sticky lg:top-8">
           <div className="flex p-1.5 bg-[#F8FAFA] rounded-3xl border border-slate-100">
             <button onClick={() => { setVType('RECEIPT'); setForm(f => ({...f, partnerId: '', voucherNumber: generateReceiptVoucherNumber(f.date)})); setPartnerSearch(''); }} className={`flex-1 py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'RECEIPT' ? 'bg-emerald-600 text-white shadow-xl' : 'text-slate-400 hover:text-emerald-600'}`}><ArrowDownCircle size={18} />سند قبض</button>
             <button onClick={() => { setVType('PAYMENT'); setForm(f => ({...f, partnerId: '', voucherNumber: ''})); setPartnerSearch(''); }} className={`flex-1 py-4 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'PAYMENT' ? 'bg-red-500 text-white shadow-xl' : 'text-slate-400 hover:text-red-500'}`}><ArrowUpRight size={18} />سند صرف</button>
@@ -239,24 +246,26 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
             <div className="space-y-1.5">
               <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-1">{vType === 'RECEIPT' ? 'يستلم من (العميل)' : 'يصرف لـ (المورد)'}</label>
               <div className="relative" onClick={e => e.stopPropagation()}>
-                <input type="text" className="w-full bg-[#F8FAFA] border-2 border-slate-50 rounded-2xl px-5 py-4 font-black text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] transition-all" placeholder="ابدأ الكتابة للبحث أو إضافة اسم جديد..." value={partnerSearch} onChange={e => { setPartnerSearch(e.target.value); setForm({...form, partnerId: ''}); setShowPartnerDropdown(true); }} onFocus={e => { e.stopPropagation(); setShowPartnerDropdown(true); }} />
+                <input type="text" className="w-full min-w-0 bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-base font-bold text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] transition-all" placeholder="ابدأ الكتابة للبحث أو إضافة اسم جديد..." value={partnerSearch} onChange={e => { setPartnerSearch(e.target.value); setForm({...form, partnerId: ''}); setShowPartnerDropdown(true); }} onFocus={e => { e.stopPropagation(); setShowPartnerDropdown(true); }} />
                 <AnimatePresence>
                   {showPartnerDropdown && filteredPartners.length > 0 && <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="absolute top-full left-0 right-0 mt-2 bg-white border border-slate-100 rounded-2xl shadow-2xl z-[110] max-h-60 overflow-y-auto custom-scrollbar" onClick={e => e.stopPropagation()}>
-                    {filteredPartners.map(p => <button key={resolvePartnerId(p as any)} onClick={e => { e.stopPropagation(); setForm({...form, partnerId: resolvePartnerId(p as any)}); setPartnerSearch(resolvePartnerDisplayName(p as any)); setShowPartnerDropdown(false); }} className="w-full text-right px-5 py-3 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 flex items-center justify-between group"><span className="font-black text-[#1E4D4D]">{resolvePartnerDisplayName(p as any)}</span><span className="text-[9px] font-bold text-slate-300 group-hover:text-[#1E4D4D]">اختيار</span></button>)}
+                    {filteredPartners.map(p => <button key={resolvePartnerId(p as any)} onClick={e => { e.stopPropagation(); setForm({...form, partnerId: resolvePartnerId(p as any)}); setPartnerSearch(resolvePartnerDisplayName(p as any)); setShowPartnerDropdown(false); }} className="w-full text-right px-3.5 py-3 hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0 flex items-center justify-between gap-3 group"><span className="min-w-0 font-bold text-sm text-[#1E4D4D] truncate">{resolvePartnerDisplayName(p as any)}</span><span className="shrink-0 text-xs font-bold text-slate-500">{Number(p.balance || 0).toLocaleString()} {currency}</span></button>)}
                   </motion.div>}
                 </AnimatePresence>
               </div>
               {selectedPartner && <div className="mt-2 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3"><span className="text-[10px] font-black text-slate-400">الرصيد الحالي</span><span className={`text-sm font-black ${Number(selectedPartner.balance || 0) < 0 ? 'text-red-600' : 'text-[#1E4D4D]'}`}>{Number(selectedPartner.balance || 0).toLocaleString()} <span className="text-[10px] opacity-60">{currency}</span></span></div>}
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5"><label className="text-[11px] font-black text-slate-500 block mr-1">رقم السند</label><input type="text" dir="ltr" readOnly={vType === 'RECEIPT'} className={`w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-base font-bold text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] ${vType === 'RECEIPT' ? 'bg-slate-50' : ''}`} placeholder={vType === 'PAYMENT' ? 'اختياري — أدخل رقم السند' : ''} value={form.voucherNumber} onChange={e => setForm({...form, voucherNumber: e.target.value})} /></div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-1">المبلغ</label><div className="relative"><input type="number" className="w-full bg-[#F8FAFA] border-2 border-slate-50 rounded-2xl px-5 py-4 font-black text-[#1E4D4D] text-center text-xl" placeholder="0.00" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} /><div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none opacity-20 font-black text-[11px]">{currency}</div></div></div>
               <div className="space-y-1.5"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-1">التاريخ</label><input type="text" inputMode="numeric" maxLength={10} dir="ltr" placeholder="YYYY/MM/DD" aria-label="التاريخ YYYY/MM/DD" className="w-full bg-[#F8FAFA] border-2 border-slate-50 rounded-2xl px-3 py-4 font-black text-slate-600 text-[11px] text-center" value={dateInput} onChange={e => { const value = e.target.value.replace(/[^\d/]/g, '').slice(0, 10); setDateInput(value); const digits = value.replace(/\D/g, '').slice(0, 8); if (digits.length === 8) { const year = digits.slice(0, 4); const month = digits.slice(4, 6); const day = digits.slice(6, 8); setForm({...form, date: `${year}-${month}-${day}`}); } else { setForm({...form, date: ''}); } }} /></div>
             </div>
 
             <div className="space-y-1.5"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-1">طريقة الدفع</label><div className="grid grid-cols-2 gap-3"><button onClick={() => setForm({...form, paymentMethod: 'CASH'})} className={`py-3 rounded-xl font-bold text-[11px] border-2 transition-all flex items-center justify-center gap-2 ${form.paymentMethod === 'CASH' ? 'border-[#1E4D4D] bg-[#1E4D4D]/5 text-[#1E4D4D]' : 'border-slate-50 text-slate-400'}`}><Wallet size={14} />نقداً</button><button onClick={() => setForm({...form, paymentMethod: 'TRANSFER'})} className={`py-3 rounded-xl font-bold text-[11px] border-2 transition-all flex items-center justify-center gap-2 ${form.paymentMethod === 'TRANSFER' ? 'border-[#1E4D4D] bg-[#1E4D4D]/5 text-[#1E4D4D]' : 'border-slate-50 text-slate-400'}`}><ArrowUpRight size={14} />تحويل بنكي</button></div></div>
 
-            <div className="space-y-1.5"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-1">البيان / السبب</label><textarea className="w-full bg-[#F8FAFA] border-2 border-slate-50 rounded-2xl px-5 py-4 font-bold text-slate-700 h-28 focus:outline-none focus:border-[#1E4D4D] transition-all text-[11px]" placeholder="اكتب تفاصيل العملية هنا..." value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} /></div>
+            <div className="space-y-1.5"><label className="text-[11px] font-black text-slate-500 block mr-1">البيان / السبب</label><textarea className="w-full resize-none h-20 bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-right text-sm font-medium text-slate-700 focus:outline-none focus:border-[#1E4D4D] transition-all" placeholder="اكتب تفاصيل العملية هنا..." value={form.notes} onChange={e => setForm({...form, notes: e.target.value})} /></div>
           </div>
 
           <div className="flex flex-row gap-3 items-stretch">
@@ -267,16 +276,13 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
           </div>
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-[40px] p-8 shadow-sm border border-slate-100 overflow-hidden flex flex-col h-full min-h-[600px]">
+        <div className="lg:col-span-2 bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200 flex flex-col h-full min-h-[600px]">
           <div className="flex flex-col gap-3 mb-4">
             <div className="flex flex-col md:flex-row items-center justify-between gap-3">
               <div><h3 className="text-xl font-black text-[#1E4D4D]">أرشيف السندات</h3><p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter">مراجعة العمليات المالية السابقة</p></div>
             </div>
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              <button type="button" className="shrink-0 px-4 py-2 rounded-xl bg-[#1E4D4D] text-white text-[11px] font-black shadow-sm transition-all active:scale-95">الكل</button>
-              <button type="button" className="shrink-0 px-4 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-100 text-[11px] font-black shadow-sm transition-all active:scale-95">قبض</button>
-              <button type="button" className="shrink-0 px-4 py-2 rounded-xl bg-red-50 text-red-700 border border-red-100 text-[11px] font-black shadow-sm transition-all active:scale-95">صرف</button>
-              <button type="button" className="shrink-0 px-4 py-2 rounded-xl bg-slate-50 text-slate-600 border border-slate-100 text-[11px] font-black shadow-sm transition-all active:scale-95">اليوم</button>
+              {([['ALL', 'الكل'], ['RECEIPT', 'قبض'], ['PAYMENT', 'صرف'], ['TODAY', 'اليوم']] as const).map(([filter, label]) => <button key={filter} type="button" onClick={() => setArchiveFilter(filter)} className={`shrink-0 px-4 py-2 rounded-xl border text-[11px] font-black transition-all active:scale-95 ${archiveFilter === filter ? 'bg-[#1E4D4D] text-white border-[#1E4D4D]' : 'bg-white text-slate-600 border-slate-200'}`}>{label}</button>)}
             </div>
             <div className="relative w-full group">
               <input type="text" placeholder="ابحث بالاسم، المبلغ، أو البيان..." className="w-full h-14 bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3 text-sm font-black focus:outline-none focus:border-[#1E4D4D] focus:bg-white shadow-inner transition-all group-hover:border-slate-200" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
@@ -293,6 +299,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                   </div>
                   <div className="min-w-0 flex-1 text-right">
                     <h4 className="font-black text-[#1E4D4D] truncate">{resolvePartnerDisplayName(partner as any) || 'جهة غير معروفة'}</h4>
+                    {h.voucherNumber && <p dir="ltr" className="mt-0.5 text-[11px] font-semibold text-slate-500">رقم السند: {h.voucherNumber}</p>}
                     <div className="flex items-center gap-2 mt-1">
                       <Calendar size={11} className="text-slate-300 shrink-0" />
                       <span dir="ltr" className="text-[10px] font-bold text-slate-400">{formatVoucherDate(h.date)}</span>
