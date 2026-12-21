@@ -297,6 +297,7 @@ accountingRouter.post("/journal", authenticateToken, requireAuthenticatedBranchP
   const key = `accounting:journal:${userId}`;
 
   const lock = await LockingService.acquireLock({
+    tenantId,
     key,
     branchId,
     lockType: "ACCOUNTING",
@@ -467,7 +468,7 @@ accountingRouter.post("/journal", authenticateToken, requireAuthenticatedBranchP
       message: err.message || err
     });
   } finally {
-    await LockingService.releaseLock(key, lock.id, branchId, userId);
+    await LockingService.releaseLock(tenantId, key, lock.id, branchId, userId);
   }
 });
 

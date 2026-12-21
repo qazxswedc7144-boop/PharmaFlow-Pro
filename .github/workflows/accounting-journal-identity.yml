@@ -17,6 +17,13 @@ on:
       - 'server/modules/sync/sync-processor.service.ts'
       - 'server/tests/permission-middleware-deny.test.ts'
       - 'server/tests/sync-branch-security-hardening.test.ts'
+      - 'server/modules/locking/locking.router.ts'
+      - 'server/modules/locking/locking.service.ts'
+      - 'server/modules/locking/locking.types.ts'
+      - 'server/modules/replication/replication.router.ts'
+      - 'server/modules/sync/sync.router.ts'
+      - 'server/modules/sync/sync-conflict.service.ts'
+      - 'server/modules/sync/device.service.ts'
   push:
     branches: [main, feat/p1-and-rbac-upgrade-20261210]
     paths:

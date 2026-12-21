@@ -74,6 +74,7 @@ async function runTests() {
 
   // Acquire Lock for branch BRH-001 on inventory item MED-A
   const lock1 = await LockingService.acquireLock({
+    tenantId: "TENANT-REDIS-A",
     key: "inventory:MED-A",
     branchId: "BRH-001",
     lockType: "INVENTORY",
@@ -86,6 +87,7 @@ async function runTests() {
 
   // Attempt concurrent lock acquisition on SAME key and branch
   const lockConflict = await LockingService.acquireLock({
+    tenantId: "TENANT-REDIS-A",
     key: "inventory:MED-A",
     branchId: "BRH-001",
     lockType: "INVENTORY",
@@ -97,6 +99,7 @@ async function runTests() {
 
   // Attempt lock acquisition on SAME item key but DIFFERENT branch (Branch Isolation)
   const lockBranch2 = await LockingService.acquireLock({
+    tenantId: "TENANT-REDIS-A",
     key: "inventory:MED-A",
     branchId: "BRH-002",
     lockType: "INVENTORY",
@@ -107,25 +110,40 @@ async function runTests() {
   assert(lockBranch2 !== null, "Lock acquisition on different branch succeeds (Strict Branch Isolation)");
 
   // Verify Lock Status
-  const isLockedB1 = await LockingService.isLocked("inventory:MED-A", "BRH-001");
+  const isLockedB1 = await LockingService.isLocked("TENANT-REDIS-A", "inventory:MED-A", "BRH-001");
   assert(isLockedB1 === true, "Resource is correctly flagged as locked");
 
   // Attempt to release with WRONG lockId / owner (Security protection)
   if (lock1) {
-    const unauthorizedRelease = await LockingService.releaseLock("inventory:MED-A", "FAKE-LOCK-ID", "BRH-001", "HACKER");
+    const unauthorizedRelease = await LockingService.releaseLock("TENANT-REDIS-A", "inventory:MED-A", "FAKE-LOCK-ID", "BRH-001", "HACKER");
     assert(unauthorizedRelease === false, "Unauthorized lock release attempt fails");
 
     // Release with legitimate lockId
-    const legitimateRelease = await LockingService.releaseLock("inventory:MED-A", lock1.id, "BRH-001", "USER-1");
+    const legitimateRelease = await LockingService.releaseLock("TENANT-REDIS-A", "inventory:MED-A", lock1.id, "BRH-001", "USER-1");
     assert(legitimateRelease === true, "Legitimate lock release succeeds");
 
-    const isLockedAfter = await LockingService.isLocked("inventory:MED-A", "BRH-001");
+    const isLockedAfter = await LockingService.isLocked("TENANT-REDIS-A", "inventory:MED-A", "BRH-001");
     assert(isLockedAfter === false, "Resource is no longer locked after release");
   }
+
+  // Tenant separation is part of the lock identity even when branch/key match.
+  const tenantBLock = await LockingService.acquireLock({
+    tenantId: "TENANT-REDIS-B", key: "inventory:MED-A", branchId: "BRH-001", lockType: "INVENTORY", ownerId: "USER-B", ttl: 5000
+  });
+  assert(tenantBLock !== null, "Identical branch/key in another tenant acquires an independent lock");
+  const tenantALocks = await LockingService.getActiveLocks("TENANT-REDIS-A", "BRH-001");
+  const tenantBLocks = await LockingService.getActiveLocks("TENANT-REDIS-B", "BRH-001");
+  assert(!tenantALocks.some((lock: any) => lock.id === tenantBLock?.id), "Tenant A active-lock listing excludes Tenant B");
+  assert(tenantBLocks.some((lock: any) => lock.id === tenantBLock?.id), "Tenant B active-lock listing contains its lock");
+  const recoveredTenantA = await LockingService.recoverLocks("TENANT-REDIS-A", "BRH-001");
+  assert(recoveredTenantA >= 1, "Recovery is scoped to the requested tenant and branch");
+  assert(await LockingService.isLocked("TENANT-REDIS-B", "inventory:MED-A", "BRH-001"), "Recovering Tenant A does not remove Tenant B's lock");
+  if (tenantBLock) await LockingService.releaseLock("TENANT-REDIS-B", "inventory:MED-A", tenantBLock.id, "BRH-001", "USER-B");
 
   // TEST 4: Lock Extension
   console.log("\n--- TEST SUITE 4: Lock Extension Verification ---");
   const lockExtendTest = await LockingService.acquireLock({
+    tenantId: "TENANT-REDIS-A",
     key: "sync:pos:1",
     branchId: "BRH-001",
     lockType: "SYNC",
@@ -134,13 +152,13 @@ async function runTests() {
   });
 
   if (lockExtendTest) {
-    const extendSuccess = await LockingService.extendLock("sync:pos:1", lockExtendTest.id, "BRH-001", 5000, "POS-TERM-1");
+    const extendSuccess = await LockingService.extendLock("TENANT-REDIS-A", "sync:pos:1", lockExtendTest.id, "BRH-001", 5000, "POS-TERM-1");
     assert(extendSuccess === true, "Owner can extend active lock TTL");
 
-    const invalidExtend = await LockingService.extendLock("sync:pos:1", "INVALID-ID", "BRH-001", 5000, "POS-TERM-2");
+    const invalidExtend = await LockingService.extendLock("TENANT-REDIS-A", "sync:pos:1", "INVALID-ID", "BRH-001", 5000, "POS-TERM-2");
     assert(invalidExtend === false, "Unauthorized user cannot extend lock TTL");
 
-    await LockingService.releaseLock("sync:pos:1", lockExtendTest.id, "BRH-001", "POS-TERM-1");
+    await LockingService.releaseLock("TENANT-REDIS-A", "sync:pos:1", lockExtendTest.id, "BRH-001", "POS-TERM-1");
   }
 
   // TEST 5: RedisConnectionManager API Compatibility

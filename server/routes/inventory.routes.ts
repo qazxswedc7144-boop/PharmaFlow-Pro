@@ -49,6 +49,7 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
 
   // Acquire Redis lock
   const lock = await LockingService.acquireLock({
+    tenantId,
     key,
     branchId,
     lockType: "INVENTORY",
@@ -140,7 +141,7 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
       message: err.message || err
     });
   } finally {
-    await LockingService.releaseLock(key, lock.id, branchId, userId);
+    await LockingService.releaseLock(tenantId, key, lock.id, branchId, userId);
   }
 });
 
