@@ -315,7 +315,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                     type="text"
                     dir="ltr"
                     readOnly={vType === 'RECEIPT'}
-                    className={`w-full h-10 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs placeholder:text-xs placeholder:font-medium font-bold text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] ${vType === 'RECEIPT' ? 'bg-slate-50' : ''}`}
+                    className={`w-full h-10 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-center placeholder:text-xs placeholder:font-medium font-bold text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] ${vType === 'RECEIPT' ? 'bg-slate-50' : ''}`}
                     placeholder={vType === 'PAYMENT' ? 'اختياري' : ''}
                     value={form.voucherNumber}
                     onChange={e => setForm({...form, voucherNumber: e.target.value})}
