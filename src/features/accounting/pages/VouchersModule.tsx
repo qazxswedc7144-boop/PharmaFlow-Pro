@@ -63,7 +63,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
     const baselineHeight = Math.max(window.innerHeight, viewport.height);
     let keyboardWasOpen = false;
-    let blurTimeout: ReturnType<typeof window.setTimeout> | null = null;
+    let blurTimeout: number | null = null;
     let resetFrame: number | null = null;
 
     const resetOuterScroll = () => {
