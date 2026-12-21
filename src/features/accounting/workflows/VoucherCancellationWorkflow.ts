@@ -76,7 +76,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
     'vouchers', 'receipts', 'payments', 'suppliers', 'customers',
     'journalEntries', 'journalLines', 'accounts', 'financialTransactions',
     'auditLogs', 'idempotencyKeys', 'projectionEvents', 'voucherInvoiceLinks',
-    'invoices', 'syncQueue', 'outbox'
+    'invoices', 'cashFlow', 'syncQueue', 'outbox'
   ];
 
   public async validateInput(input: VoucherCancellationInput): Promise<void> {
@@ -129,6 +129,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
     const invoicesTbl = tx.table('invoices');
     const jeTbl = tx.table('journalEntries');
     const ftTbl = tx.table('financialTransactions');
+    const cashFlowTbl = tx.table('cashFlow');
     const customersTbl = tx.table('customers');
     const suppliersTbl = tx.table('suppliers');
 
@@ -409,6 +410,83 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
       );
     }
 
+    const persistedPaymentMethods = Array.from(new Set(
+      persistedRecords
+        .map(({ record }) => record.paymentMethod)
+        .filter((method): method is string => typeof method === 'string' && method.trim().length > 0)
+        .map((method) => method.trim().toUpperCase())
+    ));
+    if (persistedPaymentMethods.length > 1) {
+      throw new Error('VOUCHER_PAYMENT_METHOD_CONFLICT: Persisted voucher documents disagree on payment method.');
+    }
+    const paymentMethod = persistedPaymentMethods[0];
+    if (paymentMethod && paymentMethod !== 'CASH' && paymentMethod !== 'TRANSFER') {
+      throw new Error('VOUCHER_PAYMENT_METHOD_INVALID: Persisted payment method is not supported.');
+    }
+
+    let cashFlowReversal: Record<string, unknown> | null = null;
+    if (paymentMethod === 'CASH') {
+      const cashboxIds = Array.from(new Set(
+        persistedRecords
+          .map(({ record }) => record.cashboxId)
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          .map((value) => value.trim())
+      ));
+      if (cashboxIds.length !== 1 || !ctx.userId) {
+        throw new Error('VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Cash voucher must retain one cashbox and a trusted cancellation actor.');
+      }
+
+      const originalMovementId = `CF-VOUCHER-${voucherId}`;
+      const originalMovement = await cashFlowTbl.get(originalMovementId);
+      const expectedOriginalMovementType = authoritativeType === 'RECEIPT' ? 'دخل' : 'خرج';
+      if (
+        !originalMovement ||
+        originalMovement.id !== originalMovementId ||
+        originalMovement.transaction_id !== voucherId ||
+        originalMovement.tenantId !== expectedTenantId ||
+        originalMovement.branchId !== expectedBranchId ||
+        originalMovement.cashboxId !== cashboxIds[0] ||
+        originalMovement.type !== expectedOriginalMovementType ||
+        typeof originalMovement.amount !== 'number' ||
+        !amountsMatch(originalMovement.amount, authoritativeAmount)
+      ) {
+        throw new Error('VOUCHER_CASHFLOW_ORIGINAL_MISSING_OR_MISMATCHED: Original cash movement is missing or outside the voucher scope.');
+      }
+
+      const reversalId = `CF-VOUCHER-REVERSAL-${voucherId}`;
+      const reversalType = authoritativeType === 'RECEIPT' ? 'خرج' : 'دخل';
+      const reversalRecord = {
+        id: reversalId,
+        transaction_id: voucherId,
+        date: ctx.startedAt || new Date().toISOString(),
+        type: reversalType,
+        category: authoritativeType === 'RECEIPT' ? 'عكس سند قبض' : 'عكس سند صرف',
+        name: authoritativePartnerId,
+        amount: authoritativeAmount,
+        notes: input.reason || `عكس حركة السند ${voucherId}`,
+        tenantId: expectedTenantId,
+        branchId: expectedBranchId,
+        userId: ctx.userId,
+        cashboxId: cashboxIds[0]
+      };
+      const existingReversal = await cashFlowTbl.get(reversalId);
+      if (existingReversal) {
+        if (
+          existingReversal.transaction_id !== voucherId ||
+          existingReversal.tenantId !== expectedTenantId ||
+          existingReversal.branchId !== expectedBranchId ||
+          existingReversal.cashboxId !== cashboxIds[0] ||
+          existingReversal.type !== reversalType ||
+          typeof existingReversal.amount !== 'number' ||
+          !amountsMatch(existingReversal.amount, authoritativeAmount)
+        ) {
+          throw new Error('VOUCHER_CASHFLOW_REVERSAL_CONFLICT: Existing reversal does not match the cancelled voucher.');
+        }
+      } else {
+        cashFlowReversal = reversalRecord;
+      }
+    }
+
     const allFtsForVoucher = await ftTbl.where('Reference_ID').equals(voucherId).toArray();
     for (const ft of allFtsForVoucher) {
       const rawRefTable = typeof ft.Reference_Table === 'string' ? ft.Reference_Table.trim() : '';
@@ -637,6 +715,11 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
       throw new Error(
         'FINANCIAL_TRANSACTION_REVERSAL_VERIFICATION_FAILED: Compensating reversal record failed integrity, amount, reference, or identity postconditions.'
       );
+    }
+
+    // Preserve the original cash movement and append its deterministic compensating reversal atomically.
+    if (cashFlowReversal) {
+      await cashFlowTbl.put(cashFlowReversal);
     }
 
     // Delete voucher record if exists

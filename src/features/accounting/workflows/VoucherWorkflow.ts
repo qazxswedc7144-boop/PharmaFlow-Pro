@@ -58,7 +58,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
   public requiredPermissions = ['accounting.voucher.create', 'vouchers.create'];
   public tables = [
     'vouchers', 'invoices', 'suppliers', 'customers', 'financialTransactions',
-    'journalEntries', 'journalLines', 'accounts', 'auditLogs',
+    'journalEntries', 'journalLines', 'accounts', 'auditLogs', 'users', 'cashboxes', 'cashFlow',
     'idempotencyKeys', 'projectionEvents', 'voucherInvoiceLinks', 'syncQueue', 'outbox'
   ];
 
@@ -186,6 +186,32 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
     const prefix = isPayment ? 'PYMT' : 'RCPT';
     const id = generateTransactionUuid(prefix);
     const date = input.date || ctx.startedAt;
+    const paymentMethod = input.paymentMethod ?? 'CASH';
+    if (paymentMethod !== 'CASH' && paymentMethod !== 'TRANSFER') {
+      throw new Error('VOUCHER_PAYMENT_METHOD_INVALID: Payment method must be CASH or TRANSFER.');
+    }
+    const userId = typeof ctx.userId === 'string' ? ctx.userId.trim() : '';
+    if (!userId) {
+      throw new Error('VOUCHER_ACTOR_REQUIRED: A trusted workflow user is required to create a voucher.');
+    }
+
+    const usersTable = tx?.table?.('users');
+    const cashboxesTable = tx?.table?.('cashboxes');
+    const userRecord = usersTable ? await usersTable.get(userId) : undefined;
+    if (userRecord && (userRecord.tenantId !== ctx.tenantId || userRecord.branchId !== ctx.branchId)) {
+      throw new Error('VOUCHER_ACTOR_SCOPE_MISMATCH: Voucher actor does not match the trusted tenant and branch.');
+    }
+    const cashboxId = typeof userRecord?.cashboxId === 'string' ? userRecord.cashboxId.trim() : '';
+    if (cashboxId) {
+      const cashbox = cashboxesTable ? await cashboxesTable.get(cashboxId) : undefined;
+      if (!cashbox || cashbox.tenantId !== ctx.tenantId || cashbox.branchId !== ctx.branchId) {
+        throw new Error('VOUCHER_CASHBOX_SCOPE_MISMATCH: Assigned cashbox does not match the trusted tenant and branch.');
+      }
+    }
+    if (paymentMethod === 'CASH' && (!userRecord || !cashboxId || !cashboxesTable)) {
+      throw new Error('VOUCHER_CASHBOX_REQUIRED: Cash vouchers require an actor with a tenant- and branch-scoped cashbox.');
+    }
+
     const allocations = Object.entries(input.allocations || {})
       .map(([invoiceId, item]) => ({
         invoiceId,
@@ -195,7 +221,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
       .filter((allocation) => allocation.amount > 0)
       .sort((a, b) => a.invoiceId.localeCompare(b.invoiceId));
 
-    const voucherRecord: Voucher = {
+    const voucherRecord: Voucher & { cashboxId?: string } = {
       id,
       voucherId: id,
       type: input.type,
@@ -203,11 +229,53 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
       partnerId: input.partnerId,
       notes: input.notes,
       date,
+      paymentMethod,
+      userId,
+      cashboxId: cashboxId || undefined,
       tenantId: ctx.tenantId,
       branchId: ctx.branchId,
       Created_At: new Date().toISOString(),
       lastModified: new Date().toISOString(),
       syncStatus: 'NEW'
+    };
+
+    const recordCashFlow = async (): Promise<void> => {
+      if (paymentMethod !== 'CASH') return;
+      const cashFlowTable = tx?.table?.('cashFlow');
+      if (!cashFlowTable || !cashboxId) {
+        throw new Error('VOUCHER_CASHFLOW_TRANSACTION_REQUIRED: Cash movement must be written inside the voucher transaction.');
+      }
+      const movementId = `CF-VOUCHER-${id}`;
+      const movement = {
+        id: movementId,
+        transaction_id: id,
+        date,
+        type: isPayment ? 'خرج' : 'دخل',
+        category: isPayment ? 'سند صرف' : 'سند قبض',
+        name: input.partnerId,
+        amount: input.amount,
+        notes: input.notes || (isPayment ? `سند صرف #${id}` : `سند قبض #${id}`),
+        tenantId: ctx.tenantId,
+        branchId: ctx.branchId,
+        userId,
+        cashboxId
+      };
+      const existing = await cashFlowTable.get(movementId);
+      if (existing) {
+        if (
+          existing.transaction_id !== id ||
+          existing.tenantId !== ctx.tenantId ||
+          existing.branchId !== ctx.branchId ||
+          existing.userId !== userId ||
+          existing.cashboxId !== cashboxId ||
+          existing.type !== movement.type ||
+          existing.amount !== input.amount
+        ) {
+          throw new Error('VOUCHER_CASHFLOW_IDEMPOTENCY_CONFLICT: Existing cash movement does not match this voucher.');
+        }
+        return;
+      }
+      await cashFlowTable.put(movement);
     };
 
     if (isPayment) {
@@ -283,6 +351,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
       if ((globalThis as any).__FAIL_AT_STAGE__ === 'AFTER_JOURNAL') {
         throw new Error('SIMULATED_JOURNAL_POSTING_FAILURE');
       }
+      await recordCashFlow();
 
       // Stage 6: Projection Event
       await ProjectionEventBus.publish('SUPPLIER_PAYMENT_PROCESSED', id, {
@@ -299,7 +368,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
         supplier_id: input.partnerId,
         amount: input.amount,
         notes: input.notes,
-        paymentMethod: input.paymentMethod || 'CASH',
+        paymentMethod,
         tenantId: ctx.tenantId,
         branchId: ctx.branchId,
         created_at: new Date().toISOString(),
@@ -308,7 +377,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
 
       const result: VoucherWorkflowResult = {
         id, voucher: voucherRecord, document: doc,
-        paymentMethod: input.paymentMethod || 'CASH',
+        paymentMethod,
         allocations
       };
       await this.enqueueSync(result, ctx, tx);
@@ -384,6 +453,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
       if ((globalThis as any).__FAIL_AT_STAGE__ === 'AFTER_JOURNAL') {
         throw new Error('SIMULATED_JOURNAL_POSTING_FAILURE');
       }
+      await recordCashFlow();
 
       await ProjectionEventBus.publish('CUSTOMER_RECEIPT_PROCESSED', id, {
         customerId: input.partnerId,
@@ -399,7 +469,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
         customer_id: input.partnerId,
         amount: input.amount,
         notes: input.notes,
-        paymentMethod: input.paymentMethod || 'CASH',
+        paymentMethod,
         tenantId: ctx.tenantId,
         branchId: ctx.branchId,
         created_at: new Date().toISOString(),
@@ -408,7 +478,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
 
       const result: VoucherWorkflowResult = {
         id, voucher: voucherRecord, document: doc,
-        paymentMethod: input.paymentMethod || 'CASH',
+        paymentMethod,
         allocations
       };
       await this.enqueueSync(result, ctx, tx);
