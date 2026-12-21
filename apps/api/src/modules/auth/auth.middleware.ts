@@ -67,24 +67,63 @@ export function requirePermission(permission: string) {
       return res.status(403).json({ error: "TENANT_REQUIRED", message: "سياق المؤسسة مطلوب." });
     }
 
-    const branchId =
-      (typeof req.headers["x-branch-id"] === "string" ? req.headers["x-branch-id"] : undefined) ||
-      (typeof req.params?.branchId === "string" ? req.params.branchId : undefined) ||
-      (typeof req.query?.branchId === "string" ? req.query.branchId : undefined) ||
-      (typeof req.body?.branchId === "string" ? req.body.branchId : undefined) ||
-      req.user.branchId;
+    const rawBranchHeader = req.headers["x-branch-id"];
+    const branchHeaderEntries = Array.isArray(rawBranchHeader)
+      ? rawBranchHeader
+      : typeof rawBranchHeader === "string"
+        ? [rawBranchHeader]
+        : [];
+    const normalizedHeaderBranchIds: string[] = [];
+    let malformedBranchHeader = false;
 
+    for (const entry of branchHeaderEntries) {
+      if (!entry.includes(",") && entry.trim() === "") {
+        continue;
+      }
+
+      for (const part of entry.split(",")) {
+        const normalized = part.trim();
+        if (!normalized) {
+          malformedBranchHeader = true;
+          continue;
+        }
+        normalizedHeaderBranchIds.push(normalized);
+      }
+    }
+
+    const uniqueHeaderBranchIds = [...new Set(normalizedHeaderBranchIds)];
+    if (malformedBranchHeader || uniqueHeaderBranchIds.length > 1) {
+      return res.status(403).json({
+        error: "BRANCH_CONTEXT_MISMATCH",
+        errorCode: "BRANCH_ACCESS_DENIED"
+      });
+    }
+
+    const requestedBranchId = [
+      req.params?.branchId,
+      req.query?.branchId,
+      req.body?.branchId,
+      uniqueHeaderBranchIds[0]
+    ].find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim();
+
+    const targetBranchId = requestedBranchId || req.user.branchId;
+
+    // Keep the identity context bound to the branch claim in the authenticated JWT.
+    // A requested target branch is a separate evaluation scope, never a replacement identity.
     const userContext: UserIdentityContext = {
       userId: req.user.userId,
       username: req.user.username,
       tenantId,
-      branchId,
+      branchId: req.user.branchId,
       isActive: true
     };
 
     let authorized = false;
     try {
-      authorized = await AuthorizationService.can(userContext, permission, { tenantId, branchId });
+      authorized = await AuthorizationService.can(userContext, permission, {
+        tenantId,
+        branchId: targetBranchId
+      });
     } catch (error) {
       console.error("[V1 Auth] Authorization verification failed closed:", error);
     }
@@ -96,7 +135,7 @@ export function requirePermission(permission: string) {
         action: "FORBIDDEN_ATTEMPT" as any,
         entity: "PermissionGuard",
         entityId: permission,
-        after: JSON.stringify({ event: "FORBIDDEN_ATTEMPT", requiredPermission: permission, branchId }),
+        after: JSON.stringify({ event: "FORBIDDEN_ATTEMPT", requiredPermission: permission, branchId: targetBranchId }),
         ipAddress: req.ip
       }).catch((auditErr) => console.error("[V1 Auth] Audit Log Failed:", auditErr));
 

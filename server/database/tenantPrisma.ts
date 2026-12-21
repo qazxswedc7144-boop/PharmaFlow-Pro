@@ -204,8 +204,16 @@ export function getTenantScopedPrisma(explicitTenantId?: string) {
                   scopedWhere = { ...scopedWhere, tenantId: currentTenantId };
                 }
 
-                if (operation === "update" && params.data) {
-                   params.data = injectTenantIdToData(params.data, currentTenantId, modelNameLower);
+                if (operation === "update" || operation === "updateMany") {
+                  const scopedData = params.data
+                    ? injectTenantIdToData(params.data, currentTenantId, modelNameLower)
+                    : params.data;
+
+                  return originalMethod.apply(modelTarget, [{
+                    ...params,
+                    where: scopedWhere,
+                    ...(params.data ? { data: scopedData } : {})
+                  }, ...rest]);
                 }
 
                 return originalMethod.apply(modelTarget, [{ ...params, where: scopedWhere }, ...rest]);

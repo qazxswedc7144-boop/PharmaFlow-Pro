@@ -102,6 +102,7 @@ vi.mock('../database/prisma.js', () => {
     product: {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     branchTransfer: {
       findFirst: vi.fn(),
@@ -315,6 +316,36 @@ describe('Hardening: Tenant Isolation & Integrity Tests', () => {
           }),
         })
       );
+    });
+
+    it('NEGATIVE & POSITIVE: updateMany rejects tenant ownership overrides and injects the active tenant without mutating input', async () => {
+      const tenantScoped = getTenantScopedPrisma('tenant-A');
+      const forgedData = { tenantId: 'tenant-B', name: 'Attempted ownership transfer' };
+
+      await expect(
+        tenantScoped.product.updateMany({
+          where: { id: 'product-1' },
+          data: forgedData
+        } as any)
+      ).rejects.toThrow(/SECURITY_VIOLATION: Cannot override tenantId/);
+
+      expect((prisma as any).product.updateMany).not.toHaveBeenCalled();
+      expect(forgedData).toEqual({
+        tenantId: 'tenant-B',
+        name: 'Attempted ownership transfer'
+      });
+
+      const safeData = { name: 'Updated within tenant-A' };
+      await tenantScoped.product.updateMany({
+        where: { id: 'product-1' },
+        data: safeData
+      } as any);
+
+      expect((prisma as any).product.updateMany).toHaveBeenCalledWith({
+        where: { id: 'product-1', tenantId: 'tenant-A' },
+        data: { name: 'Updated within tenant-A', tenantId: 'tenant-A' }
+      });
+      expect(safeData).toEqual({ name: 'Updated within tenant-A' });
     });
 
     it('NEGATIVE: tenantPrisma injects tenantId filter on reads to prevent cross-tenant discovery', async () => {

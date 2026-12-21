@@ -28,74 +28,193 @@ export async function tenantContextMiddleware(
 ): Promise<void> {
   const scopedReq = req as TenantScopedRequest;
   
-  // 1. Extract tenantId from multiple possible sources
-  let extractedTenantId: string | null = null;
-  let extractedBranchId: string | null = null;
-  let extractedUserId: string | null = null;
-  let extractedUsername: string | null = null;
-  let extractedRole: string | null = null;
+  // Resolve identity only from authenticateToken's trusted request user or a verified JWT.
+  let verifiedUser: {
+    tenantId?: string | null;
+    userId?: string | null;
+    username?: string | null;
+    role?: string | null;
+    branchId?: string | null;
+  } | null = scopedReq.user || null;
 
-  // Check authenticated user object first (if authenticateToken has already run)
-  if (scopedReq.user) {
-    extractedTenantId = scopedReq.user.tenantId || null;
-    extractedUserId = scopedReq.user.userId || null;
-    extractedUsername = scopedReq.user.username || null;
-    extractedRole = scopedReq.user.role || null;
-  }
-
-  // Check request headers
-  const headerTenantId = req.headers["x-tenant-id"] || req.headers["tenant-id"];
-  if (typeof headerTenantId === "string" && headerTenantId.trim()) {
-    extractedTenantId = extractedTenantId || headerTenantId.trim();
-  }
-
-  const headerBranchId = req.headers["x-branch-id"] || req.headers["branch-id"];
-  if (typeof headerBranchId === "string" && headerBranchId.trim()) {
-    extractedBranchId = headerBranchId.trim();
-  }
-
-  // Check body for sync or post envelopes
-  if (req.body && typeof req.body === "object") {
-    if (typeof req.body.tenantId === "string" && req.body.tenantId.trim()) {
-      extractedTenantId = extractedTenantId || req.body.tenantId.trim();
-    }
-    if (typeof req.body.branchId === "string" && req.body.branchId.trim()) {
-      extractedBranchId = extractedBranchId || req.body.branchId.trim();
-    }
-  }
-
-  // Fallback: peek at Authorization header if not decoded yet
-  if (!extractedTenantId) {
+  if (!verifiedUser?.tenantId) {
     const authHeader = req.headers["authorization"];
-    const token = authHeader && authHeader.split(" ")[1];
-    if (token) {
-      if (isDevLocalTokenAllowed() && (token === "local-admin-token" || token.startsWith("local-"))) {
-        extractedTenantId = "local-tenant-01";
-        extractedUserId = "local-admin";
-        extractedUsername = "Administrator";
-        extractedRole = "ADMIN";
-      } else {
-        try {
-          const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
-          if (decoded) {
-            extractedTenantId = decoded.tenantId || null;
-            extractedUserId = decoded.userId || null;
-            extractedUsername = decoded.username || null;
-            extractedRole = decoded.role || null;
-          }
-        } catch {
-          // Token verification failure handled by auth middleware when required
-        }
+    const token = typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+
+    if (token && isDevLocalTokenAllowed() && (token === "local-admin-token" || token.startsWith("local-"))) {
+      verifiedUser = {
+        tenantId: "local-tenant-01",
+        userId: "local-admin",
+        username: "Administrator",
+        role: "ADMIN",
+        branchId: null
+      };
+    } else if (token) {
+      try {
+        verifiedUser = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as typeof verifiedUser;
+      } catch {
+        verifiedUser = null;
       }
     }
   }
 
-  // Fail closed: a tenant context must be present and verified against the database.
-  const finalTenantId = extractedTenantId;
-  if (!finalTenantId) {
+  const verifiedTenantId = typeof verifiedUser?.tenantId === "string"
+    ? verifiedUser.tenantId.trim()
+    : "";
+  const extractedUserId = typeof verifiedUser?.userId === "string" ? verifiedUser.userId.trim() : "";
+  const extractedUsername = typeof verifiedUser?.username === "string" ? verifiedUser.username.trim() : "";
+  const extractedRole = typeof verifiedUser?.role === "string" ? verifiedUser.role.trim().toUpperCase() : "";
+  const trustedBranchId = typeof verifiedUser?.branchId === "string" && verifiedUser.branchId.trim()
+    ? verifiedUser.branchId.trim()
+    : null;
+
+  const headerValues = (value: string | string[] | undefined): { values: string[]; malformed: boolean } => {
+    const entries = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+    const values: string[] = [];
+    let malformed = false;
+
+    for (const entry of entries) {
+      if (!entry.includes(",") && entry.trim() === "") {
+        continue;
+      }
+
+      for (const part of entry.split(",")) {
+        const normalized = part.trim();
+        if (!normalized) {
+          malformed = true;
+          continue;
+        }
+        values.push(normalized);
+      }
+    }
+
+    return { values, malformed };
+  };
+
+  const tenantHeaderResults = [
+    headerValues(req.headers["x-tenant-id"]),
+    headerValues(req.headers["tenant-id"])
+  ];
+
+  if (!verifiedTenantId) {
     res.status(503).json({ error: "TENANT_UNAVAILABLE" });
     return;
   }
+
+  if (tenantHeaderResults.some((result) => result.malformed)) {
+    res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
+    return;
+  }
+
+  const suppliedTenantIds = [
+    ...tenantHeaderResults.flatMap((result) => result.values),
+    ...(typeof req.body?.tenantId === "string" ? [req.body.tenantId.trim()].filter(Boolean) : [])
+  ];
+
+  if (suppliedTenantIds.some((tenantId) => tenantId !== verifiedTenantId)) {
+    res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
+    return;
+  }
+
+  const requestedHeaderBranchResults = [
+    headerValues(req.headers["x-branch-id"]),
+    headerValues(req.headers["branch-id"])
+  ];
+  const rejectBranchContext = () => {
+    res.status(403).json({
+      error: "BRANCH_CONTEXT_MISMATCH",
+      errorCode: "BRANCH_ACCESS_DENIED"
+    });
+  };
+
+  if (requestedHeaderBranchResults.some((result) => result.malformed)) {
+    rejectBranchContext();
+    return;
+  }
+
+  const requestedHeaderBranchIds = requestedHeaderBranchResults.flatMap((result) => result.values);
+  const requestedBodyBranchIds = typeof req.body?.branchId === "string"
+    ? [req.body.branchId.trim()].filter(Boolean)
+    : [];
+  const uniqueHeaderBranchIds = [...new Set(requestedHeaderBranchIds)];
+  const uniqueBodyBranchIds = [...new Set(requestedBodyBranchIds)];
+  const requestPath = (req.originalUrl || req.url || req.path || "").split("?")[0] || "";
+  const isSyncPushRequest = requestPath.endsWith("/api/v1/sync/push");
+
+  if (uniqueHeaderBranchIds.length > 1 || uniqueBodyBranchIds.length > 1) {
+    rejectBranchContext();
+    return;
+  }
+
+  const requestedHeaderBranchId = uniqueHeaderBranchIds[0];
+  const requestedBodyBranchId = uniqueBodyBranchIds[0];
+  const headerBodyConflict = Boolean(
+    requestedHeaderBranchId &&
+    requestedBodyBranchId &&
+    requestedHeaderBranchId !== requestedBodyBranchId
+  );
+
+  // Sync push carries a per-envelope target branch. Keep the request identity
+  // pinned to the JWT branch and let SyncProcessorService validate that target
+  // against tenant, device, and BranchUser ownership before each mutation.
+  const syncBodyBranchIsTarget = isSyncPushRequest &&
+    Boolean(requestedBodyBranchId) &&
+    requestedBodyBranchId !== trustedBranchId &&
+    (!requestedHeaderBranchId || requestedHeaderBranchId === trustedBranchId);
+
+  if (headerBodyConflict && !syncBodyBranchIsTarget) {
+    rejectBranchContext();
+    return;
+  }
+
+  let extractedBranchId = trustedBranchId;
+  const requestedBranchId = requestedHeaderBranchId || requestedBodyBranchId;
+  const organizationWideRoles = new Set(["OWNER", "TENANT_ADMIN", "ADMIN", "PLATFORM_OWNER"]);
+  const shouldDeferSyncTarget = syncBodyBranchIsTarget;
+
+  if (requestedHeaderBranchId && requestedHeaderBranchId !== trustedBranchId) {
+    if (!organizationWideRoles.has(extractedRole)) {
+      rejectBranchContext();
+      return;
+    }
+  }
+
+  if (
+    requestedBranchId &&
+    requestedBranchId !== trustedBranchId &&
+    !shouldDeferSyncTarget
+  ) {
+    if (!organizationWideRoles.has(extractedRole)) {
+      rejectBranchContext();
+      return;
+    }
+
+    try {
+      const targetBranch = await prisma.branch.findFirst({
+        where: {
+          id: requestedBranchId,
+          tenantId: verifiedTenantId,
+          isActive: true
+        },
+        select: { id: true }
+      });
+
+      if (!targetBranch) {
+        rejectBranchContext();
+        return;
+      }
+      extractedBranchId = requestedBranchId;
+    } catch {
+      res.status(503).json({ error: "BRANCH_CONTEXT_UNAVAILABLE" });
+      return;
+    }
+  }
+
+  const finalTenantId = verifiedTenantId;
+
+  // Fail closed: the verified tenant context must be present and checked against the database.
 
   let tenantRecord: any;
   try {
@@ -145,7 +264,7 @@ export async function tenantContextMiddleware(
   const context: TenantContext = {
     tenantId: safeTenantId,
     tenantName,
-    branchId: extractedBranchId,
+    branchId: extractedBranchId || undefined,
     userId: extractedUserId,
     username: extractedUsername,
     role: extractedRole,
