@@ -21,11 +21,27 @@ vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
   // validate every value, then use the authenticated session as the authority.
   const tenantHeaderValues = (headers.get('X-Tenant-ID') || '').split(',').map(value => value.trim()).filter(Boolean);
   const branchHeaderValues = (headers.get('X-Branch-ID') || '').split(',').map(value => value.trim()).filter(Boolean);
-  const tenantId = tenantHeaderValues[0] || session.tenantId || '';
-  const branchId = branchHeaderValues[0] || session.branchId || '';
+  const trustedTenantId = session.tenantId || '';
+  const branchId = session.branchId || session.user?.branchId || session.user?.branch_id || '';
 
   if (pathname === '/api/accounting/periods') {
-    const scopedTenant = tenantId || 'anonymous';
+    const body = init?.body && typeof init.body === 'string'
+      ? (() => { try { return JSON.parse(init.body); } catch { return {}; } })()
+      : {};
+    const bodyTenantId = typeof body?.tenantId === 'string' ? body.tenantId.trim() : '';
+    if (
+      !session.isAuthenticated ||
+      !session.token ||
+      !trustedTenantId ||
+      tenantHeaderValues.some(value => value !== trustedTenantId) ||
+      (bodyTenantId && bodyTenantId !== trustedTenantId)
+    ) {
+      return new Response(JSON.stringify({ success: false, error: 'TENANT_CONTEXT_MISMATCH' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    const scopedTenant = trustedTenantId;
     const periodId = `phase-c-open-period-${scopedTenant.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     return new Response(JSON.stringify({
       success: true,

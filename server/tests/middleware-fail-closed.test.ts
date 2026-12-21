@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   tenantFindUnique: vi.fn(),
+  branchFindFirst: vi.fn(),
   isConnected: vi.fn(),
   checkSubscriptionLimit: vi.fn(),
   runWithTenantContext: vi.fn((_context: unknown, callback: () => void) => callback())
@@ -10,7 +11,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: mocks.isConnected,
-    tenant: { findUnique: mocks.tenantFindUnique }
+    tenant: { findUnique: mocks.tenantFindUnique },
+    branch: { findFirst: mocks.branchFindFirst }
   }
 }));
 
@@ -22,6 +24,8 @@ vi.mock("../modules/saas/saas.service.js", () => ({
   SaasService: { checkSubscriptionLimit: mocks.checkSubscriptionLimit }
 }));
 
+import jwt from "jsonwebtoken";
+import { getJwtSecret } from "../security/jwtSecrets.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { subscriptionGuard } from "../middleware/subscription.middleware.js";
 
@@ -36,6 +40,137 @@ describe("P0 middleware fail-closed behavior", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.isConnected.mockReturnValue(true);
+  });
+
+  const makeToken = (claims: Record<string, unknown>) =>
+    jwt.sign(claims, getJwtSecret(), { algorithm: "HS256" });
+
+  const makeTenantAvailable = () => {
+    mocks.tenantFindUnique.mockResolvedValue({
+      id: "tenant-A",
+      name: "Tenant A",
+      isActive: true,
+      subscriptions: []
+    });
+  };
+
+  it("rejects x-tenant-id without a verified JWT or authenticated request user", async () => {
+    const req: any = { headers: { "x-tenant-id": "tenant-A" }, body: {} };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith({ error: "TENANT_UNAVAILABLE" });
+    expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("rejects a Tenant A JWT when x-tenant-id or body.tenantId attempts Tenant B", async () => {
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+
+    for (const req of [
+      { headers: { authorization: `Bearer ${token}`, "x-tenant-id": "tenant-B" }, body: {} },
+      { headers: { authorization: `Bearer ${token}` }, body: { tenantId: "tenant-B" } }
+    ]) {
+      const res = makeResponse();
+      const next = vi.fn();
+      await tenantContextMiddleware(req as any, res, next);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ error: "TENANT_CONTEXT_MISMATCH" });
+      expect(next).not.toHaveBeenCalled();
+    }
+    expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("accepts a matching tenant header and preserves the JWT branch context", async () => {
+    makeTenantAvailable();
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-tenant-id": "tenant-A" },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-1", userId: "user-A", role: "CASHIER" });
+    expect(mocks.runWithTenantContext).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "tenant-A", branchId: "branch-1" }),
+      expect.any(Function)
+    );
+  });
+
+  it("prevents a branch-scoped CASHIER from replacing the trusted branch through x-branch-id or body.branchId", async () => {
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const requests = [
+      {
+        headers: { authorization: `Bearer ${token}`, "x-branch-id": "branch-2" },
+        body: {}
+      },
+      {
+        headers: { authorization: "Bearer " + token },
+        body: { branchId: "branch-2" }
+      }
+    ];
+
+    for (const req of requests) {
+      const res = makeResponse();
+      const next = vi.fn();
+      await tenantContextMiddleware(req as any, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({
+        error: "BRANCH_CONTEXT_MISMATCH",
+        errorCode: "BRANCH_ACCESS_DENIED"
+      });
+      expect(next).not.toHaveBeenCalled();
+    }
+    expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("keeps JWT branch context fixed for sync push and defers the envelope target to SyncProcessorService", async () => {
+    makeTenantAvailable();
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const req: any = {
+      method: "POST",
+      originalUrl: "/api/v1/sync/push",
+      headers: { authorization: `Bearer ${token}` },
+      body: { branchId: "branch-2" }
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-1" });
+    expect(mocks.branchFindFirst).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("allows an organization-wide ADMIN without a fixed JWT branch to select an active branch in the same tenant", async () => {
+    makeTenantAvailable();
+    mocks.branchFindFirst.mockResolvedValue({ id: "branch-2" });
+    const token = makeToken({ userId: "admin-A", username: "admin", role: "ADMIN", tenantId: "tenant-A", branchId: null });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-branch-id": "branch-2" },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(mocks.branchFindFirst).toHaveBeenCalledWith({
+      where: { id: "branch-2", tenantId: "tenant-A", isActive: true },
+      select: { id: true }
+    });
+    expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-2" });
+    expect(next).toHaveBeenCalledOnce();
   });
 
   it("returns 503 and never calls next when the tenant database lookup fails", async () => {
