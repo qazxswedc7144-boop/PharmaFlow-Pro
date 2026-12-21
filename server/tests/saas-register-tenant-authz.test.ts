@@ -5,6 +5,9 @@ import { getJwtSecret } from "../security/jwtSecrets.js";
 
 const mocks = vi.hoisted(() => ({
   tenantFindUnique: vi.fn(),
+  sessionFindUnique: vi.fn(),
+  userFindUnique: vi.fn(),
+  tenantUserFindUnique: vi.fn(),
   isPlatformOwner: vi.fn(),
   registerTenantWorkflow: vi.fn(),
   bcryptHash: vi.fn(),
@@ -16,6 +19,9 @@ vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: vi.fn(() => true),
     tenant: { findUnique: mocks.tenantFindUnique },
+    session: { findUnique: mocks.sessionFindUnique },
+    user: { findUnique: mocks.userFindUnique },
+    tenantUser: { findUnique: mocks.tenantUserFindUnique },
   },
 }));
 
@@ -102,7 +108,7 @@ describe("SaaS tenant registration authorization through buildApp()", () => {
 
   function createToken(role: string): string {
     const userId = role === "PLATFORM_OWNER" ? "platform-owner-user" : `user-${role.toLowerCase()}`;
-    return jwt.sign(
+    const token = jwt.sign(
       {
         userId,
         username: "pipeline-test-user",
@@ -113,6 +119,15 @@ describe("SaaS tenant registration authorization through buildApp()", () => {
       getJwtSecret(),
       { algorithm: "HS256", expiresIn: "5m" },
     );
+    mocks.sessionFindUnique.mockResolvedValue({ userId, expiresAt: new Date(Date.now() + 5 * 60 * 1000) });
+    mocks.userFindUnique.mockResolvedValue({ id: userId, isActive: true });
+    mocks.tenantUserFindUnique.mockResolvedValue({
+      userId,
+      tenantId: "tenant-pipeline-test",
+      isActive: true,
+      tenant: { isActive: true },
+    });
+    return token;
   }
 
   async function postRegistration(token?: string): Promise<Response> {

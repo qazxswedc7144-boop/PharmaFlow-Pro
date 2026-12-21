@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { definePostgresHttpSuite, request } from "./helpers/postgres-http.integration.helpers.js";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../security/jwtSecrets.js";
+import { prisma } from "../database/prisma.js";
 
 definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Posting", (getContext) => {
   it("prevents tenant A from reading tenant B invoice through the authenticated HTTP API", async () => {
@@ -1112,10 +1113,18 @@ it("scopes invoice list, count, and detail to the authenticated branch despite a
       role: "ADMIN",
       tenantId: ctx.tenantAId
     }, getJwtSecret(), { algorithm: "HS256", expiresIn: "5m" });
+    const payload = jwt.decode(tokenWithoutBranch) as jwt.JwtPayload;
+    await prisma.session.create({
+      data: { userId: ctx.userAId, token: tokenWithoutBranch, expiresAt: new Date(payload.exp! * 1000) }
+    });
 
-    const listed = await request(ctx, "/api/invoices", { token: tokenWithoutBranch });
-    expect(listed.status).toBe(403);
-    expect(listed.body.error).toBe("BRANCH_PERMISSION_CONTEXT_INVALID");
+    try {
+      const listed = await request(ctx, "/api/invoices", { token: tokenWithoutBranch });
+      expect(listed.status).toBe(403);
+      expect(listed.body.error).toBe("BRANCH_PERMISSION_CONTEXT_INVALID");
+    } finally {
+      await prisma.session.deleteMany({ where: { token: tokenWithoutBranch } });
+    }
   });
 
   it("fails closed when the authenticated user no longer has active-branch membership", async () => {
