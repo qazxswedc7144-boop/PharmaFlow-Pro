@@ -432,7 +432,13 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
           .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
           .map((value) => value.trim())
       ));
-      if (cashboxIds.length !== 1 || !ctx.userId) {
+      const originalUserIds = Array.from(new Set(
+        persistedRecords
+          .map(({ record }) => record.userId)
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          .map((value) => value.trim())
+      ));
+      if (cashboxIds.length !== 1 || originalUserIds.length !== 1 || !ctx.userId) {
         throw new Error('VOUCHER_CASHFLOW_REVERSAL_SCOPE_MISSING: Cash voucher must retain one cashbox and a trusted cancellation actor.');
       }
 
@@ -446,6 +452,9 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
         originalMovement.tenantId !== expectedTenantId ||
         originalMovement.branchId !== expectedBranchId ||
         originalMovement.cashboxId !== cashboxIds[0] ||
+        originalMovement.userId !== originalUserIds[0] ||
+        originalMovement.name !== authoritativePartnerId ||
+        originalMovement.category !== (authoritativeType === 'RECEIPT' ? 'سند قبض' : 'سند صرف') ||
         originalMovement.type !== expectedOriginalMovementType ||
         typeof originalMovement.amount !== 'number' ||
         !amountsMatch(originalMovement.amount, authoritativeAmount)
@@ -476,6 +485,8 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
           existingReversal.tenantId !== expectedTenantId ||
           existingReversal.branchId !== expectedBranchId ||
           existingReversal.cashboxId !== cashboxIds[0] ||
+          existingReversal.name !== authoritativePartnerId ||
+          existingReversal.category !== (authoritativeType === 'RECEIPT' ? 'عكس سند قبض' : 'عكس سند صرف') ||
           existingReversal.type !== reversalType ||
           typeof existingReversal.amount !== 'number' ||
           !amountsMatch(existingReversal.amount, authoritativeAmount)

@@ -35,7 +35,7 @@ vi.mock('@/services/system/ProjectionEventBus', () => ({
   ProjectionEventBus: { publish: mocks.publish }
 }));
 vi.mock('@/utils/uuid', () => ({
-  generateTransactionUuid: (prefix: string) => \`\${prefix}-cashflow-test\`
+  generateTransactionUuid: (prefix: string) => `${prefix}-cashflow-test`
 }));
 vi.mock('@/database/repositories/AccountingRepository', () => ({
   AccountingRepository: { addEntry: mocks.addEntry, deleteEntry: mocks.deleteEntry }
@@ -225,8 +225,8 @@ describe('Voucher cash-flow projection', () => {
       paymentMethod: 'CASH'
     }, workflowContext('idem-cash-receipt'), tx as any);
 
-    expect(movements.rows.get(\`CF-VOUCHER-\${voucherId}\`)).toMatchObject({
-      id: \`CF-VOUCHER-\${voucherId}\`,
+    expect(movements.rows.get(`CF-VOUCHER-${voucherId}`)).toMatchObject({
+      id: `CF-VOUCHER-${voucherId}`,
       transaction_id: voucherId,
       type: 'دخل',
       category: 'سند قبض',
@@ -236,6 +236,9 @@ describe('Voucher cash-flow projection', () => {
       userId: actorId,
       cashboxId
     });
+    expect((tx as any).vouchers.put).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: 'CASH', userId: actorId, cashboxId
+    }));
     expect(movements.put).toHaveBeenCalledTimes(1);
   });
 
@@ -249,6 +252,9 @@ describe('Voucher cash-flow projection', () => {
       paymentMethod: 'TRANSFER'
     }, workflowContext('idem-bank-transfer'), tx as any);
 
+    expect((tx as any).vouchers.put).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: 'TRANSFER', userId: actorId, cashboxId
+    }));
     expect(movements.put).not.toHaveBeenCalled();
   });
 
@@ -259,12 +265,13 @@ describe('Voucher cash-flow projection', () => {
       partnerId: 'عميل نقدي',
       amount: 125,
       paymentMethod: 'CASH',
+      userId: actorId,
       cashboxId,
       tenantId,
       branchId
     };
     const originalMovement = {
-      id: \`CF-VOUCHER-\${voucher.id}\`,
+      id: `CF-VOUCHER-${voucher.id}`,
       transaction_id: voucher.id,
       type: 'دخل',
       category: 'سند قبض',
@@ -286,7 +293,7 @@ describe('Voucher cash-flow projection', () => {
     }, workflowContext('idem-cancel-cashflow'), tx as any);
 
     expect(movements.rows.has(originalMovement.id)).toBe(true);
-    expect(movements.rows.get(\`CF-VOUCHER-REVERSAL-\${voucher.id}\`)).toMatchObject({
+    expect(movements.rows.get(`CF-VOUCHER-REVERSAL-${voucher.id}`)).toMatchObject({
       transaction_id: voucher.id,
       type: 'خرج',
       category: 'عكس سند قبض',

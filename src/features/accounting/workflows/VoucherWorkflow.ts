@@ -269,6 +269,8 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
           existing.userId !== userId ||
           existing.cashboxId !== cashboxId ||
           existing.type !== movement.type ||
+          existing.category !== movement.category ||
+          existing.name !== movement.name ||
           existing.amount !== input.amount
         ) {
           throw new Error('VOUCHER_CASHFLOW_IDEMPOTENCY_CONFLICT: Existing cash movement does not match this voucher.');
