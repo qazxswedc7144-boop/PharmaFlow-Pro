@@ -77,6 +77,10 @@ export function requirePermission(permission: string) {
     let malformedBranchHeader = false;
 
     for (const entry of branchHeaderEntries) {
+      if (!entry.includes(",") && entry.trim() === "") {
+        continue;
+      }
+
       for (const part of entry.split(",")) {
         const normalized = part.trim();
         if (!normalized) {

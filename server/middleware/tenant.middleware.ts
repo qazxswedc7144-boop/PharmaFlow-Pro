@@ -76,6 +76,10 @@ export async function tenantContextMiddleware(
     let malformed = false;
 
     for (const entry of entries) {
+      if (!entry.includes(",") && entry.trim() === "") {
+        continue;
+      }
+
       for (const part of entry.split(",")) {
         const normalized = part.trim();
         if (!normalized) {

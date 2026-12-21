@@ -166,7 +166,7 @@ describe("V1 authorization delegates to persisted AuthorizationService", () => {
     expect(next).toHaveBeenCalledOnce();
   });
 
-  it.each(["branch-1, branch-2", "branch-1, ", ", branch-1"])(
+  it.each(["branch-1, branch-2", "branch-1, ", ", branch-1", ",", "branch-1,,branch-1"])(
     "rejects conflicting or malformed branch header %s before authorization",
     async (headerValue) => {
       mocks.can.mockResolvedValue(true);

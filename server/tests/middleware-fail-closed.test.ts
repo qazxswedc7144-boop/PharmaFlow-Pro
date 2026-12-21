@@ -105,6 +105,27 @@ describe("P0 middleware fail-closed behavior", () => {
     );
   });
 
+  it("treats whitespace-only tenant and branch headers without commas as absent", async () => {
+    makeTenantAvailable();
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const req: any = {
+      headers: {
+        authorization: `Bearer ${token}`,
+        "x-tenant-id": "   ",
+        "x-branch-id": "  "
+      },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-1" });
+    expect(next).toHaveBeenCalledOnce();
+  });
+
   it("accepts duplicate x-tenant-id values when every value matches the verified tenant", async () => {
     makeTenantAvailable();
     const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
@@ -138,7 +159,7 @@ describe("P0 middleware fail-closed behavior", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it.each(["tenant-A, ", ", tenant-A"])("rejects malformed x-tenant-id value %s", async (headerValue) => {
+  it.each(["tenant-A, ", ", tenant-A", ",", "tenant-A,,tenant-A"])("rejects malformed x-tenant-id value %s", async (headerValue) => {
     const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
     const req: any = {
       headers: { authorization: `Bearer ${token}`, "x-tenant-id": headerValue },
@@ -223,7 +244,7 @@ describe("P0 middleware fail-closed behavior", () => {
     expect(mocks.branchFindFirst).not.toHaveBeenCalled();
   });
 
-  it.each(["branch-1, ", ", branch-1"])("rejects malformed x-branch-id value %s", async (headerValue) => {
+  it.each(["branch-1, ", ", branch-1", ",", "branch-1,,branch-1"])("rejects malformed x-branch-id value %s", async (headerValue) => {
     const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
     const req: any = {
       headers: { authorization: `Bearer ${token}`, "x-branch-id": headerValue },
