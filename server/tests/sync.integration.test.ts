@@ -513,18 +513,31 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Sync", (getContext) => {
       jti: randomUUID()
     }, getJwtSecret(), { algorithm: "HS256", expiresIn: "4h" });
 
-    const response = await request(ctx, "/api/v1/sync/push", {
-      method: "POST",
-      token: tenantAdminToken,
-      body: {
-        deviceId,
-        branchId: unassignedBranch.id,
-        schemaVersion: 1,
-        mutations: []
+    const tokenPayload = jwt.decode(tenantAdminToken) as import("jsonwebtoken").JwtPayload;
+    await prisma.session.create({
+      data: {
+        userId: ctx.userAId,
+        token: tenantAdminToken,
+        expiresAt: new Date(tokenPayload.exp! * 1000)
       }
     });
-    expect(response.status).toBe(403);
-    expect(response.body.errorCode).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+
+    try {
+      const response = await request(ctx, "/api/v1/sync/push", {
+        method: "POST",
+        token: tenantAdminToken,
+        body: {
+          deviceId,
+          branchId: unassignedBranch.id,
+          schemaVersion: 1,
+          mutations: []
+        }
+      });
+      expect(response.status).toBe(403);
+      expect(response.body.errorCode).toBe("BRANCH_MEMBERSHIP_REQUIRED");
+    } finally {
+      await prisma.session.deleteMany({ where: { token: tenantAdminToken } });
+    }
   });
 
   it("rejects an unknown DEVICE operation with UNKNOWN_SYNC_OPERATION", async () => {

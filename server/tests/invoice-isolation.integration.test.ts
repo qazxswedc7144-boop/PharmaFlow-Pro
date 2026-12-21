@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { definePostgresHttpSuite, request } from "./helpers/postgres-http.integration.helpers.js";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../security/jwtSecrets.js";
+import { prisma } from "../database/prisma.js";
 
 definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Posting", (getContext) => {
   it("prevents tenant A from reading tenant B invoice through the authenticated HTTP API", async () => {

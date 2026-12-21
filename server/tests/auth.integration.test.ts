@@ -1001,7 +1001,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Authentication", (getContext) 
       await prisma.user.update({ where: { id: ctx.userAId }, data: { isActive: false } });
       for (const path of ["/api/auth/branch-context", "/api/auth/branches"]) {
         const response = await request(ctx, path, { token: ctx.tokenA });
-        expect(response.status, path + ": " + JSON.stringify(response.body)).toBe(403);
+        expect(response.status, path + ": " + JSON.stringify(response.body)).toBe(401);
         expect(response.body.error).toBe("ACCOUNT_DISABLED");
       }
 
