@@ -1,12 +1,12 @@
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import React, { useState, useMemo, useEffect } from 'react';
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
 import { generateEntityUuid } from '@/utils/uuid';
 import { voucherService } from '@features/accounting/services/voucherService';
 import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
-import { Receipt, Payment, Supplier } from '@/types';
+import { Supplier, Voucher } from '@/types';
 import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
@@ -25,12 +25,22 @@ const formatVoucherDate = (value?: string) => {
   return match ? `${match[1]}/${match[2]}/${match[3]}` : raw.replace(/-/g, '/');
 };
 
+const findVoucherPartner = (voucher: Voucher, customers: Supplier[], suppliers: Supplier[]) => {
+  const partners = voucher.type === 'RECEIPT' ? customers : suppliers;
+  return partners.find(partner => matchesPartnerId(partner as any, voucher.partnerId));
+};
+
+const getTimestamp = (value?: string) => {
+  const timestamp = value ? new Date(value).getTime() : 0;
+  return Number.isFinite(timestamp) ? timestamp : 0;
+};
+
 const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType = 'RECEIPT' }) => {
   const { version, refreshGlobal, addToast, currency } = useUI();
   const can = useUiPermissionCheck();
   const [vType, setVType] = useState<'RECEIPT' | 'PAYMENT'>(initialType);
   const [searchTerm, setSearchTerm] = useState('');
-  const [history, setHistory] = useState<(Receipt | Payment)[]>([]);
+  const [history, setHistory] = useState<Voucher[]>([]);
   const [customers, setCustomers] = useState<Supplier[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(false);
@@ -58,23 +68,39 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
   useEffect(() => {
     const fetchData = async () => {
-      // Use hardened getters instead of direct table access
-      const [custs, supps, rcpts, pymnts] = await Promise.all([
-        db.getCustomers(),
-        db.getSuppliers(),
-        db.getReceipts(),
-        db.getPayments()
-      ]);
+      try {
+        const session = getCurrentUserSession();
+        if (!session.tenantId) {
+          throw new Error('FAIL_CLOSED: Voucher archive requires an active tenant session.');
+        }
 
-      setCustomers(custs);
-      setSuppliers(supps);
-      setHistory([
-        ...rcpts.map(r => ({ ...r, type: 'RECEIPT' as const })),
-        ...pymnts.map(p => ({ ...p, type: 'PAYMENT' as const }))
-      ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
+        const [custs, supps, vouchers] = await Promise.all([
+          db.getCustomers(),
+          db.getSuppliers(),
+          db.vouchers.toArray()
+        ]);
+
+        setCustomers(custs);
+        setSuppliers(supps);
+        setHistory(vouchers
+          .filter((voucher: Voucher) =>
+            voucher.tenantId === session.tenantId &&
+            (!session.branchId || voucher.branchId === session.branchId) &&
+            (voucher.type === 'RECEIPT' || voucher.type === 'PAYMENT')
+          )
+          .sort((a: Voucher, b: Voucher) => {
+            const dateDifference = getTimestamp(b.date) - getTimestamp(a.date);
+            if (dateDifference !== 0) return dateDifference;
+            return getTimestamp((b as any).Created_At || (b as any).created_at) -
+              getTimestamp((a as any).Created_At || (a as any).created_at);
+          }));
+      } catch (error) {
+        console.error('[VouchersModule] Failed to load voucher archive:', error);
+        addToast('تعذر تحميل أرشيف السندات بأمان', 'error');
+      }
     };
-    fetchData();
-  }, [version]);
+    void fetchData();
+  }, [version, addToast]);
 
   const resetForm = () => {
     const today = getToday();
@@ -140,16 +166,29 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
     }
   };
 
-  const handleDelete = async (id: string, type: 'RECEIPT' | 'PAYMENT', partnerId: string, amount: number) => {
+  const handleDelete = async (voucher: Voucher) => {
+    if (voucher.type !== 'RECEIPT' && voucher.type !== 'PAYMENT') {
+      addToast('نوع السند غير صالح للإلغاء', 'error');
+      return;
+    }
+    const partner = findVoucherPartner(voucher, customers, suppliers);
+    const partnerId = [partner?.id, partner?.Customer_ID, partner?.Supplier_ID].find(
+      candidate => typeof candidate === 'string' && candidate === voucher.partnerId &&
+        matchesPartnerId(partner as any, candidate)
+    ) || voucher.partnerId || '';
+    if (!partnerId || typeof voucher.amount !== 'number' || !Number.isFinite(voucher.amount) || voucher.amount <= 0) {
+      addToast('بيانات الشريك أو مبلغ السند غير صالحة للإلغاء', 'error');
+      return;
+    }
     if (!window.confirm('هل أنت متأكد من حذف (إلغاء) هذا السند؟ سيتم عكس جميع القيود المحاسبية وتحديث الأرصدة.')) return;
     
     setLoading(true);
     try {
       await voucherService.cancelVoucher({
-        id,
-        type,
+        id: voucher.id,
+        type: voucher.type,
         partnerId,
-        amount,
+        amount: voucher.amount,
         reason: 'إلغاء مستخدم'
       });
       addToast('تم إلغاء السند وعكس القيود بنجاح', 'success');
@@ -163,14 +202,13 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
 
   const filteredHistory = useMemo(() => {
     if (!searchTerm.trim()) return history;
-    return history.filter(h => {
-      const isReceipt = 'customer_id' in h;
-      const partnerId = isReceipt ? (h as Receipt).customer_id : (h as Payment).supplier_id;
-      const partnerList = isReceipt ? customers : suppliers;
-      const partner = partnerList.find(p => matchesPartnerId(p as any, partnerId));
+    const normalizedSearch = normalizePartnerSearchValue(searchTerm);
+    return history.filter(voucher => {
+      const partner = findVoucherPartner(voucher, customers, suppliers);
       return matchesPartnerSearch(partner as any, searchTerm) ||
-        normalizePartnerSearchValue(h.notes).includes(normalizePartnerSearchValue(searchTerm)) ||
-        h.amount.toString().includes(searchTerm.trim());
+        normalizePartnerSearchValue(voucher.partnerId).includes(normalizedSearch) ||
+        normalizePartnerSearchValue(voucher.notes).includes(normalizedSearch) ||
+        String(voucher.amount ?? '').includes(searchTerm.trim());
     });
   }, [history, searchTerm, customers, suppliers]);
 
@@ -246,8 +284,8 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
           </div>
           <div className="space-y-3 overflow-y-auto custom-scrollbar pr-2 flex-1 pb-4">
             {filteredHistory.map(h => {
-              const isReceipt = 'customer_id' in h;
-              const partner = isReceipt ? customers.find(c => c.id === (h as Receipt).customer_id) : suppliers.find(s => s.id === (h as Payment).supplier_id);
+              const isReceipt = h.type === 'RECEIPT';
+              const partner = findVoucherPartner(h, customers, suppliers);
               return (
                 <div key={h.id} className="flex items-center gap-3 p-4 bg-white border border-slate-100 rounded-2xl shadow-sm hover:shadow-md hover:border-slate-200 transition-all group">
                   <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${isReceipt ? 'bg-emerald-50 text-emerald-600' : 'bg-red-50 text-red-500'}`}>
@@ -261,14 +299,13 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <p dir="ltr" className={`text-base font-black ${isReceipt ? 'text-emerald-600' : 'text-red-500'}`}>{isReceipt ? '+' : '-'}{h.amount.toLocaleString()} <span className="text-[9px] font-bold opacity-50">{currency}</span></p>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <p dir="ltr" className={`text-base font-black ${isReceipt ? 'text-emerald-600' : 'text-red-500'}`}>{isReceipt ? '+' : '-'}{Number(h.amount || 0).toLocaleString()} <span className="text-[9px] font-bold opacity-50">{currency}</span></p>
+                    <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                       {can('accounting.voucher.delete') && (
                       <button 
                         onClick={(e) => { 
                           e.stopPropagation(); 
-                          const pId = isReceipt ? (h as Receipt).customer_id : (h as Payment).supplier_id;
-                          handleDelete(h.id, isReceipt ? 'RECEIPT' : 'PAYMENT', pId, h.amount); 
+                          handleDelete(h); 
                         }} 
                         className="p-2 text-rose-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
                         title="حذف / إلغاء"
