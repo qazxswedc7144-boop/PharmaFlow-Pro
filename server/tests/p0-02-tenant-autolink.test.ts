@@ -40,13 +40,17 @@ describe.skipIf(!enabled)("P0-02 tenant Auto-Link removal and admin reassignment
   let tokenOrdinary = "";
   let fixtureUserIds: string[] = [];
 
-  function tokenFor(userId: string, role: string): string {
-    // authenticateToken currently requires a tenantId claim even for PLATFORM_OWNER.
-    return jwt.sign(
+  async function tokenFor(userId: string, role: string): Promise<string> {
+    const token = jwt.sign(
       { userId, username: role.toLowerCase(), role, tenantId, branchId },
       getJwtSecret(),
       { expiresIn: "1h", algorithm: "HS256" }
     );
+    const payload = jwt.decode(token) as jwt.JwtPayload;
+    await prisma.session.create({
+      data: { userId, token, expiresAt: new Date(payload.exp! * 1000) }
+    });
+    return token;
   }
 
   async function post(path: string, body: unknown, token?: string): Promise<{ status: number; body: any }> {
@@ -93,8 +97,14 @@ describe.skipIf(!enabled)("P0-02 tenant Auto-Link removal and admin reassignment
       data: { tenantId, branchId, userId: validUserId, isDefault: true }
     });
 
-    tokenOwner = tokenFor(platformOwnerId, "PLATFORM_OWNER");
-    tokenOrdinary = tokenFor(ordinaryUserId, "ADMIN");
+    await prisma.tenantUser.createMany({
+      data: [
+        { tenantId, userId: platformOwnerId, role: "TENANT_ADMIN" },
+        { tenantId, userId: ordinaryUserId, role: "ADMIN" }
+      ]
+    });
+    tokenOwner = await tokenFor(platformOwnerId, "PLATFORM_OWNER");
+    tokenOrdinary = await tokenFor(ordinaryUserId, "ADMIN");
 
     const app = express();
     app.use(express.json());

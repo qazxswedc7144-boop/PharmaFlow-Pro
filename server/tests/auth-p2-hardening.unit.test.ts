@@ -182,7 +182,7 @@ describe("P2 authentication hardening", () => {
 
   it.each(["local-admin-token", "local-anything-token"])(
     "rejects local bypass bearer tokens in production (%s)",
-    (token) => {
+    async (token) => {
       vi.stubEnv("NODE_ENV", "production");
       vi.stubEnv("VERCEL_ENV", "production");
       const req: any = {
@@ -191,7 +191,7 @@ describe("P2 authentication hardening", () => {
       const res = makeResponse();
       const next = vi.fn();
 
-      authenticateToken(req, res, next);
+      await authenticateToken(req, res, next);
 
       expect(res.status).toHaveBeenCalledWith(403);
       expect(next).not.toHaveBeenCalled();

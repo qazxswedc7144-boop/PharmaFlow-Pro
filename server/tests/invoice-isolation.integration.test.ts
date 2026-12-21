@@ -1112,10 +1112,18 @@ it("scopes invoice list, count, and detail to the authenticated branch despite a
       role: "ADMIN",
       tenantId: ctx.tenantAId
     }, getJwtSecret(), { algorithm: "HS256", expiresIn: "5m" });
+    const payload = jwt.decode(tokenWithoutBranch) as jwt.JwtPayload;
+    await prisma.session.create({
+      data: { userId: ctx.userAId, token: tokenWithoutBranch, expiresAt: new Date(payload.exp! * 1000) }
+    });
 
-    const listed = await request(ctx, "/api/invoices", { token: tokenWithoutBranch });
-    expect(listed.status).toBe(403);
-    expect(listed.body.error).toBe("BRANCH_PERMISSION_CONTEXT_INVALID");
+    try {
+      const listed = await request(ctx, "/api/invoices", { token: tokenWithoutBranch });
+      expect(listed.status).toBe(403);
+      expect(listed.body.error).toBe("BRANCH_PERMISSION_CONTEXT_INVALID");
+    } finally {
+      await prisma.session.deleteMany({ where: { token: tokenWithoutBranch } });
+    }
   });
 
   it("fails closed when the authenticated user no longer has active-branch membership", async () => {

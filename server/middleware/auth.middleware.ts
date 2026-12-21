@@ -2,6 +2,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { Role } from "@prisma/client";
+import { prisma } from "../database/prisma.js";
 import { getJwtSecret, isProductionRuntime } from "../security/jwtSecrets.js";
 
 export interface AuthenticatedRequest extends Request {
@@ -26,7 +27,7 @@ const isDevLocalTokenAllowed = () => {
 /**
  * Validates the JWT Bearer Token in authorization headers
  */
-export function authenticateToken(req: Request, res: Response, next: NextFunction) {
+export async function authenticateToken(req: Request, res: Response, next: NextFunction): Promise<void | Response> {
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
 
@@ -45,26 +46,85 @@ export function authenticateToken(req: Request, res: Response, next: NextFunctio
       role: Role.ADMIN,
       tenantId: "local-tenant-01"
     };
-    next();
-    return;
+    return next();
+  }
+
+  let decoded: any;
+  try {
+    // SEC-08 FIX: Enforcing HS256 algorithm to prevent Algorithm Confusion attacks.
+    decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
+  } catch {
+    return res.status(403).json({
+      error: "INVALID_TOKEN",
+      message: "Provided access token is expired, revoked, or malformed."
+    });
+  }
+
+  if (
+    !decoded ||
+    typeof decoded.userId !== "string" ||
+    !decoded.userId.trim() ||
+    typeof decoded.tenantId !== "string" ||
+    !decoded.tenantId.trim()
+  ) {
+    return res.status(401).json({
+      error: "INVALID_TOKEN",
+      message: "Token payload structure or tenant context is invalid."
+    });
   }
 
   try {
-    // SEC-08 FIX: Enforcing HS256 algorithm to prevent Algorithm Confusion attacks
-    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ["HS256"] }) as any;
-    
-    if (!decoded || !decoded.userId) {
+    const now = new Date();
+    const session = await prisma.session.findUnique({
+      where: { token },
+      select: { userId: true, expiresAt: true }
+    });
+
+    if (!session || session.userId !== decoded.userId || !(session.expiresAt instanceof Date) || session.expiresAt <= now) {
       return res.status(401).json({
-        error: "INVALID_TOKEN",
-        message: "Token payload structure is invalid."
+        error: "SESSION_REVOKED",
+        message: "The access-token session is missing, revoked, expired, or does not match its user."
       });
     }
 
-    // SEC-07 FIX: Enforce tenantId exists for multi-tenant context
-    if (!decoded.tenantId) {
-       return res.status(403).json({
-        error: "MISSING_TENANT",
-        message: "Token does not contain a valid tenant context."
+    const [user, membership] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: decoded.userId },
+        select: { id: true, isActive: true }
+      }),
+      prisma.tenantUser.findUnique({
+        where: {
+          tenantId_userId: {
+            tenantId: decoded.tenantId,
+            userId: decoded.userId
+          }
+        },
+        select: {
+          userId: true,
+          tenantId: true,
+          isActive: true,
+          tenant: { select: { isActive: true } }
+        }
+      })
+    ]);
+
+    if (!user || user.isActive !== true) {
+      return res.status(401).json({
+        error: "ACCOUNT_DISABLED",
+        message: "The authenticated user is missing or inactive."
+      });
+    }
+
+    if (
+      !membership ||
+      membership.userId !== decoded.userId ||
+      membership.tenantId !== decoded.tenantId ||
+      membership.isActive !== true ||
+      membership.tenant?.isActive !== true
+    ) {
+      return res.status(403).json({
+        error: "TENANT_MEMBERSHIP_REQUIRED",
+        message: "The authenticated user has no active membership in the token tenant."
       });
     }
 
@@ -75,13 +135,13 @@ export function authenticateToken(req: Request, res: Response, next: NextFunctio
       tenantId: decoded.tenantId,
       branchId: decoded.branchId || null
     };
-    
-    next();
-    return;
+
+    return next();
   } catch (err) {
-    return res.status(403).json({
-      error: "INVALID_TOKEN",
-      message: "Provided access token is expired, revoked, or malformed."
+    console.error("[Auth Middleware] Database session verification failed:", err);
+    return res.status(503).json({
+      error: "AUTHENTICATION_UNAVAILABLE",
+      message: "Authentication state could not be verified."
     });
   }
 }
