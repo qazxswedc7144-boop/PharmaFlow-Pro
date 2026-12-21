@@ -85,6 +85,7 @@ jobs:
           server/modules/saas/saas.router.test.ts
           server/middleware/subscription.middleware.test.ts
           apps/api/src/modules/auth/auth.middleware.test.ts
+          apps/api/src/modules/auth/auth.middleware.enforcement.test.ts
           server/tests/permission-middleware-deny.test.ts
           server/middleware/permission.middleware.test.ts
           server/tests/route-permission-policy.test.ts

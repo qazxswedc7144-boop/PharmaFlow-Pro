@@ -76,6 +76,50 @@ describe("V1 authorization delegates to persisted AuthorizationService", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it("keeps the JWT branch on userContext while evaluating a distinct requested target branch", async () => {
+    mocks.can.mockResolvedValue(true);
+    const req: any = {
+      user: { userId: "cashier-1", username: "cashier", role: "CASHIER", tenantId: "tenant-1", branchId: "branch-1" },
+      headers: { "x-branch-id": "branch-2" },
+      params: {},
+      query: {},
+      body: {},
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requirePermission("sales.invoice.create")(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "cashier-1", tenantId: "tenant-1", branchId: "branch-1" }),
+      "sales.invoice.create",
+      { tenantId: "tenant-1", branchId: "branch-2" }
+    );
+    expect(next).toHaveBeenCalledOnce();
+
+    mocks.can.mockClear();
+    const blankBranchReq: any = {
+      user: { userId: "cashier-1", username: "cashier", role: "CASHIER", tenantId: "tenant-1", branchId: "branch-1" },
+      headers: { "x-branch-id": "   " },
+      params: {},
+      query: {},
+      body: {},
+      ip: "127.0.0.1",
+    };
+    const blankRes = response();
+    const blankNext = vi.fn();
+
+    await requirePermission("sales.invoice.create")(blankBranchReq, blankRes, blankNext);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ branchId: "branch-1" }),
+      "sales.invoice.create",
+      { tenantId: "tenant-1", branchId: "branch-1" }
+    );
+    expect(blankNext).toHaveBeenCalledOnce();
+  });
+
   it("fails closed when authorization verification throws", async () => {
     mocks.can.mockRejectedValue(new Error("membership lookup failed"));
     const req: any = {
