@@ -105,6 +105,55 @@ describe("P0 middleware fail-closed behavior", () => {
     );
   });
 
+  it("accepts duplicate x-tenant-id values when every value matches the verified tenant", async () => {
+    makeTenantAvailable();
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-tenant-id": "tenant-A, tenant-A" },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-1" });
+  });
+
+  it("rejects conflicting comma-coalesced tenant identifiers without calling next", async () => {
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-tenant-id": "tenant-A, tenant-B" },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({ error: "TENANT_CONTEXT_MISMATCH" });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each(["tenant-A, ", ", tenant-A"])("rejects malformed x-tenant-id value %s", async (headerValue) => {
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-tenant-id": headerValue },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({ error: "TENANT_CONTEXT_MISMATCH" });
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it("prevents a branch-scoped CASHIER from replacing the trusted branch through x-branch-id or body.branchId", async () => {
     const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
     const requests = [
@@ -131,6 +180,66 @@ describe("P0 middleware fail-closed behavior", () => {
       expect(next).not.toHaveBeenCalled();
     }
     expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("accepts duplicate x-branch-id values for an active branch in the same tenant", async () => {
+    makeTenantAvailable();
+    mocks.branchFindFirst.mockResolvedValue({ id: "branch-2" });
+    const token = makeToken({ userId: "admin-A", username: "admin", role: "ADMIN", tenantId: "tenant-A", branchId: null });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-branch-id": "branch-2, branch-2" },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(mocks.branchFindFirst).toHaveBeenCalledWith({
+      where: { id: "branch-2", tenantId: "tenant-A", isActive: true },
+      select: { id: true }
+    });
+    expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-2" });
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("rejects conflicting comma-coalesced branch identifiers without calling next", async () => {
+    const token = makeToken({ userId: "admin-A", username: "admin", role: "ADMIN", tenantId: "tenant-A", branchId: null });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-branch-id": "branch-1, branch-2" },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      error: "BRANCH_CONTEXT_MISMATCH",
+      errorCode: "BRANCH_ACCESS_DENIED"
+    });
+    expect(next).not.toHaveBeenCalled();
+    expect(mocks.branchFindFirst).not.toHaveBeenCalled();
+  });
+
+  it.each(["branch-1, ", ", branch-1"])("rejects malformed x-branch-id value %s", async (headerValue) => {
+    const token = makeToken({ userId: "user-A", username: "cashier", role: "CASHIER", tenantId: "tenant-A", branchId: "branch-1" });
+    const req: any = {
+      headers: { authorization: `Bearer ${token}`, "x-branch-id": headerValue },
+      body: {}
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      error: "BRANCH_CONTEXT_MISMATCH",
+      errorCode: "BRANCH_ACCESS_DENIED"
+    });
+    expect(next).not.toHaveBeenCalled();
   });
 
   it("keeps JWT branch context fixed for sync push and defers the envelope target to SyncProcessorService", async () => {

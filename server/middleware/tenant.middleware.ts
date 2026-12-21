@@ -70,15 +70,28 @@ export async function tenantContextMiddleware(
     ? verifiedUser.branchId.trim()
     : null;
 
-  const headerValues = (value: string | string[] | undefined): string[] =>
-    (Array.isArray(value) ? value : typeof value === "string" ? [value] : [])
-      .map((entry) => entry.trim())
-      .filter(Boolean);
+  const headerValues = (value: string | string[] | undefined): { values: string[]; malformed: boolean } => {
+    const entries = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+    const values: string[] = [];
+    let malformed = false;
 
-  const suppliedTenantIds = [
-    ...headerValues(req.headers["x-tenant-id"]),
-    ...headerValues(req.headers["tenant-id"]),
-    ...(typeof req.body?.tenantId === "string" ? [req.body.tenantId.trim()].filter(Boolean) : [])
+    for (const entry of entries) {
+      for (const part of entry.split(",")) {
+        const normalized = part.trim();
+        if (!normalized) {
+          malformed = true;
+          continue;
+        }
+        values.push(normalized);
+      }
+    }
+
+    return { values, malformed };
+  };
+
+  const tenantHeaderResults = [
+    headerValues(req.headers["x-tenant-id"]),
+    headerValues(req.headers["tenant-id"])
   ];
 
   if (!verifiedTenantId) {
@@ -86,15 +99,38 @@ export async function tenantContextMiddleware(
     return;
   }
 
+  if (tenantHeaderResults.some((result) => result.malformed)) {
+    res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
+    return;
+  }
+
+  const suppliedTenantIds = [
+    ...tenantHeaderResults.flatMap((result) => result.values),
+    ...(typeof req.body?.tenantId === "string" ? [req.body.tenantId.trim()].filter(Boolean) : [])
+  ];
+
   if (suppliedTenantIds.some((tenantId) => tenantId !== verifiedTenantId)) {
     res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
     return;
   }
 
-  const requestedHeaderBranchIds = [
-    ...headerValues(req.headers["x-branch-id"]),
-    ...headerValues(req.headers["branch-id"])
+  const requestedHeaderBranchResults = [
+    headerValues(req.headers["x-branch-id"]),
+    headerValues(req.headers["branch-id"])
   ];
+  const rejectBranchContext = () => {
+    res.status(403).json({
+      error: "BRANCH_CONTEXT_MISMATCH",
+      errorCode: "BRANCH_ACCESS_DENIED"
+    });
+  };
+
+  if (requestedHeaderBranchResults.some((result) => result.malformed)) {
+    rejectBranchContext();
+    return;
+  }
+
+  const requestedHeaderBranchIds = requestedHeaderBranchResults.flatMap((result) => result.values);
   const requestedBodyBranchIds = typeof req.body?.branchId === "string"
     ? [req.body.branchId.trim()].filter(Boolean)
     : [];
@@ -102,13 +138,6 @@ export async function tenantContextMiddleware(
   const uniqueBodyBranchIds = [...new Set(requestedBodyBranchIds)];
   const requestPath = (req.originalUrl || req.url || req.path || "").split("?")[0] || "";
   const isSyncPushRequest = requestPath.endsWith("/api/v1/sync/push");
-
-  const rejectBranchContext = () => {
-    res.status(403).json({
-      error: "BRANCH_CONTEXT_MISMATCH",
-      errorCode: "BRANCH_ACCESS_DENIED"
-    });
-  };
 
   if (uniqueHeaderBranchIds.length > 1 || uniqueBodyBranchIds.length > 1) {
     rejectBranchContext();

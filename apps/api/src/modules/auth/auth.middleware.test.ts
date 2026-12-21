@@ -120,6 +120,79 @@ describe("V1 authorization delegates to persisted AuthorizationService", () => {
     expect(blankNext).toHaveBeenCalledOnce();
   });
 
+  it("normalizes duplicate comma-coalesced branch headers and keeps the JWT branch as user identity", async () => {
+    mocks.can.mockResolvedValue(true);
+    const req: any = {
+      user: { userId: "cashier-1", username: "cashier", role: "CASHIER", tenantId: "tenant-1", branchId: "branch-1" },
+      headers: { "x-branch-id": "branch-1, branch-1" },
+      params: {},
+      query: {},
+      body: {},
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requirePermission("sales.invoice.create")(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "cashier-1", tenantId: "tenant-1", branchId: "branch-1" }),
+      "sales.invoice.create",
+      { tenantId: "tenant-1", branchId: "branch-1" }
+    );
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("supports array-valued duplicate branch headers and passes one target branch only", async () => {
+    mocks.can.mockResolvedValue(true);
+    const req: any = {
+      user: { userId: "cashier-1", username: "cashier", role: "CASHIER", tenantId: "tenant-1", branchId: "branch-1" },
+      headers: { "x-branch-id": ["branch-2", "branch-2"] },
+      params: {},
+      query: {},
+      body: {},
+      ip: "127.0.0.1",
+    };
+    const res = response();
+    const next = vi.fn();
+
+    await requirePermission("sales.invoice.create")(req, res, next);
+
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ branchId: "branch-1" }),
+      "sales.invoice.create",
+      { tenantId: "tenant-1", branchId: "branch-2" }
+    );
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it.each(["branch-1, branch-2", "branch-1, ", ", branch-1"])(
+    "rejects conflicting or malformed branch header %s before authorization",
+    async (headerValue) => {
+      mocks.can.mockResolvedValue(true);
+      const req: any = {
+        user: { userId: "cashier-1", username: "cashier", role: "CASHIER", tenantId: "tenant-1", branchId: "branch-1" },
+        headers: { "x-branch-id": headerValue },
+        params: {},
+        query: {},
+        body: {},
+        ip: "127.0.0.1",
+      };
+      const res = response();
+      const next = vi.fn();
+
+      await requirePermission("sales.invoice.create")(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({
+        error: "BRANCH_CONTEXT_MISMATCH",
+        errorCode: "BRANCH_ACCESS_DENIED"
+      });
+      expect(mocks.can).not.toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+    }
+  );
+
   it("fails closed when authorization verification throws", async () => {
     mocks.can.mockRejectedValue(new Error("membership lookup failed"));
     const req: any = {

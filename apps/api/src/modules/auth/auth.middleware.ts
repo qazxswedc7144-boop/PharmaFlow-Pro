@@ -67,11 +67,39 @@ export function requirePermission(permission: string) {
       return res.status(403).json({ error: "TENANT_REQUIRED", message: "سياق المؤسسة مطلوب." });
     }
 
+    const rawBranchHeader = req.headers["x-branch-id"];
+    const branchHeaderEntries = Array.isArray(rawBranchHeader)
+      ? rawBranchHeader
+      : typeof rawBranchHeader === "string"
+        ? [rawBranchHeader]
+        : [];
+    const normalizedHeaderBranchIds: string[] = [];
+    let malformedBranchHeader = false;
+
+    for (const entry of branchHeaderEntries) {
+      for (const part of entry.split(",")) {
+        const normalized = part.trim();
+        if (!normalized) {
+          malformedBranchHeader = true;
+          continue;
+        }
+        normalizedHeaderBranchIds.push(normalized);
+      }
+    }
+
+    const uniqueHeaderBranchIds = [...new Set(normalizedHeaderBranchIds)];
+    if (malformedBranchHeader || uniqueHeaderBranchIds.length > 1) {
+      return res.status(403).json({
+        error: "BRANCH_CONTEXT_MISMATCH",
+        errorCode: "BRANCH_ACCESS_DENIED"
+      });
+    }
+
     const requestedBranchId = [
       req.params?.branchId,
       req.query?.branchId,
       req.body?.branchId,
-      req.headers["x-branch-id"]
+      uniqueHeaderBranchIds[0]
     ].find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim();
 
     const targetBranchId = requestedBranchId || req.user.branchId;
