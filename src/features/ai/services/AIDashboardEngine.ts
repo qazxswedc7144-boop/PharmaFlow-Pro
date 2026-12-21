@@ -1,6 +1,7 @@
 import { GeminiAnalyticsService } from './GeminiAnalyticsService';
 import { DashboardAggregationService } from '@/services/dashboard/DashboardAggregationService';
 import { configurationService } from '@/services/config/configurationService';
+import { useAuthStore } from '@/store/authStore';
 
 export interface DashboardMetrics {
   totalSales: number;
@@ -30,13 +31,22 @@ export class AIDashboardEngine {
   private static AI_CACHE_DURATION = 60 * 60 * 1000; // 1 hour for dashboard AI
 
   static async getMetrics(forceRefresh = false): Promise<DashboardMetrics> {
-    // Always calculate fresh DB metrics
-    const metrics = await this.calculateMetrics(forceRefresh);
+    // Effective permissions fail closed until the server permission set is loaded.
+    const allowAIRecommendations = useAuthStore.getState().hasPermission('api.access');
+    const metrics = await this.calculateMetrics(forceRefresh, allowAIRecommendations);
     return metrics;
   }
 
-  private static async calculateMetrics(forceRefreshAI = false): Promise<DashboardMetrics> {
+  private static async calculateMetrics(
+    forceRefreshAI = false,
+    allowAIRecommendations = false
+  ): Promise<DashboardMetrics> {
     const metrics = await DashboardAggregationService.getFullDashboardMetrics(forceRefreshAI);
+
+    // Keep local dashboard KPIs available without issuing an unauthorized AI proxy request.
+    if (!allowAIRecommendations) {
+      return { ...metrics, recommendations: '' };
+    }
 
     // 9) Optional Gemini Summary
     let recommendations = '';
