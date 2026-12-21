@@ -7,7 +7,7 @@ import { voucherService } from '@features/accounting/services/voucherService';
 import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Supplier, Voucher } from '@/types';
-import { ArrowDownCircle, ArrowUpRight, Calendar, CreditCard, Wallet, X, ChevronLeft } from 'lucide-react';
+import { ArrowDownCircle, ArrowUpRight, CreditCard, Wallet, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, normalizePartnerSearchValue, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 import { generateReceiptVoucherNumber } from '../utils/voucherNumber';
@@ -275,7 +275,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
   }, [history, searchTerm, archiveFilter, customers, suppliers]);
 
   return (
-    <div className="p-2 sm:p-4 space-y-1 pb-24 font-cairo bg-[#F8FAFA] min-h-full w-full" dir="rtl">
+    <div className="p-2 sm:p-4 space-y-1 pb-4 font-cairo bg-[#F8FAFA] min-h-full w-full" dir="rtl">
       <header className="bg-[#1E4D4D] text-white px-3 py-2.5 sm:px-4 rounded-xl border border-[#1E4D4D] relative z-20 w-full">
         <div className="flex items-center justify-between gap-2 sm:gap-3 w-full">
           {onNavigate && <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />}
@@ -291,7 +291,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-1">
-        <div className="lg:col-span-1 bg-white rounded-2xl px-3.5 sm:px-4 py-3 border border-slate-200 space-y-3 h-fit lg:sticky lg:top-8">
+        <div className="lg:col-span-1 bg-white border-0 rounded-none lg:border lg:border-slate-200 lg:rounded-2xl px-3.5 sm:px-4 py-3 space-y-3 h-fit lg:sticky lg:top-8">
           <div className="flex p-1.5 bg-[#F8FAFA] rounded-3xl border border-slate-100">
             <button onClick={() => { setVType('RECEIPT'); setForm(f => ({...f, partnerId: '', voucherNumber: generateReceiptVoucherNumber(f.date)})); setPartnerSearch(''); }} className={`flex-1 py-2.5 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'RECEIPT' ? 'bg-emerald-600 text-white shadow-xl' : 'text-slate-400 hover:text-emerald-600'}`}><ArrowDownCircle size={18} />سند قبض</button>
             <button onClick={() => { setVType('PAYMENT'); setForm(f => ({...f, partnerId: '', voucherNumber: ''})); setPartnerSearch(''); }} className={`flex-1 py-2.5 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'PAYMENT' ? 'bg-red-500 text-white shadow-xl' : 'text-slate-400 hover:text-red-500'}`}><ArrowUpRight size={18} />سند صرف</button>
@@ -308,26 +308,27 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                   </motion.div>}
                 </AnimatePresence>
               </div>
-              {selectedPartner && (
-                <div className="grid grid-cols-2 gap-2.5 items-end mt-2">
-                  <div className="min-w-0 space-y-1.5">
-                    <label className="text-[11px] font-black text-slate-500 block mr-1">رقم السند</label>
-                    <input type="text" dir="ltr" readOnly={vType === 'RECEIPT'} className={`w-full min-w-0 h-10 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] ${vType === 'RECEIPT' ? 'bg-slate-50' : ''}`} placeholder={vType === 'PAYMENT' ? 'اختياري — أدخل الرقم' : ''} value={form.voucherNumber} onChange={e => setForm({...form, voucherNumber: e.target.value})} />
-                  </div>
-                  <div className="min-w-0 h-10 rounded-xl border border-slate-200 bg-slate-50 px-2.5 flex flex-col justify-center">
-                    <span className="text-[10px] font-black text-slate-400 leading-tight">الرصيد الحالي</span>
-                    <span className={`min-w-0 truncate text-xs font-black leading-tight ${Number(selectedPartner.balance || 0) < 0 ? 'text-red-600' : 'text-[#1E4D4D]'}`}>{Number(selectedPartner.balance || 0).toLocaleString()} <span className="text-[9px] opacity-60">{currency}</span></span>
-                  </div>
+              <div className="flex items-end gap-2.5 flex-wrap mt-2">
+                <div className="w-[185px] sm:w-[200px] max-w-full shrink-0 min-w-0 space-y-1.5">
+                  <label className="text-[11px] font-black text-slate-500 block mr-1">رقم السند</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    readOnly={vType === 'RECEIPT'}
+                    className={`w-full h-10 bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-xs placeholder:text-xs placeholder:font-medium font-bold text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] ${vType === 'RECEIPT' ? 'bg-slate-50' : ''}`}
+                    placeholder={vType === 'PAYMENT' ? 'اختياري' : ''}
+                    value={form.voucherNumber}
+                    onChange={e => setForm({...form, voucherNumber: e.target.value})}
+                  />
                 </div>
-              )}
-            </div>
-
-            {!selectedPartner && (
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-black text-slate-500 block mr-1">رقم السند</label>
-                <input type="text" dir="ltr" readOnly={vType === 'RECEIPT'} className={`w-full h-10 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-[#1E4D4D] focus:outline-none focus:border-[#1E4D4D] ${vType === 'RECEIPT' ? 'bg-slate-50' : ''}`} placeholder={vType === 'PAYMENT' ? 'اختياري — أدخل رقم السند' : ''} value={form.voucherNumber} onChange={e => setForm({...form, voucherNumber: e.target.value})} />
+                {selectedPartner && (
+                  <div className="w-fit shrink-0 px-3 h-10 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-center">
+                    <span className="text-[10px] font-black text-slate-400 leading-tight whitespace-nowrap">الرصيد الحالي</span>
+                    <span className={`text-xs font-black leading-tight whitespace-nowrap ${Number(selectedPartner.balance || 0) < 0 ? 'text-red-600' : 'text-[#1E4D4D]'}`}>{Number(selectedPartner.balance || 0).toLocaleString()} <span className="text-[9px] opacity-60">{currency}</span></span>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><label className="text-[11px] font-black text-slate-400 uppercase tracking-widest block mr-1">المبلغ</label><div className="relative"><input type="number" className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 py-2 font-black text-[#1E4D4D] text-center text-sm" placeholder="0.00" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} /><div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none opacity-20 font-black text-[10px]">{currency}</div></div></div>
@@ -347,7 +348,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
           </div>
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200 flex flex-col h-full min-h-[600px]">
+        <div className="lg:col-span-2 bg-white p-3.5 sm:p-4 flex flex-col h-full">
           <div className="flex flex-col gap-3 mb-4">
             <div className="flex flex-col md:flex-row items-center justify-between gap-3">
               <div><h3 className="text-xl font-black text-[#1E4D4D]">أرشيف السندات</h3><p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter">مراجعة العمليات المالية السابقة</p></div>
@@ -359,50 +360,67 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
               <input type="text" placeholder="ابحث بالاسم، المبلغ، أو البيان..." className="w-full h-10 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-sm font-black focus:outline-none focus:border-[#1E4D4D] focus:bg-white shadow-inner transition-all group-hover:border-slate-200" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
             </div>
           </div>
-          <div className="space-y-3 overflow-y-auto custom-scrollbar pr-2 flex-1 pb-4">
-            {filteredHistory.map(h => {
-              const isReceipt = h.type === 'RECEIPT';
-              const partner = findVoucherPartner(h, customers, suppliers);
-              return (
-                <div key={h.id} className="flex items-center gap-3 p-3 bg-white border border-slate-100 rounded-2xl shadow-sm hover:shadow-md hover:border-slate-200 transition-all group">
-                  <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${isReceipt ? 'bg-emerald-50 text-emerald-600' : 'bg-red-50 text-red-500'}`}>
-                    {isReceipt ? <ArrowDownCircle size={22} /> : <ArrowUpRight size={22} />}
-                  </div>
-                  <div className="min-w-0 flex-1 text-right">
-                    <h4 className="font-black text-[#1E4D4D] truncate">{resolvePartnerDisplayName(partner as any) || 'جهة غير معروفة'}</h4>
-                    {h.voucherNumber && <p dir="ltr" className="mt-0.5 text-[11px] font-semibold text-slate-500">رقم السند: {h.voucherNumber}</p>}
-                    <div className="flex items-center gap-2 mt-1">
-                      <Calendar size={11} className="text-slate-300 shrink-0" />
-                      <span dir="ltr" className="text-[10px] font-bold text-slate-400">{formatVoucherDate(h.date)}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <p dir="ltr" className={`text-base font-black ${isReceipt ? 'text-emerald-600' : 'text-red-500'}`}>{isReceipt ? '+' : '-'}{Number(h.amount || 0).toLocaleString()} <span className="text-[9px] font-bold opacity-50">{currency}</span></p>
-                    <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                      {can('accounting.voucher.delete') && (
-                      <button 
-                        onClick={(e) => { 
-                          e.stopPropagation(); 
-                          handleDelete(h); 
-                        }} 
-                        className="p-2 text-rose-300 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
-                        title="حذف / إلغاء"
-                      >
-                        <X size={16} />
-                      </button>
-                      )}
-                      <ChevronLeft size={18} className="text-slate-300 group-hover:text-[#1E4D4D] transition-colors" />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            {filteredHistory.length === 0 && (
-              <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
-                <div className="text-5xl opacity-20">📂</div>
-                <p className="text-slate-400 font-black italic">الأرشيف فارغ حالياً</p>
-              </div>
-            )}
+          <div className="w-full overflow-x-auto">
+            <table className="w-full table-fixed" dir="rtl">
+              <colgroup>
+                <col className="w-[38%]" />
+                <col className="w-[23%]" />
+                <col className="w-[25%]" />
+                <col className="w-[14%]" />
+              </colgroup>
+              <thead>
+                <tr className="bg-[#1E4D4D] text-white text-[11px] font-black">
+                  <th scope="col" className="px-2 py-2.5 text-right">الجهة</th>
+                  <th scope="col" className="px-1 py-2.5 text-center">التاريخ</th>
+                  <th scope="col" className="px-1 py-2.5 text-center">المبلغ</th>
+                  <th scope="col" className="px-1 py-2.5 text-center">إجراء</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredHistory.map(h => {
+                  const isReceipt = h.type === 'RECEIPT';
+                  const partner = findVoucherPartner(h, customers, suppliers);
+                  return (
+                    <tr key={h.id} className="border-b border-slate-100 last:border-0">
+                      <td className="px-2 py-2.5 align-middle">
+                        <div className="min-w-0">
+                          <p className="text-[11px] sm:text-xs font-black text-[#1E4D4D] break-words leading-snug">{resolvePartnerDisplayName(partner as any) || 'جهة غير معروفة'}</p>
+                          {h.voucherNumber && <p dir="ltr" className="mt-0.5 text-[9px] sm:text-[10px] font-semibold text-slate-500 text-right break-all">{h.voucherNumber}</p>}
+                        </div>
+                      </td>
+                      <td className="px-1 py-2.5 text-center align-middle">
+                        <span dir="ltr" className="block text-[9px] sm:text-[10px] font-bold text-slate-500 whitespace-nowrap">{formatVoucherDate(h.date)}</span>
+                        <span className={`inline-flex mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-black ${isReceipt ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>{isReceipt ? 'قبض' : 'صرف'}</span>
+                      </td>
+                      <td className="px-1 py-2.5 text-center align-middle">
+                        <span dir="ltr" className={`inline-block max-w-full text-[10px] sm:text-xs font-black break-all ${isReceipt ? 'text-emerald-600' : 'text-red-500'}`}>{isReceipt ? '+' : '-'}{Number(h.amount || 0).toLocaleString()} <span className="text-[8px] font-bold opacity-60">{currency}</span></span>
+                      </td>
+                      <td className="px-1 py-2.5 text-center align-middle">
+                        {can('accounting.voucher.delete') && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDelete(h);
+                            }}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 hover:text-rose-600 hover:bg-rose-50 transition-all"
+                            title="حذف / إلغاء"
+                            aria-label="إلغاء السند"
+                          >
+                            <X size={16} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredHistory.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="px-2 py-5 text-center text-slate-400 text-xs font-black">الأرشيف فارغ حالياً</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
           </div>
         </div>
       </div>
