@@ -208,9 +208,6 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
         throw new Error('VOUCHER_CASHBOX_SCOPE_MISMATCH: Assigned cashbox does not match the trusted tenant and branch.');
       }
     }
-    if (paymentMethod === 'CASH' && (!userRecord || !cashboxId || !cashboxesTable)) {
-      throw new Error('VOUCHER_CASHBOX_REQUIRED: Cash vouchers require an actor with a tenant- and branch-scoped cashbox.');
-    }
 
     const allocations = Object.entries(input.allocations || {})
       .map(([invoiceId, item]) => ({
@@ -221,7 +218,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
       .filter((allocation) => allocation.amount > 0)
       .sort((a, b) => a.invoiceId.localeCompare(b.invoiceId));
 
-    const voucherRecord: Voucher & { cashboxId?: string } = {
+    const voucherRecord: Voucher & { cashboxId?: string; cashFlowMovementId?: string } = {
       id,
       voucherId: id,
       type: input.type,
@@ -232,6 +229,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
       paymentMethod,
       userId,
       cashboxId: cashboxId || undefined,
+      cashFlowMovementId: paymentMethod === 'CASH' ? `CF-VOUCHER-${id}` : undefined,
       tenantId: ctx.tenantId,
       branchId: ctx.branchId,
       Created_At: new Date().toISOString(),
@@ -242,7 +240,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
     const recordCashFlow = async (): Promise<void> => {
       if (paymentMethod !== 'CASH') return;
       const cashFlowTable = tx?.table?.('cashFlow');
-      if (!cashFlowTable || !cashboxId) {
+      if (!cashFlowTable) {
         throw new Error('VOUCHER_CASHFLOW_TRANSACTION_REQUIRED: Cash movement must be written inside the voucher transaction.');
       }
       const movementId = `CF-VOUCHER-${id}`;
@@ -258,7 +256,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
         tenantId: ctx.tenantId,
         branchId: ctx.branchId,
         userId,
-        cashboxId
+        cashboxId: cashboxId || undefined
       };
       const existing = await cashFlowTable.get(movementId);
       if (existing) {
