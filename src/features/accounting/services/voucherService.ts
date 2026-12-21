@@ -2,13 +2,14 @@
 import { UnifiedBusinessWorkflowOrchestrator } from '@/services/orchestration/UnifiedBusinessWorkflowOrchestrator';
 
 export const voucherService = {
-  createReceipt: async (data: { customer_id: string; amount: number; notes?: string; date?: string; paymentMethod?: 'CASH' | 'TRANSFER' }) => {
+  createReceipt: async (data: { customer_id: string; amount: number; notes?: string; date?: string; paymentMethod?: 'CASH' | 'TRANSFER'; voucherNumber?: string }) => {
     const res = await UnifiedBusinessWorkflowOrchestrator.processCustomerReceipt({
       partnerId: data.customer_id,
       amount: data.amount,
       notes: data.notes,
       date: data.date,
-      paymentMethod: data.paymentMethod
+      paymentMethod: data.paymentMethod,
+      voucherNumber: data.voucherNumber
     });
     return res.receipt;
   },
@@ -19,6 +20,7 @@ export const voucherService = {
     notes?: string;
     date?: string;
     paymentMethod?: 'CASH' | 'TRANSFER';
+    voucherNumber?: string;
     allocations?: Record<string, number | { amount: number; note?: string }>;
     idempotencyKey?: string;
     transactionUuid?: string;
@@ -29,6 +31,7 @@ export const voucherService = {
       notes: data.notes,
       date: data.date,
       paymentMethod: data.paymentMethod,
+      voucherNumber: data.voucherNumber,
       allocations: data.allocations,
       idempotencyKey: data.idempotencyKey || data.transactionUuid
     });

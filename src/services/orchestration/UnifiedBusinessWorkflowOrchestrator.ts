@@ -99,6 +99,7 @@ export interface WorkflowVoucherParams {
   notes?: string;
   date?: string;
   paymentMethod?: 'CASH' | 'TRANSFER';
+  voucherNumber?: string;
   allocations?: Record<string, number | { amount: number; note?: string }>;
   transactionUuid?: string;
   idempotencyKey?: string;
@@ -427,6 +428,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
         notes: params.notes,
         date: params.date,
         paymentMethod: params.paymentMethod,
+        voucherNumber: params.voucherNumber,
         allocations: params.allocations
       },
       {
@@ -480,6 +482,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
         notes: params.notes,
         date: params.date,
         paymentMethod: params.paymentMethod,
+        voucherNumber: params.voucherNumber,
         allocations: params.allocations
       },
       {
