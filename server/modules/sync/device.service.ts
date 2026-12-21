@@ -30,24 +30,59 @@ export class DeviceService {
     initialSequence?: number;
     initialVector?: Record<string, number>;
   }): Promise<DeviceIdentity> {
-    const now = new Date();
-    const cacheKey = this.getCacheKey(data.tenantId, data.deviceId);
-
+    const deviceId = data.deviceId?.trim();
+    const tenantId = data.tenantId?.trim();
+    const branchId = data.branchId?.trim();
+    if (!deviceId || !tenantId || !branchId || !data.userId?.trim()) {
+      throw new Error("DEVICE_REGISTRATION_SCOPE_REQUIRED");
+    }
+    const cacheKey = this.getCacheKey(tenantId, deviceId);
     const existing = this.deviceCache.get(cacheKey);
-    let status: DeviceStatus = "ACTIVE";
-
-    if (existing && (existing.status === "REVOKED" || existing.status === "SUSPENDED")) {
-      // If a device was explicitly revoked by security admin, keep it revoked
-      status = existing.status;
+    if (existing && (existing.tenantId !== tenantId || existing.branchId !== branchId)) {
+      throw new Error("DEVICE_ID_SCOPE_CONFLICT");
     }
 
+    const now = new Date();
+    let persisted: any = null;
+    if (prisma.isConnected && prisma.isConnected()) {
+      persisted = await prisma.deviceRegistration.findUnique({ where: { deviceId } });
+      if (persisted && (persisted.tenantId !== tenantId || persisted.branchId !== branchId)) {
+        throw new Error("DEVICE_ID_SCOPE_CONFLICT");
+      }
+      if (persisted) {
+        persisted = await prisma.deviceRegistration.update({
+          where: { deviceId },
+          data: { deviceName: data.deviceName, appVersion: data.appVersion, lastSync: now }
+        });
+      } else {
+        try {
+          persisted = await prisma.deviceRegistration.create({
+            data: {
+              deviceId, deviceName: data.deviceName, tenantId, branchId,
+              appVersion: data.appVersion, lastSync: now, createdAt: now
+            }
+          });
+        } catch (error: any) {
+          if (error?.code !== "P2002") throw error;
+          const raced = await prisma.deviceRegistration.findUnique({ where: { deviceId } });
+          if (!raced || raced.tenantId !== tenantId || raced.branchId !== branchId) {
+            throw new Error("DEVICE_ID_SCOPE_CONFLICT");
+          }
+          persisted = await prisma.deviceRegistration.update({
+            where: { deviceId },
+            data: { deviceName: data.deviceName, appVersion: data.appVersion, lastSync: now }
+          });
+        }
+      }
+    }
+
+    let status: DeviceStatus = "ACTIVE";
+    if (existing && (existing.status === "REVOKED" || existing.status === "SUSPENDED")) status = existing.status;
     const record: DeviceIdentity = {
-      deviceId: data.deviceId,
-      installationId: data.installationId || existing?.installationId || `INST-${data.deviceId}`,
+      deviceId,
+      installationId: data.installationId || existing?.installationId || `INST-${deviceId}`,
       deviceName: data.deviceName || "Unidentified POS Device",
-      tenantId: data.tenantId,
-      branchId: data.branchId,
-      userId: data.userId,
+      tenantId, branchId, userId: data.userId,
       lastSeenAt: now.toISOString(),
       appVersion: data.appVersion || "1.0.0",
       schemaVersion: data.schemaVersion || SYNC_PROTOCOL_VERSION,
@@ -55,43 +90,12 @@ export class DeviceService {
       syncHealth: status === "ACTIVE" ? "HEALTHY" : "UNHEALTHY",
       lastSyncedSequence: data.initialSequence || existing?.lastSyncedSequence || 0,
       lastAcknowledgedSequence: data.initialSequence || existing?.lastAcknowledgedSequence || 0,
-      versionVector: data.initialVector || existing?.versionVector || { [data.deviceId]: 0 },
-      registeredAt: existing?.registeredAt || now.toISOString(),
+      versionVector: data.initialVector || existing?.versionVector || { [deviceId]: 0 },
+      registeredAt: existing?.registeredAt || persisted?.createdAt?.toISOString?.() || now.toISOString(),
       revokedAt: existing?.revokedAt || null,
       revocationReason: existing?.revocationReason || null
     };
-
     this.deviceCache.set(cacheKey, record);
-
-    // Persist to Prisma database when available
-    if (prisma.isConnected && prisma.isConnected()) {
-      try {
-        await prisma.deviceRegistration.upsert({
-          where: { deviceId: data.deviceId },
-          update: {
-            deviceName: data.deviceName,
-            tenantId: data.tenantId,
-            branchId: data.branchId,
-            appVersion: data.appVersion,
-            lastSync: now
-          },
-          create: {
-            deviceId: data.deviceId,
-            deviceName: data.deviceName,
-            tenantId: data.tenantId,
-            branchId: data.branchId,
-            appVersion: data.appVersion,
-            lastSync: now,
-            createdAt: now
-          }
-        }).catch((err) => {
-          console.warn("[DeviceService] Prisma device registration warning:", err.message);
-        });
-      } catch (err: any) {
-        console.warn("[DeviceService] Persistence warning:", err.message);
-      }
-    }
-
     return record;
   }
 
@@ -145,13 +149,13 @@ export class DeviceService {
     const cacheKey = this.getCacheKey(tenantId, deviceId);
     let device = this.deviceCache.get(cacheKey);
 
-    // If not in cache, check database
+    // If not in cache, check the globally unique device record in PostgreSQL.
     if (!device && prisma.isConnected && prisma.isConnected()) {
       try {
-        const dbDevice = await prisma.deviceRegistration.findUnique({
-          where: { deviceId }
-        }).catch(() => null);
-
+        const dbDevice = await prisma.deviceRegistration.findUnique({ where: { deviceId } }).catch(() => null);
+        if (dbDevice && dbDevice.tenantId !== tenantId) {
+          return { allowed: false, status: "UNKNOWN", reason: "DEVICE_NOT_AUTHORIZED_FOR_TENANT" };
+        }
         if (dbDevice) {
           device = {
             deviceId: dbDevice.deviceId,
@@ -171,7 +175,9 @@ export class DeviceService {
         console.warn("[DeviceService] Error querying device:", err.message);
       }
     }
-
+    if (device && device.tenantId !== tenantId) {
+      return { allowed: false, status: "UNKNOWN", reason: "DEVICE_NOT_AUTHORIZED_FOR_TENANT" };
+    }
     // If device is completely unknown, return UNKNOWN with allowed grace
     if (!device) {
       return {
@@ -286,12 +292,11 @@ export class DeviceService {
   /**
    * List all registered devices for a given tenant or all tenants if '*'
    */
-  static getTenantDevices(tenantId: string): DeviceIdentity[] {
+  static getTenantDevices(tenantId: string, branchId?: string): DeviceIdentity[] {
     const devices: DeviceIdentity[] = [];
     for (const [key, dev] of this.deviceCache.entries()) {
-      if (tenantId === '*' || key.startsWith(`${tenantId}:`)) {
-        devices.push(dev);
-      }
+      const tenantMatches = tenantId === "*" || key.startsWith(`${tenantId}:`);
+      if (tenantMatches && (branchId === undefined || dev.branchId === branchId)) devices.push(dev);
     }
     return devices;
   }

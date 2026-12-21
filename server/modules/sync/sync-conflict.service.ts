@@ -416,29 +416,36 @@ export class SyncConflictService {
    * Retrieves open conflicts for a tenant and branch
    */
   static getConflicts(tenantId: string, branchId?: string | null): ConflictRecord[] {
-    return this.conflicts.filter((c) => {
-      if (c.tenantId !== tenantId) return false;
-      if (branchId && c.branchId && c.branchId !== branchId) return false;
+    if (!tenantId) return [];
+    return this.conflicts.filter((conflict) => {
+      if (conflict.tenantId !== tenantId) return false;
+      if (branchId !== undefined && (conflict.branchId ?? null) !== branchId) return false;
       return true;
     });
   }
 
-  /**
-   * Resolves a conflict manually
-   */
+  static getConflict(tenantId: string, conflictId: string, branchId?: string | null): ConflictRecord | null {
+    if (!tenantId || !conflictId) return null;
+    return this.conflicts.find((conflict) =>
+      conflict.tenantId === tenantId &&
+      conflict.id === conflictId &&
+      (branchId === undefined || (conflict.branchId ?? null) === branchId)
+    ) || null;
+  }
+
   static resolveConflict(
+    tenantId: string,
     conflictId: string,
     resolutionStrategy: string,
-    resolvedBy: string
+    resolvedBy: string,
+    branchId: string | null
   ): ConflictRecord | null {
-    const conflict = this.conflicts.find((c) => c.id === conflictId);
-    if (conflict) {
-      conflict.status = "RESOLVED";
-      conflict.resolutionStrategy = resolutionStrategy;
-      conflict.resolvedAt = new Date().toISOString();
-      conflict.resolvedBy = resolvedBy;
-      return conflict;
-    }
-    return null;
+    const conflict = this.getConflict(tenantId, conflictId, branchId);
+    if (!conflict) return null;
+    conflict.status = "RESOLVED";
+    conflict.resolutionStrategy = resolutionStrategy;
+    conflict.resolvedAt = new Date().toISOString();
+    conflict.resolvedBy = resolvedBy;
+    return conflict;
   }
 }

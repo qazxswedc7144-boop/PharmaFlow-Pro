@@ -438,6 +438,7 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
     const userId = req.user.userId;
 
     const lock = await LockingService.acquireLock({
+      tenantId,
       key,
       branchId,
       lockType,
@@ -494,7 +495,7 @@ invoiceRouter.post("/post", authenticateToken, async (req: AuthenticatedRequest,
         data: result
       });
     } finally {
-      await LockingService.releaseLock(key, lock.id, branchId, userId);
+      await LockingService.releaseLock(tenantId, key, lock.id, branchId, userId);
     }
   } catch (err: any) {
     if (err.code === "ACCOUNTING_PERIOD_LOCKED") {

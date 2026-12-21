@@ -36,8 +36,9 @@ export class LockingService {
   /**
    * Safe getter to build a Redis scoped lock key by branch and type.
    */
-  private static makeLockKey(key: string, branchId: string): string {
-    return `lock:${branchId}:${key}`;
+  private static makeLockKey(tenantId: string, branchId: string, key: string): string {
+    if (!tenantId?.trim() || !branchId?.trim() || !key?.trim()) throw new Error("LOCK_TENANT_BRANCH_KEY_REQUIRED");
+    return `lock:${tenantId}:${branchId}:${key}`;
   }
 
   /**
@@ -45,8 +46,8 @@ export class LockingService {
    * Scopes lock by branchId to secure branch isolation.
    */
   static async acquireLock(options: BackendLockAcquisitionOptions): Promise<RedisLockRecord | null> {
-    const { key, branchId, ttl = 30000, lockType, idempotencyKey, ownerId = "SYSTEM" } = options;
-    const redisKey = this.makeLockKey(key, branchId);
+    const { tenantId, key, branchId, ttl = 30000, lockType, idempotencyKey, ownerId = "SYSTEM" } = options;
+    const redisKey = this.makeLockKey(tenantId, branchId, key);
     
     // Create atomic token to identify ownership
     const lockId = crypto.randomUUID();
@@ -67,6 +68,7 @@ export class LockingService {
 
     const record: RedisLockRecord = {
       id: lockId,
+      tenantId,
       lockKey: key,
       branchId,
       ownerId,
@@ -96,8 +98,8 @@ export class LockingService {
   /**
    * Releases a lock atomically using a Lua script to guarantee only the owner can release it.
    */
-  static async releaseLock(key: string, lockId: string, branchId: string, userId = "SYSTEM"): Promise<boolean> {
-    const redisKey = this.makeLockKey(key, branchId);
+  static async releaseLock(tenantId: string, key: string, lockId: string, branchId: string, userId = "SYSTEM"): Promise<boolean> {
+    const redisKey = this.makeLockKey(tenantId, branchId, key);
     
     // Run atomic release eval script
     const result = await RedisConnectionManager.eval(this.LUA_RELEASE, 1, redisKey, lockId);
@@ -106,6 +108,7 @@ export class LockingService {
     if (released) {
       const record: RedisLockRecord = {
         id: lockId,
+        tenantId,
         lockKey: key,
         branchId,
         ownerId: userId,
@@ -124,14 +127,15 @@ export class LockingService {
   /**
    * Extends lock expiration atomically using a Lua script.
    */
-  static async extendLock(key: string, lockId: string, branchId: string, ttl: number, userId = "SYSTEM"): Promise<boolean> {
-    const redisKey = this.makeLockKey(key, branchId);
+  static async extendLock(tenantId: string, key: string, lockId: string, branchId: string, ttl: number, userId = "SYSTEM"): Promise<boolean> {
+    const redisKey = this.makeLockKey(tenantId, branchId, key);
     const result = await RedisConnectionManager.eval(this.LUA_EXTEND, 1, redisKey, lockId, String(ttl));
     const extended = result === 1;
 
     if (extended) {
       const record: RedisLockRecord = {
         id: lockId,
+        tenantId,
         lockKey: key,
         branchId,
         ownerId: userId,
@@ -150,8 +154,8 @@ export class LockingService {
   /**
    * Verifies if a lock on a key is active.
    */
-  static async isLocked(key: string, branchId: string): Promise<boolean> {
-    const redisKey = this.makeLockKey(key, branchId);
+  static async isLocked(tenantId: string, key: string, branchId: string): Promise<boolean> {
+    const redisKey = this.makeLockKey(tenantId, branchId, key);
     const token = await RedisConnectionManager.get(redisKey);
     return token !== null;
   }
@@ -159,23 +163,23 @@ export class LockingService {
   /**
    * Returns all active locks for diagnostics & recovery dashboard.
    */
-  static async getActiveLocks(branchId?: string): Promise<any[]> {
-    const pattern = branchId ? `lock:${branchId}:*` : "lock:*";
+  static async getActiveLocks(tenantId: string, branchId: string): Promise<any[]> {
+    const pattern = `lock:${tenantId}:${branchId}:*`;
     const keys = await RedisConnectionManager.scanKeys(pattern);
     const result: any[] = [];
 
     for (const key of keys) {
       const token = await RedisConnectionManager.get(key);
       if (token) {
-        // Parse back key parts: lock:branchId:key
+        // Parse back key parts: lock:tenantId:branchId:key
         const parts = key.split(":");
-        if (parts.length >= 3) {
-          const bId = parts[1];
-          const actualKey = parts.slice(2).join(":");
+        if (parts.length >= 4 && parts[1] === tenantId && parts[2] === branchId) {
+          const actualKey = parts.slice(3).join(":");
           result.push({
             id: token,
             lockKey: actualKey,
-            branchId: bId,
+            tenantId,
+            branchId,
             status: "ACQUIRED"
           });
         }
@@ -188,8 +192,8 @@ export class LockingService {
   /**
    * Lock recovery: cleans out safe stale or expired items
    */
-  static async recoverLocks(branchId: string, key?: string): Promise<number> {
-    const pattern = key ? `lock:${branchId}:${key}` : `lock:${branchId}:*`;
+  static async recoverLocks(tenantId: string, branchId: string, key?: string): Promise<number> {
+    const pattern = key ? `lock:${tenantId}:${branchId}:${key}` : `lock:${tenantId}:${branchId}:*`;
     const keys = await RedisConnectionManager.scanKeys(pattern);
     let count = 0;
 
@@ -201,6 +205,7 @@ export class LockingService {
     if (count > 0) {
       const record: RedisLockRecord = {
         id: "RECOVERY_SESSION",
+        tenantId,
         lockKey: key || "ALL_BRANCH_KEYS",
         branchId,
         ownerId: "RECOVERY_DAEMON",
@@ -225,12 +230,14 @@ export class LockingService {
     await prisma.auditLog.create({
       data: {
         id: crypto.randomUUID(),
+        tenantId: record.tenantId,
         timestamp: new Date(),
         userId: record.ownerId !== "SYSTEM" && record.ownerId !== "RECOVERY_DAEMON" ? record.ownerId : null,
         action,
         entity: "DistributedLock",
         entityId: record.id,
         after: JSON.stringify({
+          tenantId: record.tenantId,
           lockKey: record.lockKey,
           branchId: record.branchId,
           ttl: record.ttl,

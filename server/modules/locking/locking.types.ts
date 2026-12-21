@@ -4,6 +4,7 @@ export type LockBackendStatus = "ACQUIRED" | "RELEASED" | "EXPIRED" | "RECOVERED
 
 export interface RedisLockRecord {
   id: string;
+  tenantId: string;
   lockKey: string;
   branchId: string;
   ownerId: string;
@@ -16,6 +17,7 @@ export interface RedisLockRecord {
 }
 
 export interface BackendLockAcquisitionOptions {
+  tenantId: string;
   key: string;
   branchId: string;
   ttl?: number;

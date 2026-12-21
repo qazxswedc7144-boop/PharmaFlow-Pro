@@ -650,6 +650,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
     const lockKey = `ci-audit-lock-${ctx.suffix}`;
 
     const lock = await LockingService.acquireLock({
+      tenantId: ctx.tenantAId,
       key: lockKey,
       branchId: ctx.branchAId,
       ttl: 30000,
@@ -660,6 +661,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
 
     try {
       const extended = await LockingService.extendLock(
+        ctx.tenantAId,
         lockKey,
         lock!.id,
         ctx.branchAId,
@@ -669,6 +671,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
       expect(extended).toBe(true);
 
       const released = await LockingService.releaseLock(
+        ctx.tenantAId,
         lockKey,
         lock!.id,
         ctx.branchAId,
@@ -687,8 +690,42 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Tenant Isolation + Invoice Pos
         "LOCK_RELEASED",
       ]);
     } finally {
-      if (await LockingService.isLocked(lockKey, ctx.branchAId)) {
-        await LockingService.releaseLock(lockKey, lock!.id, ctx.branchAId, ctx.userAId);
+      if (await LockingService.isLocked(ctx.tenantAId, lockKey, ctx.branchAId)) {
+        await LockingService.releaseLock(ctx.tenantAId, lockKey, lock!.id, ctx.branchAId, ctx.userAId);
+      }
+    }
+  });
+
+  it("isolates identical Redis lock keys between tenants and scopes recovery to one tenant", async () => {
+    const ctx = getContext();
+    const { LockingService } = await import("../modules/locking/locking.service.js");
+    const sharedBranchId = "ci-lock-shared-branch-" + ctx.suffix;
+    const key = "ci-tenant-lock-" + ctx.suffix;
+    const lockA = await LockingService.acquireLock({
+      tenantId: ctx.tenantAId, key, branchId: sharedBranchId, lockType: "GENERIC", ownerId: ctx.userAId, ttl: 30000
+    });
+    const lockB = await LockingService.acquireLock({
+      tenantId: ctx.tenantBId, key, branchId: sharedBranchId, lockType: "GENERIC", ownerId: ctx.userBId, ttl: 30000
+    });
+    expect(lockA).toBeTruthy();
+    expect(lockB).toBeTruthy();
+    try {
+      const locksA = await LockingService.getActiveLocks(ctx.tenantAId, sharedBranchId);
+      const locksB = await LockingService.getActiveLocks(ctx.tenantBId, sharedBranchId);
+      expect(locksA.map((lock: any) => lock.id)).toContain(lockA!.id);
+      expect(locksA.map((lock: any) => lock.id)).not.toContain(lockB!.id);
+      expect(locksB.map((lock: any) => lock.id)).toContain(lockB!.id);
+      expect(locksB.map((lock: any) => lock.id)).not.toContain(lockA!.id);
+      const recovered = await LockingService.recoverLocks(ctx.tenantAId, sharedBranchId);
+      expect(recovered).toBe(1);
+      expect(await LockingService.isLocked(ctx.tenantAId, key, sharedBranchId)).toBe(false);
+      expect(await LockingService.isLocked(ctx.tenantBId, key, sharedBranchId)).toBe(true);
+    } finally {
+      if (await LockingService.isLocked(ctx.tenantAId, key, sharedBranchId)) {
+        await LockingService.releaseLock(ctx.tenantAId, key, lockA!.id, sharedBranchId, ctx.userAId);
+      }
+      if (await LockingService.isLocked(ctx.tenantBId, key, sharedBranchId)) {
+        await LockingService.releaseLock(ctx.tenantBId, key, lockB!.id, sharedBranchId, ctx.userBId);
       }
     }
   });

@@ -969,7 +969,7 @@ async function main() {
       conflictReason: "Stock mismatch"
     });
 
-    const resolved = SyncConflictService.resolveConflict(conf.id, "SERVER_WINS", userAdmin);
+    const resolved = SyncConflictService.resolveConflict(tenantA, conf.id, "SERVER_WINS", userAdmin, branchA1);
     assert(resolved !== null, "Resolved conflict record returned");
     assertEqual(resolved!.status, "RESOLVED", "Status is RESOLVED");
     assertEqual(resolved!.resolvedBy, userAdmin, "Audit records resolving user");
