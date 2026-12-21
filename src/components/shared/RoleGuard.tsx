@@ -12,7 +12,16 @@ interface RoleGuardProps {
 }
 
 /** Permission guard that never renders a denial page or protected child on failure. */
-const RoleGuard: React.FC<RoleGuardProps> = ({ children, permission }) => {
+export function shouldNotifyRoleGuardDenial(
+  loading: boolean,
+  permissionsLoaded: boolean,
+  permitted: boolean,
+  hideOnFailure = false
+): boolean {
+  return !loading && permissionsLoaded && !permitted && !hideOnFailure;
+}
+
+const RoleGuard: React.FC<RoleGuardProps> = ({ children, permission, hideOnFailure = false }) => {
   const { loading } = useAuth();
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
   const hasEffectivePermission = useAuthStore((state) => state.hasPermission);
@@ -20,10 +29,10 @@ const RoleGuard: React.FC<RoleGuardProps> = ({ children, permission }) => {
   const permitted = !permission || (permissionsLoaded && hasEffectivePermission(permission));
 
   useEffect(() => {
-    if (loading || !permissionsLoaded || permitted) return;
+    if (!shouldNotifyRoleGuardDenial(loading, permissionsLoaded, permitted, hideOnFailure)) return;
     addToast('لا توجد صلاحية', 'error');
     window.history.replaceState(null, '', '#/dashboard');
-  }, [loading, permissionsLoaded, permitted, addToast]);
+  }, [loading, permissionsLoaded, permitted, hideOnFailure, addToast]);
 
   if (loading || (permission && !permissionsLoaded) || !permitted) return null;
   return <>{children}</>;

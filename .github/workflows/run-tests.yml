@@ -94,6 +94,9 @@ jobs:
           server/tests/role-service-tenant-role-isolation.test.ts
           src/utils/permissions.test.ts
           src/app/App.test.tsx
+          src/components/shared/RoleGuard.test.ts
+          src/context/notificationStorage.test.ts
+          src/features/ai/services/AIDashboardEngine.test.ts
           src/utils/navigationPermissions.test.ts
           src/features/auth/utils/loginNavigation.test.ts
           src/shared/network/transport/errorMessage.test.ts
