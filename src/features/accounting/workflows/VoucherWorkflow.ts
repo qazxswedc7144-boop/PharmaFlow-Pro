@@ -265,7 +265,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
           existing.tenantId !== ctx.tenantId ||
           existing.branchId !== ctx.branchId ||
           existing.userId !== userId ||
-          existing.cashboxId !== cashboxId ||
+          existing.cashboxId !== movement.cashboxId ||
           existing.type !== movement.type ||
           existing.category !== movement.category ||
           existing.name !== movement.name ||
