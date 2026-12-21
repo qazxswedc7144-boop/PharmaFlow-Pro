@@ -1,18 +1,21 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2, AlertCircle, Info, AlertTriangle, X } from 'lucide-react';
-import Dexie, { type Table } from 'dexie';
+import { useAuth } from '@features/auth/hooks/useAuth';
+import {
+  addNotificationForIdentity,
+  clearNotificationsForIdentity,
+  getNotificationIdentityKey,
+  listNotificationsForIdentity,
+  markAllNotificationsAsReadForIdentity,
+  markNotificationAsReadForIdentity,
+  NotificationIdentityEpoch,
+  type DbNotification,
+  type NotificationIdentity,
+  type NotificationType
+} from './notificationStorage';
 
-// الإشعارات المدعومة في PharmaFlow Pro
-export type NotificationType = 'info' | 'success' | 'error' | 'warning';
-
-export interface DbNotification {
-  id?: number;
-  message: string;
-  type: NotificationType;
-  timestamp: number;
-  isRead: number; // 0 = unread, 1 = read
-}
+export type { DbNotification, NotificationIdentity, NotificationType } from './notificationStorage';
 
 export interface Notification {
   message: string;
@@ -23,20 +26,6 @@ export interface Notification {
 export interface ActiveToast extends Notification {
   id: string;
 }
-
-// قاعدة بيانات مستقلّة كلياً لحفظ سجل الإشعارات دون المساس ببنية البيانات الأساسية
-class PharmaFlowNotificationsDB extends Dexie {
-  notifications!: Table<DbNotification>;
-
-  constructor() {
-    super('PharmaFlowNotificationsDB');
-    this.version(1).stores({
-      notifications: '++id, type, timestamp, isRead'
-    });
-  }
-}
-
-export const notificationsDb = new PharmaFlowNotificationsDB();
 
 interface NotificationContextType {
   showNotification: (message: string, type: NotificationType, duration?: number) => void;
@@ -49,16 +38,12 @@ interface NotificationContextType {
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
-// مسجل وصول خارجي static للإشعارات
 let globalNotifier: ((message: string, type: NotificationType, duration?: number) => void) | null = null;
 
 export const NotificationService = {
   show: (message: string, type: NotificationType = 'info', duration = 3000) => {
-    if (globalNotifier) {
-      globalNotifier(message, type, duration);
-    } else {
-      console.warn("[NotificationService] NotificationProvider is not mounted yet.");
-    }
+    if (globalNotifier) globalNotifier(message, type, duration);
+    else console.warn("[NotificationService] NotificationProvider is not mounted yet.");
   },
   success: (message: string, duration = 3000) => NotificationService.show(message, 'success', duration),
   error: (message: string, duration = 3000) => NotificationService.show(message, 'error', duration),
@@ -67,132 +52,135 @@ export const NotificationService = {
 };
 
 export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { profile } = useAuth();
+  const tenantId = typeof profile?.tenantId === 'string' ? profile.tenantId.trim() : '';
+  const userId = typeof profile?.id === 'string' ? profile.id.trim() : '';
+  const identity: NotificationIdentity | null = useMemo(
+    () => tenantId && userId ? { tenantId, userId } : null,
+    [tenantId, userId]
+  );
+  const identityKey = getNotificationIdentityKey(identity);
+  const identityEpochRef = useRef(new NotificationIdentityEpoch());
+  const identityEpoch = identityEpochRef.current.switchTo(identityKey);
+
   const [activeToasts, setActiveToasts] = useState<ActiveToast[]>([]);
   const [dbNotifications, setDbNotifications] = useState<DbNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
-  
-  const lastProcessed = useRef<{ [key: string]: number }>({});
+  const lastProcessed = useRef<Record<string, number>>({});
 
-  // جلب وتحديث الإشعارات من IndexedDB
+  const isCurrentIdentity = useCallback(
+    () => identityEpochRef.current.isCurrent(identityKey, identityEpoch),
+    [identityKey, identityEpoch]
+  );
+
   const refreshNotifications = useCallback(async () => {
-    try {
-      const list = await notificationsDb.notifications
-        .orderBy('timestamp')
-        .reverse()
-        .toArray();
-      setDbNotifications(list);
-      
-      const unread = list.filter(n => n.isRead === 0).length;
-      setUnreadCount(unread);
-    } catch (e) {
-      console.error("[NotificationContext] Failed to load messages:", e);
+    if (!identity || !identityKey) {
+      if (isCurrentIdentity()) {
+        setDbNotifications([]);
+        setUnreadCount(0);
+      }
+      return;
     }
-  }, []);
 
-  // عند الإقلاع وجلب البيانات البدئية
+    try {
+      const list = await listNotificationsForIdentity(identity);
+      if (!isCurrentIdentity()) return;
+      setDbNotifications(list);
+      setUnreadCount(list.filter((notification) => notification.isRead === 0).length);
+    } catch (error) {
+      if (isCurrentIdentity()) {
+        console.error("[NotificationContext] Failed to load messages:", error);
+      }
+    }
+  }, [identity, identityKey, isCurrentIdentity]);
+
   useEffect(() => {
-    refreshNotifications();
-  }, [refreshNotifications]);
+    setActiveToasts([]);
+    setDbNotifications([]);
+    setUnreadCount(0);
+    lastProcessed.current = {};
+    void refreshNotifications();
+  }, [identityKey, refreshNotifications]);
 
   const markAsRead = useCallback(async (id: number) => {
+    if (!identity || !isCurrentIdentity()) return;
     try {
-      await notificationsDb.notifications.update(id, { isRead: 1 });
+      await markNotificationAsReadForIdentity(identity, id);
       await refreshNotifications();
-    } catch (e) {
-      console.error("[NotificationContext] markAsRead error:", e);
+    } catch (error) {
+      if (isCurrentIdentity()) console.error("[NotificationContext] markAsRead error:", error);
     }
-  }, [refreshNotifications]);
+  }, [identity, isCurrentIdentity, refreshNotifications]);
 
   const markAllAsRead = useCallback(async () => {
+    if (!identity || !isCurrentIdentity()) return;
     try {
-      await notificationsDb.notifications.where({ isRead: 0 }).modify({ isRead: 1 });
+      await markAllNotificationsAsReadForIdentity(identity);
       await refreshNotifications();
-    } catch (e) {
-      console.error("[NotificationContext] markAllAsRead error:", e);
+    } catch (error) {
+      if (isCurrentIdentity()) console.error("[NotificationContext] markAllAsRead error:", error);
     }
-  }, [refreshNotifications]);
+  }, [identity, isCurrentIdentity, refreshNotifications]);
 
   const clearAll = useCallback(async () => {
+    if (!identity || !isCurrentIdentity()) return;
     try {
-      await notificationsDb.notifications.clear();
+      await clearNotificationsForIdentity(identity);
       await refreshNotifications();
-    } catch (e) {
-      console.error("[NotificationContext] clearAll error:", e);
+    } catch (error) {
+      if (isCurrentIdentity()) console.error("[NotificationContext] clearAll error:", error);
     }
-  }, [refreshNotifications]);
+  }, [identity, isCurrentIdentity, refreshNotifications]);
 
   const removeToast = useCallback((id: string) => {
-    setActiveToasts(prev => prev.filter(t => t.id !== id));
+    setActiveToasts((previous) => previous.filter((toast) => toast.id !== id));
   }, []);
 
   const showNotification = useCallback((message: string, type: NotificationType, duration = 3000) => {
-    if (!message) return;
+    if (!message || !identity || !identityKey || !isCurrentIdentity()) return;
 
-    const fingerprint = `${type}_${message}`;
+    const fingerprint = `${identityKey}_${type}_${message}`;
     const now = Date.now();
     const lastTime = lastProcessed.current[fingerprint] || 0;
-
-    // 1. نظام طوابير ذكي: تفادي تكرار التنبيهات المتتالية بسرعة للحماية من الإسبام
     if (now - lastTime < 2500) {
       console.log(`[NotificationContext] Blocked duplicate notification: "${message}"`);
       return;
     }
-
     lastProcessed.current[fingerprint] = now;
 
-    // 2. إضافة التنبيه لقائمة التكدس النشطة (Stacking)
     const toastId = 'toast_' + now + '_' + Math.random().toString(36).substring(2, 6);
     const newToast: ActiveToast = { id: toastId, message, type, duration };
+    setActiveToasts((previous) => isCurrentIdentity() ? [...previous, newToast] : previous);
+    setTimeout(() => removeToast(toastId), duration || 3000);
 
-    setActiveToasts(prev => [...prev, newToast]);
-
-    setTimeout(() => {
-      removeToast(toastId);
-    }, duration || 3000);
-
-    // 3. تخزين الإشعار في IndexedDB
-    notificationsDb.notifications.add({
+    void addNotificationForIdentity(identity, {
       message,
       type,
       timestamp: now,
       isRead: 0
     }).then(() => {
-      // 4. الحفاظ على السعة الذكية للحد الأقصى (عبر حذف الأقدم عند تخطي 50)
-      notificationsDb.notifications.toArray().then(async (all) => {
-        if (all.length > 50) {
-          const sorted = all.sort((a, b) => a.timestamp - b.timestamp);
-          const toDeleteCount = sorted.length - 50;
-          const idsToDelete = sorted.slice(0, toDeleteCount).map(item => item.id).filter(Boolean) as number[];
-          if (idsToDelete.length > 0) {
-            await notificationsDb.notifications.bulkDelete(idsToDelete);
-          }
-        }
-        await refreshNotifications();
-      });
-    }).catch(e => {
-      console.error("[NotificationContext] Failed to log to IndexedDB:", e);
-      refreshNotifications();
+      if (isCurrentIdentity()) return refreshNotifications();
+      return undefined;
+    }).catch((error) => {
+      if (isCurrentIdentity()) {
+        console.error("[NotificationContext] Failed to log to IndexedDB:", error);
+        void refreshNotifications();
+      }
     });
-  }, [refreshNotifications, removeToast]);
+  }, [identity, identityKey, isCurrentIdentity, refreshNotifications, removeToast]);
 
-  // ربط معالج الإشعارات الخارجي
   useEffect(() => {
     globalNotifier = showNotification;
     return () => {
-      globalNotifier = null;
+      if (globalNotifier === showNotification) globalNotifier = null;
     };
   }, [showNotification]);
 
-  // الاستماع لزر الـ Escape للمقاييس الفضلى لإمكانية الوصول
   useEffect(() => {
     if (activeToasts.length === 0) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setActiveToasts([]);
-      }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setActiveToasts([]);
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeToasts]);
