@@ -101,16 +101,6 @@ vi.mock('@/core/integrity/executionGuard', () => ({
   },
 }));
 
-vi.mock('@/core/integrity/idempotencyRegistry', () => ({
-  IdempotencyRegistry: {
-    get: vi.fn().mockResolvedValue(undefined),
-    save: vi.fn().mockResolvedValue(undefined),
-    updateStatus: vi.fn().mockResolvedValue(undefined),
-    delete: vi.fn().mockResolvedValue(undefined),
-    clearInMemory: vi.fn(),
-  },
-}));
-
 vi.mock('@/services/system/AuditService', () => ({
   AuditService: { log: vi.fn().mockResolvedValue(undefined) },
 }));
@@ -200,6 +190,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     delete (globalThis as any).__FAIL_AT_STAGE__;
+    IdempotencyRegistry.clearInMemory();
   });
 
   beforeEach(async () => {
@@ -210,6 +201,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
     await db.delete();
     await db.open();
+    IdempotencyRegistry.clearInMemory();
 
     await db.branches.put({
       id: BRANCH_ID,
@@ -391,22 +383,12 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(first.success, first.error?.message || String(first.error)).toBe(true);
     expect((await db.invoices.get('SALE-CREDIT-OFFLINE'))?.syncStatus).toBe('PENDING');
 
-    const savedMarker = vi.mocked(IdempotencyRegistry.save).mock.calls
-      .map(([record]) => record)
-      .find((record: any) => record.key === 'credit-sale-OFFLINE');
-    expect(savedMarker).toBeTruthy();
-
-    const committedRecord = {
-      ...savedMarker,
-      status: 'COMMITTED',
-      result: first.data,
-      responseData: first.data,
-    };
+    const scopedKey = IdempotencyRegistry.scopedKey('credit-sale-OFFLINE', TENANT_ID);
+    const savedMarker = await db.idempotency_records.get(scopedKey);
+    expect(savedMarker).toMatchObject({ status: 'COMMITTED', tenantId: TENANT_ID });
 
     vi.stubGlobal('navigator', { onLine: true });
-    vi.mocked(IdempotencyRegistry.get)
-      .mockResolvedValueOnce(null as any)
-      .mockResolvedValueOnce(committedRecord as any);
+    IdempotencyRegistry.clearInMemory();
 
     const replay = await runSale('OFFLINE');
     expect(replay.success).toBe(true);
