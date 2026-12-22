@@ -330,9 +330,11 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(queueRows).toHaveLength(1);
     expect(outboxRows).toHaveLength(1);
     expect(queueRows[0].mutationId).toBe(outboxRows[0].mutationId);
-    expect((queueRows[0].payload as any).paymentStatus).toBe('UNPAID');
-    expect((outboxRows[0].payload as any).paymentStatus).toBe('UNPAID');
-    expect(toSaleSyncDTO(result.data).paymentStatus).toBe('UNPAID');
+    const syncDto = toSaleSyncDTO(result.data);
+    expect(syncDto.paymentStatus).toBe('UNPAID');
+    expect(syncDto.isCash).toBe(false);
+    expect(queueRows[0].payload).toMatchObject(syncDto);
+    expect(outboxRows[0].payload).toMatchObject(syncDto);
   });
 
   it('checks the accounting period before posting and fails closed for a closed period', async () => {
@@ -398,7 +400,12 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect((await db.journalEntries.toArray()).filter(entry => entry.sourceId === 'SALE-CREDIT-OFFLINE')).toHaveLength(1);
     expect(await db.syncQueue.where('idempotencyKey').equals('credit-sale-OFFLINE').count()).toBe(1);
     expect(await db.outbox.where('idempotencyKey').equals('credit-sale-OFFLINE').count()).toBe(1);
-    expect(toSaleSyncDTO(first.data).paymentStatus).toBe('UNPAID');
+    const replayDto = toSaleSyncDTO(first.data);
+    const replayQueue = await db.syncQueue.where('idempotencyKey').equals('credit-sale-OFFLINE').first();
+    const replayOutbox = await db.outbox.where('idempotencyKey').equals('credit-sale-OFFLINE').first();
+    expect(replayDto.paymentStatus).toBe('UNPAID');
+    expect(replayQueue?.payload).toMatchObject(replayDto);
+    expect(replayOutbox?.payload).toMatchObject(replayDto);
     vi.unstubAllGlobals();
   });
 
