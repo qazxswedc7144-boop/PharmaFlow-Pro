@@ -414,10 +414,13 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
     setTimeout(() => {
       setShowSupplierDropdown(false);
       if (!supplierSearchTerm || !suppliersLoaded) return;
-      const activeSuppliers = suppliers.filter(s =>
-        s.Is_Active === true || s.Is_Active === 1 ||
-        String(s.Is_Active) === "true" || s.Is_Active === undefined
-      );
+      const activeSuppliers = suppliers.filter(s => {
+        const isActive: unknown = (s as any).Is_Active;
+        return isActive === true ||
+          isActive === 1 ||
+          String(isActive) === "true" ||
+          isActive === undefined;
+      });
       const exactMatch = activeSuppliers.find(
         s => s.Supplier_Name === supplierSearchTerm || s.name === supplierSearchTerm
       );
