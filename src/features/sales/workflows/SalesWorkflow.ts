@@ -435,7 +435,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
 
     return {
       refId,
-      sale: savedDoc
+      sale: saleWithPaymentMode
     };
   }
 }
