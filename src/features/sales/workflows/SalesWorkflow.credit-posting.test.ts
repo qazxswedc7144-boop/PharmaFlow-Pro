@@ -346,6 +346,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     const result = await runSale('ROLLBACK');
 
     expect(result.success).toBe(false);
+    expect(inventoryIssueSpy).toHaveBeenCalledTimes(1);
     expect(await db.invoices.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect(await db.sales.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect((await db.products.get(PRODUCT_ID))?.stock).toBe(10);
