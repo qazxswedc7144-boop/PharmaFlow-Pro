@@ -71,8 +71,21 @@ const TENANT_SCOPED_TABLES = new Set([
   'syncQueue', 'sync_queue', 'outbox',
   'branchTransfers', 'branchInventory', 'inventoryCorrectionCases',
   'cashboxes', 'cashFlow', 'users', 'userPermissions', 'vouchers', 'receipts', 'payments',
-  'financialHealthSnapshots', 'systemAlerts', 'accountingPeriods', 'tenantSalesPolicies', 'invoiceAdjustments'
+  'financialHealthSnapshots', 'systemAlerts', 'accountingPeriods', 'tenantSalesPolicies', 'invoiceAdjustments',
+  'inventoryTransactions', 'settlements', 'financialTransactions'
 ]);
+
+const CORE_LEDGER_TABLES = new Set(['inventoryTransactions', 'settlements', 'financialTransactions']);
+
+function requireCoreLedgerSession(tableName: string, operation: string) {
+  const session = getCurrentUserSession();
+  const tenantId = typeof session.tenantId === 'string' ? session.tenantId.trim() : '';
+  const branchId = typeof session.branchId === 'string' ? session.branchId.trim() : '';
+  if (!tenantId || !branchId) {
+    throw new Error(`FAIL_CLOSED: ${operation} on '${tableName}' requires an active tenant and branch session.`);
+  }
+  return { ...session, tenantId, branchId };
+}
 
 function requireTenantForTable(table: any, operation: string) {
   const session = getCurrentUserSession();
@@ -1146,6 +1159,14 @@ export class PharmaFlowDB extends Dexie {
       invoiceAdjustments: '&id, InvoiceID, AdjustmentID, tenantId, branchId, [tenantId+InvoiceID], [tenantId+branchId], [tenantId+branchId+InvoiceID]'
     });
 
+    // Version 43: Strict tenant/branch ownership indexes for core ledger stores.
+    // No upgrade callback: legacy ownerless records remain untouched and unclaimed.
+    this.version(43).stores({
+      inventoryTransactions: '&id, product_id, productId, warehouse_id, source_doc_id, transaction_type, transaction_date, tenantId, branchId, [tenantId+branchId], [tenantId+productId], [tenantId+branchId+productId]',
+      settlements: '&id, voucherId, tenantId, branchId, [tenantId+voucherId], [tenantId+branchId]',
+      financialTransactions: '&id, Reference_ID, Entity_Name, tenantId, branchId, [tenantId+Reference_ID], [tenantId+branchId]'
+    });
+
     // Handle structural integrity and recovery
     this.on('versionchange', () => {
       console.warn("Database structure updated in another tab. Switching to resilient mode.");
@@ -1206,6 +1227,19 @@ export class PharmaFlowDB extends Dexie {
             obj.userId = owner.userId;
             return;
           }
+          if (CORE_LEDGER_TABLES.has(tableName)) {
+            const owner = requireCoreLedgerSession(tableName, 'Create');
+            if (
+              (obj.tenantId !== undefined && obj.tenantId !== owner.tenantId) ||
+              (obj.branchId !== undefined && obj.branchId !== owner.branchId)
+            ) {
+              throw new Error(`FAIL_CLOSED: Core ledger record ownership conflicts with the active session on '${tableName}'.`);
+            }
+            obj.tenantId = owner.tenantId;
+            obj.branchId = owner.branchId;
+            obj.userId = obj.userId || owner.userId;
+            return;
+          }
           obj.tenantId = session.tenantId;
           obj.userId = obj.userId || session.userId;
         }
@@ -1223,6 +1257,17 @@ export class PharmaFlowDB extends Dexie {
         if (!obj || !obj.tenantId || obj.tenantId !== session.tenantId) {
           console.error(`[SECURITY] Cross-tenant or orphaned update blocked on table '${tableName}' for key:`, _primKey, "Target Tenant:", obj?.tenantId, "Active Session:", session.tenantId);
           throw new Error("FAIL_CLOSED: Unauthorized data modification attempt (Cross-tenant or Orphaned).");
+        }
+        if (CORE_LEDGER_TABLES.has(tableName)) {
+          const owner = requireCoreLedgerSession(tableName, 'Update');
+          if (obj.branchId !== owner.branchId) {
+            throw new Error(`FAIL_CLOSED: Unauthorized branch modification attempt on '${tableName}'.`);
+          }
+          if (mods && typeof mods === 'object' &&
+              Object.prototype.hasOwnProperty.call(mods, 'branchId') &&
+              mods.branchId !== obj.branchId) {
+            throw new Error("FAIL_CLOSED: branchId modification is strictly forbidden.");
+          }
         }
         if (mods && typeof mods === 'object') {
           if (Object.prototype.hasOwnProperty.call(mods, 'tenantId') && mods.tenantId !== obj.tenantId) {
@@ -1530,7 +1575,23 @@ export class PharmaFlowDB extends Dexie {
   async deleteAccount(id: string) { return await this.accounts.delete(id); }
   async addJournalEntry(entry: JournalEntry) { return await this.journalEntries.add(entry); }
   async addJournalEntryLegacy(entry: JournalEntry) { return await this.journalEntries.add(entry); }
-  async saveSettlement(settlement: Record<string, unknown>) { return await this.settlements.put(settlement); }
+  async saveSettlement(settlement: Record<string, unknown>) {
+    const owner = requireCoreLedgerSession('settlements', 'Save settlement');
+    if (!settlement || typeof settlement !== 'object') {
+      throw new Error('FAIL_CLOSED: Settlement payload is invalid.');
+    }
+    if (
+      (settlement.tenantId !== undefined && settlement.tenantId !== owner.tenantId) ||
+      (settlement.branchId !== undefined && settlement.branchId !== owner.branchId)
+    ) {
+      throw new Error('FAIL_CLOSED: Settlement ownership conflicts with the active tenant/branch session.');
+    }
+    return await this.settlements.put({
+      ...settlement,
+      tenantId: owner.tenantId,
+      branchId: owner.branchId
+    });
+  }
   async getCurrentBranchId() { return 'MAIN'; }
   async updatePurchaseNotes(id: string, notes: string) { return await this.invoices.update(id, { notes }); }
   async updatePurchaseAttachment(id: string, attachment: string) { return await this.invoices.update(id, { attachment }); }

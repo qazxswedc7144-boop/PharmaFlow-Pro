@@ -3,7 +3,7 @@ import { InventoryService } from '@features/inventory/services/InventoryService'
 import { authService } from '@features/auth/services/authService';
 import { ErrorManager } from '@/services/ErrorManager';
 import { BusinessRulesEngine } from '@/services/system/BusinessRulesEngine';
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 
 /**
  * SharedAutomationActions - محرك تنفيذ الإجراءات الآلية الموحد
@@ -58,19 +58,38 @@ export const SharedAutomationActions = {
    */
   recordCentralTransaction: async (data: any) => {
     try {
+      const session = getCurrentUserSession();
+      const tenantId = typeof session.tenantId === 'string' ? session.tenantId.trim() : '';
+      const branchId = typeof session.branchId === 'string' ? session.branchId.trim() : '';
+      if (!tenantId || !branchId) {
+        throw new Error('FAIL_CLOSED: Central financial transaction requires an active tenant and branch session.');
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('FAIL_CLOSED: Central financial transaction payload is invalid.');
+      }
+      if (
+        (data.tenantId !== undefined && data.tenantId !== tenantId) ||
+        (data.branchId !== undefined && data.branchId !== branchId)
+      ) {
+        throw new Error('FAIL_CLOSED: Central financial transaction ownership conflicts with the active session.');
+      }
+
       const user = authService.getCurrentUser();
       const now = new Date().toISOString();
       const id = db.generateId('TRX');
       await db.financialTransactions.put({
         ...data,
-        id: id,
+        tenantId,
+        branchId,
+        id,
         Transaction_ID: id,
         Created_At: now,
         Created_By: user?.User_Email || 'SYSTEM',
         lastModified: now
       });
     } catch (e: any) {
-      ErrorManager.logAutomationError('Financial Sync Bot', e.message);
+      if (typeof e?.message === 'string' && e.message.includes('FAIL_CLOSED')) throw e;
+      ErrorManager.logAutomationError('Financial Sync Bot', e?.message || String(e));
     }
   }
 };

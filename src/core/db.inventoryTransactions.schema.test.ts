@@ -1,12 +1,24 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InventoryTransaction } from '@/types';
 import { PharmaFlowDB } from './db';
+import { TokenProvider } from '@/services/auth/tokenProvider';
 
+vi.mock('@/services/auth/tokenProvider', () => ({ TokenProvider: { getCurrentSession: vi.fn() } }));
 // The Dexie schema intentionally retains legacy snake_case indexes that are
 // not part of the canonical InventoryTransaction domain type.
 type IndexedInventoryTransaction = InventoryTransaction & {
   source_doc_id?: string;
   product_id?: string;
+};
+
+const setSession = (tenantId: string, branchId: string) => {
+  vi.mocked(TokenProvider.getCurrentSession).mockReturnValue({
+    isAuthenticated: true,
+    token: `test-token-${tenantId}-${branchId}`,
+    tenantId,
+    branchId,
+    user: { id: `user-${tenantId}`, tenantId, branchId }
+  } as any);
 };
 
 describe('Production cleanup inventoryTransactions Dexie schema', () => {
@@ -31,6 +43,14 @@ describe('Production cleanup inventoryTransactions Dexie schema', () => {
     expect(indexedFields.has('source_doc_id')).toBe(true);
     expect(indexedFields.has('productId')).toBe(true);
     expect(indexedFields.has('product_id')).toBe(true);
+    const ownershipIndexes = new Set(table.schema.indexes.map(index =>
+      Array.isArray(index.keyPath) ? `[${index.keyPath.join('+')}]` : String(index.keyPath)
+    ));
+    expect(ownershipIndexes.has('tenantId')).toBe(true);
+    expect(ownershipIndexes.has('branchId')).toBe(true);
+    expect(ownershipIndexes.has('[tenantId+branchId]')).toBe(true);
+    expect(ownershipIndexes.has('[tenantId+productId]')).toBe(true);
+    expect(ownershipIndexes.has('[tenantId+branchId+productId]')).toBe(true);
 
     const movement = (
       id: string,
@@ -56,18 +76,24 @@ describe('Production cleanup inventoryTransactions Dexie schema', () => {
       ...(legacyProductId ? { product_id: legacyProductId } : {})
     });
 
+    setSession('tenant-a', 'branch-a');
     await table.bulkAdd([
       movement('movement-source', 'product-source', 'tenant-a', 'sale-demo'),
       movement('movement-camel', 'product-camel', 'tenant-a'),
-      movement('movement-snake', 'product-snake-base', 'tenant-a', undefined, 'product-snake'),
+      movement('movement-snake', 'product-snake-base', 'tenant-a', undefined, 'product-snake')
+    ]);
+
+    setSession('tenant-b', 'branch-b');
+    await table.bulkAdd([
       movement('movement-foreign', 'product-foreign', 'tenant-b', 'sale-demo')
     ]);
+
+    setSession('tenant-a', 'branch-a');
 
     await expect(
       table.where('source_doc_id').anyOf(['sale-demo']).toArray()
     ).resolves.toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'movement-source' }),
-      expect.objectContaining({ id: 'movement-foreign' })
+      expect.objectContaining({ id: 'movement-source' })
     ]));
 
     await expect(
@@ -77,5 +103,10 @@ describe('Production cleanup inventoryTransactions Dexie schema', () => {
     await expect(
       table.where('product_id').anyOf(['product-snake']).toArray()
     ).resolves.toEqual([expect.objectContaining({ id: 'movement-snake' })]);
+
+    setSession('tenant-b', 'branch-b');
+    await expect(
+      table.where('source_doc_id').anyOf(['sale-demo']).toArray()
+    ).resolves.toEqual([expect.objectContaining({ id: 'movement-foreign' })]);
   });
 });
