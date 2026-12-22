@@ -159,6 +159,7 @@ export const useAccounting = () => {
   const accounts = useAccountingStore((s) => s.accounts);
   const addInvoice = useAccountingStore((s) => s.addInvoice);
   const suppliers = useSupplierStore((s) => s.suppliers);
+  const suppliersLoaded = useSupplierStore((s) => s.suppliersLoaded);
   const customers = useCustomerStore((s) => s.customers);
 
   const addCustomer = useCallback((c: Customer) => useAccountingStore.getState().addPartner(c, 'C'), []);
@@ -181,6 +182,7 @@ export const useAccounting = () => {
       purchases,
       journalEntries,
       suppliers,
+      suppliersLoaded,
       customers,
       accounts,
       addInvoice,
@@ -194,6 +196,7 @@ export const useAccounting = () => {
       purchases,
       journalEntries,
       suppliers,
+      suppliersLoaded,
       customers,
       accounts,
       addInvoice,
