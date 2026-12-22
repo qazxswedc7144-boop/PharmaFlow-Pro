@@ -69,7 +69,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
     'journalLines', 'accounts', 'financialTransactions', 'auditLogs',
     'idempotencyKeys', 'projectionEvents', 'projectionCheckpoints',
     'accountingPeriods', 'sales', 'purchases', 'settings', 'systemSettings', 'tenantSalesPolicies',
-    'syncQueue', 'outbox'
+    'syncQueue', 'outbox', 'cashFlow', 'users', 'cashboxes'
   ];
 
   public async validateInput(input: SalesWorkflowInput): Promise<void> {
@@ -278,7 +278,8 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
     // Persist it on both local invoice projections without changing other workflows.
     const saleWithPaymentMode = {
       ...(savedDoc as any),
-      ...(typeof input.isCash === 'boolean' ? { isCash: input.isCash } : {})
+      ...(typeof input.isCash === 'boolean' ? { isCash: input.isCash } : {}),
+      ...(typeof input.isReturn === 'boolean' ? { isReturn: input.isReturn } : {})
     };
     await tx.table('invoices').put(saleWithPaymentMode);
     await tx.table('sales').put(saleWithPaymentMode);
@@ -424,6 +425,75 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
 
       if ((globalThis as any).__FAIL_AT_STAGE__ === 'AFTER_JOURNAL') {
         throw new Error('SIMULATED_JOURNAL_FAILURE');
+      }
+
+      if (input.isCash === true && input.total > 0) {
+        const actorId = typeof ctx.userId === 'string' ? ctx.userId.trim() : '';
+        if (!actorId) throw new Error('SALES_CASHFLOW_ACTOR_REQUIRED');
+        const usersTable = tx?.table?.('users');
+        const cashboxesTable = tx?.table?.('cashboxes');
+        const cashFlowTable = tx?.table?.('cashFlow');
+        if (!usersTable || !cashboxesTable || !cashFlowTable) {
+          throw new Error('SALES_CASHFLOW_TRANSACTION_REQUIRED');
+        }
+
+        const userRecord = await usersTable.get(actorId);
+        if (userRecord && (userRecord.tenantId !== ctx.tenantId || userRecord.branchId !== ctx.branchId)) {
+          throw new Error('SALES_CASHFLOW_ACTOR_SCOPE_MISMATCH');
+        }
+        const assignedCashboxId = typeof userRecord?.cashboxId === 'string' ? userRecord.cashboxId.trim() : '';
+        let cashboxId: string | undefined;
+        if (assignedCashboxId) {
+          const cashbox = await cashboxesTable.get(assignedCashboxId);
+          if (!cashbox || cashbox.tenantId !== ctx.tenantId || cashbox.branchId !== ctx.branchId) {
+            throw new Error('SALES_CASHFLOW_CASHBOX_SCOPE_MISMATCH');
+          }
+          cashboxId = assignedCashboxId;
+        }
+
+        const movementId = `CF-SALE-${refId}`;
+        const movementType = isReturn ? 'خرج' : 'دخل';
+        const movement = {
+          id: movementId,
+          transaction_id: movementId,
+          referenceId: refId,
+          invoiceId: refId,
+          date: effectiveDate,
+          type: movementType,
+          category: isReturn ? 'مرتجع مبيعات نقدي' : 'مبيعات نقدية',
+          name: `فاتورة مبيعات #${refId}`,
+          amount: input.total,
+          notes: input.notes || (isReturn ? `مرتجع مبيعات نقدي #${refId}` : `مبيعات نقدية #${refId}`),
+          tenantId: ctx.tenantId,
+          branchId: ctx.branchId,
+          userId: actorId,
+          ...(cashboxId ? { cashboxId } : {})
+        };
+        const existing = await cashFlowTable.get(movementId);
+        const rows = typeof cashFlowTable.toArray === 'function' ? await cashFlowTable.toArray() : [];
+        const referenceRows = rows.filter((row: any) => row.referenceId === refId || row.invoiceId === refId);
+        if (referenceRows.some((row: any) => row.id !== movementId)) {
+          throw new Error('SALES_CASHFLOW_REFERENCE_CONFLICT');
+        }
+        if (existing) {
+          if (
+            existing.id !== movement.id ||
+            existing.transaction_id !== movement.transaction_id ||
+            (existing.referenceId ?? existing.invoiceId) !== refId ||
+            Number(existing.amount) !== input.total ||
+            existing.type !== movementType ||
+            existing.tenantId !== ctx.tenantId ||
+            existing.branchId !== ctx.branchId ||
+            existing.userId !== actorId ||
+            (existing.cashboxId || undefined) !== cashboxId
+          ) throw new Error('SALES_CASHFLOW_IDEMPOTENCY_CONFLICT');
+        } else {
+          await cashFlowTable.put(movement);
+        }
+      }
+
+      if ((globalThis as any).__FAIL_AT_STAGE__ === 'AFTER_CASHFLOW') {
+        throw new Error('SIMULATED_CASHFLOW_FAILURE');
       }
 
       await ProjectionEventBus.publish('INVOICE_POSTED', refId, {
