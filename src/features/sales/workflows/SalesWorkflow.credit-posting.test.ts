@@ -288,7 +288,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
     expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-POST').count()).toBe(1);
 
-    const journal = await db.journalEntries.get('journal-SALE-CREDIT-POST');
+    const journal = (await db.journalEntries.toArray()).find(entry => entry.sourceId === 'SALE-CREDIT-POST');
     const lines = (await db.journalLines.toArray()).filter(line => line.entryId === journal!.id);
     const sum = (accountId: string, side: 'debit' | 'credit') =>
       lines.filter(line => line.accountId === accountId).reduce((total, line) => total + Number(line[side] || 0), 0);
@@ -312,6 +312,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
   it('checks the accounting period before posting and fails closed for a closed period', async () => {
     state.periodsLocked = true;
+    const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
 
     const result = await runSale('LOCKED');
 
@@ -319,7 +320,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(result.error?.code).not.toBe('SUCCESS');
     expect(await db.invoices.where('id').equals('SALE-CREDIT-LOCKED').count()).toBe(0);
     expect(state.mockInventoryIssue).not.toHaveBeenCalled();
-    expect(vi.spyOn(AccountingEngine, 'postInvoice')).not.toHaveBeenCalled();
+    expect(postInvoiceSpy).not.toHaveBeenCalled();
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
   });
 
@@ -379,6 +380,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
   });
 
   it('preserves the existing cash-sale lifecycle and does not change the credit branch into cash', async () => {
+    const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
     const result = await runSale('CASH', true);
 
     expect(result.success).toBe(true);
@@ -390,7 +392,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(cashLines.find(line => line.accountId === ACCOUNT_IDS.CASH)?.debit).toBe(115);
     expect(cashLines.some(line => line.accountId === ACCOUNT_IDS.RECEIVABLE)).toBe(false);
     expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
-    expect(state.mockPostInvoice).toHaveBeenCalledWith(
+    expect(postInvoiceSpy).toHaveBeenCalledWith(
       expect.objectContaining({ paymentStatus: 'Cash', isCash: true }),
       expect.any(Object),
       expect.anything(),
