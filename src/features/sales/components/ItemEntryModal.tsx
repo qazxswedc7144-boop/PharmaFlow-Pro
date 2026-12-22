@@ -34,6 +34,44 @@ interface ProductItem {
   stock?: number;
 }
 
+export type SaleStockGuardResult =
+  | { allowed: true; maxAvailable: number; projectedAfterAdd: number }
+  | { allowed: false; reason: 'stock-not-loaded' | 'invalid-quantity' | 'insufficient-stock'; maxAvailable: number | null; projectedAfterAdd: number | null };
+
+export function evaluateSaleStockAvailability(input: {
+  productId: string | null | undefined;
+  loadedStockProductId: string | null | undefined;
+  liveStock: number | null | undefined;
+  requestedQty: unknown;
+  invoiceItems?: Array<{ id?: string; productId?: string; product_id?: string; qty?: number | string; quantity?: number | string }>;
+  excludeItemId?: string | null;
+}): SaleStockGuardResult {
+  const { productId, loadedStockProductId, liveStock, requestedQty, invoiceItems = [], excludeItemId } = input;
+  if (!productId || loadedStockProductId !== productId || typeof liveStock !== 'number' || !Number.isFinite(liveStock)) {
+    return { allowed: false, reason: 'stock-not-loaded', maxAvailable: null, projectedAfterAdd: null };
+  }
+
+  const quantity = Number(requestedQty);
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    return { allowed: false, reason: 'invalid-quantity', maxAvailable: null, projectedAfterAdd: null };
+  }
+
+  const product = { id: productId };
+  const maxAvailable = getProjectedAutocompleteStock(product, 'sale', invoiceItems, liveStock, {
+    excludeItemId
+  });
+  const projectedAfterAdd = getProjectedAutocompleteStock(product, 'sale', invoiceItems, liveStock, {
+    draftQty: quantity,
+    excludeItemId
+  });
+
+  if (!Number.isFinite(maxAvailable) || !Number.isFinite(projectedAfterAdd) || maxAvailable <= 0 || projectedAfterAdd < 0) {
+    return { allowed: false, reason: 'insufficient-stock', maxAvailable, projectedAfterAdd };
+  }
+
+  return { allowed: true, maxAvailable, projectedAfterAdd };
+}
+
 interface FinalItemPayload {
   id: string;
   productId: string | null;
@@ -90,6 +128,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   
   // Phase 3.1A - Sales Intelligence State
   const [availableStock, setAvailableStock] = useState<number | null>(null);
+  const [loadedStockProductId, setLoadedStockProductId] = useState<string | null>(null);
   const [lastSellingPriceSuggestion, setLastSellingPriceSuggestion] = useState<number | null>(null);
   const [priceInsight, setPriceInsight] = useState<string>('');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
@@ -229,6 +268,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const loadProductIntelligence = useCallback(async (prodId: string, currentProd?: ProductItem) => {
     if (!prodId) return;
     const currentRequestId = ++requestIdRef.current;
+    setAvailableStock(null);
+    setLoadedStockProductId(null);
     setFifoCostLayers([]);
     if (mode === 'sale' && !isReturnMode) setIsLoadingFifoCost(true);
     else setIsLoadingFifoCost(false);
@@ -246,7 +287,14 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       if (Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0) {
         setCatalogSalePrice(resolvedCatalogPrice);
       }
-      setAvailableStock(liveStock[prodId] ?? 0);
+      const resolvedLiveStock = liveStock[prodId];
+      if (typeof resolvedLiveStock === 'number' && Number.isFinite(resolvedLiveStock)) {
+        setAvailableStock(resolvedLiveStock);
+        setLoadedStockProductId(prodId);
+      } else {
+        setAvailableStock(null);
+        setLoadedStockProductId(null);
+      }
 
       // Keep the existing earliest-expiry behavior without deriving stock a second time.
       const [itemIdLayers, productIdLayers] = await Promise.all([
@@ -321,7 +369,11 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         }
       }
     } catch (err) {
-      if (currentRequestId === requestIdRef.current) setIsLoadingFifoCost(false);
+      if (currentRequestId === requestIdRef.current) {
+        setIsLoadingFifoCost(false);
+        setAvailableStock(null);
+        setLoadedStockProductId(null);
+      }
       console.warn('[ItemEntryModal] Failed to fetch product intelligence:', err);
     }
   }, [mode, currency, isReturnMode]);
@@ -567,6 +619,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     setManualItemName(p.Name || '');
     setCategoryName(p.categoryName || p.category || p.Category || '');
     setSelectedProductId(p.id);
+    setAvailableStock(null);
+    setLoadedStockProductId(null);
     setShowSearchDropdown(false);
 
     if (isReturnMode && mode === 'sale') {
@@ -604,7 +658,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       return;
     }
 
-    if (!tempQty || !tempPrice) return;
+    if (!tempPrice || ((mode !== 'sale' || isReturnMode) && !tempQty)) return;
     if (mode === 'sale' && !isReturnMode && isLoadingFifoCost) {
       error('انتظر اكتمال قراءة تكلفة FIFO للفرع قبل إضافة بند البيع.');
       return;
@@ -624,6 +678,30 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     if (!existing && mode === 'purchase' && !isConfirmedNewProduct) { 
       setIsConfirmNewProductOpen(true); 
       return; 
+    }
+
+    if (mode === 'sale' && !isReturnMode) {
+      const requestedQty = Number(tempQty);
+      const stockCheck = evaluateSaleStockAvailability({
+        productId: selectedProductId || (finalProductId ? String(finalProductId) : null),
+        loadedStockProductId,
+        liveStock: availableStock,
+        requestedQty,
+        invoiceItems,
+        excludeItemId: initialData?.id
+      });
+
+      if (!stockCheck.allowed) {
+        if (stockCheck.reason === 'stock-not-loaded') {
+          error('لم يكتمل تحميل رصيد الصنف الحالي. انتظر اكتمال قراءة المخزون ثم حاول مجدداً.');
+        } else if (stockCheck.reason === 'invalid-quantity') {
+          error('الكمية المطلوبة يجب أن تكون رقماً صحيحاً أكبر من صفر.');
+        } else {
+          const maxAvailable = stockCheck.maxAvailable;
+          error(`الكمية المطلوبة (${requestedQty}) غير متوفرة في المخزون. المتاح حالياً: ${maxAvailable ?? 0}.`);
+        }
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -731,6 +809,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   hasUserEditedNameRef.current = true;
   setManualItemName(e.target.value); 
   setSelectedProductId(null);
+  setAvailableStock(null);
+  setLoadedStockProductId(null);
   setFifoCostLayers([]);
   setIsLoadingFifoCost(false);
   setFilteredProducts([]);
