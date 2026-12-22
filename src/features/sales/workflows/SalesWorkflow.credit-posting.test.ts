@@ -209,6 +209,13 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     await db.delete();
     await db.open();
 
+    await db.branches.put({
+      id: BRANCH_ID,
+      code: BRANCH_ID,
+      tenantId: TENANT_ID,
+      name: 'Credit posting branch',
+      isActive: true,
+    } as any);
     await db.products.put({
       id: PRODUCT_ID,
       tenantId: TENANT_ID,
