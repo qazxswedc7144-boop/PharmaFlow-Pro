@@ -488,7 +488,9 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         'طريقة الدفع': paymentMethod
       };
     });
-    const currencyTotals = computeArchiveCurrencyTotals(filteredInvoices, currency, quickFilter, getInvoiceTotal);
+    const currencyTotals = new Map<string, number>();
+    computeArchiveCurrencyTotals(filteredInvoices, currency, quickFilter, getInvoiceTotal)
+      .forEach((total, code) => currencyTotals.set(code, total));
     const formatAmount = (amount: number, code: string) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${code}`;
     const pdfRows = records.map((record, index) => {
       const inv = filteredInvoices[index];
