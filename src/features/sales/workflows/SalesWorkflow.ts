@@ -278,7 +278,8 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
     // Persist it on both local invoice projections without changing other workflows.
     const saleWithPaymentMode = {
       ...(savedDoc as any),
-      ...(typeof input.isCash === 'boolean' ? { isCash: input.isCash } : {})
+      ...(typeof input.isCash === 'boolean' ? { isCash: input.isCash } : {}),
+      ...(typeof input.isReturn === 'boolean' ? { isReturn: input.isReturn } : {})
     };
     await tx.table('invoices').put(saleWithPaymentMode);
     await tx.table('sales').put(saleWithPaymentMode);
