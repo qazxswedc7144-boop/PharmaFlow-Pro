@@ -92,9 +92,9 @@ describe('Production cleanup inventoryTransactions Dexie schema', () => {
 
     await expect(
       table.where('source_doc_id').anyOf(['sale-demo']).toArray()
-    ).resolves.toEqual(expect.arrayContaining([
+    ).resolves.toEqual([
       expect.objectContaining({ id: 'movement-source' })
-    ]));
+    ]);
 
     await expect(
       table.where('productId').anyOf(['product-camel']).toArray()

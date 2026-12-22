@@ -267,8 +267,23 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
       Array.isArray(index?.keyPath) && index.keyPath.includes('tenantId')
     );
 
+  const assertCoreLedgerInputOwnership = (table: any, item: any, operation: string) => {
+    if (!CORE_LEDGER_TABLES.has(table?.name)) return;
+    if (!item || typeof item !== 'object') {
+      throw new Error(`FAIL_CLOSED: Invalid core ledger payload for ${operation} on '${table.name}'.`);
+    }
+    const owner = requireCoreLedgerSession(table.name, operation);
+    if (
+      (item.tenantId !== undefined && item.tenantId !== owner.tenantId) ||
+      (item.branchId !== undefined && item.branchId !== owner.branchId)
+    ) {
+      throw new Error(`FAIL_CLOSED: Core ledger ${operation.toLowerCase()} ownership conflicts with the active session on '${table.name}'.`);
+    }
+  };
+
   if (originalPut) {
     TableProto.put = function(this: any, item: any, key?: any) {
+      assertCoreLedgerInputOwnership(this, item, 'Put');
       ensureItemPrimaryKey(this, item);
       return originalPut.call(this, item, key);
     };
@@ -276,6 +291,7 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
 
   if (originalAdd) {
     TableProto.add = function(this: any, item: any, key?: any) {
+      assertCoreLedgerInputOwnership(this, item, 'Add');
       ensureItemPrimaryKey(this, item);
       return originalAdd.call(this, item, key);
     };

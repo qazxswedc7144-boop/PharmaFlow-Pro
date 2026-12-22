@@ -152,7 +152,11 @@ describe('PR-1A core ledger tenant/branch ownership', () => {
     await legacyDb.table('inventoryTransactions').add({ id: 'legacy-ownerless', productId: 'legacy-product' });
     legacyDb.close();
 
-    testDb?.close();
+    if (testDb) {
+      testDb.close();
+      await testDb.delete();
+      testDb = undefined;
+    }
     testDb = new PharmaFlowDB(name);
     setSession('tenant-a', 'branch-a');
     await testDb.open();
