@@ -3149,11 +3149,8 @@ export const dbProxy = new Proxy({} as any, {
       if (!session.tenantId) return [];
       return await target.invoices.where('tenantId').equals(session.tenantId).filter((i: any) => i.type === 'SALE').toArray();
     };
-    if (prop === 'getPurchases') return async () => {
-      const session = getCurrentUserSession();
-      if (!session.tenantId) return [];
-      return await target.invoices.where('tenantId').equals(session.tenantId).filter((i: any) => i.type === 'PURCHASE').toArray();
-    };
+    if (prop === 'getPurchases') return (options?: { includeReturns?: boolean }) =>
+      target.getPurchases(options);
     if (prop === 'getCurrencies') return async () => target.getSetting('CURRENCIES', []);
     if (prop === 'getCashFlow') return async () => {
       const session = getCurrentUserSession();
