@@ -3,6 +3,7 @@ import {
   resolveBootAuthenticationEnabled,
   shouldUseLocalAuthenticationBypass,
   runBootAuthenticationFlow,
+  registerAppLockListeners,
 } from './App';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { configurationService } from '@/services/config/configurationService';
@@ -489,3 +490,90 @@ describe('PullToRefresh gesture regression helpers', () => {
     expect(pullSource).toContain("setPullState('idle');");
   });
 });
+
+describe('app lock listener cleanup', () => {
+  it('removes the exact registered visibility, focus, and blur callbacks and clears the interval', () => {
+    const checkLock = vi.fn().mockResolvedValue(undefined);
+    const handleBlur = vi.fn();
+    const handleVisibilityChange = vi.fn();
+    const mockWindow = new EventTarget();
+    const mockDocument = new EventTarget();
+    vi.stubGlobal('window', mockWindow);
+    vi.stubGlobal('document', mockDocument);
+
+    const intervalHandle = 123 as unknown as ReturnType<typeof setInterval>;
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval').mockReturnValue(intervalHandle);
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    const documentAddSpy = vi.spyOn(mockDocument, 'addEventListener');
+    const documentRemoveSpy = vi.spyOn(mockDocument, 'removeEventListener');
+    const windowAddSpy = vi.spyOn(mockWindow, 'addEventListener');
+    const windowRemoveSpy = vi.spyOn(mockWindow, 'removeEventListener');
+
+    const cleanup = registerAppLockListeners({
+      checkLock,
+      handleBlur,
+      handleVisibilityChange,
+    });
+
+    const registeredFocus = windowAddSpy.mock.calls.find(([type]) => type === 'focus')?.[1];
+    const registeredBlur = windowAddSpy.mock.calls.find(([type]) => type === 'blur')?.[1];
+
+    expect(setIntervalSpy).toHaveBeenCalledOnce();
+    expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 30000);
+    expect(documentAddSpy).toHaveBeenCalledWith('visibilitychange', handleVisibilityChange);
+    expect(registeredFocus).toEqual(expect.any(Function));
+    expect(registeredBlur).toBe(handleBlur);
+
+    cleanup();
+
+    expect(documentRemoveSpy).toHaveBeenCalledWith('visibilitychange', handleVisibilityChange);
+    expect(windowRemoveSpy).toHaveBeenCalledWith('focus', registeredFocus);
+    expect(windowRemoveSpy).toHaveBeenCalledWith('blur', registeredBlur);
+    expect(clearIntervalSpy).toHaveBeenCalledWith(intervalHandle);
+  });
+
+  it('does not retain old listeners or duplicate lock callbacks across register-cleanup-register cycles', async () => {
+    const checkLock = vi.fn().mockResolvedValue(undefined);
+    const handleBlur = vi.fn();
+    const handleVisibilityChange = vi.fn();
+    const mockWindow = new EventTarget();
+    const mockDocument = new EventTarget();
+    vi.stubGlobal('window', mockWindow);
+    vi.stubGlobal('document', mockDocument);
+
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+      .mockReturnValueOnce(101 as unknown as ReturnType<typeof setInterval>)
+      .mockReturnValueOnce(102 as unknown as ReturnType<typeof setInterval>);
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+
+    const firstCleanup = registerAppLockListeners({
+      checkLock,
+      handleBlur,
+      handleVisibilityChange,
+    });
+    firstCleanup();
+
+    const secondCleanup = registerAppLockListeners({
+      checkLock,
+      handleBlur,
+      handleVisibilityChange,
+    });
+
+    mockWindow.dispatchEvent(new Event('focus'));
+    mockWindow.dispatchEvent(new Event('blur'));
+    mockDocument.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+
+    expect(checkLock).toHaveBeenCalledOnce();
+    expect(handleBlur).toHaveBeenCalledOnce();
+    expect(handleVisibilityChange).toHaveBeenCalledOnce();
+    expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(clearIntervalSpy).toHaveBeenCalledWith(101);
+
+    secondCleanup();
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(2);
+    expect(clearIntervalSpy).toHaveBeenLastCalledWith(102);
+  });
+});
+

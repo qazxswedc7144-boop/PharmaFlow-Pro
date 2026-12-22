@@ -97,6 +97,39 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
 }
 
 /**
+ * Register app-lock listeners and return a cleanup that removes the exact
+ * callback references registered for each event.
+ */
+export function registerAppLockListeners({
+  checkLock,
+  handleBlur,
+  handleVisibilityChange,
+}: {
+  checkLock: () => Promise<void>;
+  handleBlur: () => void | Promise<void>;
+  handleVisibilityChange: () => void | Promise<void>;
+}): () => void {
+  const handleFocus = () => {
+    checkLock().catch(e => console.error("[FocusLock] Failed:", e));
+  };
+
+  const interval = setInterval(() => {
+    checkLock().catch(e => console.error("[LockInterval] Failed:", e));
+  }, 30000); // 30s as requested
+
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('focus', handleFocus);
+  window.addEventListener('blur', handleBlur);
+
+  return () => {
+    clearInterval(interval);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.removeEventListener('focus', handleFocus);
+    window.removeEventListener('blur', handleBlur);
+  };
+}
+
+/**
  * Resolve the startup authentication setting without allowing persisted
  * configuration to disable authentication in production.
  */
@@ -558,31 +591,22 @@ function MainLayout() {
         }
       };
   
-      const interval = setInterval(() => {
-        checkLock().catch(e => console.error("[LockInterval] Failed:", e));
-      }, 30000); // 30s as requested
-      document.addEventListener('visibilitychange', handleVisibilityChange);
-      window.addEventListener('focus', () => {
-        checkLock().catch(e => console.error("[FocusLock] Failed:", e));
-      });
-      window.addEventListener('blur', async () => {
-          try {
-            const settings = await appLockService.getSettings();
-            if (settings?.is_enabled && appLockService.hasUnlockCredential() && settings.lock_mode === 'instant') {
-              setIsLocked(true);
-            }
-          } catch (e) {
-            console.error("[BlurLock] Failed:", e);
+      const handleBlur = async () => {
+        try {
+          const settings = await appLockService.getSettings();
+          if (settings?.is_enabled && appLockService.hasUnlockCredential() && settings.lock_mode === 'instant') {
+            setIsLocked(true);
           }
-      });
-  
-
-  
-      return () => {
-        clearInterval(interval);
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
-        window.removeEventListener('focus', checkLock);
+        } catch (e) {
+          console.error("[BlurLock] Failed:", e);
+        }
       };
+
+      return registerAppLockListeners({
+        checkLock,
+        handleBlur,
+        handleVisibilityChange,
+      });
     }, []);
 
 
