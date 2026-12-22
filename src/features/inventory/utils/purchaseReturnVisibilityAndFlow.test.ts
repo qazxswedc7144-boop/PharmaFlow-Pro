@@ -124,6 +124,7 @@ describe('purchase return visibility and inventory flow', () => {
     expect(stats.unpaid).toBe(1);
     expect(stats.unpaidAmount).toBe(6000);
     expect(stats.amount).toBe(15600);
+    expect(computeArchiveStats(invoices, total, 'RETURNS').amount).toBe(2400);
 
     const allCurrencyTotals = computeArchiveCurrencyTotals(invoices, 'YER', 'ALL', total);
     expect(allCurrencyTotals.get('YER')).toBe(15600);
