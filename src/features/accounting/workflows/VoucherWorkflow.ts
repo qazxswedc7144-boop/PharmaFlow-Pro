@@ -10,6 +10,7 @@ import { generateTransactionUuid } from '@/utils/uuid';
 import { AccountingRepository } from '@/database/repositories/AccountingRepository';
 import { VoucherInvoiceLinkRepository } from '@/database/repositories/VoucherInvoiceLinkRepository';
 import { DistributedSyncEngine } from '@features/sync/sync.engine';
+import { generateReceiptVoucherNumber } from '../utils/voucherNumber';
 
 export interface VoucherWorkflowInput {
   type: 'RECEIPT' | 'PAYMENT';
@@ -18,6 +19,7 @@ export interface VoucherWorkflowInput {
   notes?: string;
   date?: string;
   paymentMethod?: 'CASH' | 'TRANSFER';
+  voucherNumber?: string;
   allocations?: Record<string, number | { amount: number; note?: string }>;
 }
 
@@ -221,6 +223,7 @@ export class VoucherWorkflow implements BusinessWorkflow<VoucherWorkflowInput, V
     const voucherRecord: Voucher & { cashboxId?: string; cashFlowMovementId?: string } = {
       id,
       voucherId: id,
+      voucherNumber: isPayment ? (input.voucherNumber?.trim() || undefined) : (input.voucherNumber?.trim() || generateReceiptVoucherNumber(date)),
       type: input.type,
       amount: input.amount,
       partnerId: input.partnerId,
