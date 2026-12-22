@@ -26,9 +26,9 @@ const setSession = (tenantId?: string, branchId?: string) => {
   );
 };
 
-const indexKeys = (table: { schema: { indexes: Array<{ keyPath: string | string[] }> } }) =>
+const indexKeys = (table: { schema: { indexes: Array<{ keyPath?: string | string[] }> } }) =>
   new Set(table.schema.indexes.map(index =>
-    Array.isArray(index.keyPath) ? `[${index.keyPath.join('+')}]` : index.keyPath
+    Array.isArray(index.keyPath) ? `[${index.keyPath.join('+')}]` : String(index.keyPath)
   ));
 
 describe('PR-1A core ledger tenant/branch ownership', () => {
