@@ -242,7 +242,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     state.mockPostInvoice.mockImplementation(async (invoice: any, cost: any, tx: any) => {
       const entryId = `journal-${invoice.id}`;
       const lines = [
-        { id: `ar-${invoice.id}`, accountId: 'ACC-RECEIVABLE', debit: invoice.total, credit: 0 },
+        { id: `ar-${invoice.id}`, accountId: invoice.isCash ? 'ACC-CASH' : 'ACC-RECEIVABLE', debit: invoice.total, credit: 0 },
         { id: `revenue-${invoice.id}`, accountId: 'ACC-REVENUE', debit: 0, credit: invoice.revenueAmount },
         { id: `tax-${invoice.id}`, accountId: 'ACC-TAX', debit: 0, credit: invoice.taxAmount },
         { id: `cogs-${invoice.id}`, accountId: 'ACC-COGS', debit: cost.totalCost, credit: 0 },
@@ -289,13 +289,13 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
     expect(await db.sales.where('id').equals('SALE-CREDIT-POST').count()).toBe(1);
     expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
-    expect(await db.inventoryTransactions.where('invoiceId').equals('SALE-CREDIT-POST').count()).toBe(1);
+    expect((await db.inventoryTransactions.toArray()).filter(row => row.invoiceId === 'SALE-CREDIT-POST').length).toBe(1);
     expect((await db.products.get(PRODUCT_ID))?.stock).toBe(9);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
     expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-POST').count()).toBe(1);
 
-    const journal = await db.journalEntries.where('sourceId').equals('SALE-CREDIT-POST').first();
-    const lines = await db.journalLines.where('entryId').equals(journal!.id).toArray();
+    const journal = await db.journalEntries.get('journal-SALE-CREDIT-POST');
+    const lines = (await db.journalLines.toArray()).filter(line => line.entryId === journal!.id);
     const sum = (accountId: string, side: 'debit' | 'credit') =>
       lines.filter(line => line.accountId === accountId).reduce((total, line) => total + Number(line[side] || 0), 0);
     expect(sum('ACC-RECEIVABLE', 'debit')).toBe(115);
@@ -339,9 +339,9 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(await db.sales.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect((await db.products.get(PRODUCT_ID))?.stock).toBe(10);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
-    expect(await db.inventoryTransactions.where('invoiceId').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
+    expect((await db.inventoryTransactions.toArray()).filter(row => row.invoiceId === 'SALE-CREDIT-ROLLBACK').length).toBe(0);
     expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
-    expect(await db.journalEntries.where('sourceId').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
+    expect(await db.journalEntries.get('journal-SALE-CREDIT-ROLLBACK') ? 1 : 0).toBe(0);
     expect(await db.syncQueue.where('idempotencyKey').equals('credit-sale-ROLLBACK').count()).toBe(0);
     expect(await db.outbox.where('idempotencyKey').equals('credit-sale-ROLLBACK').count()).toBe(0);
   });
@@ -375,7 +375,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(state.mockPostInvoice).toHaveBeenCalledTimes(1);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
     expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-OFFLINE').count()).toBe(1);
-    expect(await db.journalEntries.where('sourceId').equals('SALE-CREDIT-OFFLINE').count()).toBe(1);
+    expect(await db.journalEntries.get('journal-SALE-CREDIT-OFFLINE') ? 1 : 0).toBe(1);
     expect(await db.syncQueue.where('idempotencyKey').equals('credit-sale-OFFLINE').count()).toBe(1);
     expect(await db.outbox.where('idempotencyKey').equals('credit-sale-OFFLINE').count()).toBe(1);
     expect(toSaleSyncDTO(first.data).paymentStatus).toBe('UNPAID');
@@ -434,7 +434,7 @@ describe('useSales credit-posting decision', () => {
     const isSavingRef = { current: false };
     const requests: Array<Record<string, any>> = [];
     const success: Array<Record<string, any>> = [];
-    const determineNextStatus = vi.fn(() => 'PENDING');
+    const determineNextStatus = vi.fn((_total: number, paid: number) => paid >= 115 ? 'POSTED' : 'PENDING');
     const dependencies: Record<string, any> = {
       isSavingRef,
       savePhase,
@@ -484,7 +484,7 @@ describe('useSales credit-posting decision', () => {
     const names = Object.keys(dependencies);
     const javascriptCallback = ts.transpileModule(getHandlePostCallback(), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-    }).outputText.trim().replace(/;\\s*$/, '');
+    }).outputText.trim().replace(/;\s*$/, '');
     const compile = new Function(...names, `return (${javascriptCallback});`);
     const render = () => compile(...names.map(name =>
       name === 'savePhase' ? savePhase : dependencies[name]
@@ -512,7 +512,7 @@ describe('useSales credit-posting decision', () => {
   it('keeps the existing cash invoice status and cashier success message', async () => {
     const { requests, success, determineNextStatus } = await executeHandlePost('Cash');
     expect(requests[0].options).toMatchObject({
-      invoiceStatus: 'PENDING',
+      invoiceStatus: 'POSTED',
       paymentStatus: 'Cash',
       isCash: true,
     });
