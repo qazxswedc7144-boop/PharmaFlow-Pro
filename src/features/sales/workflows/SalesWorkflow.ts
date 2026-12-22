@@ -274,11 +274,11 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
     }
 
     const refId = (savedDoc as any)?.id || docId;
-    // db.processSale derives paymentStatus but omits the explicit tender flag; persist it
-    // on both local invoice projections so Credit remains distinct from Cash.
+    // db.processSale derives paymentStatus but omits an explicitly supplied tender flag.
+    // Persist it on both local invoice projections without changing other workflows.
     const saleWithPaymentMode = {
       ...(savedDoc as any),
-      isCash: input.isCash === true
+      ...(typeof input.isCash === 'boolean' ? { isCash: input.isCash } : {})
     };
     await tx.table('invoices').put(saleWithPaymentMode);
     await tx.table('sales').put(saleWithPaymentMode);
