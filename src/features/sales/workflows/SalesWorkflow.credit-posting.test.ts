@@ -288,6 +288,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
       invoiceStatus: 'POSTED',
       paymentStatus: 'Credit',
       payment_status: 'Credit',
+      isCash: false,
       financialStatus: 'Unpaid',
       paidAmount: 0,
       remainingAmount: 115,
@@ -332,7 +333,6 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(queueRows[0].mutationId).toBe(outboxRows[0].mutationId);
     const syncDto = toSaleSyncDTO(result.data);
     expect(syncDto.paymentStatus).toBe('UNPAID');
-    expect(syncDto.isCash).toBe(false);
     expect(queueRows[0].payload).toMatchObject(syncDto);
     expect(outboxRows[0].payload).toMatchObject(syncDto);
   });
