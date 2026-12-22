@@ -275,8 +275,8 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
   }, [history, searchTerm, archiveFilter, customers, suppliers]);
 
   return (
-    <div className="p-2 sm:p-4 space-y-1 pb-4 font-cairo bg-[#F8FAFA] min-h-full w-full" dir="rtl">
-      <header className="bg-[#1E4D4D] text-white px-3 py-2.5 sm:px-4 rounded-xl border border-[#1E4D4D] relative z-20 w-full">
+    <div className="px-[1px] py-2 sm:p-4 space-y-1 pb-4 font-cairo bg-[#F8FAFA] min-h-full w-full" dir="rtl">
+      <header className="bg-[#1E4D4D] text-white px-3 py-2.5 sm:px-4 rounded-xl border border-[#1E4D4D] relative z-20 w-auto mx-1.5 sm:mx-0 sm:w-full">
         <div className="flex items-center justify-between gap-2 sm:gap-3 w-full">
           {onNavigate && <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />}
           <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 text-center px-1">
@@ -291,7 +291,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-1">
-        <div className="lg:col-span-1 bg-white border-0 rounded-none lg:border lg:border-slate-200 lg:rounded-2xl px-3.5 sm:px-4 py-3 space-y-3 h-fit lg:sticky lg:top-8">
+        <div className="lg:col-span-1 mx-1.5 sm:mx-0 bg-white border-0 rounded-none lg:border lg:border-slate-200 lg:rounded-2xl px-3.5 sm:px-4 py-3 space-y-3 h-fit lg:sticky lg:top-8">
           <div className="flex p-1.5 bg-[#F8FAFA] rounded-3xl border border-slate-100">
             <button onClick={() => { setVType('RECEIPT'); setForm(f => ({...f, partnerId: '', voucherNumber: generateReceiptVoucherNumber(f.date)})); setPartnerSearch(''); }} className={`flex-1 py-2.5 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'RECEIPT' ? 'bg-emerald-600 text-white shadow-xl' : 'text-slate-400 hover:text-emerald-600'}`}><ArrowDownCircle size={18} />سند قبض</button>
             <button onClick={() => { setVType('PAYMENT'); setForm(f => ({...f, partnerId: '', voucherNumber: ''})); setPartnerSearch(''); }} className={`flex-1 py-2.5 rounded-2xl font-black text-sm transition-all flex items-center justify-center gap-2 ${vType === 'PAYMENT' ? 'bg-red-500 text-white shadow-xl' : 'text-slate-400 hover:text-red-500'}`}><ArrowUpRight size={18} />سند صرف</button>
@@ -348,8 +348,8 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
           </div>
         </div>
 
-        <div className="lg:col-span-2 bg-white p-3.5 sm:p-4 flex flex-col h-full">
-          <div className="flex flex-col gap-3 mb-4">
+        <div className="lg:col-span-2 bg-white py-3 px-0 sm:p-4 flex flex-col h-full">
+          <div className="flex flex-col gap-3 mb-4 px-3 sm:px-0">
             <div className="flex flex-col md:flex-row items-center justify-between gap-3">
               <div><h3 className="text-xl font-black text-[#1E4D4D]">أرشيف السندات</h3><p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter">مراجعة العمليات المالية السابقة</p></div>
             </div>
@@ -363,17 +363,17 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
           <div className="w-full overflow-x-auto">
             <table className="w-full table-fixed" dir="rtl">
               <colgroup>
-                <col className="w-[38%]" />
+                <col className="w-[35%]" />
                 <col className="w-[23%]" />
-                <col className="w-[25%]" />
-                <col className="w-[14%]" />
+                <col className="w-[26%]" />
+                <col className="w-[16%]" />
               </colgroup>
               <thead>
                 <tr className="bg-[#1E4D4D] text-white text-[11px] font-black">
-                  <th scope="col" className="px-2 py-2.5 text-right">الجهة</th>
-                  <th scope="col" className="px-1 py-2.5 text-center">التاريخ</th>
-                  <th scope="col" className="px-1 py-2.5 text-center">المبلغ</th>
-                  <th scope="col" className="px-1 py-2.5 text-center">إجراء</th>
+                  <th scope="col" className="!bg-[#1E4D4D] !text-white !py-1.5 leading-tight whitespace-nowrap text-[11px] font-black px-2 text-right">الجهة</th>
+                  <th scope="col" className="!bg-[#1E4D4D] !text-white !py-1.5 leading-tight whitespace-nowrap text-[11px] font-black px-1 text-center">التاريخ</th>
+                  <th scope="col" className="!bg-[#1E4D4D] !text-white !py-1.5 leading-tight whitespace-nowrap text-[11px] font-black px-1 text-center">المبلغ</th>
+                  <th scope="col" className="!bg-[#1E4D4D] !text-white !py-1.5 leading-tight whitespace-nowrap text-[11px] font-black px-1 text-center">إجراء</th>
                 </tr>
               </thead>
               <tbody>
@@ -393,7 +393,7 @@ const VouchersModule: React.FC<VouchersModuleProps> = ({ onNavigate, initialType
                         <span className={`inline-flex mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-black ${isReceipt ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>{isReceipt ? 'قبض' : 'صرف'}</span>
                       </td>
                       <td className="px-1 py-2.5 text-center align-middle">
-                        <span dir="ltr" className={`inline-block max-w-full text-[10px] sm:text-xs font-black break-all ${isReceipt ? 'text-emerald-600' : 'text-red-500'}`}>{isReceipt ? '+' : '-'}{Number(h.amount || 0).toLocaleString()} <span className="text-[8px] font-bold opacity-60">{currency}</span></span>
+                        <span dir="ltr" className={`inline-block max-w-full text-[10px] sm:text-xs font-black whitespace-nowrap ${isReceipt ? 'text-emerald-600' : 'text-red-500'}`}>{isReceipt ? '+' : '-'}{Number(h.amount || 0).toLocaleString()} <span className="text-[8px] font-bold opacity-60">{currency}</span></span>
                       </td>
                       <td className="px-1 py-2.5 text-center align-middle">
                         {can('accounting.voucher.delete') && (
