@@ -1942,10 +1942,11 @@ export class PharmaFlowDB extends Dexie {
     const { tenantId } = getCurrentUserSession();
     if (!tenantId) return [];
     const includeReturns = options.includeReturns === true;
+    const purchaseTypes: string[] = includeReturns
+      ? ['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN']
+      : ['PURCHASE'];
     return await this.invoices.where('tenantId').equals(tenantId).filter(inv =>
-      includeReturns
-        ? ['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN'].includes(inv.type)
-        : inv.type === 'PURCHASE'
+      purchaseTypes.includes(String(inv.type || ''))
     ).toArray();
   }
 
