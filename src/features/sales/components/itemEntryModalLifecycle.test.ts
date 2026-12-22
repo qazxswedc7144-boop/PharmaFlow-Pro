@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { selectValuationLayersForBranch } from '../utils/belowCostSalePolicy';
-import { readFileSync as readInventoryEngineSource } from 'node:fs';
 import {
   getItemEntryModalSessionKey,
   shouldInitializeItemEntryModal
@@ -12,7 +11,7 @@ const itemEntryModalSource = readFileSync(
   resolve(process.cwd(), 'src/features/sales/components/ItemEntryModal.tsx'),
   'utf8'
 );
-const inventoryMutationEngineSource = readInventoryEngineSource(
+const inventoryMutationEngineSource = readFileSync(
   resolve(process.cwd(), 'src/features/inventory/services/UnifiedInventoryMutationEngine.ts'),
   'utf8'
 );
