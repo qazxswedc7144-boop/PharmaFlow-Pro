@@ -1,0 +1,522 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import ts from 'typescript';
+
+const TENANT_ID = 'tenant-credit-posting';
+const BRANCH_ID = 'branch-credit-posting';
+const USER_ID = 'user-credit-posting';
+const PRODUCT_ID = '11111111-1111-4111-8111-111111111111';
+const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
+
+const state = vi.hoisted(() => ({
+  periodsLocked: false,
+  getCurrentSession: vi.fn(() => ({
+    isAuthenticated: true,
+    token: 'credit-posting-test-token',
+    tenantId: 'tenant-credit-posting',
+    branchId: 'branch-credit-posting',
+    user: {
+      id: 'user-credit-posting',
+      tenantId: 'tenant-credit-posting',
+      branchId: 'branch-credit-posting',
+      role: 'admin',
+    },
+  })),
+  mockInventoryIssue: vi.fn(),
+  mockPostInvoice: vi.fn(),
+}));
+
+vi.mock('@/services/auth/tokenProvider', () => ({
+  TokenProvider: { getCurrentSession: state.getCurrentSession },
+}));
+
+vi.mock('@/services/integrity/ValidationService', () => ({
+  ValidationService: {
+    validateInvoice: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
+    validateInvoiceIdUniqueness: vi.fn().mockResolvedValue(true),
+  },
+}));
+
+vi.mock('@/features/sales/services/tenantSalesPolicy.service', () => ({
+  TenantSalesPolicyService: {
+    getForTenant: vi.fn().mockResolvedValue({
+      maxDiscountPercent: '0',
+      taxRatePercent: '15',
+      taxMode: 'EXCLUSIVE',
+    }),
+  },
+}));
+
+vi.mock('@features/inventory/services/UnifiedInventoryMutationEngine', () => ({
+  UnifiedInventoryMutationEngine: {
+    getInstance: () => ({ executeIssueSale: state.mockInventoryIssue }),
+  },
+}));
+
+vi.mock('@features/accounting/services/AccountingEngine', () => ({
+  AccountingEngine: { postInvoice: state.mockPostInvoice },
+}));
+
+vi.mock('@/features/accounting/services/AccountingPeriodSyncService', () => ({
+  AccountingPeriodSyncService: {
+    getPeriods: vi.fn(async () => [{
+      id: 'CREDIT-POSTING-PERIOD',
+      Start_Date: '1900-01-01T00:00:00.000Z',
+      End_Date: '2200-12-31T23:59:59.999Z',
+      Is_Locked: state.periodsLocked,
+    }]),
+  },
+}));
+
+vi.mock('@/services/system/ProjectionEventBus', () => ({
+  ProjectionEventBus: { publish: vi.fn().mockResolvedValue(undefined) },
+}));
+
+vi.mock('@/core/workflow/workflowAuthorization', () => ({
+  WorkflowAuthorization: { authorize: vi.fn().mockResolvedValue(undefined) },
+}));
+
+vi.mock('@/core/workflow/workflowValidation', () => ({
+  WorkflowValidation: {
+    validate: vi.fn(async (workflow: any, input: any, ctx: any) => {
+      await workflow.validateInput(input);
+      await workflow.validateBusinessRules(input, ctx);
+    }),
+  },
+}));
+
+vi.mock('@/core/workflow/workflowHooks', () => ({
+  WorkflowHooksRunner: { runHook: vi.fn().mockResolvedValue(undefined) },
+}));
+
+vi.mock('@/core/workflow/workflowEvents', () => ({
+  WorkflowEventBus: { emit: vi.fn().mockResolvedValue(undefined) },
+}));
+
+vi.mock('@/core/workflow/workflowRecovery', () => ({
+  WorkflowRecovery: { registerFailure: vi.fn().mockResolvedValue('INCIDENT-CREDIT-POSTING') },
+}));
+
+vi.mock('@/core/integrity/executionGuard', () => ({
+  ExecutionGuard: {
+    executeWithGuard: vi.fn(async (_options: any, operation: () => Promise<unknown>) => operation()),
+  },
+}));
+
+vi.mock('@/core/integrity/idempotencyRegistry', () => ({
+  IdempotencyRegistry: {
+    get: vi.fn().mockResolvedValue(undefined),
+    save: vi.fn().mockResolvedValue(undefined),
+    updateStatus: vi.fn().mockResolvedValue(undefined),
+    delete: vi.fn().mockResolvedValue(undefined),
+    clearInMemory: vi.fn(),
+  },
+}));
+
+vi.mock('@/services/system/AuditService', () => ({
+  AuditService: { log: vi.fn().mockResolvedValue(undefined) },
+}));
+
+vi.mock('@/services/saas/usageMeterService', () => ({
+  UsageMeterService: { invalidate: vi.fn() },
+}));
+
+vi.mock('@/core/observability', () => ({
+  observabilityService: { recordMetric: vi.fn(), recordPerformance: vi.fn() },
+}));
+
+vi.mock('@features/auth/services/authService', () => ({
+  authService: { getCurrentUser: () => ({ User_Email: 'credit-posting@test.local' }) },
+}));
+
+vi.mock('@/store/authStore', () => ({
+  useAuthStore: {
+    getState: () => ({
+      user: null,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      hasPermission: () => false,
+    }),
+  },
+}));
+
+vi.mock('@/features/sync/device.manager', () => ({
+  DeviceManager: {
+    getDeviceIdentity: () => ({ deviceId: 'device-credit-posting' }),
+    registerWithServer: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+import { db } from '@/core/db';
+import { WorkflowExecutionPipeline } from '@/core/workflow/workflowExecution';
+import { salesWorkflow } from './SalesWorkflow';
+import { DistributedSyncEngine } from '@/features/sync/sync.engine';
+import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
+import { toSaleSyncDTO } from '@/features/sync/saleSyncDto';
+
+const createContext = (suffix: string) => ({
+  workflowId: `workflow-credit-${suffix}`,
+  idempotencyKey: `credit-sale-${suffix}`,
+  tenantId: TENANT_ID,
+  branchId: BRANCH_ID,
+  userId: USER_ID,
+  startedAt: '2026-11-09T12:00:00.000Z',
+  correlationId: `correlation-credit-${suffix}`,
+  operationType: 'POST',
+  metadata: { warehouseId: 'WH-CREDIT' },
+  permissions: ['sales.create', 'sales.edit'],
+} as any);
+
+const createInput = (suffix: string, isCash = false) => ({
+  id: `SALE-CREDIT-${suffix}`,
+  invoiceNumber: `INV-CREDIT-${suffix}`,
+  customerId: CUSTOMER_ID,
+  isCash,
+  invoiceStatus: 'POSTED',
+  currency: 'USD',
+  date: '2026-11-09T12:00:00.000Z',
+  total: 115,
+  items: [{
+    productId: PRODUCT_ID,
+    quantity: 1,
+    qty: 1,
+    price: 100,
+    unitPrice: 100,
+  }],
+});
+
+async function runSale(suffix: string, isCash = false) {
+  return WorkflowExecutionPipeline.run(
+    salesWorkflow,
+    createInput(suffix, isCash) as any,
+    createContext(suffix),
+  );
+}
+
+describe('SalesWorkflow credit posting lifecycle', () => {
+  beforeEach(async () => {
+    state.periodsLocked = false;
+    state.getCurrentSession.mockClear();
+    state.mockInventoryIssue.mockReset();
+    state.mockPostInvoice.mockReset();
+    vi.restoreAllMocks();
+    delete (globalThis as any).__FAIL_AT_STAGE__;
+
+    await db.delete();
+    await db.open();
+
+    await db.products.put({
+      id: PRODUCT_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      name: 'Credit posting product',
+      price: 100,
+      CostPrice: 25,
+      stock: 10,
+    } as any);
+    await db.customers.put({
+      id: CUSTOMER_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      Supplier_Name: 'Credit posting customer',
+      balance: 0,
+    } as any);
+
+    state.mockInventoryIssue.mockImplementation(async (command: any, tx: any) => {
+      const product = await tx.table('products').get(PRODUCT_ID);
+      await tx.table('products').update(PRODUCT_ID, { stock: Number(product.stock) - 1 });
+      await tx.table('inventoryTransactions').add({
+        id: `inventory-${command.invoiceId}`,
+        invoiceId: command.invoiceId,
+        productId: PRODUCT_ID,
+        quantity: 1,
+        transaction_type: 'SALE',
+        tenantId: TENANT_ID,
+        branchId: BRANCH_ID,
+      });
+      return [{ productId: PRODUCT_ID, calculatedCost: 25 }];
+    });
+
+    state.mockPostInvoice.mockImplementation(async (invoice: any, cost: any, tx: any) => {
+      const entryId = `journal-${invoice.id}`;
+      const lines = [
+        { id: `ar-${invoice.id}`, accountId: 'ACC-RECEIVABLE', debit: invoice.total, credit: 0 },
+        { id: `revenue-${invoice.id}`, accountId: 'ACC-REVENUE', debit: 0, credit: invoice.revenueAmount },
+        { id: `tax-${invoice.id}`, accountId: 'ACC-TAX', debit: 0, credit: invoice.taxAmount },
+        { id: `cogs-${invoice.id}`, accountId: 'ACC-COGS', debit: cost.totalCost, credit: 0 },
+        { id: `inventory-${invoice.id}`, accountId: 'ACC-INVENTORY', debit: 0, credit: cost.totalCost },
+      ];
+      await tx.table('journalEntries').add({
+        id: entryId,
+        sourceId: invoice.id,
+        sourceType: 'SALE',
+        status: 'Posted',
+        TotalAmount: invoice.total + cost.totalCost,
+        tenantId: TENANT_ID,
+        branchId: BRANCH_ID,
+      });
+      await tx.table('journalLines').bulkAdd(lines.map(line => ({
+        ...line,
+        entryId,
+        tenantId: TENANT_ID,
+        branchId: BRANCH_ID,
+      })));
+    });
+
+    const engine = DistributedSyncEngine.getInstance(db);
+    vi.spyOn(engine, 'requestSync').mockResolvedValue(undefined);
+  });
+
+  it('posts a credit sale once: POSTED document, Credit payment, stock, receivable, financial transaction, balanced journal and atomic outbox', async () => {
+    const result = await runSale('POST');
+
+    expect(result.success).toBe(true);
+    expect(result.syncStatus).toBe('ENQUEUED');
+
+    const invoice = await db.invoices.get('SALE-CREDIT-POST');
+    expect(invoice).toMatchObject({
+      documentStatus: 'POSTED',
+      document_status: 'POSTED',
+      invoiceStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      payment_status: 'Credit',
+      financialStatus: 'Unpaid',
+      paidAmount: 0,
+      remainingAmount: 115,
+    });
+
+    expect(await db.sales.where('id').equals('SALE-CREDIT-POST').count()).toBe(1);
+    expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
+    expect(await db.inventoryTransactions.where('invoiceId').equals('SALE-CREDIT-POST').count()).toBe(1);
+    expect((await db.products.get(PRODUCT_ID))?.stock).toBe(9);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
+    expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-POST').count()).toBe(1);
+
+    const journal = await db.journalEntries.where('sourceId').equals('SALE-CREDIT-POST').first();
+    const lines = await db.journalLines.where('entryId').equals(journal!.id).toArray();
+    const sum = (accountId: string, side: 'debit' | 'credit') =>
+      lines.filter(line => line.accountId === accountId).reduce((total, line) => total + Number(line[side] || 0), 0);
+    expect(sum('ACC-RECEIVABLE', 'debit')).toBe(115);
+    expect(sum('ACC-REVENUE', 'credit')).toBe(100);
+    expect(sum('ACC-TAX', 'credit')).toBe(15);
+    expect(sum('ACC-COGS', 'debit')).toBe(25);
+    expect(sum('ACC-INVENTORY', 'credit')).toBe(25);
+    expect(lines.reduce((total, line) => total + Number(line.debit || 0), 0))
+      .toBe(lines.reduce((total, line) => total + Number(line.credit || 0), 0));
+
+    const queueRows = await db.syncQueue.where('idempotencyKey').equals('credit-sale-POST').toArray();
+    const outboxRows = await db.outbox.where('idempotencyKey').equals('credit-sale-POST').toArray();
+    expect(queueRows).toHaveLength(1);
+    expect(outboxRows).toHaveLength(1);
+    expect(queueRows[0].mutationId).toBe(outboxRows[0].mutationId);
+    expect((queueRows[0].payload as any).paymentStatus).toBe('UNPAID');
+    expect((outboxRows[0].payload as any).paymentStatus).toBe('UNPAID');
+    expect(toSaleSyncDTO(result.data).paymentStatus).toBe('UNPAID');
+  });
+
+  it('checks the accounting period before posting and fails closed for a closed period', async () => {
+    state.periodsLocked = true;
+
+    const result = await runSale('LOCKED');
+
+    expect(result.success).toBe(false);
+    expect(result.error?.code).not.toBe('SUCCESS');
+    expect(await db.invoices.where('id').equals('SALE-CREDIT-LOCKED').count()).toBe(0);
+    expect(state.mockInventoryIssue).not.toHaveBeenCalled();
+    expect(state.mockPostInvoice).not.toHaveBeenCalled();
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+  });
+
+  it('rolls back invoice, stock, customer balance, financial transaction, journal, queue and outbox on a local posting failure', async () => {
+    (globalThis as any).__FAIL_AT_STAGE__ = 'AFTER_JOURNAL';
+
+    const result = await runSale('ROLLBACK');
+
+    expect(result.success).toBe(false);
+    expect(await db.invoices.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
+    expect(await db.sales.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
+    expect((await db.products.get(PRODUCT_ID))?.stock).toBe(10);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    expect(await db.inventoryTransactions.where('invoiceId').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
+    expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
+    expect(await db.journalEntries.where('sourceId').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
+    expect(await db.syncQueue.where('idempotencyKey').equals('credit-sale-ROLLBACK').count()).toBe(0);
+    expect(await db.outbox.where('idempotencyKey').equals('credit-sale-ROLLBACK').count()).toBe(0);
+  });
+
+  it('does not duplicate credit effects when the committed operation is replayed after reconnect', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    const first = await runSale('OFFLINE');
+    expect(first.success).toBe(true);
+    expect((await db.invoices.get('SALE-CREDIT-OFFLINE'))?.syncStatus).toBe('PENDING');
+
+    const savedMarker = vi.mocked(IdempotencyRegistry.save).mock.calls
+      .map(([record]) => record)
+      .find((record: any) => record.key === 'credit-sale-OFFLINE');
+    expect(savedMarker).toBeTruthy();
+
+    const committedRecord = {
+      ...savedMarker,
+      status: 'COMMITTED',
+      result: first.data,
+      responseData: first.data,
+    };
+
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.mocked(IdempotencyRegistry.get)
+      .mockResolvedValueOnce(null as any)
+      .mockResolvedValueOnce(committedRecord as any);
+
+    const replay = await runSale('OFFLINE');
+    expect(replay.success).toBe(true);
+    expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
+    expect(state.mockPostInvoice).toHaveBeenCalledTimes(1);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
+    expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-OFFLINE').count()).toBe(1);
+    expect(await db.journalEntries.where('sourceId').equals('SALE-CREDIT-OFFLINE').count()).toBe(1);
+    expect(await db.syncQueue.where('idempotencyKey').equals('credit-sale-OFFLINE').count()).toBe(1);
+    expect(await db.outbox.where('idempotencyKey').equals('credit-sale-OFFLINE').count()).toBe(1);
+    expect(toSaleSyncDTO(first.data).paymentStatus).toBe('UNPAID');
+    vi.unstubAllGlobals();
+  });
+
+  it('preserves the existing cash-sale lifecycle and does not change the credit branch into cash', async () => {
+    const result = await runSale('CASH', true);
+
+    expect(result.success).toBe(true);
+    expect((await db.invoices.get('SALE-CREDIT-CASH'))?.paymentStatus).toBe('Cash');
+    expect((await db.invoices.get('SALE-CREDIT-CASH'))?.documentStatus).toBe('POSTED');
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
+    expect(state.mockPostInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentStatus: 'Cash', isCash: true }),
+      expect.any(Object),
+      expect.anything(),
+    );
+    expect(toSaleSyncDTO(result.data).paymentStatus).toBe('PAID');
+  });
+});
+
+const sourcePath = resolve(process.cwd(), 'src/features/sales/hooks/useSales.ts');
+const sourceText = readFileSync(sourcePath, 'utf8');
+const sourceFile = ts.createSourceFile(sourcePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+
+function findNode<T extends ts.Node>(node: ts.Node, predicate: (candidate: ts.Node) => candidate is T): T | undefined {
+  if (predicate(node)) return node;
+  return ts.forEachChild(node, child => findNode(child, predicate));
+}
+
+function getHandlePostCallback(): string {
+  const declaration = findNode(
+    sourceFile,
+    (node): node is ts.VariableDeclaration =>
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'handlePost'
+  );
+  if (!declaration?.initializer || !ts.isCallExpression(declaration.initializer)) {
+    throw new Error('Could not locate the useSales handlePost callback.');
+  }
+  const callback = declaration.initializer.arguments[0];
+  if (!callback || !ts.isArrowFunction(callback)) {
+    throw new Error('The useSales handlePost callback is not an arrow function.');
+  }
+  return sourceText.slice(callback.getStart(sourceFile), callback.end);
+}
+
+describe('useSales credit-posting decision', () => {
+  async function executeHandlePost(paymentMethod: 'Cash' | 'Credit') {
+    vi.useFakeTimers();
+    let savePhase: 'idle' | 'saving' | 'failed' = 'idle';
+    const currentOperationRef: { current: string | null } = { current: null };
+    const isSavingRef = { current: false };
+    const requests: Array<Record<string, any>> = [];
+    const success: Array<Record<string, any>> = [];
+    const determineNextStatus = vi.fn(() => 'PENDING');
+    const dependencies: Record<string, any> = {
+      isSavingRef,
+      savePhase,
+      items: [{ id: 'item-1', product_id: PRODUCT_ID, qty: 1, price: 100 }],
+      isLocked: false,
+      isDuplicate: false,
+      salesPolicy: { tenantId: TENANT_ID },
+      pricingState: { result: { totalAmount: '115.00' }, error: null },
+      addToast: vi.fn(),
+      setIsSaving: vi.fn(),
+      setSavePhase: (value: 'idle' | 'saving' | 'failed') => { savePhase = value; },
+      showNotification: vi.fn(),
+      currentOperationRef,
+      generateTransactionUuid: () => 'credit-posting-hook-key',
+      customers: [],
+      header: {
+        customer_id: CUSTOMER_ID,
+        invoice_number: 'INV-CREDIT-HOOK',
+        payment_method: paymentMethod,
+        notes: '',
+        attachment: '',
+        date: '2026-11-09',
+        isReturn: false,
+      },
+      DraftService: { saveInvoiceDraft: vi.fn().mockResolvedValue(undefined) },
+      vTotalSum: 115,
+      InvoiceWorkflowEngine: { determineNextStatus },
+      editingInvoiceId: null,
+      currency: 'YER',
+      addInvoice: vi.fn(async (request: Record<string, any>) => {
+        requests.push(request);
+        return { success: true, refId: 'SALE-HOOK', syncStatus: 'ENQUEUED' };
+      }),
+      reportCache: { purge: vi.fn().mockResolvedValue(undefined) },
+      db: { incrementDataVersion: vi.fn().mockResolvedValue(undefined) },
+      ReportEngine: { scheduleRefreshInBackground: vi.fn().mockResolvedValue(undefined) },
+      refreshGlobal: vi.fn().mockResolvedValue(undefined),
+      auditLogService: { logSale: vi.fn().mockResolvedValue(undefined) },
+      configurationService: { delete: vi.fn().mockResolvedValue(undefined) },
+      setSaveSuccessData: (value: Record<string, any>) => success.push(value),
+      setEditingInvoiceId: vi.fn(),
+      resetInvoiceState: vi.fn().mockResolvedValue(undefined),
+      onNavigate: vi.fn(),
+      ErrorManager: { handleError: (error: unknown) => ({ arabicMessage: String(error) }) },
+      DRAFT_KEY: 'pharmaflow_sales_draft',
+    };
+    const names = Object.keys(dependencies);
+    const javascriptCallback = ts.transpileModule(getHandlePostCallback(), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    }).outputText.trim().replace(/;\\s*$/, '');
+    const compile = new Function(...names, `return (${javascriptCallback});`);
+    const render = () => compile(...names.map(name =>
+      name === 'savePhase' ? savePhase : dependencies[name]
+    ));
+    await render()();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    return { requests, success, determineNextStatus };
+  }
+
+  it('posts a non-return credit invoice while retaining Credit payment status and receivables messaging', async () => {
+    const { requests, success, determineNextStatus } = await executeHandlePost('Credit');
+    expect(requests).toHaveLength(1);
+    expect(requests[0].options).toMatchObject({
+      invoiceStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isCash: false,
+      isReturn: false,
+    });
+    expect(determineNextStatus).not.toHaveBeenCalled();
+    expect(success[0].balanceStatus).toContain('الذمم المدينة');
+    expect(success[0].balanceStatus).toContain('دون حركة نقدية');
+  });
+
+  it('keeps the existing cash invoice status and cashier success message', async () => {
+    const { requests, success, determineNextStatus } = await executeHandlePost('Cash');
+    expect(requests[0].options).toMatchObject({
+      invoiceStatus: 'PENDING',
+      paymentStatus: 'Cash',
+      isCash: true,
+    });
+    expect(determineNextStatus).toHaveBeenCalledOnce();
+    expect(success[0].balanceStatus).toBe('محدث بالكامل (صندوق كاشير)');
+  });
+});
