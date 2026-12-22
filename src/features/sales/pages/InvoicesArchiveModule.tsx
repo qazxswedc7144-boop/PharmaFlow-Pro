@@ -62,6 +62,58 @@ export interface ArchiveInvoice {
   [key: string]: unknown;
 }
 
+export const isArchiveReturnInvoice = (inv: ArchiveInvoice): boolean => {
+  const type = String(inv.type || '').toUpperCase();
+  return inv.isReturn === true
+    || ['RETURN_PURCHASE', 'PURCHASE_RETURN', 'RETURN_SALE', 'SALE_RETURN'].includes(type)
+    || String(inv.invoiceType || '').toLowerCase().includes('return')
+    || String(inv.invoiceType || '').includes('مرتجع');
+};
+
+export const computeArchiveStats = (
+  filteredInvoices: ArchiveInvoice[],
+  getInvoiceTotal: (invoice: ArchiveInvoice) => number,
+  quickFilter: 'ALL' | 'INVOICES' | 'RETURNS' | 'UNPAID'
+) => {
+  const returns = filteredInvoices.filter(isArchiveReturnInvoice);
+  const invoicesOnly = filteredInvoices.filter(inv => !isArchiveReturnInvoice(inv));
+  const unpaidInvoices = invoicesOnly.filter(inv => {
+    const paid = Number(inv.paidAmount || 0);
+    const total = getInvoiceTotal(inv);
+    const status = String(inv.payment_status || inv.paymentStatus || '').toLowerCase();
+    return status.includes('unpaid') || status.includes('غير مسدد') || (total > 0 && paid < total);
+  });
+  const returnsAmount = returns.reduce((sum, inv) => sum + getInvoiceTotal(inv), 0);
+  const invoicesAmount = invoicesOnly.reduce((sum, inv) => sum + getInvoiceTotal(inv), 0);
+  return {
+    total: filteredInvoices.length,
+    sales: filteredInvoices.filter(inv => inv.entityType === 'SALE').length,
+    purchases: filteredInvoices.filter(inv => inv.entityType === 'PURCHASE').length,
+    unpaid: unpaidInvoices.length,
+    amount: quickFilter === 'RETURNS' ? returnsAmount : invoicesAmount - returnsAmount,
+    invoices: invoicesOnly.length,
+    returns: returns.length,
+    unpaidAmount: unpaidInvoices.reduce((sum, inv) => sum + Math.max(0, getInvoiceTotal(inv) - Number(inv.paidAmount || 0)), 0)
+  };
+};
+
+export const computeArchiveCurrencyTotals = (
+  filteredInvoices: ArchiveInvoice[],
+  currency: string,
+  quickFilter: 'ALL' | 'INVOICES' | 'RETURNS' | 'UNPAID',
+  getInvoiceTotal: (invoice: ArchiveInvoice) => number
+): Map<string, number> => {
+  const totals = new Map<string, number>();
+  filteredInvoices.forEach(inv => {
+    const isReturn = isArchiveReturnInvoice(inv);
+    const sign = quickFilter === 'RETURNS' ? (isReturn ? 1 : 0) : (isReturn ? -1 : 1);
+    if (sign === 0) return;
+    const code = resolveArchiveCurrencyCode(inv, currency);
+    totals.set(code, (totals.get(code) || 0) + sign * getInvoiceTotal(inv));
+  });
+  return totals;
+};
+
 interface InvoicesArchiveModuleProps {
   onNavigate?: (view: string, params?: Record<string, unknown>) => void;
   initialFilter?: 'ALL' | 'SALE' | 'PURCHASE';
@@ -299,7 +351,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     void loadArchive();
   }, [version]);
 
-  const isReturnInvoice = (inv: ArchiveInvoice) => inv.isReturn === true || String(inv.invoiceType || '').toLowerCase().includes('return') || String(inv.invoiceType || '').includes('مرتجع');
+  const isReturnInvoice = isArchiveReturnInvoice;
   const getInvoiceTotal = (inv: ArchiveInvoice) => {
     const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
     const calculated = finalTotals[id];
@@ -392,26 +444,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     return list;
   }, [invoices, searchTerm, filterType, lockedScope, quickFilter, paymentFilter, sortBy, sortOrder, finalTotals, appliedDateFilter, getInvoiceTotal, isReturnInvoice]);
 
-  const archiveStats = useMemo(() => {
-    const returns = filteredInvoices.filter(isReturnInvoice);
-    const invoicesOnly = filteredInvoices.filter(inv => !isReturnInvoice(inv));
-    const unpaidInvoices = filteredInvoices.filter(inv => {
-      const paid = Number(inv.paidAmount || 0);
-      const total = getInvoiceTotal(inv);
-      const status = String(inv.payment_status || inv.paymentStatus || '').toLowerCase();
-      return status.includes('unpaid') || status.includes('غير مسدد') || (total > 0 && paid < total);
-    });
-    return {
-      total: filteredInvoices.length,
-      sales: filteredInvoices.filter(inv => inv.entityType === 'SALE').length,
-      purchases: filteredInvoices.filter(inv => inv.entityType === 'PURCHASE').length,
-      unpaid: unpaidInvoices.length,
-      amount: filteredInvoices.reduce((sum, inv) => sum + getInvoiceTotal(inv), 0),
-      invoices: invoicesOnly.length,
-      returns: returns.length,
-      unpaidAmount: unpaidInvoices.reduce((sum, inv) => sum + Math.max(0, getInvoiceTotal(inv) - Number(inv.paidAmount || 0)), 0)
-    };
-  }, [filteredInvoices, finalTotals, getInvoiceTotal, isReturnInvoice]);
+  const archiveStats = useMemo(
+    () => computeArchiveStats(filteredInvoices, getInvoiceTotal, quickFilter),
+    [filteredInvoices, getInvoiceTotal, quickFilter]
+  );
 
   const activeDateFilterCount = appliedDateFilter !== null ? 1 : 0;
   const hasActiveFilters = Boolean(searchTerm.trim()) || (!lockedScope && filterType !== 'ALL') || quickFilter !== 'ALL' || appliedDateFilter !== null;
@@ -452,11 +488,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         'طريقة الدفع': paymentMethod
       };
     });
-    const currencyTotals = new Map<string, number>();
-    filteredInvoices.forEach(inv => {
-      const code = resolveArchiveCurrencyCode(inv, currency);
-      currencyTotals.set(code, (currencyTotals.get(code) || 0) + getInvoiceTotal(inv));
-    });
+    const currencyTotals = computeArchiveCurrencyTotals(filteredInvoices, currency, quickFilter, getInvoiceTotal);
     const formatAmount = (amount: number, code: string) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(amount)} ${code}`;
     const pdfRows = records.map((record, index) => {
       const inv = filteredInvoices[index];
@@ -676,7 +708,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         
         // Phase 3: Smart Navigation
         const paymentType = inv.paymentStatus || (inv.status === 'PAID' ? 'Cash' : 'Credit');
-        const isReturn = inv.entityType === 'SALE' ? !!inv.isReturn : inv.invoiceType === 'مرتجع';
+        const isReturn = isReturnInvoice(inv);
         
         let targetView = '';
         if (inv.entityType === 'PURCHASE') {

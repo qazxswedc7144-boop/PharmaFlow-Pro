@@ -200,7 +200,7 @@ export const InvoiceRepository = {
 
   getInvoicesArchive: async (): Promise<Array<(Sale | Purchase) & { entityType: 'SALE' | 'PURCHASE' }>> => {
     const sales = await db.getSales();
-    const purchases = await db.getPurchases();
+    const purchases = await db.getPurchases({ includeReturns: true });
     return [
       ...sales.map(s => ({ ...s, entityType: 'SALE' as const })),
       ...purchases.map(p => ({ ...p, entityType: 'PURCHASE' as const }))

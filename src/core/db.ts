@@ -1938,10 +1938,15 @@ export class PharmaFlowDB extends Dexie {
     return defaultRules;
   }
   
-  async getPurchases() { 
+  async getPurchases(options: { includeReturns?: boolean } = {}) {
     const { tenantId } = getCurrentUserSession();
     if (!tenantId) return [];
-    return await this.invoices.where('tenantId').equals(tenantId).filter(inv => inv.type === 'PURCHASE').toArray(); 
+    const includeReturns = options.includeReturns === true;
+    return await this.invoices.where('tenantId').equals(tenantId).filter(inv =>
+      includeReturns
+        ? ['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN'].includes(inv.type)
+        : inv.type === 'PURCHASE'
+    ).toArray();
   }
 
   async getTransactions() {

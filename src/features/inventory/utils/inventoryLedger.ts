@@ -26,7 +26,7 @@ const idOf = (r: AnyRecord) => String(read(r, 'id', 'invoiceId', 'invoice_id', '
 const typeOf = (r: AnyRecord) => {
   const candidates = ['type', 'entityType', 'documentType', 'DocumentType', 'TransactionType']
     .map(key => String(r?.[key] || '').toUpperCase()).filter(Boolean);
-  const priority = ['PURCHASE_RETURN', 'SALE_RETURN', 'TRANSFER_IN', 'TRANSFER_OUT', 'PURCHASE', 'SALE', 'ADJUSTMENT', 'DAMAGE', 'INVENTORY_COUNT', 'TRANSFER'];
+  const priority = ['RETURN_PURCHASE', 'PURCHASE_RETURN', 'SALE_RETURN', 'TRANSFER_IN', 'TRANSFER_OUT', 'PURCHASE', 'SALE', 'ADJUSTMENT', 'DAMAGE', 'INVENTORY_COUNT', 'TRANSFER'];
   return priority.find(type => candidates.includes(type)) || candidates[0] || '';
 };
 const itemsOf = (r: AnyRecord): AnyRecord[] => Array.isArray(r.items) ? r.items : Array.isArray(r.Items) ? r.Items : [];
@@ -85,7 +85,7 @@ export function computeProductFlowTotals(
     const rawType = typeOf(invoice);
     const isReturn = Boolean(invoice.isReturn) || invoice.invoiceType === 'مرتجع';
     let direction: 'in' | 'out' | null = null;
-    if (rawType === 'PURCHASE_RETURN' || (rawType === 'PURCHASE' && isReturn)) direction = 'out';
+    if (rawType === 'RETURN_PURCHASE' || rawType === 'PURCHASE_RETURN' || (rawType === 'PURCHASE' && isReturn)) direction = 'out';
     else if (rawType === 'SALE_RETURN' || (rawType === 'SALE' && isReturn)) direction = 'in';
     else if (rawType === 'PURCHASE') direction = 'in';
     else if (rawType === 'SALE') direction = 'out';
@@ -99,8 +99,8 @@ export function computeProductFlowTotals(
     const type = typeOf(tx);
     const sourceType = String(read(tx, 'sourceDocType', 'SourceDocumentType', 'docType', 'DocType') || '').toUpperCase();
     const sourceId = String(read(tx, 'sourceDocId', 'SourceDocumentID', 'docId', 'DocID') || '');
-    if (['SALE', 'PURCHASE', 'SALE_RETURN', 'PURCHASE_RETURN'].includes(type) ||
-        ['SALE', 'PURCHASE', 'SALE_RETURN', 'PURCHASE_RETURN'].includes(sourceType) ||
+    if (['SALE', 'PURCHASE', 'SALE_RETURN', 'PURCHASE_RETURN', 'RETURN_PURCHASE'].includes(type) ||
+        ['SALE', 'PURCHASE', 'SALE_RETURN', 'PURCHASE_RETURN', 'RETURN_PURCHASE'].includes(sourceType) ||
         (sourceId && invoiceDocumentIds.has(sourceId))) continue;
     const productId = productIdOf(tx);
     const qtyChange = Number(read(tx, 'QuantityChange', 'quantityChange', 'change_quantity', 'changeQty', 'change') || 0);
