@@ -282,6 +282,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(result.syncStatus).toBe('ENQUEUED');
 
     const invoice = await db.invoices.get('SALE-CREDIT-POST');
+    expect((result.data as any).sale.isCash).toBe(false);
     expect(invoice).toMatchObject({
       documentStatus: 'POSTED',
       document_status: 'POSTED',
@@ -417,6 +418,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(result.success).toBe(true);
     expect((await db.invoices.get('SALE-CREDIT-CASH'))?.paymentStatus).toBe('Cash');
     expect((await db.invoices.get('SALE-CREDIT-CASH'))?.documentStatus).toBe('POSTED');
+    expect((await db.invoices.get('SALE-CREDIT-CASH'))?.isCash).toBe(true);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
     const cashJournal = (await db.journalEntries.toArray()).find(entry => entry.sourceId === 'SALE-CREDIT-CASH');
     const cashLines = (await db.journalLines.toArray()).filter(line => line.entryId === cashJournal!.id);
