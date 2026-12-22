@@ -485,10 +485,9 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           activeTenantId || ''
         ) as ProductItem[];
         setLiveStockByProduct(stockMap);
-        const visibleResults = mode === 'sale' && !isReturnMode
-          ? uniqueResults.filter(product => (stockMap[product.id] ?? 0) > 0)
-          : uniqueResults;
-        setFilteredProducts(visibleResults.slice(0, 20));
+        // Catalog search shows every tenant-owned match, including zero-stock products.
+        // Sale eligibility remains enforced by the inventory mutation engine at posting time.
+        setFilteredProducts(uniqueResults.slice(0, 20));
       } catch (searchError) {
         if (currentSearchRequestId !== searchRequestIdRef.current) return;
         console.warn('[ItemEntryModal] Failed to resolve autocomplete stock:', searchError);
