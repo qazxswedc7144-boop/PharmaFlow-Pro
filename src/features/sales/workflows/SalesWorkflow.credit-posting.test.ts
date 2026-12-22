@@ -241,7 +241,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
         tenantId: TENANT_ID,
         branchId: BRANCH_ID,
       });
-      return [{ productId: PRODUCT_ID, calculatedCost: 25 }];
+      return [{ productId: PRODUCT_ID, calculatedCost: 25, delta: -1 }];
     });
 
     state.mockPostInvoice.mockImplementation(async (invoice: any, cost: any, tx: any) => {
@@ -507,15 +507,15 @@ describe('useSales credit-posting decision', () => {
   it('posts a non-return credit invoice while retaining Credit payment status and receivables messaging', async () => {
     const { requests, success, determineNextStatus } = await executeHandlePost('Credit');
     expect(requests).toHaveLength(1);
-    expect(requests[0].options).toMatchObject({
+    expect(requests[0]!.options).toMatchObject({
       invoiceStatus: 'POSTED',
       paymentStatus: 'Credit',
       isCash: false,
       isReturn: false,
     });
     expect(determineNextStatus).not.toHaveBeenCalled();
-    expect(success[0].balanceStatus).toContain('الذمم المدينة');
-    expect(success[0].balanceStatus).toContain('دون حركة نقدية');
+    expect(success[0]!.balanceStatus).toContain('الذمم المدينة');
+    expect(success[0]!.balanceStatus).toContain('دون حركة نقدية');
   });
 
   it('keeps the existing cash invoice status and cashier success message', async () => {
@@ -526,6 +526,6 @@ describe('useSales credit-posting decision', () => {
       isCash: true,
     });
     expect(determineNextStatus).toHaveBeenCalledOnce();
-    expect(success[0].balanceStatus).toBe('محدث بالكامل (صندوق كاشير)');
+    expect(success[0]!.balanceStatus).toBe('محدث بالكامل (صندوق كاشير)');
   });
 });
