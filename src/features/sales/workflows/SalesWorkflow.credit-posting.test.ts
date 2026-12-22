@@ -294,6 +294,11 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
     expect(await db.sales.where('id').equals('SALE-CREDIT-POST').count()).toBe(1);
     expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
+    expect(state.mockPostInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentStatus: 'Credit', isCash: false }),
+      expect.objectContaining({ totalCost: 25 }),
+      expect.anything(),
+    );
     expect((await db.inventoryTransactions.toArray()).filter(row => row.invoiceId === 'SALE-CREDIT-POST').length).toBe(1);
     expect((await db.products.get(PRODUCT_ID))?.stock).toBe(9);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
@@ -520,7 +525,7 @@ describe('useSales credit-posting decision', () => {
 
   it('keeps the existing cash invoice status and cashier success message', async () => {
     const { requests, success, determineNextStatus } = await executeHandlePost('Cash');
-    expect(requests[0].options).toMatchObject({
+    expect(requests[0]!.options).toMatchObject({
       invoiceStatus: 'POSTED',
       paymentStatus: 'Cash',
       isCash: true,
