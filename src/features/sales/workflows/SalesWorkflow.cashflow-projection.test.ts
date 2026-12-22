@@ -289,15 +289,32 @@ describe('SalesWorkflow cash-flow projection', () => {
     expect(movements[0].cashboxId).toBeUndefined();
   });
 
-  it.each([
-    ['foreign branch', { id: CASHBOX_ID, tenantId: TENANT_ID, branchId: 'other-branch' }],
-    ['foreign tenant', { id: CASHBOX_ID, tenantId: 'other-tenant', branchId: BRANCH_ID }]
-  ])('rejects a cash sale assigned to a cashbox in a %s and rolls back', async (_label, foreignCashbox) => {
-    await db.cashboxes.put(foreignCashbox as any);
-    const result = await runSale('CASHFLOW-INVALID-BOX', true);
+  it('rejects a cashbox assigned from another branch and rolls back', async () => {
+    const foreignCashboxId = 'cashbox-foreign-branch';
+    await db.cashboxes.put({ id: foreignCashboxId, tenantId: TENANT_ID, branchId: 'other-branch' } as any);
+    await db.users.put({ id: USER_ID, tenantId: TENANT_ID, branchId: BRANCH_ID, cashboxId: foreignCashboxId } as any);
+    const result = await runSale('CASHFLOW-INVALID-BRANCH-BOX', true);
     expect(result.success).toBe(false);
-    expect(await db.invoices.get('SALE-CREDIT-CASHFLOW-INVALID-BOX')).toBeUndefined();
-    expect(await db.cashFlow.get('CF-SALE-SALE-CREDIT-CASHFLOW-INVALID-BOX')).toBeUndefined();
+    expect(await db.invoices.get('SALE-CREDIT-CASHFLOW-INVALID-BRANCH-BOX')).toBeUndefined();
+    expect(await db.cashFlow.get('CF-SALE-SALE-CREDIT-CASHFLOW-INVALID-BRANCH-BOX')).toBeUndefined();
+  });
+
+  it('fails closed when the assigned cashbox record belongs to another tenant', async () => {
+    const foreignCashboxId = 'cashbox-foreign-tenant';
+    const rawTransaction = db.backendDB().transaction('cashboxes', 'readwrite');
+    rawTransaction.objectStore('cashboxes').put({
+      id: foreignCashboxId, tenantId: 'other-tenant', branchId: BRANCH_ID
+    });
+    await new Promise<void>((resolve, reject) => {
+      rawTransaction.oncomplete = () => resolve();
+      rawTransaction.onerror = () => reject(rawTransaction.error);
+      rawTransaction.onabort = () => reject(rawTransaction.error || new Error('Foreign cashbox fixture transaction aborted'));
+    });
+    await db.users.put({ id: USER_ID, tenantId: TENANT_ID, branchId: BRANCH_ID, cashboxId: foreignCashboxId } as any);
+    const result = await runSale('CASHFLOW-INVALID-TENANT-BOX', true);
+    expect(result.success).toBe(false);
+    expect(await db.invoices.get('SALE-CREDIT-CASHFLOW-INVALID-TENANT-BOX')).toBeUndefined();
+    expect(await db.cashFlow.get('CF-SALE-SALE-CREDIT-CASHFLOW-INVALID-TENANT-BOX')).toBeUndefined();
   });
 
   it('projects a cash sales return as an outgoing movement and reverses it to net zero', async () => {
