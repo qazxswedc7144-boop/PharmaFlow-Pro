@@ -254,7 +254,6 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         db.inventory_layers.where('productId').equals(prodId).toArray()
       ]);
       const { tenantId, branchId } = getCurrentUserSession();
-      const purchases = mode === 'sale' && tenantId && branchId ? await db.purchases.toArray() : [];
       const seenLayers = new Map<string, any>();
       [...itemIdLayers, ...productIdLayers].forEach((layer: any) => {
         const layerBranchId = layer.branchId || layer.branch_id;
@@ -270,6 +269,22 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         const expiry = layer.expiry_date || layer.expiryDate;
         return mode !== 'sale' || !getExpiryStatus(expiry).isExpired;
       });
+
+      const uniquePurchaseIds = mode === 'sale' && tenantId && branchId
+        ? Array.from(new Set(activeLayers.flatMap((layer: any) => {
+            const hasBranchOwnership = [layer.branchId, layer.branch_id].some(
+              value => typeof value === 'string' && value.trim().length > 0
+            );
+            if (hasBranchOwnership) return [];
+            return [layer.purchase_id, layer.reference_id]
+              .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
+              .map(value => value.trim());
+          })))
+        : [];
+      const purchases = uniquePurchaseIds.length > 0
+        ? await db.purchases.bulkGet(uniquePurchaseIds)
+        : [];
+      if (currentRequestId !== requestIdRef.current) return;
 
       const valuationLayers = mode === 'sale' && tenantId && branchId
         ? selectValuationLayersForBranch(activeLayers, purchases, tenantId, branchId)
@@ -499,11 +514,20 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           .filter((item: any) => item.productId === productId)
           .toArray();
       }
-      const matchingSales = (await Promise.all(saleItems.map(async (item: any) => {
-        const invoiceId = item.parent_id || item.invoiceId || item.invoice_id;
-        const invoice = invoiceId ? await db.invoices.get(invoiceId).catch(() => null) : null;
-        return { item, invoice };
-      })))
+      const invoiceIds = Array.from(new Set(
+        saleItems
+          .map((item: any) => item.parent_id || item.invoiceId || item.invoice_id)
+          .filter((invoiceId: any) => invoiceId !== undefined && invoiceId !== null && invoiceId !== '')
+      ));
+      const invoices = invoiceIds.length > 0
+        ? await db.invoices.bulkGet(invoiceIds).catch(() => [])
+        : [];
+      const invoicesById = new Map(invoiceIds.map((invoiceId, index) => [invoiceId, invoices[index]]));
+      const matchingSales = saleItems
+        .map((item: any) => {
+          const invoiceId = item.parent_id || item.invoiceId || item.invoice_id;
+          return { item, invoice: invoiceId ? invoicesById.get(invoiceId) || null : null };
+        })
         .filter(({ invoice }: any) => {
           if (!invoice) return false;
           const type = String(invoice.type || invoice.Type || '').toUpperCase();
