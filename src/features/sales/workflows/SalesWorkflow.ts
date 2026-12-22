@@ -274,6 +274,15 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
     }
 
     const refId = (savedDoc as any)?.id || docId;
+    // db.processSale derives paymentStatus but omits an explicitly supplied tender flag.
+    // Persist it on both local invoice projections without changing other workflows.
+    const saleWithPaymentMode = {
+      ...(savedDoc as any),
+      ...(typeof input.isCash === 'boolean' ? { isCash: input.isCash } : {})
+    };
+    await tx.table('invoices').put(saleWithPaymentMode);
+    await tx.table('sales').put(saleWithPaymentMode);
+
     let costResult = { totalCost: 0, itemCosts: {} as Record<string, number>, currency: 'BASE' as const };
 
     if (isPosting) {
@@ -426,7 +435,7 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
 
     return {
       refId,
-      sale: savedDoc
+      sale: saleWithPaymentMode
     };
   }
 }
