@@ -496,13 +496,18 @@ describe('app lock listener cleanup', () => {
     const checkLock = vi.fn().mockResolvedValue(undefined);
     const handleBlur = vi.fn();
     const handleVisibilityChange = vi.fn();
-    const intervalHandle = 123 as ReturnType<typeof setInterval>;
+    const mockWindow = new EventTarget();
+    const mockDocument = new EventTarget();
+    vi.stubGlobal('window', mockWindow);
+    vi.stubGlobal('document', mockDocument);
+
+    const intervalHandle = 123 as unknown as ReturnType<typeof setInterval>;
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval').mockReturnValue(intervalHandle);
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
-    const documentAddSpy = vi.spyOn(document, 'addEventListener');
-    const documentRemoveSpy = vi.spyOn(document, 'removeEventListener');
-    const windowAddSpy = vi.spyOn(window, 'addEventListener');
-    const windowRemoveSpy = vi.spyOn(window, 'removeEventListener');
+    const documentAddSpy = vi.spyOn(mockDocument, 'addEventListener');
+    const documentRemoveSpy = vi.spyOn(mockDocument, 'removeEventListener');
+    const windowAddSpy = vi.spyOn(mockWindow, 'addEventListener');
+    const windowRemoveSpy = vi.spyOn(mockWindow, 'removeEventListener');
 
     const cleanup = registerAppLockListeners({
       checkLock,
@@ -531,9 +536,14 @@ describe('app lock listener cleanup', () => {
     const checkLock = vi.fn().mockResolvedValue(undefined);
     const handleBlur = vi.fn();
     const handleVisibilityChange = vi.fn();
+    const mockWindow = new EventTarget();
+    const mockDocument = new EventTarget();
+    vi.stubGlobal('window', mockWindow);
+    vi.stubGlobal('document', mockDocument);
+
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
-      .mockReturnValueOnce(101 as ReturnType<typeof setInterval>)
-      .mockReturnValueOnce(102 as ReturnType<typeof setInterval>);
+      .mockReturnValueOnce(101 as unknown as ReturnType<typeof setInterval>)
+      .mockReturnValueOnce(102 as unknown as ReturnType<typeof setInterval>);
     const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
 
     const firstCleanup = registerAppLockListeners({
@@ -549,9 +559,9 @@ describe('app lock listener cleanup', () => {
       handleVisibilityChange,
     });
 
-    window.dispatchEvent(new Event('focus'));
-    window.dispatchEvent(new Event('blur'));
-    document.dispatchEvent(new Event('visibilitychange'));
+    mockWindow.dispatchEvent(new Event('focus'));
+    mockWindow.dispatchEvent(new Event('blur'));
+    mockDocument.dispatchEvent(new Event('visibilitychange'));
     await Promise.resolve();
 
     expect(checkLock).toHaveBeenCalledOnce();
