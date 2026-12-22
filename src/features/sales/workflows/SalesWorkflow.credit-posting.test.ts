@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
@@ -196,6 +196,11 @@ async function runSale(suffix: string, isCash = false) {
 }
 
 describe('SalesWorkflow credit posting lifecycle', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (globalThis as any).__FAIL_AT_STAGE__;
+  });
+
   beforeEach(async () => {
     state.periodsLocked = false;
     state.getCurrentSession.mockClear();
@@ -389,6 +394,10 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect((await db.invoices.get('SALE-CREDIT-CASH'))?.paymentStatus).toBe('Cash');
     expect((await db.invoices.get('SALE-CREDIT-CASH'))?.documentStatus).toBe('POSTED');
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    const cashJournal = await db.journalEntries.get('journal-SALE-CREDIT-CASH');
+    const cashLines = (await db.journalLines.toArray()).filter(line => line.entryId === cashJournal!.id);
+    expect(cashLines.find(line => line.accountId === 'ACC-CASH')?.debit).toBe(115);
+    expect(cashLines.some(line => line.accountId === 'ACC-RECEIVABLE')).toBe(false);
     expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
     expect(state.mockPostInvoice).toHaveBeenCalledWith(
       expect.objectContaining({ paymentStatus: 'Cash', isCash: true }),
