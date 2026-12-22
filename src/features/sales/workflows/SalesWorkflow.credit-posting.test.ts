@@ -271,7 +271,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const result = await runSale('POST');
 
-    expect(result.success).toBe(true);
+    expect(result.success, result.error?.message || String(result.error)).toBe(true);
     expect(result.syncStatus).toBe('ENQUEUED');
 
     const invoice = await db.invoices.get('SALE-CREDIT-POST');
@@ -347,6 +347,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
     expect(result.success).toBe(false);
     expect(inventoryIssueSpy).toHaveBeenCalledTimes(1);
+    expect(inventoryIssueSpy).toHaveBeenCalledTimes(1);
     expect(await db.invoices.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect(await db.sales.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect((await db.products.get(PRODUCT_ID))?.stock).toBe(10);
@@ -368,7 +369,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
     const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const first = await runSale('OFFLINE');
-    expect(first.success).toBe(true);
+    expect(first.success, first.error?.message || String(first.error)).toBe(true);
     expect((await db.invoices.get('SALE-CREDIT-OFFLINE'))?.syncStatus).toBe('PENDING');
 
     const savedMarker = vi.mocked(IdempotencyRegistry.save).mock.calls
