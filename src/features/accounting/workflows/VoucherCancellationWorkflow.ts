@@ -709,7 +709,15 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
       );
     }
 
-    const reversalRecord = await ftTbl.get(reversedById);
+    let reversalRecord: any;
+    try {
+      reversalRecord = await ftTbl.get(reversedById);
+    } catch (error: any) {
+      if (typeof error?.message === 'string' && error.message.includes('FAIL_CLOSED')) {
+        throw new Error('FAIL_CLOSED: FINANCIAL_TRANSACTION_REVERSAL_SCOPE_VIOLATION');
+      }
+      throw error;
+    }
     const expectedReversalDirection = expectedFtDirection === 'Debit' ? 'Credit' : 'Debit';
     if (!reversalRecord) {
       throw new Error(
@@ -720,9 +728,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
       reversalRecord.tenantId !== expectedTenantId ||
       reversalRecord.branchId !== expectedBranchId
     ) {
-      throw new Error(
-        'FINANCIAL_TRANSACTION_REVERSAL_SCOPE_VIOLATION: Compensating reversal record does not match expected tenant and branch scope.'
-      );
+      throw new Error('FAIL_CLOSED: FINANCIAL_TRANSACTION_REVERSAL_SCOPE_VIOLATION');
     }
     const reversalAmount = extractFinitePositiveAmount(reversalRecord);
     const reversalPaidAmount = extractFinitePositivePaidAmount(reversalRecord);

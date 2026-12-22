@@ -40,6 +40,15 @@ interface FullDbSnapshot {
   outbox: any[];
 }
 
+// Test-only raw IndexedDB write for deliberately corrupted reversal fixtures.
+function rawPutFinancialTransactionForTest(tx: any, record: any): void {
+  const rawTransaction = tx?.idbtrans;
+  if (!rawTransaction || typeof rawTransaction.objectStore !== 'function') {
+    throw new Error('TEST_SETUP_RAW_TRANSACTION_UNAVAILABLE');
+  }
+  rawTransaction.objectStore('financialTransactions').put(record);
+}
+
 async function captureDbSnapshot(): Promise<FullDbSnapshot> {
   const sortById = (rows: any[]) =>
     [...rows].sort((a, b) => String(a.id ?? '').localeCompare(String(b.id ?? '')));
@@ -1735,7 +1744,7 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       async (_refId, tx) => {
         const ftTbl = tx.table('financialTransactions');
         const revId = `FT-REV-${fixtureTenant.ftId}-WRONG-TENANT`;
-        await ftTbl.put({
+        rawPutFinancialTransactionForTest(tx, {
           id: revId,
           Transaction_ID: revId,
           Transaction_Type: 'Receipt',
@@ -1776,7 +1785,7 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       async (_refId, tx) => {
         const ftTbl = tx.table('financialTransactions');
         const revId = `FT-REV-${fixtureBranch.ftId}-WRONG-BRANCH`;
-        await ftTbl.put({
+        rawPutFinancialTransactionForTest(tx, {
           id: revId,
           Transaction_ID: revId,
           Transaction_Type: 'Receipt',
