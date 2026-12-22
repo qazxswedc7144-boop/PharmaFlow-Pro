@@ -11,7 +11,19 @@ import {
 import { computeProductFlowTotals } from './inventoryLedger';
 
 vi.mock('@/services/auth/tokenProvider', () => ({
-  TokenProvider: { getCurrentSession: vi.fn() }
+  TokenProvider: {
+    getCurrentSession: vi.fn(() => ({
+      isAuthenticated: false,
+      token: null,
+      refreshToken: null,
+      tenantId: null,
+      branchId: null,
+      deviceId: 'default-device',
+      user: null,
+      roles: [],
+      permissions: []
+    }))
+  }
 }));
 
 const tenantId = 'purchase-return-visibility-tenant';
