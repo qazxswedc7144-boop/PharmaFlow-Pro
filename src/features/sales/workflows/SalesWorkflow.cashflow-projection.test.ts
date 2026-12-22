@@ -443,128 +443,7 @@ describe('SalesWorkflow cash-flow projection', () => {
     );
     expect(toSaleSyncDTO(result.data).paymentStatus).toBe('PAID');
   });
-});
 
-const sourcePath = resolve(process.cwd(), 'src/features/sales/hooks/useSales.ts');
-const sourceText = readFileSync(sourcePath, 'utf8');
-const sourceFile = ts.createSourceFile(sourcePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-
-function findNode<T extends ts.Node>(node: ts.Node, predicate: (candidate: ts.Node) => candidate is T): T | undefined {
-  if (predicate(node)) return node;
-  return ts.forEachChild(node, child => findNode(child, predicate));
-}
-
-function getHandlePostCallback(): string {
-  const declaration = findNode(
-    sourceFile,
-    (node): node is ts.VariableDeclaration =>
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.name.text === 'handlePost'
-  );
-  if (!declaration?.initializer || !ts.isCallExpression(declaration.initializer)) {
-    throw new Error('Could not locate the useSales handlePost callback.');
-  }
-  const callback = declaration.initializer.arguments[0];
-  if (!callback || !ts.isArrowFunction(callback)) {
-    throw new Error('The useSales handlePost callback is not an arrow function.');
-  }
-  return sourceText.slice(callback.getStart(sourceFile), callback.end);
-}
-
-describe('useSales credit-posting decision', () => {
-  async function executeHandlePost(paymentMethod: 'Cash' | 'Credit') {
-    vi.useFakeTimers();
-    let savePhase: 'idle' | 'saving' | 'failed' = 'idle';
-    const currentOperationRef: { current: string | null } = { current: null };
-    const isSavingRef = { current: false };
-    const requests: Array<Record<string, any>> = [];
-    const success: Array<Record<string, any>> = [];
-    const determineNextStatus = vi.fn((_total: number, paid: number) => paid >= 115 ? 'POSTED' : 'PENDING');
-    const dependencies: Record<string, any> = {
-      isSavingRef,
-      savePhase,
-      items: [{ id: 'item-1', product_id: PRODUCT_ID, qty: 1, price: 100 }],
-      isLocked: false,
-      isDuplicate: false,
-      salesPolicy: { tenantId: TENANT_ID },
-      pricingState: { result: { totalAmount: '115.00' }, error: null },
-      addToast: vi.fn(),
-      setIsSaving: vi.fn(),
-      setSavePhase: (value: 'idle' | 'saving' | 'failed') => { savePhase = value; },
-      showNotification: vi.fn(),
-      currentOperationRef,
-      generateTransactionUuid: () => 'credit-posting-hook-key',
-      customers: [],
-      header: {
-        customer_id: CUSTOMER_ID,
-        invoice_number: 'INV-CREDIT-HOOK',
-        payment_method: paymentMethod,
-        notes: '',
-        attachment: '',
-        date: '2026-11-09',
-        isReturn: false,
-      },
-      DraftService: { saveInvoiceDraft: vi.fn().mockResolvedValue(undefined) },
-      vTotalSum: 115,
-      InvoiceWorkflowEngine: { determineNextStatus },
-      editingInvoiceId: null,
-      currency: 'YER',
-      addInvoice: vi.fn(async (request: Record<string, any>) => {
-        requests.push(request);
-        return { success: true, refId: 'SALE-HOOK', syncStatus: 'ENQUEUED' };
-      }),
-      reportCache: { purge: vi.fn().mockResolvedValue(undefined) },
-      db: { incrementDataVersion: vi.fn().mockResolvedValue(undefined) },
-      ReportEngine: { scheduleRefreshInBackground: vi.fn().mockResolvedValue(undefined) },
-      refreshGlobal: vi.fn().mockResolvedValue(undefined),
-      auditLogService: { logSale: vi.fn().mockResolvedValue(undefined) },
-      configurationService: { delete: vi.fn().mockResolvedValue(undefined) },
-      setSaveSuccessData: (value: Record<string, any>) => success.push(value),
-      setEditingInvoiceId: vi.fn(),
-      resetInvoiceState: vi.fn().mockResolvedValue(undefined),
-      onNavigate: vi.fn(),
-      ErrorManager: { handleError: (error: unknown) => ({ arabicMessage: String(error) }) },
-      DRAFT_KEY: 'pharmaflow_sales_draft',
-    };
-    const names = Object.keys(dependencies);
-    const javascriptCallback = ts.transpileModule(getHandlePostCallback(), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
-    }).outputText.trim().replace(/;\s*$/, '');
-    const compile = new Function(...names, `return (${javascriptCallback});`);
-    const render = () => compile(...names.map(name =>
-      name === 'savePhase' ? savePhase : dependencies[name]
-    ));
-    await render()();
-    vi.runOnlyPendingTimers();
-    vi.useRealTimers();
-    return { requests, success, determineNextStatus };
-  }
-
-  it('posts a non-return credit invoice while retaining Credit payment status and receivables messaging', async () => {
-    const { requests, success, determineNextStatus } = await executeHandlePost('Credit');
-    expect(requests).toHaveLength(1);
-    expect(requests[0]!.options).toMatchObject({
-      invoiceStatus: 'POSTED',
-      paymentStatus: 'Credit',
-      isCash: false,
-      isReturn: false,
-    });
-    expect(determineNextStatus).not.toHaveBeenCalled();
-    expect(success[0]!.balanceStatus).toContain('الذمم المدينة');
-    expect(success[0]!.balanceStatus).toContain('دون حركة نقدية');
-  });
-
-  it('keeps the existing cash invoice status and cashier success message', async () => {
-    const { requests, success, determineNextStatus } = await executeHandlePost('Cash');
-    expect(requests[0]!.options).toMatchObject({
-      invoiceStatus: 'POSTED',
-      paymentStatus: 'Cash',
-      isCash: true,
-    });
-    expect(determineNextStatus).toHaveBeenCalledOnce();
-    expect(success[0]!.balanceStatus).toBe('محدث بالكامل (صندوق كاشير)');
-  });
   it('projects a cash sale once with trusted scope and the assigned cashbox', async () => {
     const result = await runSale('CASHFLOW-BOX', true);
     expect(result.success, result.error?.message || String(result.error)).toBe(true);
@@ -701,6 +580,129 @@ describe('useSales credit-posting decision', () => {
     await db.cashFlow.put({ id: `CF-SALE-${id}`, transaction_id: `CF-SALE-${id}`, referenceId: id, invoiceId: id,
       date: '2026-12-22T10:00:00.000Z', type: 'دخل', amount: 74, tenantId: TENANT_ID, branchId: BRANCH_ID, userId: USER_ID } as any);
     await expect(unpostCashInvoice(id)).rejects.toThrow('SALES_CASHFLOW_ORIGINAL_MOVEMENT_MISMATCH');
+  });
+
+});
+
+const sourcePath = resolve(process.cwd(), 'src/features/sales/hooks/useSales.ts');
+const sourceText = readFileSync(sourcePath, 'utf8');
+const sourceFile = ts.createSourceFile(sourcePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+
+function findNode<T extends ts.Node>(node: ts.Node, predicate: (candidate: ts.Node) => candidate is T): T | undefined {
+  if (predicate(node)) return node;
+  return ts.forEachChild(node, child => findNode(child, predicate));
+}
+
+function getHandlePostCallback(): string {
+  const declaration = findNode(
+    sourceFile,
+    (node): node is ts.VariableDeclaration =>
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'handlePost'
+  );
+  if (!declaration?.initializer || !ts.isCallExpression(declaration.initializer)) {
+    throw new Error('Could not locate the useSales handlePost callback.');
+  }
+  const callback = declaration.initializer.arguments[0];
+  if (!callback || !ts.isArrowFunction(callback)) {
+    throw new Error('The useSales handlePost callback is not an arrow function.');
+  }
+  return sourceText.slice(callback.getStart(sourceFile), callback.end);
+}
+
+describe('useSales credit-posting decision', () => {
+  async function executeHandlePost(paymentMethod: 'Cash' | 'Credit') {
+    vi.useFakeTimers();
+    let savePhase: 'idle' | 'saving' | 'failed' = 'idle';
+    const currentOperationRef: { current: string | null } = { current: null };
+    const isSavingRef = { current: false };
+    const requests: Array<Record<string, any>> = [];
+    const success: Array<Record<string, any>> = [];
+    const determineNextStatus = vi.fn((_total: number, paid: number) => paid >= 115 ? 'POSTED' : 'PENDING');
+    const dependencies: Record<string, any> = {
+      isSavingRef,
+      savePhase,
+      items: [{ id: 'item-1', product_id: PRODUCT_ID, qty: 1, price: 100 }],
+      isLocked: false,
+      isDuplicate: false,
+      salesPolicy: { tenantId: TENANT_ID },
+      pricingState: { result: { totalAmount: '115.00' }, error: null },
+      addToast: vi.fn(),
+      setIsSaving: vi.fn(),
+      setSavePhase: (value: 'idle' | 'saving' | 'failed') => { savePhase = value; },
+      showNotification: vi.fn(),
+      currentOperationRef,
+      generateTransactionUuid: () => 'credit-posting-hook-key',
+      customers: [],
+      header: {
+        customer_id: CUSTOMER_ID,
+        invoice_number: 'INV-CREDIT-HOOK',
+        payment_method: paymentMethod,
+        notes: '',
+        attachment: '',
+        date: '2026-11-09',
+        isReturn: false,
+      },
+      DraftService: { saveInvoiceDraft: vi.fn().mockResolvedValue(undefined) },
+      vTotalSum: 115,
+      InvoiceWorkflowEngine: { determineNextStatus },
+      editingInvoiceId: null,
+      currency: 'YER',
+      addInvoice: vi.fn(async (request: Record<string, any>) => {
+        requests.push(request);
+        return { success: true, refId: 'SALE-HOOK', syncStatus: 'ENQUEUED' };
+      }),
+      reportCache: { purge: vi.fn().mockResolvedValue(undefined) },
+      db: { incrementDataVersion: vi.fn().mockResolvedValue(undefined) },
+      ReportEngine: { scheduleRefreshInBackground: vi.fn().mockResolvedValue(undefined) },
+      refreshGlobal: vi.fn().mockResolvedValue(undefined),
+      auditLogService: { logSale: vi.fn().mockResolvedValue(undefined) },
+      configurationService: { delete: vi.fn().mockResolvedValue(undefined) },
+      setSaveSuccessData: (value: Record<string, any>) => success.push(value),
+      setEditingInvoiceId: vi.fn(),
+      resetInvoiceState: vi.fn().mockResolvedValue(undefined),
+      onNavigate: vi.fn(),
+      ErrorManager: { handleError: (error: unknown) => ({ arabicMessage: String(error) }) },
+      DRAFT_KEY: 'pharmaflow_sales_draft',
+    };
+    const names = Object.keys(dependencies);
+    const javascriptCallback = ts.transpileModule(getHandlePostCallback(), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    }).outputText.trim().replace(/;\s*$/, '');
+    const compile = new Function(...names, `return (${javascriptCallback});`);
+    const render = () => compile(...names.map(name =>
+      name === 'savePhase' ? savePhase : dependencies[name]
+    ));
+    await render()();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    return { requests, success, determineNextStatus };
+  }
+
+  it('posts a non-return credit invoice while retaining Credit payment status and receivables messaging', async () => {
+    const { requests, success, determineNextStatus } = await executeHandlePost('Credit');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.options).toMatchObject({
+      invoiceStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isCash: false,
+      isReturn: false,
+    });
+    expect(determineNextStatus).not.toHaveBeenCalled();
+    expect(success[0]!.balanceStatus).toContain('الذمم المدينة');
+    expect(success[0]!.balanceStatus).toContain('دون حركة نقدية');
+  });
+
+  it('keeps the existing cash invoice status and cashier success message', async () => {
+    const { requests, success, determineNextStatus } = await executeHandlePost('Cash');
+    expect(requests[0]!.options).toMatchObject({
+      invoiceStatus: 'POSTED',
+      paymentStatus: 'Cash',
+      isCash: true,
+    });
+    expect(determineNextStatus).toHaveBeenCalledOnce();
+    expect(success[0]!.balanceStatus).toBe('محدث بالكامل (صندوق كاشير)');
   });
 
 });
