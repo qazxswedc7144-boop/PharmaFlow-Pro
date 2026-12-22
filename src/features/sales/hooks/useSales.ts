@@ -729,7 +729,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
       });
       // A non-return credit sale is posted to receivables; payment state remains Credit/UNPAID.
       // Keep determineNextStatus unchanged for returns and every other workflow.
-      const nextStatus = !header.isReturn && header.payment_method !== 'Cash'
+      const nextStatus = !header.isReturn && header.payment_method === 'Credit'
         ? 'POSTED'
         : InvoiceWorkflowEngine.determineNextStatus(vTotalSum, header.payment_method === 'Cash' ? vTotalSum : 0, 'PENDING');
 
