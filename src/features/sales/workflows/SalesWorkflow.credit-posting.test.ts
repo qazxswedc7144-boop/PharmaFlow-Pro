@@ -303,6 +303,10 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
     expect(await db.sales.where('id').equals('SALE-CREDIT-POST').count()).toBe(1);
     expect(inventoryIssueSpy).toHaveBeenCalledTimes(1);
+    expect(inventoryCommandValidationSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: TENANT_ID, branchId: BRANCH_ID, userId: USER_ID, transactionUuid: 'credit-sale-POST' }),
+      expect.any(String),
+    );
     expect(postInvoiceSpy).toHaveBeenCalledWith(
       expect.objectContaining({ paymentStatus: 'Credit', isCash: false }),
       expect.objectContaining({ totalCost: 25 }),
