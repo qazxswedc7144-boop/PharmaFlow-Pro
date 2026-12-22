@@ -645,6 +645,7 @@ export interface Payment extends SyncableEntity {
 
 export interface InvoiceSettlement extends SyncableEntity {
   id: string;
+  branchId?: string;
   voucherId: string;
   invoiceId: string;
   partnerId: string;

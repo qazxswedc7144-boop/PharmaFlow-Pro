@@ -33,6 +33,35 @@ function amountsMatch(a: number, b: number): boolean {
   return new Decimal(a).minus(b).abs().lessThanOrEqualTo(MONETARY_TOLERANCE);
 }
 
+async function readFinancialTransactionsForVoucherInActiveTransaction(
+  tx: any,
+  voucherId: string
+): Promise<any[]> {
+  const rawTransaction = tx?.idbtrans;
+  if (!rawTransaction || typeof rawTransaction.objectStore !== 'function') {
+    throw new Error('FAIL_CLOSED: FINANCIAL_TRANSACTION_SCOPE_INSPECTION_UNAVAILABLE');
+  }
+
+  let request: IDBRequest;
+  try {
+    request = rawTransaction
+      .objectStore('financialTransactions')
+      .index('Reference_ID')
+      .getAll(voucherId);
+  } catch {
+    throw new Error('FAIL_CLOSED: FINANCIAL_TRANSACTION_SCOPE_INSPECTION_UNAVAILABLE');
+  }
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      resolve(Array.isArray(request.result) ? request.result : []);
+    };
+    request.onerror = () => {
+      reject(new Error('FAIL_CLOSED: FINANCIAL_TRANSACTION_SCOPE_INSPECTION_FAILED'));
+    };
+  });
+}
+
 export interface VoucherCancellationInput {
   id: string;
   type: 'RECEIPT' | 'PAYMENT';
@@ -523,7 +552,9 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
       }
     }
 
-    const allFtsForVoucher = await ftTbl.where('Reference_ID').equals(voucherId).toArray();
+    // Inspect every exact voucher reference before tenant filtering so orphaned or foreign-owner
+    // ledger rows cannot disappear behind the normal tenant-scoped collection reader.
+    const allFtsForVoucher = await readFinancialTransactionsForVoucherInActiveTransaction(tx, voucherId);
     for (const ft of allFtsForVoucher) {
       const rawRefTable = typeof ft.Reference_Table === 'string' ? ft.Reference_Table.trim() : '';
       if (!rawRefTable) {
@@ -709,7 +740,15 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
       );
     }
 
-    const reversalRecord = await ftTbl.get(reversedById);
+    let reversalRecord: any;
+    try {
+      reversalRecord = await ftTbl.get(reversedById);
+    } catch (error: any) {
+      if (typeof error?.message === 'string' && error.message.includes('FAIL_CLOSED')) {
+        throw new Error('FAIL_CLOSED: FINANCIAL_TRANSACTION_REVERSAL_SCOPE_VIOLATION');
+      }
+      throw error;
+    }
     const expectedReversalDirection = expectedFtDirection === 'Debit' ? 'Credit' : 'Debit';
     if (!reversalRecord) {
       throw new Error(
@@ -720,9 +759,7 @@ export class VoucherCancellationWorkflow implements BusinessWorkflow<VoucherCanc
       reversalRecord.tenantId !== expectedTenantId ||
       reversalRecord.branchId !== expectedBranchId
     ) {
-      throw new Error(
-        'FINANCIAL_TRANSACTION_REVERSAL_SCOPE_VIOLATION: Compensating reversal record does not match expected tenant and branch scope.'
-      );
+      throw new Error('FAIL_CLOSED: FINANCIAL_TRANSACTION_REVERSAL_SCOPE_VIOLATION');
     }
     const reversalAmount = extractFinitePositiveAmount(reversalRecord);
     const reversalPaidAmount = extractFinitePositivePaidAmount(reversalRecord);

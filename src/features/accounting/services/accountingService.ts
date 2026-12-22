@@ -1,5 +1,5 @@
 
-import { db } from '@/core/db';
+import { db, getCurrentUserSession } from '@/core/db';
 import { CashFlow, AccountingEntry, IntegrityReport, Sale, ReconciliationPoint, InvoiceSettlement, Purchase, UnifiedInvoice } from '@/types';
 import { dataValidator } from '@/services/integrity/dataValidator';
 import { AccountingRepository } from '@/database/repositories/AccountingRepository';
@@ -281,6 +281,12 @@ export const accountingService = {
   recordVoucher: async (type: 'دخل' | 'خرج', name: string, amount: number, category: string, notes: string, partnerId?: string, allocations?: Record<string, number | { amount: number, note?: string }>) => {
     const today = new Date().toISOString();
     authService.assertPermission('CREATE_VOUCHER', 'إنشاء سند مالي (قبض/صرف)');
+    const session = getCurrentUserSession();
+    const tenantId = typeof session.tenantId === 'string' ? session.tenantId.trim() : '';
+    const branchId = typeof session.branchId === 'string' ? session.branchId.trim() : '';
+    if (!tenantId || !branchId) {
+      throw new Error('FAIL_CLOSED: Recording a voucher requires an active tenant and branch session.');
+    }
     await periodService.validatePeriod(today);
     
     // Normalize allocations to handle both number and object formats
@@ -369,6 +375,8 @@ export const accountingService = {
           if (alloc && alloc.amount > 0) {
             const settlement: InvoiceSettlement = {
               id: db.generateId('SET'),
+              tenantId,
+              branchId,
               voucherId,
               invoiceId,
               amount: alloc.amount,

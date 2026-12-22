@@ -40,6 +40,27 @@ interface FullDbSnapshot {
   outbox: any[];
 }
 
+// Test-only raw IndexedDB write for deliberately corrupted reversal fixtures.
+function rawPutFinancialTransactionForTest(tx: any, record: any): void {
+  const rawTransaction = tx?.idbtrans;
+  if (!rawTransaction || typeof rawTransaction.objectStore !== 'function') {
+    throw new Error('TEST_SETUP_RAW_TRANSACTION_UNAVAILABLE');
+  }
+  rawTransaction.objectStore('financialTransactions').put(record);
+}
+
+// Bypass production ownership hooks only when constructing deliberately corrupt test fixtures.
+async function rawReplaceFinancialTransactionForTest(
+  recordId: string,
+  changes: Record<string, unknown>
+): Promise<void> {
+  const existing = await db.financialTransactions.get(recordId);
+  if (!existing) throw new Error('TEST_SETUP_FINANCIAL_TRANSACTION_NOT_FOUND');
+  await db.transaction('rw', db.financialTransactions, (tx) => {
+    rawPutFinancialTransactionForTest(tx, { ...existing, ...changes });
+  });
+}
+
 async function captureDbSnapshot(): Promise<FullDbSnapshot> {
   const sortById = (rows: any[]) =>
     [...rows].sort((a, b) => String(a.id ?? '').localeCompare(String(b.id ?? '')));
@@ -1527,7 +1548,7 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       id: 'RCPT-FT-NO-TENANT',
       invoiceId: 'INV-FT-NO-TENANT'
     });
-    await db.financialTransactions.update(fixture.ftId, { tenantId: undefined } as any);
+    await rawReplaceFinancialTransactionForTest(fixture.ftId, { tenantId: undefined });
 
     const before = await captureDbSnapshot();
     const res = await WorkflowOrchestrator.execute(voucherCancellationWorkflow, {
@@ -1548,7 +1569,7 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       id: 'RCPT-FT-NO-BRANCH',
       invoiceId: 'INV-FT-NO-BRANCH'
     });
-    await db.financialTransactions.update(fixture.ftId, { branchId: undefined } as any);
+    await rawReplaceFinancialTransactionForTest(fixture.ftId, { branchId: undefined });
 
     const before = await captureDbSnapshot();
     const res = await WorkflowOrchestrator.execute(voucherCancellationWorkflow, {
@@ -1569,24 +1590,9 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       id: 'RCPT-FT-WRONG-TENANT',
       invoiceId: 'INV-FT-WRONG-TENANT'
     });
-    // Use raw table put via Dexie transaction or direct update to simulate cross-tenant record
-    await db.financialTransactions.delete(fixture.ftId);
-    await db.financialTransactions.put({
-      id: fixture.ftId,
-      Transaction_ID: fixture.ftId,
-      Transaction_Type: 'Receipt',
-      Reference_ID: fixture.id,
-      Reference_Table: 'Vouchers',
-      Entity_Type: 'Customer',
-      Entity_Name: fixture.partnerId,
-      Amount: fixture.amount,
-      Paid_Amount: fixture.amount,
-      Direction: 'Credit',
-      Transaction_Date: '2026-01-15',
-      tenantId: 'TENANT-OTHER-SECRET-99',
-      branchId,
-      isDeleted: false
-    } as any);
+    await rawReplaceFinancialTransactionForTest(fixture.ftId, {
+      tenantId: 'TENANT-OTHER-SECRET-99'
+    });
 
     const before = await captureDbSnapshot();
     const res = await WorkflowOrchestrator.execute(voucherCancellationWorkflow, {
@@ -1608,7 +1614,9 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       id: 'RCPT-FT-WRONG-BRANCH',
       invoiceId: 'INV-FT-WRONG-BRANCH'
     });
-    await db.financialTransactions.update(fixture.ftId, { branchId: 'BRH-OTHER-SECRET-99' } as any);
+    await rawReplaceFinancialTransactionForTest(fixture.ftId, {
+      branchId: 'BRH-OTHER-SECRET-99'
+    });
 
     const before = await captureDbSnapshot();
     const res = await WorkflowOrchestrator.execute(voucherCancellationWorkflow, {
@@ -1735,7 +1743,7 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       async (_refId, tx) => {
         const ftTbl = tx.table('financialTransactions');
         const revId = `FT-REV-${fixtureTenant.ftId}-WRONG-TENANT`;
-        await ftTbl.put({
+        rawPutFinancialTransactionForTest(tx, {
           id: revId,
           Transaction_ID: revId,
           Transaction_Type: 'Receipt',
@@ -1776,7 +1784,7 @@ describe('Voucher Cancellation Hardening & Financial Integrity Suite', () => {
       async (_refId, tx) => {
         const ftTbl = tx.table('financialTransactions');
         const revId = `FT-REV-${fixtureBranch.ftId}-WRONG-BRANCH`;
-        await ftTbl.put({
+        rawPutFinancialTransactionForTest(tx, {
           id: revId,
           Transaction_ID: revId,
           Transaction_Type: 'Receipt',
