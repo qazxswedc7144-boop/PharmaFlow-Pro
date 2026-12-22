@@ -166,7 +166,7 @@ const UNPOST_WORKFLOW_TABLES = [
   'inventory_layers', 'fifo_consumption_log', 'suppliers', 'customers', 
   'journalEntries', 'journalLines', 'accounts', 'financialTransactions', 
   'sales', 'purchases', 'auditLogs', 'projectionEvents', 'syncQueue', 'outbox',
-  'voucherInvoiceLinks', 'vouchers', 'receipts', 'payments'
+  'voucherInvoiceLinks', 'vouchers', 'receipts', 'payments', 'cashFlow'
 ];
 
 /**
@@ -770,6 +770,73 @@ export class UnifiedBusinessWorkflowOrchestrator {
     const invoiceBranchId = (invoice as any).branchId || (invoice as any).branch_id;
     if (invoiceBranchId !== trustedContext.branchId) {
       throw new Error('CROSS_BRANCH_INVOICE_CANCELLATION_FORBIDDEN');
+    }
+
+    if (type === 'SALE') {
+      const cashFlowTable = tx.table('cashFlow');
+      if (!cashFlowTable) throw new Error('SALES_CASHFLOW_TRANSACTION_REQUIRED');
+      const originalMovementId = `CF-SALE-${invoiceId}`;
+      const reversalId = `CF-SALE-UNPOST-${invoiceId}`;
+      const originalMovement = await cashFlowTable.get(originalMovementId);
+      const rows = typeof cashFlowTable.toArray === 'function' ? await cashFlowTable.toArray() : [];
+      const referenceRows = rows.filter((row: any) => row.referenceId === invoiceId || row.invoiceId === invoiceId);
+
+      if (originalMovement || referenceRows.length > 0) {
+        if (!originalMovement || referenceRows.some((row: any) =>
+          row.id !== originalMovementId && row.id !== reversalId
+        )) throw new Error('SALES_CASHFLOW_ORIGINAL_MOVEMENT_CONFLICT');
+
+        const isReturn = (invoice as any).isReturn === true || (invoice as any).is_return === true;
+        const expectedOriginalType = isReturn ? 'خرج' : 'دخل';
+        const originalAmount = Number(originalMovement.amount);
+        if (
+          (invoice as any).isCash !== true ||
+          originalMovement.id !== originalMovementId ||
+          originalMovement.transaction_id !== originalMovementId ||
+          (originalMovement.referenceId ?? originalMovement.invoiceId) !== invoiceId ||
+          !Number.isFinite(total) ||
+          originalAmount !== total ||
+          originalMovement.type !== expectedOriginalType ||
+          originalMovement.tenantId !== trustedContext.tenantId ||
+          originalMovement.branchId !== trustedContext.branchId ||
+          typeof originalMovement.userId !== 'string' ||
+          !originalMovement.userId.trim()
+        ) throw new Error('SALES_CASHFLOW_ORIGINAL_MOVEMENT_MISMATCH');
+
+        const reversalType = expectedOriginalType === 'دخل' ? 'خرج' : 'دخل';
+        const reversal = {
+          id: reversalId,
+          transaction_id: reversalId,
+          referenceId: invoiceId,
+          invoiceId,
+          date: reversalTimestamp,
+          type: reversalType,
+          category: isReturn ? 'عكس مرتجع مبيعات نقدي' : 'عكس مبيعات نقدية',
+          name: originalMovement.name || `فاتورة مبيعات #${invoiceId}`,
+          amount: originalAmount,
+          notes: `عكس حركة الصندوق لفاتورة #${invoiceId}`,
+          tenantId: trustedContext.tenantId,
+          branchId: trustedContext.branchId,
+          userId: originalMovement.userId,
+          ...(originalMovement.cashboxId ? { cashboxId: originalMovement.cashboxId } : {})
+        };
+        const existingReversal = await cashFlowTable.get(reversalId);
+        if (existingReversal) {
+          if (
+            existingReversal.id !== reversalId ||
+            existingReversal.transaction_id !== reversalId ||
+            (existingReversal.referenceId ?? existingReversal.invoiceId) !== invoiceId ||
+            Number(existingReversal.amount) !== originalAmount ||
+            existingReversal.type !== reversalType ||
+            existingReversal.tenantId !== trustedContext.tenantId ||
+            existingReversal.branchId !== trustedContext.branchId ||
+            existingReversal.userId !== originalMovement.userId ||
+            (existingReversal.cashboxId || undefined) !== (originalMovement.cashboxId || undefined)
+          ) throw new Error('SALES_CASHFLOW_REVERSAL_IDEMPOTENCY_CONFLICT');
+        } else {
+          await cashFlowTable.put(reversal);
+        }
+      }
     }
 
     await AccountingEngine.postInvoice(
