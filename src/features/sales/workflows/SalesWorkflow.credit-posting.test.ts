@@ -155,6 +155,8 @@ import { DistributedSyncEngine } from '@/features/sync/sync.engine';
 import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
 import { toSaleSyncDTO } from '@/features/sync/saleSyncDto';
 
+let inventoryCommandValidationSpy: any;
+
 const createContext = (suffix: string) => ({
   workflowId: `workflow-credit-${suffix}`,
   idempotencyKey: `credit-sale-${suffix}`,
@@ -269,12 +271,18 @@ describe('SalesWorkflow credit posting lifecycle', () => {
       rate: 1,
     }));
 
+    const inventoryEngine = UnifiedInventoryMutationEngine.getInstance();
+    // Branch authorization is covered by the inventory engine's dedicated security suite;
+    // this lifecycle suite exercises its real stock/FIFO mutation after trusted context is supplied.
+    inventoryCommandValidationSpy = vi.spyOn(inventoryEngine as any, 'validateCommandBasics').mockResolvedValue(undefined);
+
     const engine = DistributedSyncEngine.getInstance(db);
     vi.spyOn(engine, 'requestSync').mockResolvedValue(undefined);
   });
 
   it('posts a credit sale once: POSTED document, Credit payment, stock, receivable, financial transaction, balanced journal and atomic outbox', async () => {
     const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
+    expect(await db.branches.get(BRANCH_ID)).toMatchObject({ tenantId: TENANT_ID });
     const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const result = await runSale('POST');
 
