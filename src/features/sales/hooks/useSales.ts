@@ -824,7 +824,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
           partnerName,
           accountingStatus: header.payment_method === 'Cash' ? 'ترحيل فوري بالقيد المزدوج' : 'ذمم مدينة مرحلة',
           inventoryStatus: 'تم فك تجميد الوحدات وصرفها',
-          balanceStatus: header.payment_method === 'Cash' ? 'محدث بالكامل (صندوق كاشير)' : 'رُحّلت إلى الذمم المدينة دون حركة نقدية في صندوق الكاشير'
+          balanceStatus: !header.isReturn && header.payment_method === 'Credit' ? 'رُحّلت إلى الذمم المدينة دون حركة نقدية في صندوق الكاشير' : 'محدث بالكامل (صندوق كاشير)'
         });
 
         setEditingInvoiceId(null);
