@@ -727,7 +727,11 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
         partner: { partnerName: draftPartner ? draftPartner.Supplier_Name : '' },
         transactionUuid: requestUuid
       });
-      const nextStatus = InvoiceWorkflowEngine.determineNextStatus(vTotalSum, header.payment_method === 'Cash' ? vTotalSum : 0, 'PENDING');
+      // A non-return credit sale is posted to receivables; payment state remains Credit/UNPAID.
+      // Keep determineNextStatus unchanged for returns and every other workflow.
+      const nextStatus = !header.isReturn && header.payment_method !== 'Cash'
+        ? 'POSTED'
+        : InvoiceWorkflowEngine.determineNextStatus(vTotalSum, header.payment_method === 'Cash' ? vTotalSum : 0, 'PENDING');
 
       const res = await addInvoice({
         type: 'SALE',
@@ -820,7 +824,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
           partnerName,
           accountingStatus: header.payment_method === 'Cash' ? 'ترحيل فوري بالقيد المزدوج' : 'ذمم مدينة مرحلة',
           inventoryStatus: 'تم فك تجميد الوحدات وصرفها',
-          balanceStatus: 'محدث بالكامل (صندوق كاشير)'
+          balanceStatus: header.payment_method === 'Cash' ? 'محدث بالكامل (صندوق كاشير)' : 'رُحّلت إلى الذمم المدينة دون حركة نقدية في صندوق الكاشير'
         });
 
         setEditingInvoiceId(null);
