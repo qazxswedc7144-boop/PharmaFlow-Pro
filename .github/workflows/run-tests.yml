@@ -110,6 +110,7 @@ jobs:
           src/features/inventory/services/UnifiedInventoryMutationEngine.sales-return-fifo.test.ts
           src/features/sales/services/localSalesPricing.service.test.ts
           src/features/sales/workflows/SalesWorkflow.local-pricing.test.ts
+          src/features/sales/workflows/SalesWorkflow.credit-posting.test.ts
           src/features/purchases/utils/pendingProducts.test.ts
           src/features/purchases/utils/recoverablePurchaseDraft.test.ts
           src/features/sales/components/productRegistrationError.test.ts
