@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { db } from '@/core/db';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db, PharmaFlowDB } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import {
@@ -9,6 +9,10 @@ import {
   type ArchiveInvoice
 } from '@/features/sales/pages/InvoicesArchiveModule';
 import { computeProductFlowTotals } from './inventoryLedger';
+
+vi.mock('@/services/auth/tokenProvider', () => ({
+  TokenProvider: { getCurrentSession: vi.fn() }
+}));
 
 const tenantId = 'purchase-return-visibility-tenant';
 const branchId = 'purchase-return-visibility-branch';
@@ -33,48 +37,59 @@ const flowInvoice = (
 });
 
 describe('purchase return visibility and inventory flow', () => {
+  let testDb: PharmaFlowDB | undefined;
+
   beforeEach(async () => {
-    await db.open();
-    TokenProvider.setSession(
-      { id: 'purchase-return-visibility-user', tenantId, branchId } as any,
-      'purchase-return-visibility-access',
-      'purchase-return-visibility-refresh'
-    );
+    vi.mocked(TokenProvider.getCurrentSession).mockReturnValue({
+      isAuthenticated: true,
+      token: 'purchase-return-visibility-access',
+      refreshToken: 'purchase-return-visibility-refresh',
+      tenantId,
+      branchId,
+      user: { id: 'purchase-return-visibility-user', tenantId, branchId }
+    } as any);
+    testDb = new PharmaFlowDB(`purchase-return-visibility-${Math.random().toString(36).slice(2)}`);
+    await testDb.open();
   });
 
   afterEach(async () => {
-    for (const id of invoiceIds) {
-      await db.invoices.delete(id).catch(() => undefined);
-      await db.sales.delete(id).catch(() => undefined);
-      await db.purchases.delete(id).catch(() => undefined);
+    vi.restoreAllMocks();
+    if (testDb) {
+      testDb.close();
+      await testDb.delete();
+      testDb = undefined;
     }
-    TokenProvider.clearSession();
   });
 
   it('keeps the default getPurchases contract unchanged and opts into both return types', async () => {
-    await db.invoices.bulkPut([
+    await testDb!.invoices.bulkPut([
       { id: invoiceIds[0], type: 'PURCHASE', tenantId, branchId },
       { id: invoiceIds[1], type: 'RETURN_PURCHASE', tenantId, branchId },
       { id: invoiceIds[2], type: 'PURCHASE_RETURN', tenantId, branchId }
     ] as any);
 
-    await expect(db.getPurchases()).resolves.toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: invoiceIds[0] })])
-    );
-    const defaults = await db.getPurchases();
+    const persisted = await testDb!.invoices.where('tenantId').equals(tenantId).toArray();
+    expect(persisted.map(invoice => invoice.id).sort()).toEqual([...invoiceIds].sort());
+
+    const defaults = await testDb!.getPurchases();
     expect(defaults.map(invoice => invoice.id)).toEqual([invoiceIds[0]]);
-    const inclusive = await db.getPurchases({ includeReturns: true });
+    const inclusive = await testDb!.getPurchases({ includeReturns: true });
     expect(inclusive.map(invoice => invoice.id).sort()).toEqual([...invoiceIds].sort());
   });
 
   it('includes canonical and legacy type-only purchase returns in the invoice archive', async () => {
-    await db.invoices.bulkPut([
+    const purchaseDocuments = [
       { id: invoiceIds[0], type: 'PURCHASE', tenantId, branchId },
       { id: invoiceIds[1], type: 'RETURN_PURCHASE', tenantId, branchId },
       { id: invoiceIds[2], type: 'PURCHASE_RETURN', tenantId, branchId }
-    ] as any);
+    ];
+    const getSales = vi.spyOn(db, 'getSales').mockResolvedValue([] as any);
+    const getPurchases = vi.spyOn(db, 'getPurchases').mockResolvedValue(purchaseDocuments as any);
 
     const archive = await InvoiceRepository.getInvoicesArchive();
+
+    expect(getPurchases).toHaveBeenCalledWith({ includeReturns: true });
+    expect(getSales).toHaveBeenCalledOnce();
     expect(archive).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: invoiceIds[1], type: 'RETURN_PURCHASE', entityType: 'PURCHASE' }),
       expect.objectContaining({ id: invoiceIds[2], type: 'PURCHASE_RETURN', entityType: 'PURCHASE' })
