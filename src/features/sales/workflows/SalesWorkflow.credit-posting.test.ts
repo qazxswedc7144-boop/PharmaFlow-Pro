@@ -32,7 +32,6 @@ const state = vi.hoisted(() => ({
       role: 'admin',
     },
   })),
-  mockInventoryIssue: vi.fn(),
 }));
 
 vi.mock('@/services/auth/tokenProvider', () => ({
@@ -53,12 +52,6 @@ vi.mock('@/features/sales/services/tenantSalesPolicy.service', () => ({
       taxRatePercent: '15',
       taxMode: 'EXCLUSIVE',
     }),
-  },
-}));
-
-vi.mock('@features/inventory/services/UnifiedInventoryMutationEngine', () => ({
-  UnifiedInventoryMutationEngine: {
-    getInstance: () => ({ executeIssueSale: state.mockInventoryIssue }),
   },
 }));
 
@@ -153,6 +146,7 @@ vi.mock('@/features/sync/device.manager', () => ({
 }));
 
 import { db } from '@/core/db';
+import { UnifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
 import { AccountingEngine } from '@features/accounting/services/AccountingEngine';
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { WorkflowExecutionPipeline } from '@/core/workflow/workflowExecution';
@@ -209,7 +203,6 @@ describe('SalesWorkflow credit posting lifecycle', () => {
   beforeEach(async () => {
     state.periodsLocked = false;
     state.getCurrentSession.mockClear();
-    state.mockInventoryIssue.mockReset();
     vi.restoreAllMocks();
     delete (globalThis as any).__FAIL_AT_STAGE__;
 
@@ -224,6 +217,37 @@ describe('SalesWorkflow credit posting lifecycle', () => {
       price: 100,
       CostPrice: 25,
       stock: 10,
+      is_active: true,
+    } as any);
+    await db.warehouseStock.put({
+      id: 'warehouse-stock-credit-posting',
+      warehouseId: 'WH-CREDIT',
+      productId: PRODUCT_ID,
+      quantity: 10,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+    } as any);
+    await db.branchInventory.put({
+      id: 'branch-stock-credit-posting',
+      branchId: BRANCH_ID,
+      productId: PRODUCT_ID,
+      stockQuantity: 10,
+      tenantId: TENANT_ID,
+    } as any);
+    await db.inventory_layers.put({
+      id: 'fifo-layer-credit-posting',
+      item_id: PRODUCT_ID,
+      product_id: PRODUCT_ID,
+      tenant_id: TENANT_ID,
+      tenantId: TENANT_ID,
+      branch_id: BRANCH_ID,
+      branchId: BRANCH_ID,
+      quantity_initial: 10,
+      quantity_remaining: 10,
+      unit_cost: 25,
+      unit_cost_currency: 'BASE',
+      created_at: '2026-11-08T00:00:00.000Z',
+      expiry_date: '2027-12-31T00:00:00.000Z',
     } as any);
     await db.customers.put({
       id: CUSTOMER_ID,
@@ -238,27 +262,13 @@ describe('SalesWorkflow credit posting lifecycle', () => {
       rate: 1,
     }));
 
-    state.mockInventoryIssue.mockImplementation(async (command: any, tx: any) => {
-      const product = await tx.table('products').get(PRODUCT_ID);
-      await tx.table('products').update(PRODUCT_ID, { stock: Number(product.stock) - 1 });
-      await tx.table('inventoryTransactions').add({
-        id: `inventory-${command.invoiceId}`,
-        invoiceId: command.invoiceId,
-        productId: PRODUCT_ID,
-        quantity: 1,
-        transaction_type: 'SALE',
-        tenantId: TENANT_ID,
-        branchId: BRANCH_ID,
-      });
-      return [{ productId: PRODUCT_ID, calculatedCost: 25, delta: -1 }];
-    });
-
     const engine = DistributedSyncEngine.getInstance(db);
     vi.spyOn(engine, 'requestSync').mockResolvedValue(undefined);
   });
 
   it('posts a credit sale once: POSTED document, Credit payment, stock, receivable, financial transaction, balanced journal and atomic outbox', async () => {
     const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
+    const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const result = await runSale('POST');
 
     expect(result.success).toBe(true);
@@ -277,14 +287,18 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     });
 
     expect(await db.sales.where('id').equals('SALE-CREDIT-POST').count()).toBe(1);
-    expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
+    expect(inventoryIssueSpy).toHaveBeenCalledTimes(1);
     expect(postInvoiceSpy).toHaveBeenCalledWith(
       expect.objectContaining({ paymentStatus: 'Credit', isCash: false }),
       expect.objectContaining({ totalCost: 25 }),
       expect.anything(),
     );
-    expect((await db.inventoryTransactions.toArray()).filter(row => row.invoiceId === 'SALE-CREDIT-POST').length).toBe(1);
+    expect((await db.inventoryTransactions.toArray()).filter(row => row.SourceDocumentID === 'SALE-CREDIT-POST' && row.TransactionType === 'SALE').length).toBe(1);
     expect((await db.products.get(PRODUCT_ID))?.stock).toBe(9);
+    expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(9);
+    expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(9);
+    expect((await db.inventory_layers.get('fifo-layer-credit-posting'))?.quantity_remaining).toBe(9);
+    expect((await db.fifo_consumption_log.toArray()).filter(row => row.sale_id === 'SALE-CREDIT-POST')).toHaveLength(1);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
     expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-POST').count()).toBe(1);
 
@@ -314,12 +328,13 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     state.periodsLocked = true;
     const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
 
+    const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const result = await runSale('LOCKED');
 
     expect(result.success).toBe(false);
     expect(result.error?.code).not.toBe('SUCCESS');
     expect(await db.invoices.where('id').equals('SALE-CREDIT-LOCKED').count()).toBe(0);
-    expect(state.mockInventoryIssue).not.toHaveBeenCalled();
+    expect(inventoryIssueSpy).not.toHaveBeenCalled();
     expect(postInvoiceSpy).not.toHaveBeenCalled();
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
   });
@@ -327,14 +342,19 @@ describe('SalesWorkflow credit posting lifecycle', () => {
   it('rolls back invoice, stock, customer balance, financial transaction, journal, queue and outbox on a local posting failure', async () => {
     (globalThis as any).__FAIL_AT_STAGE__ = 'AFTER_JOURNAL';
 
+    const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const result = await runSale('ROLLBACK');
 
     expect(result.success).toBe(false);
     expect(await db.invoices.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect(await db.sales.where('id').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect((await db.products.get(PRODUCT_ID))?.stock).toBe(10);
+    expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(10);
+    expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(10);
+    expect((await db.inventory_layers.get('fifo-layer-credit-posting'))?.quantity_remaining).toBe(10);
+    expect((await db.fifo_consumption_log.toArray()).filter(row => row.sale_id === 'SALE-CREDIT-ROLLBACK')).toHaveLength(0);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
-    expect((await db.inventoryTransactions.toArray()).filter(row => row.invoiceId === 'SALE-CREDIT-ROLLBACK').length).toBe(0);
+    expect((await db.inventoryTransactions.toArray()).filter(row => row.SourceDocumentID === 'SALE-CREDIT-ROLLBACK').length).toBe(0);
     expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-ROLLBACK').count()).toBe(0);
     expect((await db.journalEntries.toArray()).some(entry => entry.sourceId === 'SALE-CREDIT-ROLLBACK')).toBe(false);
     expect((await db.journalLines.toArray()).some(line => line.entryId.includes('SALE-CREDIT-ROLLBACK'))).toBe(false);
@@ -345,6 +365,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
   it('does not duplicate credit effects when the committed operation is replayed after reconnect', async () => {
     vi.stubGlobal('navigator', { onLine: false });
     const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
+    const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const first = await runSale('OFFLINE');
     expect(first.success).toBe(true);
     expect((await db.invoices.get('SALE-CREDIT-OFFLINE'))?.syncStatus).toBe('PENDING');
@@ -368,7 +389,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
     const replay = await runSale('OFFLINE');
     expect(replay.success).toBe(true);
-    expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
+    expect(inventoryIssueSpy).toHaveBeenCalledTimes(1);
     expect(postInvoiceSpy).toHaveBeenCalledTimes(1);
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
     expect(await db.financialTransactions.where('Reference_ID').equals('SALE-CREDIT-OFFLINE').count()).toBe(1);
@@ -381,6 +402,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
 
   it('preserves the existing cash-sale lifecycle and does not change the credit branch into cash', async () => {
     const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
+    const inventoryIssueSpy = vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeIssueSale');
     const result = await runSale('CASH', true);
 
     expect(result.success).toBe(true);
@@ -391,7 +413,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     const cashLines = (await db.journalLines.toArray()).filter(line => line.entryId === cashJournal!.id);
     expect(cashLines.find(line => line.accountId === ACCOUNT_IDS.CASH)?.debit).toBe(115);
     expect(cashLines.some(line => line.accountId === ACCOUNT_IDS.RECEIVABLE)).toBe(false);
-    expect(state.mockInventoryIssue).toHaveBeenCalledTimes(1);
+    expect(inventoryIssueSpy).toHaveBeenCalledTimes(1);
     expect(postInvoiceSpy).toHaveBeenCalledWith(
       expect.objectContaining({ paymentStatus: 'Cash', isCash: true }),
       expect.any(Object),
