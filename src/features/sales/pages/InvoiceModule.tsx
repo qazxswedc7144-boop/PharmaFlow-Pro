@@ -4,8 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { db } from '@/core/db';
 import { Sale, InvoiceHistory, Purchase } from '@/types';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
-import { WorkflowOrchestrator } from '@/core/workflow';
-import { salesCancellationWorkflow } from '@features/sales/workflows/SalesCancellationWorkflow';
+import { UnifiedBusinessWorkflowOrchestrator } from '@/services/orchestration/UnifiedBusinessWorkflowOrchestrator';
 import { useUI } from '@/contexts/AppContext';
 import { useAppStore } from '@/hooks/useAppStore';
 import { Button, Badge, Modal } from '@/components/shared/SharedUI';
@@ -120,15 +119,26 @@ const InvoiceModule: React.FC<InvoiceModuleProps> = ({ lang, onNavigate }) => {
     if (!confirm(isAr ? "هل أنت متأكد من إلغاء هذا المستند؟ سيتم قفله ومنع التعديل عليه." : "Are you sure? This will lock the document.")) return;
     
     try {
-      const recordId = item.id;
-      if (recordId) {
-        await WorkflowOrchestrator.execute(salesCancellationWorkflow, {
-          invoiceId: recordId,
-          reason: isAr ? "إلغاء عبر الأرشيف" : "Cancelled via archive"
-        });
-        addToast(isAr ? "تم إلغاء المستند بنجاح" : "Invoice Cancelled", "success");
-        refreshGlobal();
+      const recordId = String(item.id || item.SaleID || item.invoiceId || item.purchase_id || '');
+      const type = item.entityType === 'SALE'
+        ? 'SALE'
+        : item.entityType === 'PURCHASE'
+          ? 'PURCHASE'
+          : null;
+      if (!recordId || !type) {
+        throw new Error('INVOICE_ID_OR_TYPE_UNAVAILABLE');
       }
+
+      const result = await UnifiedBusinessWorkflowOrchestrator.deleteInvoice(
+        recordId,
+        type,
+        isAr ? "إلغاء عبر الأرشيف" : "Cancelled via archive"
+      );
+      if (result.success !== true) {
+        throw new Error('INVOICE_CANCELLATION_NOT_CONFIRMED');
+      }
+      addToast(isAr ? "تم إلغاء المستند بنجاح" : "Invoice Cancelled", "success");
+      refreshGlobal();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       addToast(msg || "Error cancelling", "error");

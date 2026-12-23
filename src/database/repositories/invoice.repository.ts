@@ -6,19 +6,29 @@ import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
 const normalizeInvoiceType = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toUpperCase() : '';
 
-const matchesInvoiceType = (invoice: any, expected: 'SALE' | 'PURCHASE'): boolean => {
+const matchesInvoiceType = (
+  invoice: any,
+  expected: 'SALE' | 'PURCHASE',
+  allowUndeclared = false
+): boolean => {
   const primaryTypes = [invoice?.type, invoice?.Type]
     .map(normalizeInvoiceType)
     .filter(Boolean);
   const invoiceTypeAliases = [invoice?.invoiceType, invoice?.invoice_type]
     .map(normalizeInvoiceType)
     .filter(Boolean);
-  const canonicalInvoiceTypes = invoiceTypeAliases.filter(type => type === 'SALE' || type === 'PURCHASE');
-  const declaredTypes = [...primaryTypes, ...canonicalInvoiceTypes];
+  const recognizedInvoiceTypeAliases = invoiceTypeAliases.filter(type =>
+    ['SALE', 'PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN'].includes(type)
+  );
+  const declaredTypes = [...primaryTypes, ...recognizedInvoiceTypeAliases];
+  const allowedTypes = expected === 'SALE'
+    ? new Set(['SALE'])
+    : new Set(['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN']);
 
-  // invoiceType may also describe a subtype (for example Arabic "مرتجع").
-  // Only canonical SALE/PURCHASE values participate in the document-kind check.
-  return declaredTypes.length > 0 && declaredTypes.every(type => type === expected);
+  // Legacy rows may omit a document type; when present, every declared type must match.
+  return declaredTypes.length > 0
+    ? declaredTypes.every(type => allowedTypes.has(type))
+    : allowUndeclared;
 };
 
 const getInvoiceSequence = (value: unknown, type: 'SALE' | 'PURCHASE'): number | null => {
@@ -86,7 +96,10 @@ export const InvoiceRepository = {
     const scope = getTrustedInvoiceScope();
     const legacyPurchase = await db.purchases.get(id);
     if (legacyPurchase) {
-      return belongsToCurrentInvoiceScope(legacyPurchase, scope) ? legacyPurchase as Purchase : undefined;
+      return matchesInvoiceType(legacyPurchase, 'PURCHASE', true) &&
+        belongsToCurrentInvoiceScope(legacyPurchase, scope)
+        ? legacyPurchase as Purchase
+        : undefined;
     }
 
     const unifiedInvoice = await db.invoices.get(id);
