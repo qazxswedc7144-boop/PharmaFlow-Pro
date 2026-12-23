@@ -8,12 +8,24 @@ const invoice = (id: string, type: string, qty: number, extra: Record<string, un
 });
 
 describe('computeProductFlowTotals', () => {
-  it('aggregates purchases, sales and returns with correct directions', () => {
+  it('aggregates purchases, sales and returns using digital inventory in/out columns', () => {
     const result = computeProductFlowTotals([
       invoice('p', 'PURCHASE', 10), invoice('s', 'SALE', 4),
       invoice('sr', 'SALE_RETURN', 2), invoice('pr', 'PURCHASE_RETURN', 1)
     ], [], scope.tenantId, scope.branchId);
-    expect(result.get('p1')).toEqual({ totalIn: 12, totalOut: 5 });
+    expect(result.get('p1')).toEqual({ totalIn: 10, totalOut: 3 });
+  });
+  it('keeps the full purchase-sale-return-purchase-return cycle in the approved columns', () => {
+    const invoices: ReturnType<typeof invoice>[] = [];
+    const totals = () => computeProductFlowTotals(invoices, [], scope.tenantId, scope.branchId).get('p1');
+    invoices.push(invoice('cycle-purchase', 'PURCHASE', 4));
+    expect(totals()).toEqual({ totalIn: 4, totalOut: 0 });
+    invoices.push(invoice('cycle-sale', 'SALE', 4));
+    expect(totals()).toEqual({ totalIn: 4, totalOut: 4 });
+    invoices.push(invoice('cycle-sale-return', 'SALE_RETURN', 4));
+    expect(totals()).toEqual({ totalIn: 4, totalOut: 0 });
+    invoices.push(invoice('cycle-purchase-return', 'RETURN_PURCHASE', 4));
+    expect(totals()).toEqual({ totalIn: 4, totalOut: 4 });
   });
   it('counts signed manual adjustments and excludes invoice mirrors', () => {
     const result = computeProductFlowTotals([], [
