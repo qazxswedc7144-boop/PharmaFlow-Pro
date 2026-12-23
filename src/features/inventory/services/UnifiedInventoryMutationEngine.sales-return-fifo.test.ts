@@ -209,6 +209,56 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
     expect(mutationSpy).not.toHaveBeenCalled();
   });
 
+
+  it('does not treat another tenant warehouse batch as evidence that this product is batch-tracked', async () => {
+    const sale = makeSale('SALE-FOREIGN-BATCH', '2026-12-01T00:00:00.000Z');
+    const tx = makeTx({ explicitSale: sale,
+      logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'LAYER-FOREIGN-BATCH', quantity_consumed: 1, unit_cost: 6 }],
+      layers: [{ id: 'LAYER-FOREIGN-BATCH', product_id: PRODUCT_ID, tenant_id: TENANT_ID }],
+      batches: [{ id: 'FOREIGN-BATCH', productId: PRODUCT_ID, tenantId: 'TENANT-OTHER', warehouseId: 'WAREHOUSE-001', branchId: 'BRANCH-001', quantity: 8 }]
+    });
+    const { engine, mutationSpy } = prepareEngine();
+    await engine.executeSalesReturn(makeCommand({ items: [{ productId: PRODUCT_ID, quantity: 1 }] }), tx);
+    expect(mutationSpy.mock.calls[0]?.[0].batchNumber).toBeUndefined();
+  });
+
+  it('does not apply medicine batch mutations when the same SALE_RETURN idempotency key is replayed', async () => {
+    const engine = UnifiedInventoryMutationEngine.getInstance();
+    const existing = {
+      id: 'ITX-RETURN-REPLAY',
+      TransactionID: 'ITX-RETURN-REPLAY',
+      idempotencyKey: 'RETURN-REPLAY-KEY',
+      tenantId: TENANT_ID,
+      before_qty: 0,
+      after_qty: 4,
+      QuantityChange: 4,
+      unit_cost: 11,
+      TransactionDate: '2026-12-10T00:00:00.000Z'
+    };
+    const transactions = { filter: vi.fn(() => ({ toArray: async () => [existing] })) };
+    const tx = { table: (name: string) => {
+      if (name !== 'inventoryTransactions') throw new Error(`Unexpected table access during idempotent replay: ${name}`);
+      return transactions;
+    }};
+    const batchMutationSpy = vi.spyOn(engine as any, 'mutateMedicineBatch');
+    const result = await (engine as any).mutateSingleItem({
+      productId: PRODUCT_ID,
+      warehouseId: 'WAREHOUSE-001',
+      delta: 4,
+      docType: 'SALE_RETURN',
+      docId: 'RETURN-REPLAY',
+      movementType: 'RETURN',
+      unitCost: 11,
+      userId: 'USER-001',
+      tenantId: TENANT_ID,
+      branchId: 'BRANCH-001',
+      idempotencyKey: 'RETURN-REPLAY-KEY',
+      timestamp: '2026-12-10T00:00:00.000Z'
+    }, tx);
+    expect(result).toMatchObject({ success: true, transactionId: 'ITX-RETURN-REPLAY', delta: 4 });
+    expect(batchMutationSpy).not.toHaveBeenCalled();
+  });
+
   it('rejects a zero-cost FIFO layer before any consumption writes', async () => {
     const layer = { id: 'LAYER-ZERO', product_id: PRODUCT_ID, tenant_id: TENANT_ID, quantity_remaining: 2, unit_cost: 0, unit_cost_currency: 'BASE' };
     const layerTable = {
