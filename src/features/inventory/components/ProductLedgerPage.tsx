@@ -214,7 +214,7 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-white text-slate-600">
                 <tr>
                   {['البيان', 'التاريخ', 'الاسم', 'وارد', 'صرف', 'رصيد'].map((heading, index) => (
-                    <th key={heading} className={`px-0.5 sm:px-3 py-2 text-[9px] sm:text-xs font-bold leading-none whitespace-nowrap ${index >= 3 ? 'text-center' : 'text-right'} ${index === 5 ? 'border-r border-slate-100' : ''}`}>{heading}</th>
+                    <th key={heading} className={`px-0.5 sm:px-3 py-2 text-[9px] sm:text-xs font-bold leading-none whitespace-nowrap ${index >= 2 ? 'text-center' : 'text-right'} ${index === 5 ? 'border-r border-slate-100' : ''}`}>{heading}</th>
                   ))}
                 </tr>
               </thead>
@@ -222,7 +222,7 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
                 {visibleRows.map(row => <tr key={row.id}>
                   <td className="px-0.5 sm:px-3 py-2 text-[9px] sm:text-xs font-bold text-[#1E4D4D] whitespace-nowrap">{row.typeLabel}</td>
                   <td className="px-0.5 sm:px-3 py-2 text-[9px] sm:text-xs font-semibold text-slate-500 whitespace-nowrap tabular-nums">{row.dateFormatted}</td>
-                  <td className="max-w-[82px] sm:max-w-[200px] truncate px-0.5 sm:px-3 py-2 text-[9px] sm:text-xs font-semibold whitespace-nowrap">{row.partyDisplay || '—'}</td>
+                  <td className="max-w-[82px] sm:max-w-[200px] truncate px-0.5 sm:px-3 py-2 text-center text-[9px] sm:text-xs font-semibold whitespace-nowrap">{row.partyDisplay || '—'}</td>
                   <td className="px-0.5 sm:px-3 py-2 text-center text-[9px] sm:text-xs font-black whitespace-nowrap tabular-nums text-emerald-600">{row.inQty || '—'}</td>
                   <td className="px-0.5 sm:px-3 py-2 text-center text-[9px] sm:text-xs font-black whitespace-nowrap tabular-nums border-r border-slate-100 text-red-600">{row.outQty || '—'}</td>
                   <td className={`px-0.5 sm:px-3 py-2 text-center text-[9px] sm:text-xs font-black whitespace-nowrap tabular-nums ${row.balanceAfter <= 0 ? 'text-red-700' : 'text-[#1E4D4D]'}`}>{row.balanceAfter}</td>
