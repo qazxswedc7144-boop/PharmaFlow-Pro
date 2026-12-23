@@ -1938,10 +1938,16 @@ export class PharmaFlowDB extends Dexie {
     return defaultRules;
   }
   
-  async getPurchases() { 
+  async getPurchases(options: { includeReturns?: boolean } = {}) {
     const { tenantId } = getCurrentUserSession();
     if (!tenantId) return [];
-    return await this.invoices.where('tenantId').equals(tenantId).filter(inv => inv.type === 'PURCHASE').toArray(); 
+    const includeReturns = options.includeReturns === true;
+    const purchaseTypes: string[] = includeReturns
+      ? ['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN']
+      : ['PURCHASE'];
+    return await this.invoices.where('tenantId').equals(tenantId).filter(inv =>
+      purchaseTypes.includes(String(inv.type || ''))
+    ).toArray();
   }
 
   async getTransactions() {
@@ -3143,11 +3149,8 @@ export const dbProxy = new Proxy({} as any, {
       if (!session.tenantId) return [];
       return await target.invoices.where('tenantId').equals(session.tenantId).filter((i: any) => i.type === 'SALE').toArray();
     };
-    if (prop === 'getPurchases') return async () => {
-      const session = getCurrentUserSession();
-      if (!session.tenantId) return [];
-      return await target.invoices.where('tenantId').equals(session.tenantId).filter((i: any) => i.type === 'PURCHASE').toArray();
-    };
+    if (prop === 'getPurchases') return (options?: { includeReturns?: boolean }) =>
+      target.getPurchases(options);
     if (prop === 'getCurrencies') return async () => target.getSetting('CURRENCIES', []);
     if (prop === 'getCashFlow') return async () => {
       const session = getCurrentUserSession();
