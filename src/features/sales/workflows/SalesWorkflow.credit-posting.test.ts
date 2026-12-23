@@ -407,6 +407,29 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(await db.financialTransactions.where('Reference_ID').equals(returnId).count()).toBe(1);
   });
 
+  it('keeps a cash sales return as an outgoing cash movement without changing customer receivables', async () => {
+    const originalSaleId = 'SALE-CREDIT-CASH-RETURN-ORIGINAL';
+    const returnId = 'SALE-CREDIT-CASH-RETURN-RETURN';
+    const original = await runSale('CASH-RETURN-ORIGINAL', true);
+    expect(original.success, original.error?.message || String(original.error)).toBe(true);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+
+    const returned = await runSale('CASH-RETURN-RETURN', true, true, originalSaleId);
+    expect(returned.success, returned.error?.message || String(returned.error)).toBe(true);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(10);
+
+    const cashMovements = (await db.cashFlow.toArray()).filter(row =>
+      row.referenceId === returnId || row.invoiceId === returnId
+    );
+    expect(cashMovements).toHaveLength(1);
+    expect(cashMovements[0]).toMatchObject({
+      type: 'خرج',
+      category: 'مرتجع مبيعات نقدي',
+      Amount: 115,
+    });
+  });
+
   it('rejects a sales return when the original posted sale belongs to another branch in the same tenant', async () => {
     const engine = UnifiedInventoryMutationEngine.getInstance();
     const sourceSale = {
@@ -663,6 +686,19 @@ describe('useSales credit-posting decision', () => {
     expect(success[0]!.balanceStatus).toContain('عكس رصيد العميل');
     expect(success[0]!.balanceStatus).toContain('دون حركة نقدية');
     expect(success[0]!.balanceStatus).not.toContain('حركة خرج');
+  });
+
+  it('keeps a cash sales return posted and identifies its outgoing cashier movement', async () => {
+    const { requests, success, determineNextStatus } = await executeHandlePost('Cash', true);
+    expect(requests[0]!.options).toMatchObject({
+      invoiceStatus: 'POSTED',
+      paymentStatus: 'Cash',
+      isCash: true,
+      isReturn: true,
+    });
+    expect(determineNextStatus).toHaveBeenCalledOnce();
+    expect(success[0]!.accountingStatus).toContain('المرتجع النقدي');
+    expect(success[0]!.balanceStatus).toContain('خرج');
   });
 
   it('keeps the existing cash invoice status and cashier success message', async () => {
