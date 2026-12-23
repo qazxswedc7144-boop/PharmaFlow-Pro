@@ -54,6 +54,7 @@ vi.mock('@/services/integrity/ValidationService', () => ({
   ValidationService: {
     validateInvoice: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
     validateInvoiceIdUniqueness: vi.fn().mockResolvedValue(true),
+    validatePurchaseInvoiceNumberUniqueness: vi.fn().mockResolvedValue(true),
   },
 }));
 

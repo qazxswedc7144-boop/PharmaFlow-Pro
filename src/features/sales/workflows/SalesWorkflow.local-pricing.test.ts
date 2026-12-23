@@ -20,6 +20,13 @@ const { mockDb, mockValidation, mockPolicy, mockAuthStore } = vi.hoisted(() => (
 }));
 
 vi.mock('@/core/db', () => ({ db: mockDb }));
+vi.mock('@features/branches/services/activeBranchRegistry', () => ({
+  ensureActiveBranchRegistered: vi.fn(async ({ tenantId, branchId }: { tenantId: string; branchId: string }) => ({
+    id: branchId,
+    tenantId,
+    isActive: true,
+  })),
+}));
 vi.mock('@/services/integrity/ValidationService', () => ({
   ValidationService: mockValidation,
 }));
