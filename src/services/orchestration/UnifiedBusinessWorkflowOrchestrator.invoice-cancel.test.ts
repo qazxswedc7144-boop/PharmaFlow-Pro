@@ -153,6 +153,10 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
   beforeEach(async () => {
     await db.open();
     vi.clearAllMocks();
+    TokenProvider.setSession(mocks.user as any, 'pr02b-access-token', 'pr02b-refresh-token');
+    // setSession invokes the mocked auth-store login, which intentionally clears
+    // permissions when the user payload does not contain a permission snapshot.
+    // Restore the explicit test permission fixture after establishing the session.
     mocks.state.permissionsLoaded = true;
     mocks.state.permissions = [
       'sales.invoice.delete',
@@ -160,7 +164,6 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
       'sales.invoice.update',
       'purchases.invoice.update'
     ];
-    TokenProvider.setSession(mocks.user as any, 'pr02b-access-token', 'pr02b-refresh-token');
     DistributedSyncEngine.getInstance(db);
   });
   afterEach(async () => {
@@ -358,7 +361,7 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
   it('reverses a credit RETURN_PURCHASE with the original opposite balance and ledger signs', async () => {
     const id = 'PR02B-PURCHASE-RETURN-CREDIT';
     const partnerId = await seed('PURCHASE', id, false, true);
-    expect((await InvoiceRepository.getPurchaseById(id))?.type).toBe('RETURN_PURCHASE');
+    expect(((await InvoiceRepository.getPurchaseById(id)) as unknown as { type?: string } | undefined)?.type).toBe('RETURN_PURCHASE');
 
     await deleteInvoice(id, 'PURCHASE');
 
@@ -485,7 +488,7 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
       id: returnId, type: 'RETURN_PURCHASE', isReturn: true, tenantId, branchId,
       status: 'POSTED', documentStatus: 'POSTED'
     } as any);
-    expect((await InvoiceRepository.getPurchaseById(returnId))?.type).toBe('RETURN_PURCHASE');
+    expect(((await InvoiceRepository.getPurchaseById(returnId)) as unknown as { type?: string } | undefined)?.type).toBe('RETURN_PURCHASE');
 
     const wrongId = 'PR02B-UNIFIED-WRONG-SALE';
     await db.invoices.put({ id: wrongId, type: 'SALE', tenantId, branchId } as any);
