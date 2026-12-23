@@ -1487,7 +1487,6 @@ const brInv = await branchInventoryTable
             reference_id: docId,
             tenantId: tenantId,
             tenant_id: tenantId,
-            branchId: branchId,
             created_at: timestamp,
             updated_at: timestamp,
             lastModified: timestamp
