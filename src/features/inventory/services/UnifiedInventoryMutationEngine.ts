@@ -1557,7 +1557,7 @@ const brInv = await branchInventoryTable
             ((b.tenantId || b.tenant_id) === tenantId) &&
             (b.warehouseId || b.warehouse_id) === warehouseId &&
             (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
-            Number(b.quantity || 0) > 0 &&
+            Number(b.quantity || 0) > 0
           )
           .toArray();
         batches.sort(compareFefoNullsLast);
@@ -1570,7 +1570,7 @@ const brInv = await branchInventoryTable
               ((b.tenantId || b.tenant_id) === tenantId) &&
               (b.warehouseId || b.warehouse_id) === warehouseId &&
               (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
-              Number(b.quantity || 0) > 0 &&
+              Number(b.quantity || 0) > 0
             )
             .toArray();
           batches.sort(compareFefoNullsLast);
