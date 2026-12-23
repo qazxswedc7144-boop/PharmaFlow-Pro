@@ -43,9 +43,13 @@ function getTrustedContext() {
 }
 
 const isCompatibleInvoiceType = (record: any, expected: 'SALE' | 'PURCHASE'): boolean => {
-  const declaredTypes = [record?.type, record?.Type]
+  const primaryTypes = [record?.type, record?.Type]
     .map((value) => String(value || '').trim().toUpperCase())
     .filter(Boolean);
+  const invoiceTypeAliases = [record?.invoiceType, record?.invoice_type]
+    .map((value) => String(value || '').trim().toUpperCase())
+    .filter((value) => ['SALE', 'PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN'].includes(value));
+  const declaredTypes = [...primaryTypes, ...invoiceTypeAliases];
   const allowedTypes = expected === 'SALE'
     ? new Set(['SALE'])
     : new Set(['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN']);
