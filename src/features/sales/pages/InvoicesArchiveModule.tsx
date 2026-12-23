@@ -87,7 +87,8 @@ export const computeArchiveStats = (
   const invoicesAmount = invoicesOnly.reduce((sum, inv) => sum + getInvoiceTotal(inv), 0);
   const unpaidReturnsAmount = returns.reduce((sum, inv) => {
     const status = String(inv.payment_status || inv.paymentStatus || '').trim().toLowerCase();
-    const isCashOrPaid = status.includes('cash') || status === 'paid' || status.includes('نقد') || status.includes('مدفوع');
+    const isCashOrPaid = status.includes('cash') || status.includes('نقد') ||
+      ['paid', 'مدفوع', 'مدفوعة', 'مدفوع بالكامل', 'مدفوعة بالكامل'].includes(status);
     if (isCashOrPaid) return sum;
     const total = getInvoiceTotal(inv);
     const paid = Number(inv.paidAmount || 0);
