@@ -188,7 +188,7 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
     const sale = makeSale('SALE-BATCH-FALLBACK', '2026-12-01T00:00:00.000Z');
     const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'LAYER-NO-BATCH', quantity_consumed: 2, unit_cost: 9 }], layers: [{ id: 'LAYER-NO-BATCH', product_id: PRODUCT_ID, tenant_id: TENANT_ID }], batches: [{ id: 'EXISTING', productId: PRODUCT_ID, tenantId: TENANT_ID, warehouseId: 'WAREHOUSE-001', branchId: 'BRANCH-001', quantity: 0 }] });
     const { engine, mutationSpy } = prepareEngine();
-    await engine.executeSalesReturn(makeCommand({ returnInvoiceId: 'RETURN-FALLBACK-01', items: [{ productId: PRODUCT_ID, quantity: 2 }] }), tx);
+    await engine.executeSalesReturn(makeCommand({ originalSaleId: sale.id, returnInvoiceId: 'RETURN-FALLBACK-01', items: [{ productId: PRODUCT_ID, quantity: 2 }] }), tx);
     expect(mutationSpy.mock.calls[0]?.[0] as any).toMatchObject({ batchNumber: 'RET-RETURN-FALLBACK-01-LAYER-NO-BATCH', unitCost: 9 });
   });
 
