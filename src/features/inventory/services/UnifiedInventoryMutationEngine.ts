@@ -182,7 +182,7 @@ export class UnifiedInventoryMutationEngine {
     command: ProcessSalesReturnStockCommand,
     item: { productId: string; quantity: number },
     tx: any
-  ): Promise<Array<{ quantity: number; unitCost: number; originalReferenceId: string; originalLayerId: string }>> {
+  ): Promise<Array<{ quantity: number; unitCost: number; originalReferenceId: string; originalLayerId: string; batchNumber?: string; expiryDate?: string }>> {
     const returnQuantity = Math.abs(Number(item.quantity));
     if (!Number.isFinite(returnQuantity) || returnQuantity <= 0) {
       throw new Error('INVALID_SALES_RETURN_QUANTITY: Return quantity must be finite and greater than zero.');
@@ -266,7 +266,7 @@ export class UnifiedInventoryMutationEngine {
         }
 
         let remaining = returnQuantity;
-        const slices: Array<{ quantity: number; unitCost: number; originalReferenceId: string; originalLayerId: string }> = [];
+        const slices: Array<{ quantity: number; unitCost: number; originalReferenceId: string; originalLayerId: string; batchNumber?: string; expiryDate?: string }> = [];
         for (const log of sourceLayers) {
           const layerId = String(log.layer_id || log.layerId || '');
           const layerQuantity = Number(log.quantity_consumed ?? log.quantityConsumed);
@@ -278,7 +278,11 @@ export class UnifiedInventoryMutationEngine {
           const available = Math.max(0, layerQuantity - (previouslyReturnedByLayer.get(layerId) || 0));
           const quantity = Math.min(available, remaining);
           if (quantity > 0) {
-            slices.push({ quantity, unitCost, originalReferenceId: originalSale.id, originalLayerId: layerId });
+            const sourceLayer = await tx.table('inventory_layers').get(layerId);
+            if (sourceLayer && (sourceLayer.tenant_id || sourceLayer.tenantId) !== command.tenantId) throw new Error('CROSS_TENANT_VIOLATION: Original FIFO layer does not belong to the authoritative tenant.');
+            slices.push({ quantity, unitCost, originalReferenceId: originalSale.id, originalLayerId: layerId,
+              batchNumber: sourceLayer?.batch_number || sourceLayer?.batchNumber || undefined,
+              expiryDate: sourceLayer?.expiry_date || sourceLayer?.expiryDate || undefined });
             remaining -= quantity;
           }
           if (remaining <= 0) break;
@@ -311,12 +315,11 @@ export class UnifiedInventoryMutationEngine {
       throw new Error(`FIFO_RETURN_COST_UNAVAILABLE: No valid non-zero base-currency FIFO cost exists for product ${item.productId}.`);
     }
 
-    return [{
-      quantity: returnQuantity,
-      unitCost: Number(latestValidLayer.unit_cost ?? latestValidLayer.unitCost),
-      originalReferenceId: originalSale?.id || `FIFO_FALLBACK:${latestValidLayer.id}`,
-      originalLayerId: String(latestValidLayer.id)
-    }];
+    if ((latestValidLayer.tenant_id || latestValidLayer.tenantId) !== command.tenantId) throw new Error('CROSS_TENANT_VIOLATION: Fallback FIFO layer does not belong to the authoritative tenant.');
+    return [{ quantity: returnQuantity, unitCost: Number(latestValidLayer.unit_cost ?? latestValidLayer.unitCost),
+      originalReferenceId: originalSale?.id || `FIFO_FALLBACK:${latestValidLayer.id}`, originalLayerId: String(latestValidLayer.id),
+      batchNumber: latestValidLayer.batch_number || latestValidLayer.batchNumber || undefined,
+      expiryDate: latestValidLayer.expiry_date || latestValidLayer.expiryDate || undefined }];
   }
 
   public async executeSalesReturn(command: ProcessSalesReturnStockCommand, tx: any): Promise<InventoryMutationResult[]> {
@@ -333,6 +336,19 @@ export class UnifiedInventoryMutationEngine {
       const costSlices = await this.resolveSalesReturnCostSlices(command, item, tx);
       for (let sliceIndex = 0; sliceIndex < costSlices.length; sliceIndex++) {
         const slice = costSlices[sliceIndex]!;
+        const sourceLayer = await tx.table('inventory_layers').get(slice.originalLayerId);
+        if (sourceLayer && (sourceLayer.tenant_id || sourceLayer.tenantId) !== command.tenantId) throw new Error('CROSS_TENANT_VIOLATION: Original FIFO layer does not belong to the authoritative tenant.');
+        let resolvedBatchNumber = item.batchNumber || slice.batchNumber;
+        let resolvedExpiryDate = item.expiryDate || slice.expiryDate;
+        if (!item.batchId && !resolvedBatchNumber) {
+          const existingBatches = await tx.table('medicineBatches').filter((batch: any) =>
+            (batch.productId === item.productId || batch.product_id === item.productId) &&
+            (batch.tenantId || batch.tenant_id) === command.tenantId &&
+            (batch.warehouseId || batch.warehouse_id) === command.warehouseId &&
+            (!(batch.branchId || batch.branch_id) || (batch.branchId || batch.branch_id) === command.branchId)
+          ).toArray();
+          if (existingBatches.length > 0) resolvedBatchNumber = `RET-${command.returnInvoiceId}-${slice.originalLayerId}`;
+        }
         const res = await this.mutateSingleItem({
           productId: item.productId,
           warehouseId: command.warehouseId,
@@ -342,8 +358,8 @@ export class UnifiedInventoryMutationEngine {
           movementType: 'RETURN',
           unitCost: slice.unitCost,
           batchId: item.batchId,
-          batchNumber: item.batchNumber,
-          expiryDate: item.expiryDate,
+          batchNumber: resolvedBatchNumber,
+          expiryDate: resolvedExpiryDate,
           userId: command.userId,
           tenantId: command.tenantId,
           branchId: command.branchId,
@@ -1407,23 +1423,14 @@ const brInv = await branchInventoryTable
     const medicineBatchesTable = tx ? tx.table('medicineBatches') : db.medicineBatches;
 
     const getBatchExpiry = (batch: any): any => batch.expiryDate ?? batch.expiry_date ?? null;
-    const isExpiredBatch = (batch: any): boolean => {
-      const rawExpiry = getBatchExpiry(batch);
-      if (rawExpiry === null || rawExpiry === undefined || rawExpiry === '') return false;
-      const expiryTime = new Date(rawExpiry).getTime();
-      return !Number.isFinite(expiryTime) || expiryTime < Date.now();
-    };
-    const isEligibleBatch = (batch: any): boolean => {
-      const rawExpiry = getBatchExpiry(batch);
-      if (rawExpiry === null || rawExpiry === undefined || rawExpiry === '') return true;
-      const expiryTime = new Date(rawExpiry).getTime();
-      return Number.isFinite(expiryTime) && expiryTime >= Date.now();
+    const expirySortTime = (value: any): number => {
+      if (value === null || value === undefined || value === '') return Number.POSITIVE_INFINITY;
+      const parsed = new Date(value).getTime();
+      return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
     };
     const compareFefoNullsLast = (a: any, b: any): number => {
-      const expiryA = getBatchExpiry(a);
-      const expiryB = getBatchExpiry(b);
-      const timeA = expiryA === null || expiryA === undefined || expiryA === '' ? Number.POSITIVE_INFINITY : new Date(expiryA).getTime();
-      const timeB = expiryB === null || expiryB === undefined || expiryB === '' ? Number.POSITIVE_INFINITY : new Date(expiryB).getTime();
+      const timeA = expirySortTime(getBatchExpiry(a));
+      const timeB = expirySortTime(getBatchExpiry(b));
       if (timeA !== timeB) return timeA - timeB;
       return new Date(a.created_at || a.createdAt || 0).getTime() - new Date(b.created_at || b.createdAt || 0).getTime();
     };
@@ -1438,7 +1445,8 @@ const brInv = await branchInventoryTable
           .filter((b: any) => 
             (b.productId === productId || b.product_id === productId) &&
             (b.batchNumber === resolvedBatchNum || b.batchId === resolvedBatchNum) &&
-            (!b.warehouseId || b.warehouseId === warehouseId) &&
+            (b.warehouseId || b.warehouse_id) === warehouseId &&
+            (b.branchId || b.branch_id) === branchId &&
             ((b.tenantId || b.tenant_id) === tenantId)
           )
           .first();
@@ -1461,6 +1469,8 @@ const brInv = await branchInventoryTable
             productId,
             warehouseId,
             warehouse_id: warehouseId,
+            branchId,
+            branch_id: branchId,
             quantity: delta,
             expiryDate: expiryDate && expiryDate.trim() ? expiryDate : null,
             unitCost: unitCost || 0,
@@ -1469,7 +1479,6 @@ const brInv = await branchInventoryTable
             reference_id: docId,
             tenantId: tenantId,
             tenant_id: tenantId,
-            branchId: branchId,
             created_at: timestamp,
             updated_at: timestamp,
             lastModified: timestamp
@@ -1489,8 +1498,10 @@ const brInv = await branchInventoryTable
         if (!bTenant || bTenant !== tenantId) {
           throw new Error(`[UnifiedEngine] CROSS_TENANT_VIOLATION: Batch '${batchId}' does not belong to authoritative tenant '${tenantId}' or lacks valid tenant binding.`);
         }
-        if (isExpiredBatch(batch)) {
-          throw new Error(`EXPIRED_BATCH_REJECTED: Batch '${batch.batchNumber || batchId}' is past its expiry date.`);
+        if ((batch.productId || batch.product_id) !== productId ||
+            (batch.warehouseId || batch.warehouse_id) !== warehouseId ||
+            ((batch.branchId || batch.branch_id) && (batch.branchId || batch.branch_id) !== branchId)) {
+          throw new Error(`[UnifiedEngine] CROSS_BRANCH_OR_WAREHOUSE_BATCH_FORBIDDEN: Batch '${batchId}' is outside the authoritative product, warehouse, or branch scope.`);
         }
         const currentQty = Number(batch.quantity || 0);
         if (currentQty < deductQty) {
@@ -1511,7 +1522,8 @@ const brInv = await branchInventoryTable
           .filter((b: any) => 
             (b.productId === productId || b.product_id === productId) &&
             (b.batchNumber === batchNumber || b.batchId === batchNumber) &&
-            (!b.warehouseId || b.warehouseId === warehouseId) &&
+            (b.warehouseId || b.warehouse_id) === warehouseId &&
+            (b.branchId || b.branch_id) === branchId &&
             ((b.tenantId || b.tenant_id) === tenantId)
           )
           .first();
@@ -1521,9 +1533,6 @@ const brInv = await branchInventoryTable
         const bTenant = (batch as any).tenantId || (batch as any).tenant_id;
         if (!bTenant || bTenant !== tenantId) {
           throw new Error(`[UnifiedEngine] CROSS_TENANT_VIOLATION: Batch '${batch.id}' does not belong to authoritative tenant '${tenantId}' or lacks valid tenant binding.`);
-        }
-        if (isExpiredBatch(batch)) {
-          throw new Error(`EXPIRED_BATCH_REJECTED: Batch '${batch.batchNumber || batchNumber}' is past its expiry date.`);
         }
         const currentQty = Number(batch.quantity || 0);
         if (currentQty < deductQty) {
@@ -1546,9 +1555,9 @@ const brInv = await branchInventoryTable
           .equals(productId)
           .filter((b: any) =>
             ((b.tenantId || b.tenant_id) === tenantId) &&
-            Number(b.quantity || 0) > 0 &&
-            (!b.warehouseId || b.warehouseId === warehouseId) &&
-            isEligibleBatch(b)
+            (b.warehouseId || b.warehouse_id) === warehouseId &&
+            (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
+            Number(b.quantity || 0) > 0
           )
           .toArray();
         batches.sort(compareFefoNullsLast);
@@ -1559,8 +1568,9 @@ const brInv = await branchInventoryTable
             .equals(productId)
             .filter((b: any) =>
               ((b.tenantId || b.tenant_id) === tenantId) &&
-              Number(b.quantity || 0) > 0 &&
-              isEligibleBatch(b)
+              (b.warehouseId || b.warehouse_id) === warehouseId &&
+              (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
+              Number(b.quantity || 0) > 0
             )
             .toArray();
           batches.sort(compareFefoNullsLast);
@@ -1571,7 +1581,11 @@ const brInv = await branchInventoryTable
           const anyBatchesCount = await medicineBatchesTable
             .where('productId')
             .equals(productId)
-            .filter((b: any) => ((b.tenantId || b.tenant_id) === tenantId))
+            .filter((b: any) =>
+              ((b.tenantId || b.tenant_id) === tenantId) &&
+              (b.warehouseId || b.warehouse_id) === warehouseId &&
+              (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId)
+            )
             .count();
 
           if (anyBatchesCount > 0) {

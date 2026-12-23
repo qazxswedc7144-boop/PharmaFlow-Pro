@@ -215,16 +215,21 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
     void loadFlowTotals();
     return () => { active = false; };
   }, [products]);
+  const getProductStock = useCallback((product: Product): number => {
+    if (!flowTotalsLoading && !flowTotalsError) return Number(stockByProduct.get(product.id) ?? 0);
+    return Number(product.stock ?? product.StockQuantity ?? product.stock_qty ?? 0);
+  }, [stockByProduct, flowTotalsLoading, flowTotalsError]);
+
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>('all');
   const [isAutoReorderOpen, setIsAutoReorderOpen] = useState(false);
 
   const lowStockProducts = useMemo(() => {
     return products.filter(p => {
-      const currentStock = p.stock ?? p.StockQuantity ?? p.stock_qty ?? 0;
+      const currentStock = getProductStock(p);
       const minLevel = p.MinLevel ?? p.minStockLevel ?? p.minStock ?? 5;
       return currentStock <= minLevel;
     });
-  }, [products]);
+  }, [products, getProductStock]);
 
   const handleAutoReorderClick = useCallback(() => {
     if (lowStockProducts.length === 0) {
@@ -306,7 +311,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
     let expiring = 0;
 
     categoryFilteredProducts.forEach(product => {
-      const currentStock = Number(product.stock ?? product.StockQuantity ?? product.stock_qty ?? 0);
+      const currentStock = getProductStock(product);
       const minLevel = Number(product.MinLevel ?? product.minStockLevel ?? product.minStock ?? 10);
       if (currentStock <= 0) {
         out += 1;
@@ -324,13 +329,13 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
       out,
       expiring
     };
-  }, [categoryFilteredProducts, isExpiringSoon]);
+  }, [categoryFilteredProducts, isExpiringSoon, getProductStock]);
 
   const filteredProducts = useMemo(() => {
     if (statusFilter === 'all') return categoryFilteredProducts;
 
     return categoryFilteredProducts.filter(product => {
-      const currentStock = Number(product.stock ?? product.StockQuantity ?? product.stock_qty ?? 0);
+      const currentStock = getProductStock(product);
       const minLevel = Number(product.MinLevel ?? product.minStockLevel ?? product.minStock ?? 10);
 
       if (statusFilter === 'out') return currentStock <= 0;
@@ -338,7 +343,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
       if (statusFilter === 'expiring') return isExpiringSoon(product);
       return true;
     });
-  }, [categoryFilteredProducts, statusFilter, isExpiringSoon]);
+  }, [categoryFilteredProducts, statusFilter, isExpiringSoon, getProductStock]);
 
   const handleAdjustment = async () => {
     if (!editingProduct || adjustment.qty === 0) return;
@@ -548,7 +553,7 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
                 {({ index, style }) => {
                   const prod = filteredProducts[index];
                   if (!prod) return null;
-                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={flowTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={stockByProduct.get(prod.id) ?? 0} /></div>;
+                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={flowTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={getProductStock(prod)} /></div>;
                 }}
               </List>
             </div>

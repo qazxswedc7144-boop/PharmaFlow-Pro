@@ -34,6 +34,18 @@ const state = vi.hoisted(() => ({
   })),
 }));
 
+const branchRegistryState = vi.hoisted(() => ({
+  ensureActiveBranchRegistered: vi.fn(async ({ tenantId, branchId }: { tenantId: string; branchId: string }) => ({
+    id: branchId,
+    tenantId,
+    isActive: true,
+  })),
+}));
+
+vi.mock('@features/branches/services/activeBranchRegistry', () => ({
+  ensureActiveBranchRegistered: branchRegistryState.ensureActiveBranchRegistered,
+}));
+
 vi.mock('@/services/auth/tokenProvider', () => ({
   TokenProvider: { getCurrentSession: state.getCurrentSession },
 }));
@@ -42,6 +54,7 @@ vi.mock('@/services/integrity/ValidationService', () => ({
   ValidationService: {
     validateInvoice: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
     validateInvoiceIdUniqueness: vi.fn().mockResolvedValue(true),
+    validatePurchaseInvoiceNumberUniqueness: vi.fn().mockResolvedValue(true),
   },
 }));
 
@@ -141,6 +154,8 @@ import { AccountingEngine } from '@features/accounting/services/AccountingEngine
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { WorkflowExecutionPipeline } from '@/core/workflow/workflowExecution';
 import { salesWorkflow } from './SalesWorkflow';
+import { purchaseWorkflow } from '@/features/purchases/workflows/PurchaseWorkflow';
+import { getPurchaseSaveFailureMessage } from '@/features/purchases/utils/purchaseSaveFailure';
 import { DistributedSyncEngine } from '@/features/sync/sync.engine';
 import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
 import { toSaleSyncDTO } from '@/features/sync/saleSyncDto';
@@ -160,7 +175,7 @@ const createContext = (suffix: string) => ({
   permissions: ['sales.create', 'sales.edit'],
 } as any);
 
-const createInput = (suffix: string, isCash = false, isReturn = false, originalSaleId?: string) => ({
+const createInput = (suffix: string, isCash = false, isReturn = false, originalSaleId?: string, quantity = 1) => ({
   id: `SALE-CREDIT-${suffix}`,
   invoiceNumber: `INV-CREDIT-${suffix}`,
   customerId: CUSTOMER_ID,
@@ -170,21 +185,79 @@ const createInput = (suffix: string, isCash = false, isReturn = false, originalS
   invoiceStatus: 'POSTED',
   currency: 'USD',
   date: '2026-11-09T12:00:00.000Z',
-  total: 115,
+  total: 115 * quantity,
   items: [{
     productId: PRODUCT_ID,
-    quantity: 1,
-    qty: 1,
+    quantity,
+    qty: quantity,
     price: 100,
     unitPrice: 100,
   }],
 });
 
-async function runSale(suffix: string, isCash = false, isReturn = false, originalSaleId?: string) {
+async function runSale(suffix: string, isCash = false, isReturn = false, originalSaleId?: string, quantity = 1) {
   return WorkflowExecutionPipeline.run(
     salesWorkflow,
-    createInput(suffix, isCash, isReturn, originalSaleId) as any,
+    createInput(suffix, isCash, isReturn, originalSaleId, quantity) as any,
     createContext(suffix),
+  );
+}
+
+const createPurchaseContext = (suffix: string) => ({
+  workflowId: `workflow-purchase-credit-${suffix}`,
+  idempotencyKey: `purchase-credit-${suffix}`,
+  tenantId: TENANT_ID,
+  branchId: BRANCH_ID,
+  userId: USER_ID,
+  startedAt: '2026-12-24T12:00:00.000Z',
+  correlationId: `correlation-purchase-credit-${suffix}`,
+  operationType: 'PURCHASE',
+  metadata: { warehouseId: 'WH-CREDIT' },
+  permissions: ['purchases.create', 'purchases.edit'],
+} as any);
+
+const createPurchaseInput = (
+  suffix: string,
+  isReturn = false,
+  originalPurchaseId?: string,
+  batchNumber = 'BATCH-MOBILE-EXPIRED',
+  expiryDate = '2026-12-23',
+) => ({
+  id: `PURCHASE-CREDIT-${suffix}`,
+  invoiceNumber: `INV-PURCHASE-CREDIT-${suffix}`,
+  supplierInvoiceNumber: `SUP-PURCHASE-CREDIT-${suffix}`,
+  supplierId: 'مورد نقدي',
+  isCash: true,
+  isReturn,
+  originalPurchaseId,
+  invoiceStatus: 'POSTED',
+  currency: 'USD',
+  date: '2026-12-24T12:00:00.000Z',
+  total: 100,
+  items: [{
+    productId: PRODUCT_ID,
+    quantity: 4,
+    qty: 4,
+    price: 25,
+    unitPrice: 25,
+    unitCost: 25,
+    cost: 25,
+    batchNumber,
+    expiryDate,
+  }],
+});
+
+async function runPurchase(
+  suffix: string,
+  isReturn = false,
+  originalPurchaseId?: string,
+  batchNumber = 'BATCH-MOBILE-EXPIRED',
+  expiryDate = '2026-12-23',
+) {
+  return WorkflowExecutionPipeline.run(
+    purchaseWorkflow,
+    createPurchaseInput(suffix, isReturn, originalPurchaseId, batchNumber, expiryDate) as any,
+    createPurchaseContext(suffix),
   );
 }
 
@@ -198,6 +271,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
   beforeEach(async () => {
     state.periodsLocked = false;
     state.getCurrentSession.mockClear();
+    branchRegistryState.ensureActiveBranchRegistered.mockClear();
     vi.restoreAllMocks();
     delete (globalThis as any).__FAIL_AT_STAGE__;
 
@@ -428,6 +502,260 @@ describe('SalesWorkflow credit posting lifecycle', () => {
       row.SourceDocumentID === returnId && row.SourceDocumentType === 'SALE_RETURN'
     )).toHaveLength(1);
     expect(await db.financialTransactions.where('Reference_ID').equals(returnId).count()).toBe(1);
+  });
+
+
+  it('runs a connected 4-unit purchase → credit sale → credit return without batch fields → purchase return lifecycle', async () => {
+    const engine = UnifiedInventoryMutationEngine.getInstance();
+    const warehouseId = 'WH-CREDIT';
+    const batchNumber = 'BATCH-CYCLE-4';
+    const expiryDate = '2027-12-31T00:00:00.000Z';
+    const purchaseId = 'PURCHASE-CYCLE-4';
+    const saleId = 'SALE-CREDIT-BATCH-CYCLE-SALE';
+    const returnId = 'SALE-CREDIT-BATCH-CYCLE-RETURN';
+
+    await db.products.update(PRODUCT_ID, { stock: 0, StockQuantity: 0 } as any);
+    await db.warehouseStock.update('warehouse-stock-credit-posting', { quantity: 0 } as any);
+    await db.branchInventory.update('branch-stock-credit-posting', { stockQuantity: 0 } as any);
+    await db.inventory_layers.clear();
+    await db.fifo_consumption_log.clear();
+    await db.medicineBatches.clear();
+    await db.inventoryTransactions.clear();
+
+    const assertInventoryState = async (expected: number) => {
+      const batches = (await db.medicineBatches.toArray()).filter(batch =>
+        (batch.productId || batch.product_id) === PRODUCT_ID &&
+        (batch.tenantId || batch.tenant_id) === TENANT_ID &&
+        (batch.branchId || batch.branch_id) === BRANCH_ID &&
+        (batch.warehouseId || batch.warehouse_id) === warehouseId
+      );
+      const layers = (await db.inventory_layers.toArray()).filter(layer =>
+        (layer.item_id || layer.product_id) === PRODUCT_ID &&
+        (layer.tenant_id || layer.tenantId) === TENANT_ID &&
+        (layer.branch_id || layer.branchId) === BRANCH_ID
+      );
+      expect(batches.reduce((sum, batch) => sum + Number(batch.quantity || 0), 0)).toBe(expected);
+      expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(expected);
+      expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(expected);
+      expect(layers.reduce((sum, layer) => sum + Number(layer.quantity_remaining || 0), 0)).toBe(expected);
+    };
+
+    await engine.executeReceivePurchase({
+      invoiceId: purchaseId,
+      warehouseId,
+      items: [{ productId: PRODUCT_ID, quantity: 4, unitCost: 25, unitPrice: 100, batchNumber, expiryDate }],
+      transactionUuid: 'purchase-batch-cycle-4',
+      userId: USER_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      timestamp: '2026-11-09T12:00:00.000Z'
+    } as any);
+    await assertInventoryState(4);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)).toMatchObject({
+      batchNumber,
+      expiryDate,
+      quantity: 4,
+      unitCost: 25
+    });
+
+    const sale = await runSale('BATCH-CYCLE-SALE', false, false, undefined, 4);
+    expect(sale.success, sale.error?.message || String(sale.error)).toBe(true);
+    expect((await db.invoices.get(saleId))?.documentStatus).toBe('POSTED');
+    await assertInventoryState(0);
+
+    const returned = await runSale('BATCH-CYCLE-RETURN', false, true, saleId, 4);
+    expect(returned.success, returned.error?.message || String(returned.error)).toBe(true);
+    expect(await db.invoices.get(returnId)).toMatchObject({
+      documentStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isReturn: true
+    });
+    await assertInventoryState(4);
+
+    const batchesBeforeReplay = (await db.medicineBatches.toArray())
+      .filter(batch => (batch.productId || batch.product_id) === PRODUCT_ID)
+      .reduce((sum, batch) => sum + Number(batch.quantity || 0), 0);
+    const replay = await runSale('BATCH-CYCLE-RETURN', false, true, saleId, 4);
+    expect(replay.success, replay.error?.message || String(replay.error)).toBe(true);
+    await assertInventoryState(4);
+    const batchesAfterReplay = (await db.medicineBatches.toArray())
+      .filter(batch => (batch.productId || batch.product_id) === PRODUCT_ID)
+      .reduce((sum, batch) => sum + Number(batch.quantity || 0), 0);
+    expect(batchesAfterReplay).toBe(batchesBeforeReplay);
+
+    await engine.executePurchaseReturn({
+      returnInvoiceId: 'PURCHASE-CYCLE-4-RETURN',
+      originalPurchaseId: purchaseId,
+      warehouseId,
+      items: [{ productId: PRODUCT_ID, quantity: 4, unitCost: 25, batchNumber, expiryDate }],
+      transactionUuid: 'purchase-return-batch-cycle-4',
+      userId: USER_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      timestamp: '2026-11-09T12:00:00.000Z'
+    } as any);
+    await assertInventoryState(0);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)?.quantity).toBe(0);
+  });
+
+
+  it('completes the mobile purchase → sale → sales return without originalSaleId → purchase return path for an expired batch', async () => {
+    const warehouseId = 'WH-CREDIT';
+    const batchNumber = 'BATCH-MOBILE-EXPIRED';
+    const expiryDate = '2026-12-23';
+    const purchaseId = 'PURCHASE-CREDIT-MOBILE-EXPIRED-ORIGINAL';
+    const saleId = 'SALE-CREDIT-MOBILE-EXPIRED-SALE';
+    const salesReturnId = 'SALE-CREDIT-MOBILE-EXPIRED-RETURN';
+
+    await db.products.update(PRODUCT_ID, { stock: 0, StockQuantity: 0 } as any);
+    await db.warehouseStock.update('warehouse-stock-credit-posting', { quantity: 0 } as any);
+    await db.branchInventory.update('branch-stock-credit-posting', { stockQuantity: 0 } as any);
+    await db.inventory_layers.clear();
+    await db.fifo_consumption_log.clear();
+    await db.medicineBatches.clear();
+    await db.inventoryTransactions.clear();
+
+    const assertInventoryState = async (expected: number) => {
+      const batches = (await db.medicineBatches.toArray()).filter(batch =>
+        (batch.productId || batch.product_id) === PRODUCT_ID &&
+        (batch.tenantId || batch.tenant_id) === TENANT_ID &&
+        (batch.branchId || batch.branch_id) === BRANCH_ID &&
+        (batch.warehouseId || batch.warehouse_id) === warehouseId
+      );
+      const layers = (await db.inventory_layers.toArray()).filter(layer =>
+        (layer.item_id || layer.product_id) === PRODUCT_ID &&
+        (layer.tenant_id || layer.tenantId) === TENANT_ID &&
+        (layer.branch_id || layer.branchId) === BRANCH_ID
+      );
+      expect(batches.reduce((sum, batch) => sum + Number(batch.quantity || 0), 0)).toBe(expected);
+      expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(expected);
+      expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(expected);
+      expect(layers.reduce((sum, layer) => sum + Number(layer.quantity_remaining || 0), 0)).toBe(expected);
+      expect((await db.products.get(PRODUCT_ID))?.stock).toBe(expected);
+    };
+
+    const purchase = await runPurchase('MOBILE-EXPIRED-ORIGINAL', false, undefined, batchNumber, expiryDate);
+    expect(purchase.success, purchase.error?.message || String(purchase.error)).toBe(true);
+    expect(await db.invoices.get(purchaseId)).toMatchObject({ documentStatus: 'POSTED', isReturn: false });
+    await assertInventoryState(4);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)).toMatchObject({
+      batchNumber,
+      expiryDate,
+      quantity: 4,
+      unitCost: 25,
+    });
+
+    const sale = await runSale('MOBILE-EXPIRED-SALE', false, false, undefined, 4);
+    expect(sale.success, sale.error?.message || String(sale.error)).toBe(true);
+    expect(await db.invoices.get(saleId)).toMatchObject({ documentStatus: 'POSTED', paymentStatus: 'Credit' });
+    await assertInventoryState(0);
+
+    const salesReturnInput = createInput('MOBILE-EXPIRED-RETURN', false, true, undefined, 4) as any;
+    delete salesReturnInput.originalSaleId;
+    const salesReturn = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      salesReturnInput,
+      createContext('MOBILE-EXPIRED-RETURN'),
+    );
+    expect(salesReturn.success, salesReturn.error?.message || String(salesReturn.error)).toBe(true);
+    expect(await db.invoices.get(salesReturnId)).toMatchObject({
+      documentStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isReturn: true,
+    });
+    await assertInventoryState(4);
+    const returnedFifoLayers = (await db.inventory_layers.toArray()).filter(layer =>
+      layer.reference_id === salesReturnId &&
+      (layer.tenant_id || layer.tenantId) === TENANT_ID &&
+      (layer.branch_id || layer.branchId) === BRANCH_ID
+    );
+    expect(returnedFifoLayers).toHaveLength(1);
+    expect(returnedFifoLayers[0]).toMatchObject({ quantity_remaining: 4, unit_cost: 25, expiry_date: expiryDate });
+
+    const purchaseReturn = await runPurchase('MOBILE-EXPIRED-PURCHASE-RETURN', true, purchaseId, batchNumber, expiryDate);
+    expect(purchaseReturn.success, purchaseReturn.error?.message || String(purchaseReturn.error)).toBe(true);
+    expect(await db.invoices.get('PURCHASE-CREDIT-MOBILE-EXPIRED-PURCHASE-RETURN')).toMatchObject({
+      documentStatus: 'POSTED',
+      isReturn: true,
+    });
+    await assertInventoryState(0);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)?.quantity).toBe(0);
+    expect(branchRegistryState.ensureActiveBranchRegistered).toHaveBeenCalledTimes(4);
+    expect(branchRegistryState.ensureActiveBranchRegistered).toHaveBeenCalledWith({
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+    });
+  });
+
+  it('preserves detailed Arabic inventory failure messages for purchase stock errors', () => {
+    const batchMessage = 'الكمية المتوفرة في تشغيلات الصنف غير كافية لخصم FEFO. المتوفر: 0، المطلوب: 4.';
+    expect(getPurchaseSaveFailureMessage({
+      name: 'InsufficientStockError',
+      code: 'ERR_INSUFFICIENT_STOCK',
+      message: 'Insufficient batch stock under FEFO.',
+      arabicMessage: batchMessage,
+    })).toBe(batchMessage);
+
+    const fifoMessage = 'طبقات FIFO المتاحة غير كافية. المطلوب: 4، المتوفر: 0.';
+    expect(getPurchaseSaveFailureMessage({
+      name: 'Error',
+      code: 'INSUFFICIENT_FIFO_STOCK',
+      message: 'INSUFFICIENT_FIFO_STOCK: Requested 4 units, but only 0 are available.',
+      arabicMessage: fifoMessage,
+    })).toBe(fifoMessage);
+  });
+
+  it('isolates medicine batch deductions between BRANCH-001 and BRANCH-002 for the same tenant and product', async () => {
+    const engine = UnifiedInventoryMutationEngine.getInstance();
+    const sharedBatchNumber = 'BATCH-SHARED-BRANCH';
+    await db.medicineBatches.bulkAdd([
+      {
+        id: 'branch-002-batch-first',
+        productId: PRODUCT_ID,
+        batchId: sharedBatchNumber,
+        batchNumber: sharedBatchNumber,
+        warehouseId: 'WH-SHARED',
+        warehouse_id: 'WH-SHARED',
+        branchId: 'BRANCH-002',
+        branch_id: 'BRANCH-002',
+        tenantId: TENANT_ID,
+        tenant_id: TENANT_ID,
+        quantity: 7,
+        expiryDate: '2028-12-31T00:00:00.000Z',
+        unitCost: 25
+      },
+      {
+        id: 'branch-001-batch-second',
+        productId: PRODUCT_ID,
+        batchId: sharedBatchNumber,
+        batchNumber: sharedBatchNumber,
+        warehouseId: 'WH-SHARED',
+        warehouse_id: 'WH-SHARED',
+        branchId: 'BRANCH-001',
+        branch_id: 'BRANCH-001',
+        tenantId: TENANT_ID,
+        tenant_id: TENANT_ID,
+        quantity: 4,
+        expiryDate: '2028-12-31T00:00:00.000Z',
+        unitCost: 25
+      }
+    ] as any);
+
+    await (engine as any).mutateMedicineBatch({
+      productId: PRODUCT_ID,
+      warehouseId: 'WH-SHARED',
+      delta: -2,
+      movementType: 'RETURN',
+      batchNumber: sharedBatchNumber,
+      unitCost: 25,
+      docId: 'PURCHASE-RETURN-BRANCH-001',
+      tenantId: TENANT_ID,
+      branchId: 'BRANCH-001',
+      timestamp: '2026-11-09T12:00:00.000Z'
+    });
+
+    expect(await db.medicineBatches.get('branch-001-batch-second')).toMatchObject({ quantity: 2 });
+    expect(await db.medicineBatches.get('branch-002-batch-first')).toMatchObject({ quantity: 7 });
   });
 
   it('keeps a cash sales return as an outgoing cash movement without changing customer receivables', async () => {

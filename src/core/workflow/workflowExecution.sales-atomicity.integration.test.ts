@@ -23,6 +23,14 @@ const { getCurrentSession, mockInventoryIssue, mockPostInvoice } = vi.hoisted(()
   mockPostInvoice: vi.fn(),
 }));
 
+vi.mock('@features/branches/services/activeBranchRegistry', () => ({
+  ensureActiveBranchRegistered: vi.fn(async ({ tenantId, branchId }: { tenantId: string; branchId: string }) => ({
+    id: branchId,
+    tenantId,
+    isActive: true,
+  })),
+}));
+
 vi.mock('@/services/auth/tokenProvider', () => ({
   TokenProvider: { getCurrentSession },
 }));
