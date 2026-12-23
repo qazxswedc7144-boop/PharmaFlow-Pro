@@ -85,6 +85,23 @@ export const computeArchiveStats = (
   });
   const returnsAmount = returns.reduce((sum, inv) => sum + getInvoiceTotal(inv), 0);
   const invoicesAmount = invoicesOnly.reduce((sum, inv) => sum + getInvoiceTotal(inv), 0);
+  const unpaidReturnsAmount = returns.reduce((sum, inv) => {
+    const status = String(inv.payment_status || inv.paymentStatus || '').trim().toLowerCase();
+    const isCashOrPaid = status.includes('cash') || status.includes('نقد') ||
+      ['paid', 'مدفوع', 'مدفوعة', 'مدفوع بالكامل', 'مدفوعة بالكامل'].includes(status);
+    if (isCashOrPaid) return sum;
+    const total = getInvoiceTotal(inv);
+    const paid = Number(inv.paidAmount || 0);
+    const isCreditOrUnpaid = status.includes('credit') || status.includes('unpaid') ||
+      status.includes('غير مسدد') || status.includes('آجل') || status.includes('اجل');
+    const isOutstanding = total > 0 && paid < total;
+    return isCreditOrUnpaid || isOutstanding
+      ? sum + Math.max(0, total - paid)
+      : sum;
+  }, 0);
+  const unpaidInvoicesAmount = unpaidInvoices.reduce(
+    (sum, inv) => sum + Math.max(0, getInvoiceTotal(inv) - Number(inv.paidAmount || 0)), 0
+  );
   return {
     total: filteredInvoices.length,
     sales: filteredInvoices.filter(inv => inv.entityType === 'SALE').length,
@@ -93,7 +110,7 @@ export const computeArchiveStats = (
     amount: quickFilter === 'RETURNS' ? returnsAmount : invoicesAmount - returnsAmount,
     invoices: invoicesOnly.length,
     returns: returns.length,
-    unpaidAmount: unpaidInvoices.reduce((sum, inv) => sum + Math.max(0, getInvoiceTotal(inv) - Number(inv.paidAmount || 0)), 0)
+    unpaidAmount: Math.max(0, unpaidInvoicesAmount - unpaidReturnsAmount)
   };
 };
 

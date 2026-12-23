@@ -9,6 +9,7 @@ import {
   type ArchiveInvoice
 } from '@/features/sales/pages/InvoicesArchiveModule';
 import { computeProductFlowTotals } from './inventoryLedger';
+import { classifyTraceabilityInvoice } from '@/features/inventory/services/ProductTraceabilityService';
 
 vi.mock('@/services/auth/tokenProvider', () => ({
   TokenProvider: {
@@ -82,6 +83,45 @@ describe('purchase return visibility and inventory flow', () => {
     vi.mocked(TokenProvider.getCurrentSession).mockReturnValue(defaultSession as any);
   });
 
+  it('recognizes canonical RETURN_PURCHASE and RETURN_SALE types in product traceability', () => {
+    expect(classifyTraceabilityInvoice({ type: 'RETURN_PURCHASE' })).toEqual({
+      isPurchase: true, isSale: false, isReturn: true
+    });
+    expect(classifyTraceabilityInvoice({ type: 'RETURN_SALE' })).toEqual({
+      isPurchase: false, isSale: true, isReturn: true
+    });
+    expect(classifyTraceabilityInvoice({ type: 'SALE_RETURN' })).toEqual({
+      isPurchase: false, isSale: true, isReturn: true
+    });
+  });
+
+  it('nets credit returns against unpaid archive amounts but ignores cash and paid returns', () => {
+    const invoice: ArchiveInvoice = {
+      id: 'credit-invoice-4000', entityType: 'SALE', type: 'SALE',
+      finalTotal: 4000, paymentStatus: 'Credit', paidAmount: 0
+    };
+    const creditReturn: ArchiveInvoice = {
+      id: 'credit-return-4000', entityType: 'SALE', type: 'RETURN_SALE',
+      finalTotal: 4000, paymentStatus: 'Credit', paidAmount: 0
+    };
+    const total = (item: ArchiveInvoice) => Number(item.finalTotal || 0);
+    expect(computeArchiveStats([invoice, creditReturn], total, 'ALL').unpaidAmount).toBe(0);
+
+    const unpaidArabicReturn: ArchiveInvoice = {
+      ...creditReturn, id: 'unpaid-arabic-return-4000', paymentStatus: 'غير مدفوع'
+    };
+    expect(computeArchiveStats([invoice, unpaidArabicReturn], total, 'ALL').unpaidAmount).toBe(0);
+
+    const cashReturn: ArchiveInvoice = {
+      ...creditReturn, id: 'cash-return-4000', paymentStatus: 'Cash'
+    };
+    const paidReturn: ArchiveInvoice = {
+      ...creditReturn, id: 'paid-return-4000', paymentStatus: 'Paid'
+    };
+    expect(computeArchiveStats([invoice, cashReturn], total, 'ALL').unpaidAmount).toBe(4000);
+    expect(computeArchiveStats([invoice, paidReturn], total, 'ALL').unpaidAmount).toBe(4000);
+  });
+
   it('keeps the default getPurchases contract unchanged and opts into both return types', async () => {
     await db.invoices.bulkPut([
       { id: invoiceIds[0], type: 'PURCHASE', tenantId, branchId },
@@ -114,7 +154,7 @@ describe('purchase return visibility and inventory flow', () => {
     expect(archive.find(invoice => invoice.id === invoiceIds[2])).not.toHaveProperty('isReturn', true);
   });
 
-  it('counts purchase returns as outflow, sale returns as inflow, and deduplicates inventory mirrors', () => {
+  it('uses digital inventory columns for purchase returns and net sales, and deduplicates mirrors', () => {
     const invoices = [
       flowInvoice('cash-purchase', 'PURCHASE', 10),
       flowInvoice('credit-purchase', 'PURCHASE', 5),
@@ -131,7 +171,7 @@ describe('purchase return visibility and inventory flow', () => {
       { ...flowScope, id: 'mirror-purchase', type: 'PURCHASE', productId: 'flow-product', QuantityChange: 10, sourceDocId: 'cash-purchase', sourceDocType: 'PURCHASE' }
     ];
     const result = computeProductFlowTotals(invoices, inventoryMirrors, flowScope.tenantId, flowScope.branchId);
-    expect(result.get('flow-product')).toEqual({ totalIn: 17, totalOut: 7 });
+    expect(result.get('flow-product')).toEqual({ totalIn: 15, totalOut: 5 });
     expect(result.get('flow-product')!.totalIn - result.get('flow-product')!.totalOut).toBe(10);
   });
 
@@ -154,7 +194,7 @@ describe('purchase return visibility and inventory flow', () => {
     expect(stats.invoices).toBe(2);
     expect(stats.returns).toBe(1);
     expect(stats.unpaid).toBe(1);
-    expect(stats.unpaidAmount).toBe(6000);
+    expect(stats.unpaidAmount).toBe(3600);
     expect(stats.amount).toBe(15600);
     expect(computeArchiveStats(invoices, total, 'RETURNS').amount).toBe(2400);
 

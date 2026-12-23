@@ -80,18 +80,36 @@ export function computeProductFlowTotals(
   }
 
   const invoiceDocumentIds = new Set<string>();
+  const salesByProduct = new Map<string, number>();
+  const saleReturnsByProduct = new Map<string, number>();
+  const accumulate = (map: Map<string, number>, productId: string, qty: number) => {
+    if (!productId || !Number.isFinite(qty) || qty <= 0) return;
+    map.set(productId, (map.get(productId) || 0) + qty);
+  };
   for (const invoice of canonical.values()) {
     if (!isPosted(invoice)) continue;
     const rawType = typeOf(invoice);
     const isReturn = Boolean(invoice.isReturn) || invoice.invoiceType === 'مرتجع';
     let direction: 'in' | 'out' | null = null;
+    let saleKind: 'sale' | 'sale-return' | null = null;
     if (rawType === 'RETURN_PURCHASE' || rawType === 'PURCHASE_RETURN' || (rawType === 'PURCHASE' && isReturn)) direction = 'out';
-    else if (rawType === 'SALE_RETURN' || (rawType === 'SALE' && isReturn)) direction = 'in';
+    else if (rawType === 'SALE_RETURN' || rawType === 'RETURN_SALE' || (rawType === 'SALE' && isReturn)) saleKind = 'sale-return';
     else if (rawType === 'PURCHASE') direction = 'in';
-    else if (rawType === 'SALE') direction = 'out';
-    if (!direction) continue;
+    else if (rawType === 'SALE') saleKind = 'sale';
+    if (!direction && !saleKind) continue;
     invoiceKeys(invoice).forEach(key => invoiceDocumentIds.add(key));
-    for (const item of itemsOf(invoice)) add(productIdOf(item), direction, quantityOf(item));
+    for (const item of itemsOf(invoice)) {
+      const productId = productIdOf(item);
+      const qty = quantityOf(item);
+      if (direction) add(productId, direction, qty);
+      else if (saleKind === 'sale') accumulate(salesByProduct, productId, qty);
+      else if (saleKind === 'sale-return') accumulate(saleReturnsByProduct, productId, qty);
+    }
+  }
+  const saleProductIds = new Set([...salesByProduct.keys(), ...saleReturnsByProduct.keys()]);
+  for (const productId of saleProductIds) {
+    const netSales = Math.max(0, (salesByProduct.get(productId) || 0) - (saleReturnsByProduct.get(productId) || 0));
+    add(productId, 'out', netSales);
   }
 
   for (const tx of inventoryTransactions || []) {
