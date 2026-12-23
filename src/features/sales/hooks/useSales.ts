@@ -732,7 +732,11 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
       const isCredit = header.payment_method === 'Credit';
       const nextStatus = isCredit
         ? 'POSTED'
-        : InvoiceWorkflowEngine.determineNextStatus(vTotalSum, vTotalSum, 'PENDING');
+        : InvoiceWorkflowEngine.determineNextStatus(
+            vTotalSum,
+            header.payment_method === 'Cash' ? vTotalSum : 0,
+            'PENDING'
+          );
 
       const res = await addInvoice({
         type: 'SALE',
@@ -824,7 +828,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
           date: header.date,
           partnerName,
           accountingStatus: header.payment_method === 'Cash'
-            ? 'ترحيل فوري بالقيد المزدوج'
+            ? header.isReturn ? 'ترحيل المرتجع النقدي بالقيد المزدوج' : 'ترحيل فوري بالقيد المزدوج'
             : header.isReturn ? 'عكس الذمم المدينة بالقيد المزدوج' : 'ذمم مدينة مرحلة',
           inventoryStatus: header.isReturn ? 'تمت إعادة الوحدات إلى المخزون' : 'تم فك تجميد الوحدات وصرفها',
           balanceStatus: isCredit
