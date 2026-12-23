@@ -216,9 +216,9 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
     return () => { active = false; };
   }, [products]);
   const getProductStock = useCallback((product: Product): number => {
-    if (!flowTotalsLoading && stockByProduct.has(product.id)) return Number(stockByProduct.get(product.id) ?? 0);
+    if (!flowTotalsLoading && !flowTotalsError) return Number(stockByProduct.get(product.id) ?? 0);
     return Number(product.stock ?? product.StockQuantity ?? product.stock_qty ?? 0);
-  }, [stockByProduct, flowTotalsLoading]);
+  }, [stockByProduct, flowTotalsLoading, flowTotalsError]);
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>('all');
   const [isAutoReorderOpen, setIsAutoReorderOpen] = useState(false);

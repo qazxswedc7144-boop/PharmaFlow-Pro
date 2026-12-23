@@ -344,7 +344,8 @@ export class UnifiedInventoryMutationEngine {
           const existingBatches = await tx.table('medicineBatches').filter((batch: any) =>
             (batch.productId === item.productId || batch.product_id === item.productId) &&
             (batch.tenantId || batch.tenant_id) === command.tenantId &&
-            (batch.warehouseId || batch.warehouse_id) === command.warehouseId
+            (batch.warehouseId || batch.warehouse_id) === command.warehouseId &&
+            (!(batch.branchId || batch.branch_id) || (batch.branchId || batch.branch_id) === command.branchId)
           ).toArray();
           if (existingBatches.length > 0) resolvedBatchNumber = `RET-${command.returnInvoiceId}-${slice.originalLayerId}`;
         }
@@ -1506,6 +1507,11 @@ const brInv = await branchInventoryTable
         if (!bTenant || bTenant !== tenantId) {
           throw new Error(`[UnifiedEngine] CROSS_TENANT_VIOLATION: Batch '${batchId}' does not belong to authoritative tenant '${tenantId}' or lacks valid tenant binding.`);
         }
+        if ((batch.productId || batch.product_id) !== productId ||
+            (batch.warehouseId || batch.warehouse_id) !== warehouseId ||
+            (batch.branchId || batch.branch_id) !== branchId) {
+          throw new Error(`[UnifiedEngine] CROSS_BRANCH_OR_WAREHOUSE_BATCH_FORBIDDEN: Batch '${batchId}' is outside the authoritative product, warehouse, or branch scope.`);
+        }
         if (isExpiredBatch(batch)) {
           throw new Error(`EXPIRED_BATCH_REJECTED: Batch '${batch.batchNumber || batchId}' is past its expiry date.`);
         }
@@ -1528,7 +1534,8 @@ const brInv = await branchInventoryTable
           .filter((b: any) => 
             (b.productId === productId || b.product_id === productId) &&
             (b.batchNumber === batchNumber || b.batchId === batchNumber) &&
-            (!b.warehouseId || b.warehouseId === warehouseId) &&
+            (b.warehouseId || b.warehouse_id) === warehouseId &&
+            (b.branchId || b.branch_id) === branchId &&
             ((b.tenantId || b.tenant_id) === tenantId)
           )
           .first();
@@ -1563,8 +1570,9 @@ const brInv = await branchInventoryTable
           .equals(productId)
           .filter((b: any) =>
             ((b.tenantId || b.tenant_id) === tenantId) &&
+            (b.warehouseId || b.warehouse_id) === warehouseId &&
+            (b.branchId || b.branch_id) === branchId &&
             Number(b.quantity || 0) > 0 &&
-            (!b.warehouseId || b.warehouseId === warehouseId) &&
             isEligibleBatch(b)
           )
           .toArray();
@@ -1576,6 +1584,8 @@ const brInv = await branchInventoryTable
             .equals(productId)
             .filter((b: any) =>
               ((b.tenantId || b.tenant_id) === tenantId) &&
+              (b.warehouseId || b.warehouse_id) === warehouseId &&
+              (b.branchId || b.branch_id) === branchId &&
               Number(b.quantity || 0) > 0 &&
               isEligibleBatch(b)
             )
@@ -1588,7 +1598,11 @@ const brInv = await branchInventoryTable
           const anyBatchesCount = await medicineBatchesTable
             .where('productId')
             .equals(productId)
-            .filter((b: any) => ((b.tenantId || b.tenant_id) === tenantId))
+            .filter((b: any) =>
+              ((b.tenantId || b.tenant_id) === tenantId) &&
+              (b.warehouseId || b.warehouse_id) === warehouseId &&
+              (b.branchId || b.branch_id) === branchId
+            )
             .count();
 
           if (anyBatchesCount > 0) {

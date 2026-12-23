@@ -160,7 +160,7 @@ const createContext = (suffix: string) => ({
   permissions: ['sales.create', 'sales.edit'],
 } as any);
 
-const createInput = (suffix: string, isCash = false, isReturn = false, originalSaleId?: string) => ({
+const createInput = (suffix: string, isCash = false, isReturn = false, originalSaleId?: string, quantity = 1) => ({
   id: `SALE-CREDIT-${suffix}`,
   invoiceNumber: `INV-CREDIT-${suffix}`,
   customerId: CUSTOMER_ID,
@@ -170,20 +170,20 @@ const createInput = (suffix: string, isCash = false, isReturn = false, originalS
   invoiceStatus: 'POSTED',
   currency: 'USD',
   date: '2026-11-09T12:00:00.000Z',
-  total: 115,
+  total: 115 * quantity,
   items: [{
     productId: PRODUCT_ID,
-    quantity: 1,
-    qty: 1,
+    quantity,
+    qty: quantity,
     price: 100,
     unitPrice: 100,
   }],
 });
 
-async function runSale(suffix: string, isCash = false, isReturn = false, originalSaleId?: string) {
+async function runSale(suffix: string, isCash = false, isReturn = false, originalSaleId?: string, quantity = 1) {
   return WorkflowExecutionPipeline.run(
     salesWorkflow,
-    createInput(suffix, isCash, isReturn, originalSaleId) as any,
+    createInput(suffix, isCash, isReturn, originalSaleId, quantity) as any,
     createContext(suffix),
   );
 }
@@ -428,6 +428,153 @@ describe('SalesWorkflow credit posting lifecycle', () => {
       row.SourceDocumentID === returnId && row.SourceDocumentType === 'SALE_RETURN'
     )).toHaveLength(1);
     expect(await db.financialTransactions.where('Reference_ID').equals(returnId).count()).toBe(1);
+  });
+
+
+  it('runs a connected 4-unit purchase → credit sale → credit return without batch fields → purchase return lifecycle', async () => {
+    const engine = UnifiedInventoryMutationEngine.getInstance();
+    const warehouseId = 'WH-CREDIT';
+    const batchNumber = 'BATCH-CYCLE-4';
+    const expiryDate = '2027-12-31T00:00:00.000Z';
+    const purchaseId = 'PURCHASE-CYCLE-4';
+    const saleId = 'SALE-CREDIT-BATCH-CYCLE-SALE';
+    const returnId = 'SALE-CREDIT-BATCH-CYCLE-RETURN';
+
+    await db.products.update(PRODUCT_ID, { stock: 0, StockQuantity: 0 } as any);
+    await db.warehouseStock.update('warehouse-stock-credit-posting', { quantity: 0 } as any);
+    await db.branchInventory.update('branch-stock-credit-posting', { stockQuantity: 0 } as any);
+    await db.inventory_layers.clear();
+    await db.fifo_consumption_log.clear();
+    await db.medicineBatches.clear();
+    await db.inventoryTransactions.clear();
+
+    const assertInventoryState = async (expected: number) => {
+      const batches = (await db.medicineBatches.toArray()).filter(batch =>
+        (batch.productId || batch.product_id) === PRODUCT_ID &&
+        (batch.tenantId || batch.tenant_id) === TENANT_ID &&
+        (batch.branchId || batch.branch_id) === BRANCH_ID &&
+        (batch.warehouseId || batch.warehouse_id) === warehouseId
+      );
+      const layers = (await db.inventory_layers.toArray()).filter(layer =>
+        (layer.item_id || layer.product_id) === PRODUCT_ID &&
+        (layer.tenant_id || layer.tenantId) === TENANT_ID &&
+        (layer.branch_id || layer.branchId) === BRANCH_ID
+      );
+      expect(batches.reduce((sum, batch) => sum + Number(batch.quantity || 0), 0)).toBe(expected);
+      expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(expected);
+      expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(expected);
+      expect(layers.reduce((sum, layer) => sum + Number(layer.quantity_remaining || 0), 0)).toBe(expected);
+    };
+
+    await engine.executeReceivePurchase({
+      invoiceId: purchaseId,
+      warehouseId,
+      items: [{ productId: PRODUCT_ID, quantity: 4, unitCost: 25, unitPrice: 100, batchNumber, expiryDate }],
+      transactionUuid: 'purchase-batch-cycle-4',
+      userId: USER_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      timestamp: '2026-11-09T12:00:00.000Z'
+    } as any);
+    await assertInventoryState(4);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)).toMatchObject({
+      batchNumber,
+      expiryDate,
+      quantity: 4,
+      unitCost: 25
+    });
+
+    const sale = await runSale('BATCH-CYCLE-SALE', false, false, undefined, 4);
+    expect(sale.success, sale.error?.message || String(sale.error)).toBe(true);
+    expect((await db.invoices.get(saleId))?.documentStatus).toBe('POSTED');
+    await assertInventoryState(0);
+
+    const returned = await runSale('BATCH-CYCLE-RETURN', false, true, saleId, 4);
+    expect(returned.success, returned.error?.message || String(returned.error)).toBe(true);
+    expect(await db.invoices.get(returnId)).toMatchObject({
+      documentStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isReturn: true
+    });
+    await assertInventoryState(4);
+
+    const batchesBeforeReplay = (await db.medicineBatches.toArray())
+      .filter(batch => (batch.productId || batch.product_id) === PRODUCT_ID)
+      .reduce((sum, batch) => sum + Number(batch.quantity || 0), 0);
+    const replay = await runSale('BATCH-CYCLE-RETURN', false, true, saleId, 4);
+    expect(replay.success, replay.error?.message || String(replay.error)).toBe(true);
+    await assertInventoryState(4);
+    const batchesAfterReplay = (await db.medicineBatches.toArray())
+      .filter(batch => (batch.productId || batch.product_id) === PRODUCT_ID)
+      .reduce((sum, batch) => sum + Number(batch.quantity || 0), 0);
+    expect(batchesAfterReplay).toBe(batchesBeforeReplay);
+
+    await engine.executePurchaseReturn({
+      returnInvoiceId: 'PURCHASE-CYCLE-4-RETURN',
+      originalPurchaseId: purchaseId,
+      warehouseId,
+      items: [{ productId: PRODUCT_ID, quantity: 4, unitCost: 25, batchNumber, expiryDate }],
+      transactionUuid: 'purchase-return-batch-cycle-4',
+      userId: USER_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      timestamp: '2026-11-09T12:00:00.000Z'
+    } as any);
+    await assertInventoryState(0);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)?.quantity).toBe(0);
+  });
+
+  it('isolates medicine batch deductions between BRANCH-001 and BRANCH-002 for the same tenant and product', async () => {
+    const engine = UnifiedInventoryMutationEngine.getInstance();
+    const sharedBatchNumber = 'BATCH-SHARED-BRANCH';
+    await db.medicineBatches.bulkAdd([
+      {
+        id: 'branch-002-batch-first',
+        productId: PRODUCT_ID,
+        batchId: sharedBatchNumber,
+        batchNumber: sharedBatchNumber,
+        warehouseId: 'WH-SHARED',
+        warehouse_id: 'WH-SHARED',
+        branchId: 'BRANCH-002',
+        branch_id: 'BRANCH-002',
+        tenantId: TENANT_ID,
+        tenant_id: TENANT_ID,
+        quantity: 7,
+        expiryDate: '2028-12-31T00:00:00.000Z',
+        unitCost: 25
+      },
+      {
+        id: 'branch-001-batch-second',
+        productId: PRODUCT_ID,
+        batchId: sharedBatchNumber,
+        batchNumber: sharedBatchNumber,
+        warehouseId: 'WH-SHARED',
+        warehouse_id: 'WH-SHARED',
+        branchId: 'BRANCH-001',
+        branch_id: 'BRANCH-001',
+        tenantId: TENANT_ID,
+        tenant_id: TENANT_ID,
+        quantity: 4,
+        expiryDate: '2028-12-31T00:00:00.000Z',
+        unitCost: 25
+      }
+    ] as any);
+
+    await (engine as any).mutateMedicineBatch({
+      productId: PRODUCT_ID,
+      warehouseId: 'WH-SHARED',
+      delta: -2,
+      movementType: 'RETURN',
+      batchNumber: sharedBatchNumber,
+      unitCost: 25,
+      docId: 'PURCHASE-RETURN-BRANCH-001',
+      tenantId: TENANT_ID,
+      branchId: 'BRANCH-001',
+      timestamp: '2026-11-09T12:00:00.000Z'
+    });
+
+    expect(await db.medicineBatches.get('branch-001-batch-second')).toMatchObject({ quantity: 2 });
+    expect(await db.medicineBatches.get('branch-002-batch-first')).toMatchObject({ quantity: 7 });
   });
 
   it('keeps a cash sales return as an outgoing cash movement without changing customer receivables', async () => {
