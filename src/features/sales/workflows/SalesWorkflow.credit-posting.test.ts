@@ -365,7 +365,23 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
     expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(10);
     expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(10);
-    expect((await db.inventory_layers.get('fifo-layer-credit-posting'))?.quantity_remaining).toBe(10);
+    const originalFifoLayer = await db.inventory_layers.get('fifo-layer-credit-posting');
+    expect(originalFifoLayer?.quantity_remaining).toBe(9);
+    expect(originalFifoLayer?.unit_cost).toBe(25);
+
+    const scopedFifoLayers = (await db.inventory_layers.toArray()).filter(layer =>
+      (layer.item_id === PRODUCT_ID || layer.product_id === PRODUCT_ID) &&
+      (layer.tenant_id ?? layer.tenantId) === TENANT_ID &&
+      (layer.branch_id ?? layer.branchId) === BRANCH_ID
+    );
+    expect(scopedFifoLayers.reduce((total, layer) => total + Number(layer.quantity_remaining ?? 0), 0)).toBe(10);
+
+    const returnFifoLayers = scopedFifoLayers.filter(layer => layer.reference_id === returnId);
+    expect(returnFifoLayers).toHaveLength(1);
+    expect(returnFifoLayers[0]).toMatchObject({
+      quantity_remaining: 1,
+      unit_cost: originalFifoLayer!.unit_cost,
+    });
 
     const returnMovements = (await db.inventoryTransactions.toArray()).filter(row =>
       row.SourceDocumentID === returnId && row.SourceDocumentType === 'SALE_RETURN'
@@ -400,7 +416,14 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
     expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(10);
     expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(10);
-    expect((await db.inventory_layers.get('fifo-layer-credit-posting'))?.quantity_remaining).toBe(10);
+    const layersAfterReplay = (await db.inventory_layers.toArray()).filter(layer =>
+      (layer.item_id === PRODUCT_ID || layer.product_id === PRODUCT_ID) &&
+      (layer.tenant_id ?? layer.tenantId) === TENANT_ID &&
+      (layer.branch_id ?? layer.branchId) === BRANCH_ID
+    );
+    expect(layersAfterReplay.reduce((total, layer) => total + Number(layer.quantity_remaining ?? 0), 0)).toBe(10);
+    expect(layersAfterReplay.filter(layer => layer.reference_id === returnId)).toHaveLength(1);
+    expect((await db.inventory_layers.get('fifo-layer-credit-posting'))?.quantity_remaining).toBe(9);
     expect((await db.inventoryTransactions.toArray()).filter(row =>
       row.SourceDocumentID === returnId && row.SourceDocumentType === 'SALE_RETURN'
     )).toHaveLength(1);
