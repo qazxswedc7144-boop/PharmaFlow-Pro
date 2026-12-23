@@ -136,6 +136,16 @@ export async function readScopedProductInventoryLayers(
   return layers.filter(layer => isScopedProductInventoryLayer(layer, productId, scope));
 }
 
+export const classifyTraceabilityInvoice = (inv: any) => {
+  const type = String(inv?.type || '').toUpperCase();
+  return {
+    isPurchase: type === 'PURCHASE' || type === 'PURCHASE_RETURN' || type === 'RETURN_PURCHASE' || inv?.entityType === 'PURCHASE',
+    isSale: type === 'SALE' || type === 'SALE_RETURN' || type === 'RETURN_SALE' || inv?.entityType === 'SALE',
+    isReturn: Boolean(inv?.isReturn) || inv?.invoiceType === 'مرتجع' ||
+      ['PURCHASE_RETURN', 'RETURN_PURCHASE', 'SALE_RETURN', 'RETURN_SALE'].includes(type)
+  };
+};
+
 export class ProductTraceabilityService {
   /**
    * Builds an authoritative, multi-source trace for a single product.
@@ -226,9 +236,7 @@ export class ProductTraceabilityService {
       const items = inv.items || [];
       if (!Array.isArray(items)) continue;
 
-      const isPurchase = inv.type === 'PURCHASE' || inv.type === 'PURCHASE_RETURN' || inv.entityType === 'PURCHASE';
-      const isSale = inv.type === 'SALE' || inv.type === 'SALE_RETURN' || inv.entityType === 'SALE';
-      const isReturn = Boolean(inv.isReturn) || inv.invoiceType === 'مرتجع' || inv.type === 'PURCHASE_RETURN' || inv.type === 'SALE_RETURN';
+      const { isPurchase, isSale, isReturn } = classifyTraceabilityInvoice(inv);
       const status = String(inv.documentStatus || inv.invoiceStatus || inv.InvoiceStatus || inv.status || 'POSTED').toUpperCase();
       const invDate = inv.date || inv.Date || inv.createdAt || '';
       const docId = inv.invoice_number || inv.invoiceNumber || inv.invoiceId || inv.SaleID || inv.id || '';
