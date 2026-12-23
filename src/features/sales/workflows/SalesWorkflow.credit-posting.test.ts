@@ -426,7 +426,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(cashMovements[0]).toMatchObject({
       type: 'خرج',
       category: 'مرتجع مبيعات نقدي',
-      Amount: 115,
+      amount: 115,
     });
   });
 
