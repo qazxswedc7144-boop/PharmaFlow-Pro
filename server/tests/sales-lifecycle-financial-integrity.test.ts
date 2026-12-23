@@ -20,6 +20,14 @@ vi.mock('@/features/accounting/services/AccountingPeriodSyncService', () => ({
   },
 }));
 
+vi.mock('@features/branches/services/activeBranchRegistry', () => ({
+  ensureActiveBranchRegistered: vi.fn(async ({ tenantId, branchId }: { tenantId: string; branchId: string }) => ({
+    id: branchId,
+    tenantId,
+    isActive: true,
+  })),
+}));
+
 
 describe('Sales Lifecycle Integrity Audit & Verification Suite', () => {
   const tenantId = 'TENANT-SALES-PROD-01';
