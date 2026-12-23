@@ -25,6 +25,7 @@ function makeTx(options: {
   logs?: any[];
   returnRows?: any[];
   layers?: any[];
+  batches?: any[];
 } = {}) {
   const sales = options.sales || [];
   const invoicesTable = {
@@ -52,12 +53,14 @@ function makeTx(options: {
     }))
   };
   const returnTable = { toArray: vi.fn().mockResolvedValue(options.returnRows || []) };
-  const layersTable = { toArray: vi.fn().mockResolvedValue(options.layers || []) };
+  const layersTable = { toArray: vi.fn().mockResolvedValue(options.layers || []), get: vi.fn(async (id: string) => (options.layers || []).find(layer => layer.id === id)) };
+  const batchesTable = { filter: vi.fn((predicate: (batch: any) => boolean) => ({ toArray: async () => (options.batches || []).filter(predicate) })) };
   const tables: Record<string, any> = {
     invoices: invoicesTable,
     fifo_consumption_log: fifoLogTable,
     inventoryTransactions: returnTable,
-    inventory_layers: layersTable
+    inventory_layers: layersTable,
+    medicineBatches: batchesTable
   };
   return { table: vi.fn((name: string) => tables[name]) };
 }
@@ -169,6 +172,40 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
 
     await expect(engine.executeSalesReturn(makeCommand({ originalSaleId: undefined, customerId: undefined }), tx))
       .rejects.toThrow('FIFO_RETURN_COST_UNAVAILABLE');
+    expect(mutationSpy).not.toHaveBeenCalled();
+  });
+
+
+  it('restores original batch metadata from a tenant-matched FIFO layer when omitted by the return', async () => {
+    const sale = makeSale('SALE-BATCH-METADATA', '2026-12-01T00:00:00.000Z');
+    const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'LAYER-BATCH-1', quantity_consumed: 4, unit_cost: 12.5 }], layers: [{ id: 'LAYER-BATCH-1', product_id: PRODUCT_ID, tenant_id: TENANT_ID, batch_number: 'BATCH-ORIGINAL', expiry_date: '2027-12-31' }] });
+    const { engine, mutationSpy } = prepareEngine();
+    await engine.executeSalesReturn(makeCommand({ items: [{ productId: PRODUCT_ID, quantity: 4 }] }), tx);
+    expect(mutationSpy.mock.calls[0]?.[0]).toMatchObject({ batchNumber: 'BATCH-ORIGINAL', expiryDate: '2027-12-31', unitCost: 12.5 });
+  });
+
+  it('uses a stable traceable return batch when source metadata is missing but tenant warehouse batches exist', async () => {
+    const sale = makeSale('SALE-BATCH-FALLBACK', '2026-12-01T00:00:00.000Z');
+    const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'LAYER-NO-BATCH', quantity_consumed: 2, unit_cost: 9 }], layers: [{ id: 'LAYER-NO-BATCH', product_id: PRODUCT_ID, tenant_id: TENANT_ID }], batches: [{ id: 'EXISTING', productId: PRODUCT_ID, tenantId: TENANT_ID, warehouseId: 'WAREHOUSE-001', branchId: 'BRANCH-001', quantity: 0 }] });
+    const { engine, mutationSpy } = prepareEngine();
+    await engine.executeSalesReturn(makeCommand({ returnInvoiceId: 'RETURN-FALLBACK-01', items: [{ productId: PRODUCT_ID, quantity: 2 }] }), tx);
+    expect(mutationSpy.mock.calls[0]?.[0]).toMatchObject({ batchNumber: 'RET-RETURN-FALLBACK-01-LAYER-NO-BATCH', unitCost: 9 });
+  });
+
+  it('does not create a fallback batch for a product with no batch records', async () => {
+    const sale = makeSale('SALE-NON-BATCHED', '2026-12-01T00:00:00.000Z');
+    const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'LAYER-NON-BATCHED', quantity_consumed: 1, unit_cost: 6 }], layers: [{ id: 'LAYER-NON-BATCHED', product_id: PRODUCT_ID, tenant_id: TENANT_ID }] });
+    const { engine, mutationSpy } = prepareEngine();
+    await engine.executeSalesReturn(makeCommand({ items: [{ productId: PRODUCT_ID, quantity: 1 }] }), tx);
+    expect(mutationSpy.mock.calls[0]?.[0].batchNumber).toBeUndefined();
+    expect(mutationSpy.mock.calls[0]?.[0].expiryDate).toBeUndefined();
+  });
+
+  it('fails closed when the original FIFO layer belongs to another tenant', async () => {
+    const sale = makeSale('SALE-FOREIGN-LAYER', '2026-12-01T00:00:00.000Z');
+    const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'FOREIGN-LAYER', quantity_consumed: 1, unit_cost: 6 }], layers: [{ id: 'FOREIGN-LAYER', product_id: PRODUCT_ID, tenant_id: 'TENANT-OTHER', batch_number: 'FOREIGN-BATCH' }] });
+    const { engine, mutationSpy } = prepareEngine();
+    await expect(engine.executeSalesReturn(makeCommand({ items: [{ productId: PRODUCT_ID, quantity: 1 }] }), tx)).rejects.toThrow('CROSS_TENANT_VIOLATION');
     expect(mutationSpy).not.toHaveBeenCalled();
   });
 
