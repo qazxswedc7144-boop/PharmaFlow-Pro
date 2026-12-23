@@ -206,6 +206,7 @@ export class UnifiedInventoryMutationEngine {
           const saleItems = Array.isArray(sale.items) ? sale.items : [];
           const status = String(sale.documentStatus || sale.document_status || sale.InvoiceStatus || sale.invoiceStatus || 'POSTED').toUpperCase();
           return sale.tenantId === command.tenantId &&
+            sale.branchId === command.branchId &&
             String(sale.type || '').toUpperCase() === 'SALE' &&
             sale.isReturn !== true &&
             ['POSTED', 'CONFIRMED', 'LOCKED'].includes(status) &&
@@ -223,6 +224,7 @@ export class UnifiedInventoryMutationEngine {
       const status = String(originalSale.documentStatus || originalSale.document_status || originalSale.InvoiceStatus || originalSale.invoiceStatus || 'POSTED').toUpperCase();
       if (
         originalSale.tenantId !== command.tenantId ||
+        originalSale.branchId !== command.branchId ||
         String(originalSale.type || '').toUpperCase() !== 'SALE' ||
         originalSale.isReturn === true ||
         (command.customerId && originalSale.partnerId !== command.customerId) ||
