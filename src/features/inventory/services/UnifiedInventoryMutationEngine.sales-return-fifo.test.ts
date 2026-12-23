@@ -13,6 +13,7 @@ const makeSale = (id: string, date: string) => ({
   isReturn: false,
   documentStatus: 'POSTED',
   tenantId: TENANT_ID,
+  branchId: 'BRANCH-001',
   partnerId: CUSTOMER_ID,
   date,
   items: [{ productId: PRODUCT_ID, qty: 5 }]

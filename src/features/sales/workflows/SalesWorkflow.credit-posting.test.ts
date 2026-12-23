@@ -160,11 +160,13 @@ const createContext = (suffix: string) => ({
   permissions: ['sales.create', 'sales.edit'],
 } as any);
 
-const createInput = (suffix: string, isCash = false) => ({
+const createInput = (suffix: string, isCash = false, isReturn = false, originalSaleId?: string) => ({
   id: `SALE-CREDIT-${suffix}`,
   invoiceNumber: `INV-CREDIT-${suffix}`,
   customerId: CUSTOMER_ID,
   isCash,
+  isReturn,
+  originalSaleId,
   invoiceStatus: 'POSTED',
   currency: 'USD',
   date: '2026-11-09T12:00:00.000Z',
@@ -178,10 +180,10 @@ const createInput = (suffix: string, isCash = false) => ({
   }],
 });
 
-async function runSale(suffix: string, isCash = false) {
+async function runSale(suffix: string, isCash = false, isReturn = false, originalSaleId?: string) {
   return WorkflowExecutionPipeline.run(
     salesWorkflow,
-    createInput(suffix, isCash) as any,
+    createInput(suffix, isCash, isReturn, originalSaleId) as any,
     createContext(suffix),
   );
 }
@@ -338,6 +340,155 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     expect(outboxRows[0].payload).toMatchObject(syncDto);
   });
 
+  it('posts a credit sale and its linked credit return atomically, restoring stock and receivables without cash flow', async () => {
+    const saleId = 'SALE-CREDIT-ROUNDTRIP-SALE';
+    const returnId = 'SALE-CREDIT-ROUNDTRIP-RETURN';
+
+    const saleResult = await runSale('ROUNDTRIP-SALE');
+    expect(saleResult.success, saleResult.error?.message || String(saleResult.error)).toBe(true);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(115);
+    expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(9);
+    expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(9);
+    expect((await db.inventory_layers.get('fifo-layer-credit-posting'))?.quantity_remaining).toBe(9);
+
+    const returnResult = await runSale('ROUNDTRIP-RETURN', false, true, saleId);
+    expect(returnResult.success, returnResult.error?.message || String(returnResult.error)).toBe(true);
+    expect(returnResult.syncStatus).toBe('ENQUEUED');
+
+    const returnedInvoice = await db.invoices.get(returnId);
+    expect(returnedInvoice).toMatchObject({
+      documentStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isCash: false,
+      isReturn: true,
+    });
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(10);
+    expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(10);
+    const originalFifoLayer = await db.inventory_layers.get('fifo-layer-credit-posting');
+    expect(originalFifoLayer?.quantity_remaining).toBe(9);
+    expect(originalFifoLayer?.unit_cost).toBe(25);
+
+    const scopedFifoLayers = (await db.inventory_layers.toArray()).filter(layer =>
+      (layer.item_id === PRODUCT_ID || layer.product_id === PRODUCT_ID) &&
+      (layer.tenant_id ?? layer.tenantId) === TENANT_ID &&
+      (layer.branch_id ?? layer.branchId) === BRANCH_ID
+    );
+    expect(scopedFifoLayers.reduce((total, layer) => total + Number(layer.quantity_remaining ?? 0), 0)).toBe(10);
+
+    const returnFifoLayers = scopedFifoLayers.filter(layer => layer.reference_id === returnId);
+    expect(returnFifoLayers).toHaveLength(1);
+    expect(returnFifoLayers[0]).toMatchObject({
+      quantity_remaining: 1,
+      unit_cost: originalFifoLayer!.unit_cost,
+    });
+
+    const returnMovements = (await db.inventoryTransactions.toArray()).filter(row =>
+      row.SourceDocumentID === returnId && row.SourceDocumentType === 'SALE_RETURN'
+    );
+    expect(returnMovements).toHaveLength(1);
+    expect(Number(returnMovements[0]!.QuantityChange)).toBe(1);
+    expect((await db.fifo_consumption_log.toArray()).filter(row => row.sale_id === saleId)).toHaveLength(1);
+    expect(await db.financialTransactions.where('Reference_ID').equals(returnId).count()).toBe(1);
+    const returnFinancial = await db.financialTransactions.where('Reference_ID').equals(returnId).first();
+    expect(returnFinancial).toMatchObject({ Transaction_Type: 'Refund', Direction: 'Credit', Amount: 115 });
+
+    const returnJournal = (await db.journalEntries.toArray()).find(entry => entry.sourceId === returnId);
+    expect(returnJournal).toBeTruthy();
+    const returnLines = (await db.journalLines.toArray()).filter(line => line.entryId === returnJournal!.id);
+    expect(returnLines.reduce((total, line) => total + Number(line.debit || 0), 0))
+      .toBe(returnLines.reduce((total, line) => total + Number(line.credit || 0), 0));
+    expect((await db.cashFlow.toArray()).filter(row =>
+      row.referenceId === returnId || row.invoiceId === returnId
+    )).toHaveLength(0);
+
+    const matchingQueue = (await db.syncQueue.toArray()).filter(row =>
+      JSON.stringify(row.payload || {}).includes(returnId)
+    );
+    const matchingOutbox = (await db.outbox.toArray()).filter(row =>
+      JSON.stringify(row.payload || {}).includes(returnId)
+    );
+    expect(matchingQueue.length).toBeGreaterThan(0);
+    expect(matchingOutbox.length).toBeGreaterThan(0);
+
+    const replay = await runSale('ROUNDTRIP-RETURN', false, true, saleId);
+    expect(replay.success, replay.error?.message || String(replay.error)).toBe(true);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(10);
+    expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(10);
+    const layersAfterReplay = (await db.inventory_layers.toArray()).filter(layer =>
+      (layer.item_id === PRODUCT_ID || layer.product_id === PRODUCT_ID) &&
+      (layer.tenant_id ?? layer.tenantId) === TENANT_ID &&
+      (layer.branch_id ?? layer.branchId) === BRANCH_ID
+    );
+    expect(layersAfterReplay.reduce((total, layer) => total + Number(layer.quantity_remaining ?? 0), 0)).toBe(10);
+    expect(layersAfterReplay.filter(layer => layer.reference_id === returnId)).toHaveLength(1);
+    expect((await db.inventory_layers.get('fifo-layer-credit-posting'))?.quantity_remaining).toBe(9);
+    expect((await db.inventoryTransactions.toArray()).filter(row =>
+      row.SourceDocumentID === returnId && row.SourceDocumentType === 'SALE_RETURN'
+    )).toHaveLength(1);
+    expect(await db.financialTransactions.where('Reference_ID').equals(returnId).count()).toBe(1);
+  });
+
+  it('keeps a cash sales return as an outgoing cash movement without changing customer receivables', async () => {
+    const originalSaleId = 'SALE-CREDIT-CASH-RETURN-ORIGINAL';
+    const returnId = 'SALE-CREDIT-CASH-RETURN-RETURN';
+    const original = await runSale('CASH-RETURN-ORIGINAL', true);
+    expect(original.success, original.error?.message || String(original.error)).toBe(true);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+
+    const returned = await runSale('CASH-RETURN-RETURN', true, true, originalSaleId);
+    expect(returned.success, returned.error?.message || String(returned.error)).toBe(true);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(10);
+
+    const cashMovements = (await db.cashFlow.toArray()).filter(row =>
+      row.referenceId === returnId || row.invoiceId === returnId
+    );
+    expect(cashMovements).toHaveLength(1);
+    expect(cashMovements[0]).toMatchObject({
+      type: 'خرج',
+      category: 'مرتجع مبيعات نقدي',
+      amount: 115,
+    });
+  });
+
+  it('rejects a sales return when the original posted sale belongs to another branch in the same tenant', async () => {
+    const engine = UnifiedInventoryMutationEngine.getInstance();
+    const sourceSale = {
+      id: 'SOURCE-SALE-OTHER-BRANCH',
+      tenantId: TENANT_ID,
+      branchId: 'another-branch-in-same-tenant',
+      partnerId: CUSTOMER_ID,
+      type: 'SALE',
+      isReturn: false,
+      documentStatus: 'POSTED',
+      items: [{ productId: PRODUCT_ID, quantity: 1 }],
+    };
+    const invoicesTable = {
+      get: vi.fn().mockResolvedValue(sourceSale),
+      where: vi.fn(() => ({ equals: vi.fn(() => ({ first: vi.fn().mockResolvedValue(sourceSale) })) })),
+    };
+    const tx = { table: vi.fn((name: string) => {
+      if (name === 'invoices') return invoicesTable;
+      throw new Error(`Unexpected table access before source-scope validation: ${name}`);
+    }) };
+
+    await expect(engine.executeSalesReturn({
+      returnInvoiceId: 'RETURN-WRONG-BRANCH',
+      originalSaleId: sourceSale.id,
+      customerId: CUSTOMER_ID,
+      warehouseId: 'WH-CREDIT',
+      items: [{ productId: PRODUCT_ID, quantity: 1 }],
+      transactionUuid: 'wrong-branch-return',
+      userId: USER_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+    } as any, tx as any)).rejects.toThrow('ORIGINAL_SALE_NOT_ELIGIBLE');
+    expect(tx.table).toHaveBeenCalledTimes(1);
+    expect(invoicesTable.get).toHaveBeenCalledWith(sourceSale.id);
+  });
+
   it('checks the accounting period before posting and fails closed for a closed period', async () => {
     state.periodsLocked = true;
     const postInvoiceSpy = vi.spyOn(AccountingEngine, 'postInvoice');
@@ -462,7 +613,7 @@ function getHandlePostCallback(): string {
 }
 
 describe('useSales credit-posting decision', () => {
-  async function executeHandlePost(paymentMethod: 'Cash' | 'Credit') {
+  async function executeHandlePost(paymentMethod: 'Cash' | 'Credit', isReturn = false) {
     vi.useFakeTimers();
     let savePhase: 'idle' | 'saving' | 'failed' = 'idle';
     const currentOperationRef: { current: string | null } = { current: null };
@@ -492,7 +643,7 @@ describe('useSales credit-posting decision', () => {
         notes: '',
         attachment: '',
         date: '2026-11-09',
-        isReturn: false,
+        isReturn,
       },
       DraftService: { saveInvoiceDraft: vi.fn().mockResolvedValue(undefined) },
       vTotalSum: 115,
@@ -542,6 +693,35 @@ describe('useSales credit-posting decision', () => {
     expect(determineNextStatus).not.toHaveBeenCalled();
     expect(success[0]!.balanceStatus).toContain('الذمم المدينة');
     expect(success[0]!.balanceStatus).toContain('دون حركة نقدية');
+  });
+
+  it('posts a credit sales return while retaining Credit payment status and reversal messaging', async () => {
+    const { requests, success, determineNextStatus } = await executeHandlePost('Credit', true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.options).toMatchObject({
+      invoiceStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isCash: false,
+      isReturn: true,
+    });
+    expect(determineNextStatus).not.toHaveBeenCalled();
+    expect(success[0]!.accountingStatus).toContain('عكس الذمم المدينة');
+    expect(success[0]!.balanceStatus).toContain('عكس رصيد العميل');
+    expect(success[0]!.balanceStatus).toContain('دون حركة نقدية');
+    expect(success[0]!.balanceStatus).not.toContain('حركة خرج');
+  });
+
+  it('keeps a cash sales return posted and identifies its outgoing cashier movement', async () => {
+    const { requests, success, determineNextStatus } = await executeHandlePost('Cash', true);
+    expect(requests[0]!.options).toMatchObject({
+      invoiceStatus: 'POSTED',
+      paymentStatus: 'Cash',
+      isCash: true,
+      isReturn: true,
+    });
+    expect(determineNextStatus).toHaveBeenCalledOnce();
+    expect(success[0]!.accountingStatus).toContain('المرتجع النقدي');
+    expect(success[0]!.balanceStatus).toContain('خرج');
   });
 
   it('keeps the existing cash invoice status and cashier success message', async () => {

@@ -707,7 +707,7 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
     isSavingRef.current = true;
     setIsSaving(true);
     setSavePhase('saving');
-    showNotification('⌛ جاري طباعة الإيصال وترحيل الصندوق...', 'info');
+    showNotification('⌛ جاري حفظ وترحيل الفاتورة...', 'info');
     addToast("جاري الحفظ والمزامنة... ⏳", "info");
 
     try {
@@ -727,11 +727,16 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
         partner: { partnerName: draftPartner ? draftPartner.Supplier_Name : '' },
         transactionUuid: requestUuid
       });
-      // A non-return credit sale is posted to receivables; payment state remains Credit/UNPAID.
-      // Keep determineNextStatus unchanged for returns and every other workflow.
-      const nextStatus = !header.isReturn && header.payment_method === 'Credit'
+      // Credit sales and credit sales returns are both posted immediately.
+      // Credit/UNPAID remains the payment state; only cash flows through determineNextStatus.
+      const isCredit = header.payment_method === 'Credit';
+      const nextStatus = isCredit
         ? 'POSTED'
-        : InvoiceWorkflowEngine.determineNextStatus(vTotalSum, header.payment_method === 'Cash' ? vTotalSum : 0, 'PENDING');
+        : InvoiceWorkflowEngine.determineNextStatus(
+            vTotalSum,
+            header.payment_method === 'Cash' ? vTotalSum : 0,
+            'PENDING'
+          );
 
       const res = await addInvoice({
         type: 'SALE',
@@ -822,9 +827,17 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
           type: 'SALE',
           date: header.date,
           partnerName,
-          accountingStatus: header.payment_method === 'Cash' ? 'ترحيل فوري بالقيد المزدوج' : 'ذمم مدينة مرحلة',
-          inventoryStatus: 'تم فك تجميد الوحدات وصرفها',
-          balanceStatus: !header.isReturn && header.payment_method === 'Credit' ? 'رُحّلت إلى الذمم المدينة دون حركة نقدية في صندوق الكاشير' : 'محدث بالكامل (صندوق كاشير)'
+          accountingStatus: header.payment_method === 'Cash'
+            ? header.isReturn ? 'ترحيل المرتجع النقدي بالقيد المزدوج' : 'ترحيل فوري بالقيد المزدوج'
+            : header.isReturn ? 'عكس الذمم المدينة بالقيد المزدوج' : 'ذمم مدينة مرحلة',
+          inventoryStatus: header.isReturn ? 'تمت إعادة الوحدات إلى المخزون' : 'تم فك تجميد الوحدات وصرفها',
+          balanceStatus: isCredit
+            ? header.isReturn
+              ? 'تم عكس رصيد العميل في الذمم المدينة دون حركة نقدية في الصندوق'
+              : 'رُحّلت إلى الذمم المدينة دون حركة نقدية في صندوق الكاشير'
+            : header.isReturn
+              ? 'تم رد المبلغ عبر حركة خرج في صندوق الكاشير'
+              : 'محدث بالكامل (صندوق كاشير)'
         });
 
         setEditingInvoiceId(null);
