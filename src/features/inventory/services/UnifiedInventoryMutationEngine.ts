@@ -340,7 +340,7 @@ export class UnifiedInventoryMutationEngine {
         if (sourceLayer && (sourceLayer.tenant_id || sourceLayer.tenantId) !== command.tenantId) throw new Error('CROSS_TENANT_VIOLATION: Original FIFO layer does not belong to the authoritative tenant.');
         let resolvedBatchNumber = item.batchNumber || slice.batchNumber;
         let resolvedExpiryDate = item.expiryDate || slice.expiryDate;
-        if (!item.batchId && !resolvedBatchNumber && !resolvedExpiryDate) {
+        if (!item.batchId && !resolvedBatchNumber) {
           const existingBatches = await tx.table('medicineBatches').filter((batch: any) =>
             (batch.productId === item.productId || batch.product_id === item.productId) &&
             (batch.tenantId || batch.tenant_id) === command.tenantId &&
