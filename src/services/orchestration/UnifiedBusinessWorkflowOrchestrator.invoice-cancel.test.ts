@@ -149,7 +149,7 @@ async function seed(type: 'SALE' | 'PURCHASE', id: string, cash = false, isRetur
   return partnerId;
 }
 
-describe('PR-02B local invoice cancellation atomicity', () => {
+describe('PR-03 invoice cancellation and unposting reversals', () => {
   beforeEach(async () => {
     await db.open();
     vi.clearAllMocks();
@@ -170,7 +170,12 @@ describe('PR-02B local invoice cancellation atomicity', () => {
         const table = db.table(name);
         const rows = await table.toArray();
         const ids = rows
-          .filter((row: any) => String(row?.id || '').startsWith('PR02B-'))
+          .filter((row: any) => {
+            const id = String(row?.id || '');
+            const referenceId = String(row?.referenceId || row?.invoiceId || '');
+            return id.startsWith('PR02B-') ||
+              (name === 'cashFlow' && (id.includes('PR02B-') || referenceId.startsWith('PR02B-')));
+          })
           .map((row: any) => row.id);
         if (ids.length) await table.bulkDelete(ids);
       } catch {
@@ -206,6 +211,14 @@ describe('PR-02B local invoice cancellation atomicity', () => {
     expect(legacy).toMatchObject({ InvoiceStatus: 'VOID', status: 'CANCELLED', isDeleted: true });
     expect(canonical).toMatchObject({ status: 'CANCELLED', documentStatus: 'VOID', InvoiceStatus: 'VOID', invoiceStatus: 'VOID', isDeleted: true });
     expect((await db.customers.get(partnerId))?.balance).toBe(0);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: id, Direction: 'Credit', Amount: 100 }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId, debit: 0, credit: 100 }),
+      expect.anything()
+    );
     expect(await db.journalEntries.get(`PR02B-ORIGINAL-JE-${id}`)).toBeTruthy();
     expect(await db.journalEntries.get(`PR02B-REV-JE-${id}`)).toBeTruthy();
     expect(await db.inventoryTransactions.get(`PR02B-ORIGINAL-MOV-${id}`)).toBeTruthy();
@@ -237,7 +250,14 @@ describe('PR-02B local invoice cancellation atomicity', () => {
     const partnerId = await seed('PURCHASE', id);
     await deleteInvoice(id, 'PURCHASE');
     expect((await db.suppliers.get(partnerId))?.balance).toBe(0);
-    expect(mocks.postLedger).toHaveBeenCalled();
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: id, Direction: 'Debit', Amount: 100 }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId, debit: 100, credit: 0 }),
+      expect.anything()
+    );
     const purchaseKey = `INVOICE_CANCEL:${tenantId}:${id}`;
     const purchaseQueue = (await db.syncQueue.toArray()).filter(row => row.idempotencyKey === purchaseKey);
     expect(purchaseQueue).toHaveLength(1);
@@ -291,13 +311,22 @@ describe('PR-02B local invoice cancellation atomicity', () => {
 
   it('unposts both projections in one transaction and preserves the original journal and stock movement', async () => {
     const id = 'PR02B-UNPOST-SALE';
-    await seed('SALE', id);
+    const partnerId = await seed('SALE', id);
     const runSafe = vi.spyOn(TransactionService, 'runSafe');
     await UnifiedBusinessWorkflowOrchestrator.unpostInvoice(id, 'SALE');
     expect(runSafe).toHaveBeenCalledTimes(1);
     expect((await db.sales.get(id))?.InvoiceStatus).toBe('DRAFT_EDIT');
     expect((await db.invoices.get(id))?.status).toBe('DRAFT_EDIT');
     expect((await db.invoices.get(id))?.documentStatus).toBe('DRAFT_EDIT');
+    expect((await db.customers.get(partnerId))?.balance).toBe(0);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: id, Direction: 'Credit' }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId, debit: 0, credit: 100 }),
+      expect.anything()
+    );
     expect(await db.journalEntries.get(`PR02B-ORIGINAL-JE-${id}`)).toBeTruthy();
     expect(await db.inventoryTransactions.get(`PR02B-ORIGINAL-MOV-${id}`)).toBeTruthy();
     expect(mocks.publish).toHaveBeenCalledWith('INVOICE_UNPOSTED', id, { type: 'SALE' });
@@ -353,10 +382,29 @@ describe('PR-02B local invoice cancellation atomicity', () => {
     expect(mocks.postLedger).toHaveBeenCalledTimes(1);
   });
 
+
+  it('unposts a normal credit purchase with the opposite supplier balance and ledger signs', async () => {
+    const id = 'PR02B-UNPOST-PURCHASE';
+    const partnerId = await seed('PURCHASE', id);
+    await UnifiedBusinessWorkflowOrchestrator.unpostInvoice(id, 'PURCHASE');
+
+    expect((await db.suppliers.get(partnerId))?.balance).toBe(0);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: id, Direction: 'Debit' }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId, debit: 100, credit: 0 }),
+      expect.anything()
+    );
+    expect(mocks.hasPermission).toHaveBeenCalledWith('purchases.invoice.update');
+  });
+
   it('unposts a credit sales return and a credit purchase return using type-specific update permissions', async () => {
     const saleId = 'PR02B-UNPOST-SALES-RETURN';
     const customerId = await seed('SALE', saleId, false, true);
     await UnifiedBusinessWorkflowOrchestrator.unpostInvoice(saleId, 'SALE');
+    expect(mocks.hasPermission).toHaveBeenCalledWith('sales.invoice.update');
     expect((await db.customers.get(customerId))?.balance).toBe(100);
     expect(mocks.record).toHaveBeenCalledWith(
       expect.objectContaining({ Reference_ID: saleId, Direction: 'Debit' }),

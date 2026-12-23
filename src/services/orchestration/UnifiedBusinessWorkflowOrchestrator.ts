@@ -740,7 +740,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     if (!legacyInvoice && !canonicalInvoice) throw new Error('Invoice not found.');
 
     const invoice = { ...(canonicalInvoice || {}), ...(legacyInvoice || {}) };
-    const isReturn = isReturnInvoice(invoice);
+    const isReturn = [legacyInvoice, canonicalInvoice].filter(Boolean).some(isReturnInvoice);
     for (const record of [legacyInvoice, canonicalInvoice].filter(Boolean)) {
       const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
       const recordBranchId = (record as any).branchId || (record as any).branch_id;
