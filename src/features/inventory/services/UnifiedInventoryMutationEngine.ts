@@ -1509,7 +1509,7 @@ const brInv = await branchInventoryTable
         }
         if ((batch.productId || batch.product_id) !== productId ||
             (batch.warehouseId || batch.warehouse_id) !== warehouseId ||
-            (batch.branchId || batch.branch_id) !== branchId) {
+            ((batch.branchId || batch.branch_id) && (batch.branchId || batch.branch_id) !== branchId)) {
           throw new Error(`[UnifiedEngine] CROSS_BRANCH_OR_WAREHOUSE_BATCH_FORBIDDEN: Batch '${batchId}' is outside the authoritative product, warehouse, or branch scope.`);
         }
         if (isExpiredBatch(batch)) {
@@ -1571,7 +1571,7 @@ const brInv = await branchInventoryTable
           .filter((b: any) =>
             ((b.tenantId || b.tenant_id) === tenantId) &&
             (b.warehouseId || b.warehouse_id) === warehouseId &&
-            (b.branchId || b.branch_id) === branchId &&
+            (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
             Number(b.quantity || 0) > 0 &&
             isEligibleBatch(b)
           )
@@ -1585,7 +1585,7 @@ const brInv = await branchInventoryTable
             .filter((b: any) =>
               ((b.tenantId || b.tenant_id) === tenantId) &&
               (b.warehouseId || b.warehouse_id) === warehouseId &&
-              (b.branchId || b.branch_id) === branchId &&
+              (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
               Number(b.quantity || 0) > 0 &&
               isEligibleBatch(b)
             )
@@ -1601,7 +1601,7 @@ const brInv = await branchInventoryTable
             .filter((b: any) =>
               ((b.tenantId || b.tenant_id) === tenantId) &&
               (b.warehouseId || b.warehouse_id) === warehouseId &&
-              (b.branchId || b.branch_id) === branchId
+              (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId)
             )
             .count();
 
