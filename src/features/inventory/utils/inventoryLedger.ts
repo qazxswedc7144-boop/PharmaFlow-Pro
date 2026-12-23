@@ -156,11 +156,36 @@ const shortDocument = (value: unknown) => {
 
 export function buildLedgerRows(movements: AnyRecord[], currentStock: number): LedgerRow[] {
   if (!Number.isFinite(currentStock)) throw new Error('VERIFIED_CURRENT_STOCK_REQUIRED');
+  const dayKey = (value: unknown): string => {
+    if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : '';
+    const raw = typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+    if (!raw) return '';
+    const isoDay = raw.match(/^([0-9]{4}-[0-9]{2}-[0-9]{2})/);
+    if (isoDay) return isoDay[1] || '';
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : '';
+  };
+  const parseMovementTime = (value: unknown): number | null => {
+    if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null;
+    const raw = typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+    if (!raw || /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(raw)) return raw ? 0 : null;
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const timeValue = (movement: AnyRecord): number => {
+    const explicitTime = parseMovementTime(read(movement, 'createdAt', 'created_at', 'Created_At'));
+    if (explicitTime !== null) return explicitTime;
+    return parseMovementTime(read(movement, 'date', 'TransactionDate')) ?? 0;
+  };
   const ordered = [...(movements || [])].map((movement, index) => ({ movement, index }))
     .sort((a, b) => {
-      const dateA = new Date(read(a.movement, 'date', 'TransactionDate', 'createdAt') || 0).getTime() || 0;
-      const dateB = new Date(read(b.movement, 'date', 'TransactionDate', 'createdAt') || 0).getTime() || 0;
-      return dateB - dateA || String(read(a.movement, 'id', 'TransactionID') || '').localeCompare(String(read(b.movement, 'id', 'TransactionID') || '')) || a.index - b.index;
+      const dayA = dayKey(read(a.movement, 'date', 'TransactionDate'));
+      const dayB = dayKey(read(b.movement, 'date', 'TransactionDate'));
+      const dayOrder = dayB.localeCompare(dayA);
+      const timeOrder = timeValue(b.movement) - timeValue(a.movement);
+      return dayOrder || timeOrder ||
+        String(read(a.movement, 'id', 'TransactionID') || '').localeCompare(String(read(b.movement, 'id', 'TransactionID') || '')) ||
+        a.index - b.index;
     });
   let balance = currentStock;
   return ordered.map(({ movement }, rowIndex) => {
