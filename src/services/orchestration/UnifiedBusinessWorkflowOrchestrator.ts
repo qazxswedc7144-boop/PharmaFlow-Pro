@@ -42,6 +42,26 @@ function getTrustedContext() {
   return { tenantId, branchId };
 }
 
+const isCompatibleInvoiceType = (record: any, expected: 'SALE' | 'PURCHASE'): boolean => {
+  const declaredTypes = [record?.type, record?.Type]
+    .map((value) => String(value || '').trim().toUpperCase())
+    .filter(Boolean);
+  const allowedTypes = expected === 'SALE'
+    ? new Set(['SALE'])
+    : new Set(['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN']);
+  return declaredTypes.every((declaredType) => allowedTypes.has(declaredType));
+};
+
+const isReturnInvoice = (invoice: any): boolean => {
+  const declaredType = String(invoice?.type || invoice?.Type || '').trim().toUpperCase();
+  const invoiceSubtype = String(invoice?.invoiceType || invoice?.invoice_type || '').trim().toLowerCase();
+  return invoice?.isReturn === true ||
+    invoice?.is_return === true ||
+    ['SALE_RETURN', 'RETURN_SALE', 'SALES_RETURN', 'PURCHASE_RETURN', 'RETURN_PURCHASE'].includes(declaredType) ||
+    invoiceSubtype.includes('return') ||
+    invoiceSubtype.includes('مرتجع');
+};
+
 export interface WorkflowSalePayload {
   customerId?: string;
   items: InvoiceItem[];
@@ -720,6 +740,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     if (!legacyInvoice && !canonicalInvoice) throw new Error('Invoice not found.');
 
     const invoice = { ...(canonicalInvoice || {}), ...(legacyInvoice || {}) };
+    const isReturn = isReturnInvoice(invoice);
     for (const record of [legacyInvoice, canonicalInvoice].filter(Boolean)) {
       const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
       const recordBranchId = (record as any).branchId || (record as any).branch_id;
@@ -729,8 +750,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
       if (!recordBranchId || recordBranchId !== trustedContext.branchId) {
         throw new Error('CROSS_BRANCH_INVOICE_CANCELLATION_FORBIDDEN');
       }
-      const declaredType = String((record as any).type || (record as any).Type || '').trim().toUpperCase();
-      if (declaredType && declaredType !== type) {
+      if (!isCompatibleInvoiceType(record, type)) {
         throw new Error('INVOICE_TYPE_MISMATCH');
       }
     }
@@ -786,7 +806,6 @@ export class UnifiedBusinessWorkflowOrchestrator {
           row.id !== originalMovementId && row.id !== reversalId
         )) throw new Error('SALES_CASHFLOW_ORIGINAL_MOVEMENT_CONFLICT');
 
-        const isReturn = (invoice as any).isReturn === true || (invoice as any).is_return === true;
         const expectedOriginalType = isReturn ? 'خرج' : 'دخل';
         const originalAmount = Number(originalMovement.amount);
         if (
@@ -875,7 +894,9 @@ export class UnifiedBusinessWorkflowOrchestrator {
       Entity_Type: type === 'SALE' ? 'Customer' : 'Supplier',
       Entity_Name: partnerId || (type === 'SALE' ? 'عميل نقدي' : 'مورد نقدي'),
       Amount: total,
-      Direction: type === 'SALE' ? 'Debit' : 'Credit',
+      Direction: type === 'SALE'
+        ? (isReturn ? 'Debit' : 'Credit')
+        : (isReturn ? 'Credit' : 'Debit'),
       Transaction_Date: reversalTimestamp,
       Notes: `[UNPOST REVERSAL] Invoice #${invoiceId}`,
       tenantId: trustedContext.tenantId,
@@ -883,18 +904,23 @@ export class UnifiedBusinessWorkflowOrchestrator {
     }, tx);
 
     if (partnerId && partnerId !== 'عميل نقدي' && partnerId !== 'مورد نقدي' && partnerReversalAmount > 0) {
+      const balanceDelta = isReturn ? partnerReversalAmount : -partnerReversalAmount;
       if (type === 'SALE') {
-        await db.updateCustomerBalance(partnerId, -partnerReversalAmount, tx);
+        await db.updateCustomerBalance(partnerId, balanceDelta, tx);
       } else {
-        await db.updateSupplierBalance(partnerId, -partnerReversalAmount, tx);
+        await db.updateSupplierBalance(partnerId, balanceDelta, tx);
       }
       await SupplierRepository.postToLedger({
         id: db.generateId('PL'),
         partnerId,
         date: reversalTimestamp,
         description: `عكس قيد فاتورة #${invoiceId}`,
-        debit: type === 'SALE' ? 0 : partnerReversalAmount,
-        credit: type === 'SALE' ? partnerReversalAmount : 0,
+        debit: type === 'SALE'
+          ? (isReturn ? partnerReversalAmount : 0)
+          : (isReturn ? 0 : partnerReversalAmount),
+        credit: type === 'SALE'
+          ? (isReturn ? 0 : partnerReversalAmount)
+          : (isReturn ? partnerReversalAmount : 0),
         referenceId: invoiceId,
         tenantId: trustedContext.tenantId,
         branchId: trustedContext.branchId
@@ -928,8 +954,10 @@ export class UnifiedBusinessWorkflowOrchestrator {
 
   public static async unpostInvoice(invoiceId: string, type: 'SALE' | 'PURCHASE'): Promise<{ success: boolean }> {
     const user = authService.getCurrentUser?.() || useAuthStore.getState().user;
-    if (!user || user?.Role !== 'Admin') {
-      throw new Error('Only administrators can unpost invoices.');
+    const authState = useAuthStore.getState();
+    const permission = type === 'SALE' ? 'sales.invoice.update' : 'purchases.invoice.update';
+    if (typeof authState.hasPermission !== 'function' || authState.hasPermission(permission) !== true) {
+      throw new Error(`PERMISSION_DENIED: ${permission}`);
     }
 
     const trustedContext = getTrustedContext();
@@ -994,7 +1022,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
 
     const authState = useAuthStore.getState();
     const permission = type === 'SALE' ? 'sales.invoice.delete' : 'purchases.invoice.delete';
-    if (typeof authState.hasPermission !== 'function' || !authState.hasPermission(permission)) {
+    if (typeof authState.hasPermission !== 'function' || authState.hasPermission(permission) !== true) {
       throw new Error(`PERMISSION_DENIED: ${permission}`);
     }
 
@@ -1036,8 +1064,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
           if (!recordBranchId || recordBranchId !== trustedContext.branchId) {
             throw new Error('CROSS_BRANCH_INVOICE_CANCELLATION_FORBIDDEN');
           }
-          const declaredType = String((record as any).type || (record as any).Type || '').trim().toUpperCase();
-          if (declaredType && declaredType !== type) throw new Error('INVOICE_TYPE_MISMATCH');
+          if (!isCompatibleInvoiceType(record, type)) throw new Error('INVOICE_TYPE_MISMATCH');
         }
         if (this.isInvoiceCancelled(current)) return { success: true, alreadyCancelled: true };
 

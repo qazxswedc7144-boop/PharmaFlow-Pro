@@ -11,10 +11,18 @@ const mocks = vi.hoisted(() => {
     tenantId: user.tenantId,
     branchId: user.branchId,
     roles: ['ADMIN'],
-    permissions: [],
+    permissions: [
+      'sales.invoice.delete',
+      'purchases.invoice.delete',
+      'sales.invoice.update',
+      'purchases.invoice.update'
+    ],
+    permissionsLoaded: true,
     isAuthenticated: false
   };
-  const hasPermission = vi.fn(() => true);
+  const hasPermission = vi.fn((permission: string) =>
+    state.permissionsLoaded === true && state.permissions.includes(permission)
+  );
   state.hasPermission = hasPermission;
   state.login = vi.fn((nextUser: any, token: string, context?: any, refreshToken?: string) => {
     state.user = nextUser;
@@ -49,12 +57,19 @@ const mocks = vi.hoisted(() => {
     });
   }),
   executeReversal: vi.fn(async (command: any, tx: any) => {
+    const movements = await tx.table('inventoryTransactions')
+      .where('source_doc_id').equals(command.originalDocumentId).toArray();
+    const original = movements.find((movement: any) => movement.TransactionType !== 'REVERSAL');
     await tx.table('inventoryTransactions').add({
       id: `PR02B-REV-MOV-${command.originalDocumentId}`,
       source_doc_id: command.originalDocumentId,
       SourceDocumentID: command.originalDocumentId,
-      SourceDocumentType: 'REVERSAL', TransactionType: 'REVERSAL',
-      QuantityChange: 1, tenantId: command.tenantId, branchId: command.branchId
+      SourceDocumentType: 'REVERSAL',
+      TransactionType: 'REVERSAL',
+      QuantityChange: -Number(original?.QuantityChange || 0),
+      reversedMovementId: original?.id,
+      tenantId: command.tenantId,
+      branchId: command.branchId
     });
     return [];
   }),
@@ -95,12 +110,13 @@ const deleteInvoice = UnifiedBusinessWorkflowOrchestrator.deleteInvoice.bind(Uni
 const tenantId = 'pr02b-tenant';
 const branchId = 'pr02b-branch';
 const userId = 'pr02b-user';
-const cleanupTables = ['sales', 'purchases', 'invoices', 'customers', 'suppliers', 'journalEntries', 'inventoryTransactions', 'voucherInvoiceLinks'];
+const cleanupTables = ['sales', 'purchases', 'invoices', 'customers', 'suppliers', 'journalEntries', 'inventoryTransactions', 'voucherInvoiceLinks', 'cashFlow'];
 
-async function seed(type: 'SALE' | 'PURCHASE', id: string, cash = false) {
+async function seed(type: 'SALE' | 'PURCHASE', id: string, cash = false, isReturn = false) {
   const partnerId = `${id}-PARTNER`;
+  const documentType = type === 'PURCHASE' && isReturn ? 'RETURN_PURCHASE' : type;
   const invoice = {
-    id, type, tenantId, branchId, partnerId,
+    id, type: documentType, isReturn, tenantId, branchId, partnerId,
     customerId: type === 'SALE' ? partnerId : undefined,
     supplierId: type === 'PURCHASE' ? partnerId : undefined,
     invoiceNumber: `DOC-${id}`, date: '2026-12-01T00:00:00.000Z',
@@ -112,10 +128,24 @@ async function seed(type: 'SALE' | 'PURCHASE', id: string, cash = false) {
   };
   await db[type === 'SALE' ? 'sales' : 'purchases'].put(invoice as any);
   await db.invoices.put(invoice as any);
-  if (type === 'SALE') await db.customers.put({ id: partnerId, tenantId, balance: cash ? 0 : 100 } as any);
-  else await db.suppliers.put({ id: partnerId, tenantId, balance: 100 } as any);
+  const openingBalance = cash || isReturn ? 0 : 100;
+  if (type === 'SALE') await db.customers.put({ id: partnerId, tenantId, balance: openingBalance } as any);
+  else await db.suppliers.put({ id: partnerId, tenantId, balance: openingBalance } as any);
   await db.journalEntries.put({ id: `PR02B-ORIGINAL-JE-${id}`, sourceId: id, sourceType: 'INVOICE', status: 'POSTED', tenantId, branchId } as any);
-  await db.inventoryTransactions.put({ id: `PR02B-ORIGINAL-MOV-${id}`, source_doc_id: id, SourceDocumentID: id, SourceDocumentType: type, TransactionType: type === 'SALE' ? 'ISSUE' : 'RECEIPT', QuantityChange: type === 'SALE' ? -1 : 1, tenantId, branchId } as any);
+  const originalQuantityChange = type === 'SALE' ? (isReturn ? 1 : -1) : (isReturn ? -1 : 1);
+  const sourceDocumentType = type === 'SALE'
+    ? (isReturn ? 'SALE_RETURN' : 'SALE')
+    : (isReturn ? 'PURCHASE_RETURN' : 'PURCHASE');
+  await db.inventoryTransactions.put({
+    id: `PR02B-ORIGINAL-MOV-${id}`,
+    source_doc_id: id,
+    SourceDocumentID: id,
+    SourceDocumentType: sourceDocumentType,
+    TransactionType: isReturn ? 'RETURN' : (type === 'SALE' ? 'ISSUE' : 'RECEIPT'),
+    QuantityChange: originalQuantityChange,
+    tenantId,
+    branchId
+  } as any);
   return partnerId;
 }
 
@@ -123,6 +153,13 @@ describe('PR-02B local invoice cancellation atomicity', () => {
   beforeEach(async () => {
     await db.open();
     vi.clearAllMocks();
+    mocks.state.permissionsLoaded = true;
+    mocks.state.permissions = [
+      'sales.invoice.delete',
+      'purchases.invoice.delete',
+      'sales.invoice.update',
+      'purchases.invoice.update'
+    ];
     TokenProvider.setSession(mocks.user as any, 'pr02b-access-token', 'pr02b-refresh-token');
     DistributedSyncEngine.getInstance(db);
   });
@@ -265,6 +302,146 @@ describe('PR-02B local invoice cancellation atomicity', () => {
     expect(await db.inventoryTransactions.get(`PR02B-ORIGINAL-MOV-${id}`)).toBeTruthy();
     expect(mocks.publish).toHaveBeenCalledWith('INVOICE_UNPOSTED', id, { type: 'SALE' });
     runSafe.mockRestore();
+  });
+
+
+  it('reverses a credit sales return with the original opposite balance and ledger signs', async () => {
+    const id = 'PR02B-SALES-RETURN-CREDIT';
+    const partnerId = await seed('SALE', id, false, true);
+    await deleteInvoice(id, 'SALE');
+
+    expect((await db.customers.get(partnerId))?.balance).toBe(100);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: id, Direction: 'Debit', Amount: 100 }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId, debit: 100, credit: 0 }),
+      expect.anything()
+    );
+    expect((await db.inventoryTransactions.get(`PR02B-REV-MOV-${id}`))?.QuantityChange).toBe(-1);
+    expect(mocks.executeReversal).toHaveBeenCalledWith(
+      expect.objectContaining({ originalDocumentId: id, originalDocumentType: 'SALE' }),
+      expect.anything()
+    );
+  });
+
+  it('reverses a credit RETURN_PURCHASE with the original opposite balance and ledger signs', async () => {
+    const id = 'PR02B-PURCHASE-RETURN-CREDIT';
+    const partnerId = await seed('PURCHASE', id, false, true);
+    expect((await InvoiceRepository.getPurchaseById(id))?.type).toBe('RETURN_PURCHASE');
+
+    await deleteInvoice(id, 'PURCHASE');
+
+    expect((await db.suppliers.get(partnerId))?.balance).toBe(100);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: id, Direction: 'Credit', Amount: 100 }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId, debit: 0, credit: 100 }),
+      expect.anything()
+    );
+    expect((await db.inventoryTransactions.get(`PR02B-REV-MOV-${id}`))?.QuantityChange).toBe(1);
+    expect(mocks.executeReversal).toHaveBeenCalledWith(
+      expect.objectContaining({ originalDocumentId: id, originalDocumentType: 'PURCHASE' }),
+      expect.anything()
+    );
+
+    await deleteInvoice(id, 'PURCHASE', 'repeat');
+    expect(mocks.record).toHaveBeenCalledTimes(1);
+    expect(mocks.postLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it('unposts a credit sales return and a credit purchase return using type-specific update permissions', async () => {
+    const saleId = 'PR02B-UNPOST-SALES-RETURN';
+    const customerId = await seed('SALE', saleId, false, true);
+    await UnifiedBusinessWorkflowOrchestrator.unpostInvoice(saleId, 'SALE');
+    expect((await db.customers.get(customerId))?.balance).toBe(100);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: saleId, Direction: 'Debit' }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId: customerId, debit: 100, credit: 0 }),
+      expect.anything()
+    );
+
+    const purchaseId = 'PR02B-UNPOST-PURCHASE-RETURN';
+    const supplierId = await seed('PURCHASE', purchaseId, false, true);
+    await UnifiedBusinessWorkflowOrchestrator.unpostInvoice(purchaseId, 'PURCHASE');
+    expect((await db.suppliers.get(supplierId))?.balance).toBe(100);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: purchaseId, Direction: 'Credit' }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).toHaveBeenCalledWith(
+      expect.objectContaining({ partnerId: supplierId, debit: 0, credit: 100 }),
+      expect.anything()
+    );
+  });
+
+  it('reverses cash sales and purchase returns without mutating partner balances', async () => {
+    const saleId = 'PR02B-CASH-SALES-RETURN';
+    const customerId = await seed('SALE', saleId, true, true);
+    await db.cashFlow.put({
+      id: `CF-SALE-${saleId}`,
+      transaction_id: `CF-SALE-${saleId}`,
+      referenceId: saleId,
+      invoiceId: saleId,
+      date: '2026-12-01T00:00:00.000Z',
+      type: 'خرج',
+      amount: 100,
+      tenantId,
+      branchId,
+      userId
+    } as any);
+    await deleteInvoice(saleId, 'SALE');
+    expect((await db.customers.get(customerId))?.balance).toBe(0);
+    expect(await db.cashFlow.get(`CF-SALE-UNPOST-${saleId}`)).toMatchObject({ type: 'دخل', amount: 100 });
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: saleId, Direction: 'Debit' }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).not.toHaveBeenCalled();
+
+    const purchaseId = 'PR02B-CASH-PURCHASE-RETURN';
+    const supplierId = await seed('PURCHASE', purchaseId, true, true);
+    await deleteInvoice(purchaseId, 'PURCHASE');
+    expect((await db.suppliers.get(supplierId))?.balance).toBe(0);
+    expect(mocks.record).toHaveBeenCalledWith(
+      expect.objectContaining({ Reference_ID: purchaseId, Direction: 'Credit' }),
+      expect.anything()
+    );
+    expect(mocks.postLedger).not.toHaveBeenCalled();
+  });
+
+  it('rejects unposting when the type-specific update permission is absent or not loaded', async () => {
+    const saleId = 'PR02B-UNPOST-RBAC-SALE';
+    await seed('SALE', saleId);
+    mocks.state.permissionsLoaded = false;
+    await expect(UnifiedBusinessWorkflowOrchestrator.unpostInvoice(saleId, 'SALE'))
+      .rejects.toThrow('PERMISSION_DENIED: sales.invoice.update');
+    expect((await db.sales.get(saleId))?.InvoiceStatus).toBe('POSTED');
+
+    mocks.state.permissionsLoaded = true;
+    mocks.state.permissions = ['purchases.invoice.update'];
+    await expect(UnifiedBusinessWorkflowOrchestrator.unpostInvoice(saleId, 'SALE'))
+      .rejects.toThrow('PERMISSION_DENIED: sales.invoice.update');
+    expect((await db.sales.get(saleId))?.InvoiceStatus).toBe('POSTED');
+  });
+
+  it('accepts RETURN_PURCHASE in unified lookup and rejects a wrong document family', async () => {
+    const returnId = 'PR02B-UNIFIED-RETURN-PURCHASE';
+    await db.invoices.put({
+      id: returnId, type: 'RETURN_PURCHASE', isReturn: true, tenantId, branchId,
+      status: 'POSTED', documentStatus: 'POSTED'
+    } as any);
+    expect((await InvoiceRepository.getPurchaseById(returnId))?.type).toBe('RETURN_PURCHASE');
+
+    const wrongId = 'PR02B-UNIFIED-WRONG-SALE';
+    await db.invoices.put({ id: wrongId, type: 'SALE', tenantId, branchId } as any);
+    expect(await InvoiceRepository.getPurchaseById(wrongId)).toBeUndefined();
   });
 
   it('fails closed when an invoice belongs to another tenant and branch', async () => {
