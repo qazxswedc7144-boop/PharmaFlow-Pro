@@ -107,6 +107,11 @@ describe('purchase return visibility and inventory flow', () => {
     const total = (item: ArchiveInvoice) => Number(item.finalTotal || 0);
     expect(computeArchiveStats([invoice, creditReturn], total, 'ALL').unpaidAmount).toBe(0);
 
+    const unpaidArabicReturn: ArchiveInvoice = {
+      ...creditReturn, id: 'unpaid-arabic-return-4000', paymentStatus: 'غير مدفوع'
+    };
+    expect(computeArchiveStats([invoice, unpaidArabicReturn], total, 'ALL').unpaidAmount).toBe(0);
+
     const cashReturn: ArchiveInvoice = {
       ...creditReturn, id: 'cash-return-4000', paymentStatus: 'Cash'
     };
@@ -149,7 +154,7 @@ describe('purchase return visibility and inventory flow', () => {
     expect(archive.find(invoice => invoice.id === invoiceIds[2])).not.toHaveProperty('isReturn', true);
   });
 
-  it('counts purchase returns as outflow, sale returns as inflow, and deduplicates inventory mirrors', () => {
+  it('uses digital inventory columns for purchase returns and net sales, and deduplicates mirrors', () => {
     const invoices = [
       flowInvoice('cash-purchase', 'PURCHASE', 10),
       flowInvoice('credit-purchase', 'PURCHASE', 5),
