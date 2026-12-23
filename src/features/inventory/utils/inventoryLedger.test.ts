@@ -88,6 +88,12 @@ describe('ledger rows and labels', () => {
       { id: 'a', type: 'SALE', date: '2026-01-01', quantityChange: -1 }
     ], 8);
     expect(rows.map(row => row.id)).toEqual(['a', 'z']);
+
+    const duplicateIds = buildLedgerRows([
+      { id: 'same', type: 'SALE', date: '2026-01-01', quantityChange: -1, partyName: 'first' },
+      { id: 'same', type: 'SALE', date: '2026-01-01', quantityChange: -1, partyName: 'second' }
+    ], 8);
+    expect(duplicateIds.map(row => row.partyDisplay)).toEqual(['first', 'second']);
   });
 
   it('sorts same-day movements by exact creation time and rebuilds balances from current stock', () => {
