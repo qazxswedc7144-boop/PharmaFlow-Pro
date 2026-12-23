@@ -72,7 +72,7 @@ function makeFifoTable(initial: any[] = []) {
 describe("Phase 0B — FIFO & Expiry safety regression", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("T-01: rejects an explicitly selected expired batch before changing its quantity", async () => {
+  it("T-01: allows an explicitly selected expired batch and deducts its available quantity", async () => {
     const batches = makeBatchTable([{
       id: "BATCH-EXPIRED",
       productId: PRODUCT,
@@ -95,13 +95,13 @@ describe("Phase 0B — FIFO & Expiry safety regression", () => {
       tenantId: TENANT,
       branchId: BRANCH,
       timestamp: new Date().toISOString(),
-    }, tx)).rejects.toThrow(/EXPIRED|EXPIRY|صلاحية/i);
+    }, tx)).resolves.toBeUndefined();
 
-    expect(batches.rows[0].quantity).toBe(8);
-    expect(batches.update).not.toHaveBeenCalled();
+    expect(batches.rows[0].quantity).toBe(7);
+    expect(batches.update).toHaveBeenCalledOnce();
   });
 
-  it("T-02: FEFO deduction skips expired batches and consumes the earliest valid batch", async () => {
+  it("T-02: FEFO deduction consumes the earliest expiry first, including expired batches", async () => {
     const batches = makeBatchTable([
       {
         id: "BATCH-EXPIRED",
@@ -136,46 +136,46 @@ describe("Phase 0B — FIFO & Expiry safety regression", () => {
       timestamp: new Date().toISOString(),
     }, tx);
 
-    expect(batches.rows.find((row) => row.id === "BATCH-EXPIRED")?.quantity).toBe(4);
-    expect(batches.rows.find((row) => row.id === "BATCH-VALID")?.quantity).toBe(4);
+    expect(batches.rows.find((row) => row.id === "BATCH-EXPIRED")?.quantity).toBe(2);
+    expect(batches.rows.find((row) => row.id === "BATCH-VALID")?.quantity).toBe(6);
   });
 
-  it("T-03: consumes dated valid layers before NULL layers and allows NULL-only stock", async () => {
+  it("T-03: consumes expired layers first by FEFO, preserves FIFO cost, and keeps NULL expiry last", async () => {
     const layers = makeFifoTable([
+      { id: "LAYER-EXPIRED", item_id: PRODUCT, quantity_initial: 7, quantity_remaining: 7, unit_cost: 30, expiry_date: "2000-01-01", created_at: "2025-01-01", tenantId: TENANT },
       { id: "LAYER-VALID", item_id: PRODUCT, quantity_initial: 2, quantity_remaining: 2, unit_cost: 10, expiry_date: "2099-12-31", created_at: "2026-01-01", tenantId: TENANT },
       { id: "LAYER-NULL", item_id: PRODUCT, quantity_initial: 5, quantity_remaining: 5, unit_cost: 20, expiry_date: null, created_at: "2026-01-02", tenantId: TENANT },
-      { id: "LAYER-EXPIRED", item_id: PRODUCT, quantity_initial: 7, quantity_remaining: 7, unit_cost: 30, expiry_date: "2000-01-01", created_at: "2025-01-01", tenantId: TENANT },
     ]);
     const logs = makeFifoTable([]);
     const tx = { table: vi.fn((name: string) => name === "inventory_layers" ? layers : logs) };
 
-    await FIFOEngine.consumeFIFO("SALE-T03-A", PRODUCT, 3, TENANT, tx);
+    const fifoResult = await FIFOEngine.consumeFIFO("SALE-T03-A", PRODUCT, 8, TENANT, tx);
+    expect(fifoResult).toEqual({ totalCost: 220, unitCost: 27.5 });
+    expect(layers.rows.find((row) => row.id === "LAYER-EXPIRED")?.quantity_remaining).toBe(0);
+    expect(layers.rows.find((row) => row.id === "LAYER-VALID")?.quantity_remaining).toBe(1);
+    expect(layers.rows.find((row) => row.id === "LAYER-NULL")?.quantity_remaining).toBe(5);
+    expect(logs.rows.map((row) => row.layer_id)).toEqual(["LAYER-EXPIRED", "LAYER-VALID"]);
 
-    expect(layers.rows.find((row) => row.id === "LAYER-VALID")?.quantity_remaining).toBe(0);
-    expect(layers.rows.find((row) => row.id === "LAYER-NULL")?.quantity_remaining).toBe(4);
-    expect(layers.rows.find((row) => row.id === "LAYER-EXPIRED")?.quantity_remaining).toBe(7);
-    expect(logs.rows.map((row) => row.layer_id)).toEqual(["LAYER-VALID", "LAYER-NULL"]);
-
-    // The pharmacy batch projection must apply the same FEFO + NULLS LAST policy.
+    // The pharmacy batch projection follows the same FEFO + NULLS LAST policy.
     const medicineBatches = makeBatchTable([
+      { id: "MED-EXPIRED", productId: PRODUCT, batchNumber: "MED-EXPIRED", quantity: 7, expiryDate: "2000-01-01", tenantId: TENANT, warehouseId: WAREHOUSE },
       { id: "MED-VALID", productId: PRODUCT, batchNumber: "MED-VALID", quantity: 2, expiryDate: "2099-12-31", tenantId: TENANT, warehouseId: WAREHOUSE },
       { id: "MED-NULL", productId: PRODUCT, batchNumber: "MED-NULL", quantity: 5, expiryDate: null, tenantId: TENANT, warehouseId: WAREHOUSE },
-      { id: "MED-EXPIRED", productId: PRODUCT, batchNumber: "MED-EXPIRED", quantity: 7, expiryDate: "2000-01-01", tenantId: TENANT, warehouseId: WAREHOUSE },
     ]);
     const medicineTx = { table: vi.fn(() => medicineBatches) };
     await (UnifiedInventoryMutationEngine.getInstance() as any).mutateMedicineBatch({
       productId: PRODUCT,
       warehouseId: WAREHOUSE,
-      delta: -3,
+      delta: -8,
       movementType: "SALE",
       docId: "SALE-T03-MED",
       tenantId: TENANT,
       branchId: BRANCH,
       timestamp: new Date().toISOString(),
     }, medicineTx);
-    expect(medicineBatches.rows.find((row) => row.id === "MED-VALID")?.quantity).toBe(0);
-    expect(medicineBatches.rows.find((row) => row.id === "MED-NULL")?.quantity).toBe(4);
-    expect(medicineBatches.rows.find((row) => row.id === "MED-EXPIRED")?.quantity).toBe(7);
+    expect(medicineBatches.rows.find((row) => row.id === "MED-EXPIRED")?.quantity).toBe(0);
+    expect(medicineBatches.rows.find((row) => row.id === "MED-VALID")?.quantity).toBe(1);
+    expect(medicineBatches.rows.find((row) => row.id === "MED-NULL")?.quantity).toBe(5);
 
     const nullOnlyBatches = makeBatchTable([
       { id: "MED-NULL-ONLY", productId: PRODUCT, batchNumber: "MED-NULL-ONLY", quantity: 2, expiryDate: "", tenantId: TENANT, warehouseId: WAREHOUSE },

@@ -2,6 +2,7 @@ import { BusinessWorkflow, SyncContract, WorkflowContext } from '@/core/workflow
 import { InvoiceItem, InvoiceStatus, Sale } from '@/types';
 import { ValidationService as validationService } from '@/services/integrity/ValidationService';
 import { UnifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
+import { ensureActiveBranchRegistered } from '@features/branches/services/activeBranchRegistry';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import { FinancialTransactionRepository } from '@/database/repositories/FinancialTransactionRepository';
 import { AccountingEngine as accountingEngine } from '@features/accounting/services/AccountingEngine';
@@ -84,6 +85,16 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
   public async validateBusinessRules(input: SalesWorkflowInput, ctx?: WorkflowContext): Promise<void> {
     if (!ctx || !ctx.tenantId || ctx.tenantId === 'default' || ctx.tenantId === 'default-tenant' || ctx.tenantId === 'TEN-DEV-001' || ctx.tenantId === 'tenant_default') {
       throw new Error('FAIL_CLOSED: يتطلب تنفيذ فاتورة المبيعات وجود سياق مؤسسة موثوق (Trusted Tenant Context Required).');
+    }
+
+    // Resolve the authenticated active branch before WorkflowExecutionPipeline opens Dexie.
+    const finalStatus = input.invoiceStatus || 'POSTED';
+    if (finalStatus === 'POSTED' || finalStatus === 'LOCKED') {
+      const trustedBranch = await ensureActiveBranchRegistered({
+        tenantId: ctx.tenantId,
+        branchId: ctx.branchId
+      });
+      ctx.branchId = trustedBranch.id;
     }
 
     // Ensure input has an ID so validation, uniqueness checks, and execution share the exact same ID

@@ -1423,23 +1423,14 @@ const brInv = await branchInventoryTable
     const medicineBatchesTable = tx ? tx.table('medicineBatches') : db.medicineBatches;
 
     const getBatchExpiry = (batch: any): any => batch.expiryDate ?? batch.expiry_date ?? null;
-    const isExpiredBatch = (batch: any): boolean => {
-      const rawExpiry = getBatchExpiry(batch);
-      if (rawExpiry === null || rawExpiry === undefined || rawExpiry === '') return false;
-      const expiryTime = new Date(rawExpiry).getTime();
-      return !Number.isFinite(expiryTime) || expiryTime < Date.now();
-    };
-    const isEligibleBatch = (batch: any): boolean => {
-      const rawExpiry = getBatchExpiry(batch);
-      if (rawExpiry === null || rawExpiry === undefined || rawExpiry === '') return true;
-      const expiryTime = new Date(rawExpiry).getTime();
-      return Number.isFinite(expiryTime) && expiryTime >= Date.now();
+    const expirySortTime = (value: any): number => {
+      if (value === null || value === undefined || value === '') return Number.POSITIVE_INFINITY;
+      const parsed = new Date(value).getTime();
+      return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
     };
     const compareFefoNullsLast = (a: any, b: any): number => {
-      const expiryA = getBatchExpiry(a);
-      const expiryB = getBatchExpiry(b);
-      const timeA = expiryA === null || expiryA === undefined || expiryA === '' ? Number.POSITIVE_INFINITY : new Date(expiryA).getTime();
-      const timeB = expiryB === null || expiryB === undefined || expiryB === '' ? Number.POSITIVE_INFINITY : new Date(expiryB).getTime();
+      const timeA = expirySortTime(getBatchExpiry(a));
+      const timeB = expirySortTime(getBatchExpiry(b));
       if (timeA !== timeB) return timeA - timeB;
       return new Date(a.created_at || a.createdAt || 0).getTime() - new Date(b.created_at || b.createdAt || 0).getTime();
     };
@@ -1512,9 +1503,6 @@ const brInv = await branchInventoryTable
             ((batch.branchId || batch.branch_id) && (batch.branchId || batch.branch_id) !== branchId)) {
           throw new Error(`[UnifiedEngine] CROSS_BRANCH_OR_WAREHOUSE_BATCH_FORBIDDEN: Batch '${batchId}' is outside the authoritative product, warehouse, or branch scope.`);
         }
-        if (isExpiredBatch(batch)) {
-          throw new Error(`EXPIRED_BATCH_REJECTED: Batch '${batch.batchNumber || batchId}' is past its expiry date.`);
-        }
         const currentQty = Number(batch.quantity || 0);
         if (currentQty < deductQty) {
           throw new InsufficientStockError({
@@ -1546,9 +1534,6 @@ const brInv = await branchInventoryTable
         if (!bTenant || bTenant !== tenantId) {
           throw new Error(`[UnifiedEngine] CROSS_TENANT_VIOLATION: Batch '${batch.id}' does not belong to authoritative tenant '${tenantId}' or lacks valid tenant binding.`);
         }
-        if (isExpiredBatch(batch)) {
-          throw new Error(`EXPIRED_BATCH_REJECTED: Batch '${batch.batchNumber || batchNumber}' is past its expiry date.`);
-        }
         const currentQty = Number(batch.quantity || 0);
         if (currentQty < deductQty) {
           throw new InsufficientStockError({
@@ -1573,7 +1558,6 @@ const brInv = await branchInventoryTable
             (b.warehouseId || b.warehouse_id) === warehouseId &&
             (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
             Number(b.quantity || 0) > 0 &&
-            isEligibleBatch(b)
           )
           .toArray();
         batches.sort(compareFefoNullsLast);
@@ -1587,7 +1571,6 @@ const brInv = await branchInventoryTable
               (b.warehouseId || b.warehouse_id) === warehouseId &&
               (!(b.branchId || b.branch_id) || (b.branchId || b.branch_id) === branchId) &&
               Number(b.quantity || 0) > 0 &&
-              isEligibleBatch(b)
             )
             .toArray();
           batches.sort(compareFefoNullsLast);

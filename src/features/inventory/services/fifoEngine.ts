@@ -82,11 +82,6 @@ export class FIFOEngine {
           if (tenantId && l.tenant_id && l.tenant_id !== tenantId) return false;
           if (tenantId && l.tenantId && l.tenantId !== tenantId) return false;
         }
-        const expiryValue = l.expiry_date ?? l.expiryDate;
-        if (expiryValue !== null && expiryValue !== undefined && expiryValue !== '') {
-          const expiryTime = new Date(expiryValue).getTime();
-          if (!Number.isFinite(expiryTime) || expiryTime < Date.now()) return false;
-        }
         return true;
       })
       .toArray();
@@ -139,13 +134,16 @@ export class FIFOEngine {
       });
     }
 
-    // FEFO: known valid expiry dates first; missing expiry dates are sellable but NULLS LAST.
-    // FIFO creation time is the deterministic tie-breaker for equal/missing expiry dates.
+    // FEFO orders all dated layers (including expired stock) by earliest expiry.
+    // Missing or invalid expiry dates remain eligible but sort last; FIFO time breaks ties.
+    const expirySortTime = (value: any): number => {
+      if (value === null || value === undefined || value === '') return Number.POSITIVE_INFINITY;
+      const parsed = new Date(value).getTime();
+      return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+    };
     layers.sort((a, b) => {
-      const expiryA = a.expiry_date ?? a.expiryDate;
-      const expiryB = b.expiry_date ?? b.expiryDate;
-      const timeA = expiryA === null || expiryA === undefined || expiryA === '' ? Number.POSITIVE_INFINITY : new Date(expiryA).getTime();
-      const timeB = expiryB === null || expiryB === undefined || expiryB === '' ? Number.POSITIVE_INFINITY : new Date(expiryB).getTime();
+      const timeA = expirySortTime(a.expiry_date ?? a.expiryDate);
+      const timeB = expirySortTime(b.expiry_date ?? b.expiryDate);
       if (timeA !== timeB) return timeA - timeB;
       return new Date(a.created_at || a.createdAt || 0).getTime() - new Date(b.created_at || b.createdAt || 0).getTime();
     });

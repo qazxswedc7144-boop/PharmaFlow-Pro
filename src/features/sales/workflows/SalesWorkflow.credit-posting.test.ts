@@ -34,6 +34,18 @@ const state = vi.hoisted(() => ({
   })),
 }));
 
+const branchRegistryState = vi.hoisted(() => ({
+  ensureActiveBranchRegistered: vi.fn(async ({ tenantId, branchId }: { tenantId: string; branchId: string }) => ({
+    id: branchId,
+    tenantId,
+    isActive: true,
+  })),
+}));
+
+vi.mock('@features/branches/services/activeBranchRegistry', () => ({
+  ensureActiveBranchRegistered: branchRegistryState.ensureActiveBranchRegistered,
+}));
+
 vi.mock('@/services/auth/tokenProvider', () => ({
   TokenProvider: { getCurrentSession: state.getCurrentSession },
 }));
@@ -141,6 +153,8 @@ import { AccountingEngine } from '@features/accounting/services/AccountingEngine
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { WorkflowExecutionPipeline } from '@/core/workflow/workflowExecution';
 import { salesWorkflow } from './SalesWorkflow';
+import { purchaseWorkflow } from '@/features/purchases/workflows/PurchaseWorkflow';
+import { getPurchaseSaveFailureMessage } from '@/features/purchases/utils/purchaseSaveFailure';
 import { DistributedSyncEngine } from '@/features/sync/sync.engine';
 import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
 import { toSaleSyncDTO } from '@/features/sync/saleSyncDto';
@@ -188,6 +202,64 @@ async function runSale(suffix: string, isCash = false, isReturn = false, origina
   );
 }
 
+const createPurchaseContext = (suffix: string) => ({
+  workflowId: `workflow-purchase-credit-${suffix}`,
+  idempotencyKey: `purchase-credit-${suffix}`,
+  tenantId: TENANT_ID,
+  branchId: BRANCH_ID,
+  userId: USER_ID,
+  startedAt: '2026-12-24T12:00:00.000Z',
+  correlationId: `correlation-purchase-credit-${suffix}`,
+  operationType: 'PURCHASE',
+  metadata: { warehouseId: 'WH-CREDIT' },
+  permissions: ['purchases.create', 'purchases.edit'],
+} as any);
+
+const createPurchaseInput = (
+  suffix: string,
+  isReturn = false,
+  originalPurchaseId?: string,
+  batchNumber = 'BATCH-MOBILE-EXPIRED',
+  expiryDate = '2026-12-23',
+) => ({
+  id: `PURCHASE-CREDIT-${suffix}`,
+  invoiceNumber: `INV-PURCHASE-CREDIT-${suffix}`,
+  supplierInvoiceNumber: `SUP-PURCHASE-CREDIT-${suffix}`,
+  supplierId: 'مورد نقدي',
+  isCash: true,
+  isReturn,
+  originalPurchaseId,
+  invoiceStatus: 'POSTED',
+  currency: 'USD',
+  date: '2026-12-24T12:00:00.000Z',
+  total: 100,
+  items: [{
+    productId: PRODUCT_ID,
+    quantity: 4,
+    qty: 4,
+    price: 25,
+    unitPrice: 25,
+    unitCost: 25,
+    cost: 25,
+    batchNumber,
+    expiryDate,
+  }],
+});
+
+async function runPurchase(
+  suffix: string,
+  isReturn = false,
+  originalPurchaseId?: string,
+  batchNumber = 'BATCH-MOBILE-EXPIRED',
+  expiryDate = '2026-12-23',
+) {
+  return WorkflowExecutionPipeline.run(
+    purchaseWorkflow,
+    createPurchaseInput(suffix, isReturn, originalPurchaseId, batchNumber, expiryDate) as any,
+    createPurchaseContext(suffix),
+  );
+}
+
 describe('SalesWorkflow credit posting lifecycle', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -198,6 +270,7 @@ describe('SalesWorkflow credit posting lifecycle', () => {
   beforeEach(async () => {
     state.periodsLocked = false;
     state.getCurrentSession.mockClear();
+    branchRegistryState.ensureActiveBranchRegistered.mockClear();
     vi.restoreAllMocks();
     delete (globalThis as any).__FAIL_AT_STAGE__;
 
@@ -522,6 +595,113 @@ describe('SalesWorkflow credit posting lifecycle', () => {
     } as any);
     await assertInventoryState(0);
     expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)?.quantity).toBe(0);
+  });
+
+
+  it('completes the mobile purchase → sale → sales return without originalSaleId → purchase return path for an expired batch', async () => {
+    const warehouseId = 'WH-CREDIT';
+    const batchNumber = 'BATCH-MOBILE-EXPIRED';
+    const expiryDate = '2026-12-23';
+    const purchaseId = 'PURCHASE-CREDIT-MOBILE-EXPIRED-ORIGINAL';
+    const saleId = 'SALE-CREDIT-MOBILE-EXPIRED-SALE';
+    const salesReturnId = 'SALE-CREDIT-MOBILE-EXPIRED-RETURN';
+
+    await db.products.update(PRODUCT_ID, { stock: 0, StockQuantity: 0 } as any);
+    await db.warehouseStock.update('warehouse-stock-credit-posting', { quantity: 0 } as any);
+    await db.branchInventory.update('branch-stock-credit-posting', { stockQuantity: 0 } as any);
+    await db.inventory_layers.clear();
+    await db.fifo_consumption_log.clear();
+    await db.medicineBatches.clear();
+    await db.inventoryTransactions.clear();
+
+    const assertInventoryState = async (expected: number) => {
+      const batches = (await db.medicineBatches.toArray()).filter(batch =>
+        (batch.productId || batch.product_id) === PRODUCT_ID &&
+        (batch.tenantId || batch.tenant_id) === TENANT_ID &&
+        (batch.branchId || batch.branch_id) === BRANCH_ID &&
+        (batch.warehouseId || batch.warehouse_id) === warehouseId
+      );
+      const layers = (await db.inventory_layers.toArray()).filter(layer =>
+        (layer.item_id || layer.product_id) === PRODUCT_ID &&
+        (layer.tenant_id || layer.tenantId) === TENANT_ID &&
+        (layer.branch_id || layer.branchId) === BRANCH_ID
+      );
+      expect(batches.reduce((sum, batch) => sum + Number(batch.quantity || 0), 0)).toBe(expected);
+      expect((await db.warehouseStock.get('warehouse-stock-credit-posting'))?.quantity).toBe(expected);
+      expect((await db.branchInventory.get('branch-stock-credit-posting'))?.stockQuantity).toBe(expected);
+      expect(layers.reduce((sum, layer) => sum + Number(layer.quantity_remaining || 0), 0)).toBe(expected);
+      expect((await db.products.get(PRODUCT_ID))?.stock).toBe(expected);
+    };
+
+    const purchase = await runPurchase('MOBILE-EXPIRED-ORIGINAL', false, undefined, batchNumber, expiryDate);
+    expect(purchase.success, purchase.error?.message || String(purchase.error)).toBe(true);
+    expect(await db.invoices.get(purchaseId)).toMatchObject({ documentStatus: 'POSTED', isReturn: false });
+    await assertInventoryState(4);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)).toMatchObject({
+      batchNumber,
+      expiryDate,
+      quantity: 4,
+      unitCost: 25,
+    });
+
+    const sale = await runSale('MOBILE-EXPIRED-SALE', false, false, undefined, 4);
+    expect(sale.success, sale.error?.message || String(sale.error)).toBe(true);
+    expect(await db.invoices.get(saleId)).toMatchObject({ documentStatus: 'POSTED', paymentStatus: 'Credit' });
+    await assertInventoryState(0);
+
+    const salesReturnInput = createInput('MOBILE-EXPIRED-RETURN', false, true, undefined, 4) as any;
+    delete salesReturnInput.originalSaleId;
+    const salesReturn = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      salesReturnInput,
+      createContext('MOBILE-EXPIRED-RETURN'),
+    );
+    expect(salesReturn.success, salesReturn.error?.message || String(salesReturn.error)).toBe(true);
+    expect(await db.invoices.get(salesReturnId)).toMatchObject({
+      documentStatus: 'POSTED',
+      paymentStatus: 'Credit',
+      isReturn: true,
+    });
+    await assertInventoryState(4);
+    const returnedFifoLayers = (await db.inventory_layers.toArray()).filter(layer =>
+      layer.reference_id === salesReturnId &&
+      (layer.tenant_id || layer.tenantId) === TENANT_ID &&
+      (layer.branch_id || layer.branchId) === BRANCH_ID
+    );
+    expect(returnedFifoLayers).toHaveLength(1);
+    expect(returnedFifoLayers[0]).toMatchObject({ quantity_remaining: 4, unit_cost: 25, expiry_date: expiryDate });
+
+    const purchaseReturn = await runPurchase('MOBILE-EXPIRED-PURCHASE-RETURN', true, purchaseId, batchNumber, expiryDate);
+    expect(purchaseReturn.success, purchaseReturn.error?.message || String(purchaseReturn.error)).toBe(true);
+    expect(await db.invoices.get('PURCHASE-CREDIT-MOBILE-EXPIRED-PURCHASE-RETURN')).toMatchObject({
+      documentStatus: 'POSTED',
+      isReturn: true,
+    });
+    await assertInventoryState(0);
+    expect((await db.medicineBatches.toArray()).find(batch => batch.batchNumber === batchNumber)?.quantity).toBe(0);
+    expect(branchRegistryState.ensureActiveBranchRegistered).toHaveBeenCalledTimes(4);
+    expect(branchRegistryState.ensureActiveBranchRegistered).toHaveBeenCalledWith({
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+    });
+  });
+
+  it('preserves detailed Arabic inventory failure messages for purchase stock errors', () => {
+    const batchMessage = 'الكمية المتوفرة في تشغيلات الصنف غير كافية لخصم FEFO. المتوفر: 0، المطلوب: 4.';
+    expect(getPurchaseSaveFailureMessage({
+      name: 'InsufficientStockError',
+      code: 'ERR_INSUFFICIENT_STOCK',
+      message: 'Insufficient batch stock under FEFO.',
+      arabicMessage: batchMessage,
+    })).toBe(batchMessage);
+
+    const fifoMessage = 'طبقات FIFO المتاحة غير كافية. المطلوب: 4، المتوفر: 0.';
+    expect(getPurchaseSaveFailureMessage({
+      name: 'Error',
+      code: 'INSUFFICIENT_FIFO_STOCK',
+      message: 'INSUFFICIENT_FIFO_STOCK: Requested 4 units, but only 0 are available.',
+      arabicMessage: fifoMessage,
+    })).toBe(fifoMessage);
   });
 
   it('isolates medicine batch deductions between BRANCH-001 and BRANCH-002 for the same tenant and product', async () => {

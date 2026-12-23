@@ -21,10 +21,19 @@ export function canResetAfterFailedPurchase(
  * ErrorManager's generic ERR_DUPLICATE_DOCUMENT Arabic message.
  */
 export function getPurchaseSaveFailureMessage(error: unknown): string | null {
+  const errorMessage = error instanceof Error ? error.message : String(error ?? '');
+  const arabicMessage = String((error as any)?.arabicMessage || '').trim();
+  const errorCode = String((error as any)?.code || '');
   const raw = [
-    error instanceof Error ? error.message : String(error ?? ''),
-    (error as any)?.name || ''
+    errorMessage,
+    (error as any)?.name || '',
+    errorCode
   ].join(' ');
+  if (/InsufficientStockError|INSUFFICIENT_FIFO_STOCK|ERR_INSUFFICIENT_STOCK/i.test(raw)) {
+    if (arabicMessage) return arabicMessage;
+    if (/[\u0600-\u06FF]/.test(errorMessage)) return errorMessage;
+    return `تعذر تنفيذ حركة المخزون بسبب نقص الكمية. تفاصيل الخطأ: ${errorMessage || 'سبب نقص المخزون غير متاح'}`;
+  }
   if (/DUPLICATE_INVOICE_NUMBER/i.test(raw)) {
     return 'رقم فاتورة المشتريات مستخدم مسبقاً في هذه المؤسسة. تحقق من رقم الفاتورة قبل إعادة الحفظ.';
   }
