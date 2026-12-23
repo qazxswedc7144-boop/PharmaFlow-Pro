@@ -1154,11 +1154,21 @@ export class UnifiedInventoryMutationEngine {
       if (!wsTenant || wsTenant !== tenantId) {
         throw new Error(`[UnifiedEngine] CROSS_TENANT_VIOLATION: Warehouse stock record '${ws.id}' does not belong to authoritative tenant '${tenantId}' or lacks valid tenant binding.`);
       }
-      await warehouseStockTable.update(ws.id, {
+      // Dexie Table.update() resolves with 0 when the primary key is not found.
+      // Do not allow that silent no-op to leave the materialized warehouse balance stale.
+      if (ws.id === undefined || ws.id === null) {
+        throw new Error(`[UnifiedEngine] WAREHOUSE_STOCK_PRIMARY_KEY_MISSING: Cannot update warehouse balance for ${warehouseId}/${productId}.`);
+      }
+      await warehouseStockTable.put({
+        ...ws,
         quantity: afterWarehouseQty,
         lastUpdated: timestamp,
         lastModified: timestamp
       });
+      const persistedWarehouseStock = await warehouseStockTable.get(ws.id);
+      if (!persistedWarehouseStock || Number(persistedWarehouseStock.quantity) !== afterWarehouseQty) {
+        throw new Error(`[UnifiedEngine] WAREHOUSE_STOCK_PROJECTION_WRITE_FAILED: Expected ${afterWarehouseQty} for ${warehouseId}/${productId}.`);
+      }
     } else {
       await warehouseStockTable.add({
         id: db.generateId('WHS'),
