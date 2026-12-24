@@ -23,6 +23,8 @@ import { FinancialTransactionRepository } from '@/database/repositories/Financia
 import { AccountingEngine } from '@features/accounting/services/AccountingEngine';
 import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 import { purchaseWorkflow } from './PurchaseWorkflow';
+import { UnifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
+import { CurrencyService } from '@/services/localization/CurrencyService';
 
 const context = (idempotencyKey: string) => ({
   workflowId: 'WF-PURCHASE-SYNC',
@@ -54,6 +56,7 @@ const postedPurchaseInput = (overrides: Record<string, unknown> = {}) => ({
 
 describe('PurchaseWorkflow V-30B transactional sync', () => {
   beforeEach(async () => {
+    await db.delete();
     await db.open();
     await (db as any).syncQueue.clear();
     await (db as any).outbox.clear();
@@ -73,6 +76,125 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     vi.restoreAllMocks();
     await (db as any).syncQueue.clear();
     await (db as any).outbox.clear();
+  });
+
+  it('records a cash purchase outflow using the persisted verified total inside the purchase transaction', async () => {
+    vi.spyOn(InvoiceRepository, 'savePurchase').mockResolvedValueOnce({
+      id: 'PUR-CASHFLOW-VERIFIED-001', invoiceNumber: 'PUR-CASHFLOW-VERIFIED-001',
+      subtotal: 120, discount: 10, discountPercent: 8.3333, tax: 20, otherFees: 7,
+      totalAmount: 137, finalTotal: 137, document_status: 'POSTED'
+    } as any);
+    const ctx = context('PURCHASE-CASHFLOW-CASH-001');
+    const result = await TransactionBoundary.executeAtomic(
+      purchaseWorkflow.tables!,
+      tx => purchaseWorkflow.executeDomainSteps(postedPurchaseInput({ total: 100 }) as any, ctx as any, tx)
+    );
+    expect(result.refId).toBe('PUR-CASHFLOW-VERIFIED-001');
+    expect(await db.cashFlow.get('CF-PURCHASE-PUR-CASHFLOW-VERIFIED-001')).toMatchObject({
+      referenceId: 'PUR-CASHFLOW-VERIFIED-001', invoiceId: 'PUR-CASHFLOW-VERIFIED-001',
+      type: 'خرج', amount: 137, tenantId: 'TENANT-PURCHASE-SYNC',
+      branchId: 'BRANCH-PURCHASE-SYNC', userId: 'USER-PURCHASE-SYNC', idempotencyKey: ctx.idempotencyKey
+    });
+    const postInvoiceMock = AccountingEngine.postInvoice as any;
+    const accountingPayload = postInvoiceMock.mock.calls.find((call: any[]) => call[0]?.isReversal !== true)?.[0];
+    expect(accountingPayload).toMatchObject({
+      total: 137, totalAmount: 137, finalTotal: 137,
+      subtotal: 120, discount: 10, tax: 20, otherFees: 7, status: 'PAID'
+    });
+
+    // Persist a real journal entry from the exact payload produced by PurchaseWorkflow.
+    await db.accounts.put({ id: 'TENANT-PURCHASE-SYNC::ACC-101', code: '101', type: 'ASSET', balanceType: 'DEBIT', tenantId: 'TENANT-PURCHASE-SYNC', branchId: 'BRANCH-PURCHASE-SYNC', isActive: true } as any);
+    await db.accounts.put({ id: 'TENANT-PURCHASE-SYNC::ACC-201', code: '201', type: 'LIABILITY', balanceType: 'CREDIT', tenantId: 'TENANT-PURCHASE-SYNC', branchId: 'BRANCH-PURCHASE-SYNC', isActive: true } as any);
+    await db.accounts.put({ id: 'TENANT-PURCHASE-SYNC::ACC-102', code: '102', type: 'ASSET', balanceType: 'DEBIT', tenantId: 'TENANT-PURCHASE-SYNC', branchId: 'BRANCH-PURCHASE-SYNC', isActive: true } as any);
+    vi.restoreAllMocks();
+    vi.spyOn(CurrencyService, 'convertToBase').mockImplementation(async (amount: number) => ({ baseAmount: amount, rate: 1 } as any));
+    await TransactionBoundary.executeAtomic(
+      purchaseWorkflow.tables!,
+      tx => AccountingEngine.postInvoice(accountingPayload as any, undefined, tx)
+    );
+    const journal = await db.journalEntries.get(`JE-PUR-CASHFLOW-VERIFIED-001-${ctx.idempotencyKey}`);
+    expect(journal).toBeTruthy();
+    expect(journal?.TotalAmount).toBe(137);
+    expect((journal?.lines || []).reduce((sum: number, line: any) => sum + Number(line.debit || 0), 0)).toBe(137);
+    expect((journal?.lines || []).reduce((sum: number, line: any) => sum + Number(line.credit || 0), 0)).toBe(137);
+  });
+
+  it('records a cash purchase return as an inflow and never records credit purchases or returns', async () => {
+    vi.spyOn(InvoiceRepository, 'savePurchase').mockResolvedValueOnce({
+      id: 'PUR-CASH-RETURN-001', invoiceNumber: 'RET-001', totalAmount: 45, finalTotal: 45, document_status: 'POSTED'
+    } as any);
+    const returnContext = context('PURCHASE-CASHFLOW-RETURN-001');
+    await TransactionBoundary.executeAtomic(
+      purchaseWorkflow.tables!,
+      tx => purchaseWorkflow.executeDomainSteps(postedPurchaseInput({ isReturn: true, total: 45 }) as any, returnContext as any, tx)
+    );
+    expect(await db.cashFlow.get('CF-PURCHASE-PUR-CASH-RETURN-001')).toMatchObject({
+      referenceId: 'PUR-CASH-RETURN-001', type: 'دخل', amount: 45,
+      tenantId: 'TENANT-PURCHASE-SYNC', branchId: 'BRANCH-PURCHASE-SYNC'
+    });
+    vi.spyOn(InvoiceRepository, 'savePurchase').mockResolvedValueOnce({
+      id: 'PUR-CREDIT-001', invoiceNumber: 'PUR-CREDIT-001', totalAmount: 30, finalTotal: 30, document_status: 'POSTED'
+    } as any);
+    await TransactionBoundary.executeAtomic(
+      purchaseWorkflow.tables!,
+      tx => purchaseWorkflow.executeDomainSteps(postedPurchaseInput({ isCash: false, total: 30 }) as any, context('PURCHASE-CASHFLOW-CREDIT-001') as any, tx)
+    );
+    vi.spyOn(InvoiceRepository, 'savePurchase').mockResolvedValueOnce({
+      id: 'PUR-CREDIT-RETURN-001', invoiceNumber: 'RET-CREDIT-001', totalAmount: 12, finalTotal: 12, document_status: 'POSTED'
+    } as any);
+    await TransactionBoundary.executeAtomic(
+      purchaseWorkflow.tables!,
+      tx => purchaseWorkflow.executeDomainSteps(postedPurchaseInput({ isCash: false, isReturn: true, total: 12 }) as any, context('PURCHASE-CASHFLOW-CREDIT-RETURN-001') as any, tx)
+    );
+    expect((await db.cashFlow.toArray()).some(row =>
+      row.referenceId === 'PUR-CREDIT-001' || row.referenceId === 'PUR-CREDIT-RETURN-001'
+    )).toBe(false);
+  });
+
+  it('reverses the previous cash movement and records the edited cash total atomically', async () => {
+    const invoiceId = 'PUR-EDIT-CASH-001';
+    await db.invoices.put({
+      id: invoiceId, tenantId: 'TENANT-PURCHASE-SYNC', branchId: 'BRANCH-PURCHASE-SYNC',
+      invoiceNumber: invoiceId, type: 'PURCHASE', document_status: 'POSTED',
+      paymentStatus: 'Cash', payment_status: 'Cash', isCash: true,
+      totalAmount: 100, finalTotal: 100, partnerId: 'مورد نقدي', isReturn: false
+    } as any);
+    await db.cashFlow.put({
+      id: `CF-PURCHASE-${invoiceId}`, transaction_id: `CF-PURCHASE-${invoiceId}`,
+      referenceId: invoiceId, invoiceId, date: '2026-11-13T00:00:00.000Z',
+      type: 'خرج', amount: 100, tenantId: 'TENANT-PURCHASE-SYNC',
+      branchId: 'BRANCH-PURCHASE-SYNC', userId: 'USER-PURCHASE-SYNC'
+    } as any);
+    vi.spyOn(InvoiceRepository, 'savePurchase').mockResolvedValueOnce({
+      id: invoiceId, invoiceNumber: invoiceId, totalAmount: 125, finalTotal: 125, document_status: 'POSTED'
+    } as any);
+    vi.spyOn(FinancialTransactionRepository, 'reverseTransactions').mockResolvedValue(undefined as any);
+    vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeReversal').mockResolvedValue([] as any);
+    const ctx = context('PURCHASE-CASHFLOW-EDIT-001');
+    await TransactionBoundary.executeAtomic(
+      purchaseWorkflow.tables!,
+      tx => purchaseWorkflow.executeDomainSteps(postedPurchaseInput({ id: invoiceId, isEdit: true, total: 125 }) as any, ctx as any, tx)
+    );
+    expect(await db.cashFlow.get(`CF-PURCHASE-REV-${invoiceId}-${ctx.idempotencyKey}-__NO_CASHBOX__`)).toMatchObject({
+      referenceId: invoiceId, type: 'دخل', amount: 100, tenantId: 'TENANT-PURCHASE-SYNC',
+      branchId: 'BRANCH-PURCHASE-SYNC', idempotencyKey: ctx.idempotencyKey
+    });
+    expect(await db.cashFlow.get(`CF-PURCHASE-EDIT-${invoiceId}-${ctx.idempotencyKey}`)).toMatchObject({
+      referenceId: invoiceId, type: 'خرج', amount: 125, tenantId: 'TENANT-PURCHASE-SYNC',
+      branchId: 'BRANCH-PURCHASE-SYNC', idempotencyKey: ctx.idempotencyKey
+    });
+  });
+
+  it('rolls back the cash movement if a later stage fails', async () => {
+    (globalThis as any).__FAIL_AT_STAGE__ = 'AFTER_CASHFLOW';
+    const ctx = context('PURCHASE-CASHFLOW-ROLLBACK-001');
+    await expect(
+      TransactionBoundary.executeAtomic(
+        purchaseWorkflow.tables!,
+        tx => purchaseWorkflow.executeDomainSteps(postedPurchaseInput() as any, ctx as any, tx)
+      )
+    ).rejects.toThrow('SIMULATED_CASHFLOW_FAILURE');
+    expect(await db.cashFlow.get('CF-PURCHASE-PUR-LOCAL-001')).toBeUndefined();
   });
 
   it('declares domain-transaction ownership and both durable sync stores', () => {
