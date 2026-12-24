@@ -419,6 +419,7 @@ describe('SalesWorkflow atomic sales return sync', () => {
 describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', () => {
   const BRANCH_B_ID = 'branch-return-sync-other';
   const TENANT_B_ID = 'tenant-return-sync-other';
+  const BRANCH_TENANT_B_ID = 'branch-tenant-b-f27';
   const CUSTOMER_B_ID = '33333333-3333-4333-8333-333333333333';
 
   const setActiveSession = (tId: string, bId: string) => {
@@ -518,15 +519,24 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
   });
 
   it('allows same-branch edit by Branch A user and replays idempotently without duplicating mutations', async () => {
-    const initial = await runSale('F27-SAME-INIT', false, false);
-    expect(initial.success, initial.error?.message || String(initial.error)).toBe(true);
     const saleId = 'SALE-RETSYNC-F27-SAME-INIT';
+    const initialDraft = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      {
+        ...createInput('F27-SAME-INIT', false, false, undefined, 1),
+        id: saleId,
+        invoiceStatus: 'DRAFT',
+      } as any,
+      createContext('F27-SAME-DRAFT'),
+    );
+    expect(initialDraft.success, initialDraft.error?.message || String(initialDraft.error)).toBe(true);
 
     const editCtx = createContext('F27-SAME-EDIT');
     const editInput = {
       ...createInput('F27-SAME-INIT', false, false, undefined, 1),
       id: saleId,
       isEdit: true,
+      invoiceStatus: 'POSTED',
       notes: 'Same-branch authorized edit',
     };
 
@@ -593,15 +603,15 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
     const journalsBefore = (await db.journalEntries.toArray()).length;
     const outboxBefore = (await db.outbox.toArray()).length;
 
-    setActiveSession(TENANT_B_ID, BRANCH_ID);
-    await db.branches.put({ id: BRANCH_ID, code: BRANCH_ID, tenantId: TENANT_B_ID, name: 'Tenant B Branch', isActive: true } as any);
-    await db.customers.put({ id: CUSTOMER_B_ID, Supplier_Name: 'Tenant B Customer', balance: 0, tenantId: TENANT_B_ID, branchId: BRANCH_ID } as any);
-    await db.products.put({ id: '44444444-4444-4444-8444-444444444444', tenantId: TENANT_B_ID, branchId: BRANCH_ID, name: 'Tenant B Product', price: 100, CostPrice: 25, stock: 10, is_active: true } as any);
+    setActiveSession(TENANT_B_ID, BRANCH_TENANT_B_ID);
+    await db.branches.put({ id: BRANCH_TENANT_B_ID, code: BRANCH_TENANT_B_ID, tenantId: TENANT_B_ID, name: 'Tenant B Branch', isActive: true } as any);
+    await db.customers.put({ id: CUSTOMER_B_ID, Supplier_Name: 'Tenant B Customer', balance: 0, tenantId: TENANT_B_ID, branchId: BRANCH_TENANT_B_ID } as any);
+    await db.products.put({ id: '44444444-4444-4444-8444-444444444444', tenantId: TENANT_B_ID, branchId: BRANCH_TENANT_B_ID, name: 'Tenant B Product', price: 100, CostPrice: 25, stock: 10, is_active: true } as any);
 
     const otherTenantCtx = {
       ...createContext('F27-CROSS-TEN-ATTACK'),
       tenantId: TENANT_B_ID,
-      branchId: BRANCH_ID,
+      branchId: BRANCH_TENANT_B_ID,
     };
     const otherTenantInput = {
       ...createInput('F27-CROSS-TEN', false, false, undefined, 1),

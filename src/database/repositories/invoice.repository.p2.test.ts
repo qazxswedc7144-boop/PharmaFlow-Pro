@@ -228,7 +228,12 @@ describe('InvoiceRepository cross-branch and cross-tenant archive isolation (F-2
   });
 
   afterEach(async () => {
-    for (const [tId, bId] of [[tenantA, branchA], [tenantA, branchB], [tenantB, branchA]]) {
+    const cleanupScopes: Array<[string, string]> = [
+      [tenantA, branchA],
+      [tenantA, branchB],
+      [tenantB, branchA]
+    ];
+    for (const [tId, bId] of cleanupScopes) {
       setSession(tId, bId);
       for (const id of f26Ids) {
         await db.invoices.delete(id).catch(() => undefined);
