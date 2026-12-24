@@ -19,6 +19,7 @@ describe('active branch registration', () => {
 
   beforeEach(async () => {
     TokenProvider.setSession({
+      id: 'user-a',
       tenantId: expected.tenantId,
       branchId: expected.branchId
     } as any, 'access-token', 'refresh-token');
@@ -170,7 +171,72 @@ describe('active branch registration', () => {
       verifiedUserIds: ['user-a']
     } as any);
 
-    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/OFFLINE_MEMBERSHIP_UNVERIFIABLE/);
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+    const cachedBefore = await db.branches.get('branch-a');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_REQUIRED/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toEqual(cachedBefore);
+  });
+
+  it('rejects a missing session user ID online before requesting branch context and without local writes', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(TokenProvider, 'getCurrentSession').mockReturnValue({
+      user: null,
+      token: 'access-token',
+      refreshToken: 'refresh-token',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      isAuthenticated: true,
+      isOfflineSession: false
+    } as any);
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_REQUIRED/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toBeUndefined();
+  });
+
+  it('rejects a missing auth-store user ID online before any network request', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(TokenProvider, 'getCurrentSession').mockReturnValue({
+      user: { id: 'user-a' },
+      token: 'access-token',
+      refreshToken: 'refresh-token',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      isAuthenticated: true,
+      isOfflineSession: false
+    } as any);
+    useAuthStore.setState({ user: null } as any);
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_MISMATCH/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toBeUndefined();
+  });
+
+  it('rejects a session/auth-store user mismatch online before any network request', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(TokenProvider, 'getCurrentSession').mockReturnValue({
+      user: { id: 'user-a' },
+      token: 'access-token',
+      refreshToken: 'refresh-token',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      isAuthenticated: true,
+      isOfflineSession: false
+    } as any);
+    useAuthStore.setState({ user: { id: 'user-b' } as any } as any);
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_MISMATCH/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toBeUndefined();
   });
 
   it('accepts offline execution only when cached membership verifies the authenticated user', async () => {
