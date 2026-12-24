@@ -179,9 +179,21 @@ export class BranchService {
       const cached = await db.branches.toArray();
       const branches = response.data.map((remote: any) => {
         const local = cached.find(item => item.id === remote.id);
+        // Membership proofs are local trust metadata owned exclusively by activeBranchRegistry.
+        const {
+          verifiedUserIds: _remoteVerifiedUserIds,
+          verifiedForUserId: _remoteVerifiedForUserId,
+          ...trustedRemote
+        } = remote;
         return {
           ...local,
-          ...remote,
+          ...trustedRemote,
+          ...(Array.isArray((local as any)?.verifiedUserIds)
+            ? { verifiedUserIds: (local as any).verifiedUserIds }
+            : {}),
+          ...((local as any)?.verifiedForUserId
+            ? { verifiedForUserId: (local as any).verifiedForUserId }
+            : {}),
           address: remote.location || local?.address || "",
           managerName: local?.managerName || "",
           workingHours: local?.workingHours || "08:00 ص - 12:00 م",
@@ -340,6 +352,14 @@ export class BranchService {
       }
     }
 
+    // Preserve only locally verified membership metadata; never accept it from the caller payload.
+    const existingBranch = await db.branches.get(id);
+    if (Array.isArray((existingBranch as any)?.verifiedUserIds)) {
+      (payload as any).verifiedUserIds = (existingBranch as any).verifiedUserIds;
+    }
+    if ((existingBranch as any)?.verifiedForUserId) {
+      (payload as any).verifiedForUserId = (existingBranch as any).verifiedForUserId;
+    }
     await db.branches.put(payload);
 
     await AuditService.log({
