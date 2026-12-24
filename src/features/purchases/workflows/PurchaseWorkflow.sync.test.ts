@@ -15,7 +15,7 @@ vi.mock('@/services/auth/tokenProvider', () => ({
 
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '@/core/db';
+import { db, dbInstance } from '@/core/db';
 import { TransactionBoundary } from '@/core/integrity/transactionBoundary';
 import { DistributedSyncEngine } from '@features/sync/sync.engine';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
@@ -117,7 +117,7 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
       vi.spyOn(FinancialTransactionRepository, 'record').mockResolvedValue(undefined as any);
       vi.spyOn(FinancialTransactionRepository, 'reverseTransactions').mockResolvedValue(undefined as any);
       vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
-      vi.spyOn(db as any, 'generateInternalInvoiceNumber').mockImplementation(async (isReturn: boolean) =>
+      vi.spyOn(dbInstance, 'generateInternalInvoiceNumber').mockImplementation(async (isReturn: boolean, _tenantId: string) =>
         isReturn ? 'RET-1' : 'PUR-1'
       );
 
