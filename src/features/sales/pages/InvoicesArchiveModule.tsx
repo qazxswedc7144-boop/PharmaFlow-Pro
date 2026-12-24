@@ -11,6 +11,8 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { Card, Badge, Modal } from '@/components/shared/SharedUI';
 import AdjustmentForm from '@features/inventory/pages/AdjustmentForm';
 import { authService } from '@features/auth/services/authService';
+import { useAuthStore } from '@/store/authStore';
+import { isArchiveAdmin } from '@/features/sales/utils/archiveAdminAccess';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { transactionOrchestrator } from '@/services/transactions/transactionOrchestrator';
 import { 
@@ -149,7 +151,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const { currency, version, refreshGlobal, addToast } = useUI();
   const { setEditingInvoiceId } = useAppStore();
   const user = authService.getCurrentUser();
-  const isAdmin = user?.Role === 'Admin';
+  const authStoreUser = useAuthStore(state => state.user);
+  const authStoreRoles = useAuthStore(state => state.roles);
+  const hasPermission = useAuthStore(state => state.hasPermission);
+  const isAdmin = isArchiveAdmin([user, authStoreUser], authStoreRoles, hasPermission);
   
   const [searchTerm, setSearchTerm] = useState(initialSearch || initialId || '');
   const [invoices, setInvoices] = useState<ArchiveInvoice[]>([]);

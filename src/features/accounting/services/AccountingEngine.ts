@@ -411,37 +411,45 @@ export class AccountingEngine {
     const invAcc = await this.getCoreAccount('INVENTORY', tx);
 
     const lines: JournalLine[] = [];
-    const entryId = `JE-${Date.now()}`;
+    const entryId = generateTransactionUuid('JE');
 
     const currencyCode = (purchase as any).currencyCode || CurrencyService.getCurrentCurrencyCode();
-    const { baseAmount } = await CurrencyService.convertToBase(purchase.totalAmount || purchase.finalTotal || 0, currencyCode, purchase.date || new Date().toISOString());
+    const rawTotal = (purchase as any).totalAmount ?? (purchase as any).finalTotal ?? (purchase as any).total ?? 0;
+    const { baseAmount } = await CurrencyService.convertToBase(rawTotal, currencyCode, purchase.date || new Date().toISOString());
 
-    // Debit Cash or Payable, Credit Inventory
+    const tenantId = (purchase as any).tenantId;
+    const branchId = (purchase as any).branchId;
+    const invoiceRef = purchase.invoiceId || (purchase as any).invoiceNumber || purchase.id;
+
+    // Debit Cash or Payable, Credit Inventory.
     if (purchase.status === 'PAID') {
-      lines.push(await this.createLine(entryId, cashAcc, baseAmount, 0));
+      lines.push(await this.createLine(entryId, cashAcc, baseAmount, 0, tenantId, branchId));
     } else {
-      lines.push(await this.createLine(entryId, apAcc, baseAmount, 0));
+      lines.push(await this.createLine(entryId, apAcc, baseAmount, 0, tenantId, branchId));
     }
-    lines.push(await this.createLine(entryId, invAcc, 0, baseAmount));
+    lines.push(await this.createLine(entryId, invAcc, 0, baseAmount, tenantId, branchId));
 
     this.validateEntryBalance(lines);
 
+    const timestamp = new Date().toISOString();
     return {
       id: entryId,
       entry_id: entryId,
-      date: purchase.date || new Date().toISOString(),
-      referenceId: purchase.invoiceId,
-      description: `مرتجع مشتريات فاتورة رقم ${purchase.invoiceId}`,
+      date: purchase.date || timestamp,
+      referenceId: invoiceRef,
+      description: `مرتجع مشتريات فاتورة رقم ${invoiceRef}`,
       TotalAmount: baseAmount,
       status: 'Posted',
       sourceId: purchase.id,
       sourceType: 'PURCHASE_RETURN',
       lines,
-      created_at: new Date().toISOString(),
-      lastModified: new Date().toISOString()
+      tenantId,
+      branchId,
+      created_at: timestamp,
+      lastModified: timestamp,
+      timestamp
     };
   }
-
   static async generateVoucherEntry(params: {
     type: 'RECEIPT' | 'PAYMENT';
     amount: number;

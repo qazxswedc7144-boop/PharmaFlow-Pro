@@ -80,7 +80,8 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
     'journalLines', 'accounts', 'financialTransactions', 'auditLogs',
     'idempotencyKeys', 'projectionEvents', 'projectionCheckpoints',
     'accountingPeriods', 'purchases', 'settings', 'systemSettings', 'branches',
-    'idempotency_records', 'syncQueue', 'outbox'
+    'idempotency_records', 'syncQueue', 'outbox',
+    'cashFlow', 'users', 'cashboxes'
   ];
 
   public async validateInput(input: PurchaseWorkflowInput): Promise<void> {
@@ -489,6 +490,98 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
         // Reverse Financial Transactions
         await FinancialTransactionRepository.reverseTransactions(input.id, tx, ctx.idempotencyKey, ctx.tenantId, ctx.branchId);
 
+        // Reverse the prior cash movement in this same Dexie transaction.
+        // Keep original rows as an audit trail and neutralize their net effect.
+        const oldPaymentValues = [
+          (existing as any).paymentStatus,
+          (existing as any).payment_status,
+          (existing as any).financialStatus,
+          (existing as any).financial_status,
+          (existing as any).status
+        ].map(value => String(value ?? '').trim().toUpperCase());
+        const oldWasCash = (existing as any).isCash === true ||
+          oldPaymentValues.some(value => ['CASH', 'PAID', 'SETTLED', 'نقد', 'نقدي', 'مدفوع', 'مدفوعة'].includes(value));
+
+        if (oldWasCash) {
+          const cashFlowTable = tx?.table?.('cashFlow');
+          const usersTable = tx?.table?.('users');
+          const cashboxesTable = tx?.table?.('cashboxes');
+          if (!cashFlowTable || !usersTable || !cashboxesTable) throw new Error('PURCHASE_CASHFLOW_TRANSACTION_REQUIRED');
+
+          const actorId = typeof ctx.userId === 'string' ? ctx.userId.trim() : '';
+          if (!actorId) throw new Error('PURCHASE_CASHFLOW_ACTOR_REQUIRED');
+          const userRecord = await usersTable.get(actorId);
+          if (userRecord && (userRecord.tenantId !== ctx.tenantId || userRecord.branchId !== ctx.branchId)) {
+            throw new Error('PURCHASE_CASHFLOW_ACTOR_SCOPE_MISMATCH');
+          }
+
+          const rows = typeof cashFlowTable.toArray === 'function' ? await cashFlowTable.toArray() : [];
+          const referenceRows = rows.filter((row: any) => row.referenceId === input.id || row.invoiceId === input.id);
+          for (const row of referenceRows) {
+            if (row.tenantId !== ctx.tenantId || row.branchId !== ctx.branchId) {
+              throw new Error('PURCHASE_CASHFLOW_REFERENCE_SCOPE_MISMATCH');
+            }
+          }
+
+          const reversalPrefix = `CF-PURCHASE-REV-${input.id}-${ctx.idempotencyKey}-`;
+          const editMovementId = `CF-PURCHASE-EDIT-${input.id}-${ctx.idempotencyKey}`;
+          const alreadyApplied = referenceRows.some((row: any) =>
+            row.id === editMovementId || String(row.id || '').startsWith(reversalPrefix)
+          );
+
+          if (!alreadyApplied && referenceRows.length > 0) {
+            const netByCashbox = new Map<string, { cashboxId?: string; amount: number }>();
+            for (const row of referenceRows) {
+              const amount = Number(row.amount);
+              if (!Number.isFinite(amount) || amount < 0) throw new Error('PURCHASE_CASHFLOW_PREVIOUS_AMOUNT_INVALID');
+              if (row.cashboxId) {
+                const cashbox = await cashboxesTable.get(row.cashboxId);
+                if (!cashbox || cashbox.tenantId !== ctx.tenantId || cashbox.branchId !== ctx.branchId) {
+                  throw new Error('PURCHASE_CASHFLOW_PREVIOUS_CASHBOX_SCOPE_MISMATCH');
+                }
+              }
+              const key = row.cashboxId || '__NO_CASHBOX__';
+              const group = netByCashbox.get(key) || { cashboxId: row.cashboxId, amount: 0 };
+              if (row.type === 'دخل') group.amount += amount;
+              else if (row.type === 'خرج') group.amount -= amount;
+              else throw new Error('PURCHASE_CASHFLOW_PREVIOUS_TYPE_INVALID');
+              netByCashbox.set(key, group);
+            }
+
+            for (const [cashboxKey, group] of netByCashbox.entries()) {
+              if (Math.abs(group.amount) < 0.0000001) continue;
+              const reversalId = `${reversalPrefix}${encodeURIComponent(cashboxKey)}`;
+              const reversalRow = {
+                id: reversalId, transaction_id: reversalId,
+                referenceId: input.id, invoiceId: input.id,
+                date: ctx.startedAt || effectiveDate,
+                type: group.amount > 0 ? 'خرج' : 'دخل',
+                category: 'عكس حركة مشتريات',
+                name: `عكس حركة فاتورة مشتريات #${input.id}`,
+                amount: Math.abs(group.amount),
+                notes: `عكس حركة الصندوق السابقة عند تعديل فاتورة المشتريات #${input.id}`,
+                tenantId: ctx.tenantId, branchId: ctx.branchId, userId: actorId,
+                idempotencyKey: ctx.idempotencyKey,
+                ...(group.cashboxId ? { cashboxId: group.cashboxId } : {})
+              };
+              const existingReversal = await cashFlowTable.get(reversalId);
+              if (existingReversal) {
+                if (
+                  Number(existingReversal.amount) !== reversalRow.amount ||
+                  existingReversal.type !== reversalRow.type ||
+                  existingReversal.referenceId !== input.id ||
+                  existingReversal.tenantId !== ctx.tenantId ||
+                  existingReversal.branchId !== ctx.branchId ||
+                  existingReversal.userId !== actorId ||
+                  (existingReversal.cashboxId || undefined) !== group.cashboxId
+                ) throw new Error('PURCHASE_CASHFLOW_REVERSAL_IDEMPOTENCY_CONFLICT');
+              } else {
+                await cashFlowTable.put(reversalRow);
+              }
+            }
+          }
+        }
+
         // Reverse Accounting Effect
         await accountingEngine.postInvoice(
   {
@@ -724,7 +817,8 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
 
       // 4. Financial & Accounting Ledger Execution
       const suppId = input.supplierId;
-      const verifiedTotal = (savedDoc as any).totalAmount || (savedDoc as any).finalTotal || input.total;
+      const verifiedTotal = Number((savedDoc as any).totalAmount ?? (savedDoc as any).finalTotal ?? input.total);
+      if (!Number.isFinite(verifiedTotal) || verifiedTotal < 0) throw new Error('PURCHASE_VERIFIED_TOTAL_INVALID');
 
       if (suppId && suppId !== 'مورد نقدي' && !input.isCash) {
         const balanceDelta = isReturn
@@ -771,21 +865,95 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
         throw new Error('SIMULATED_FT_FAILURE');
       }
 
-      await accountingEngine.postInvoice(
-        {
-          ...input,
-          type: 'PURCHASE',
-          // AccountingEngine selects Cash vs Payables from Purchase.status.
-          // Keep this accounting-only status separate from document posting status.
-          status: input.isCash ? 'PAID' : 'PENDING',
-          id: refId,
-          transactionUuid: ctx.idempotencyKey,
-          tenantId: ctx.tenantId,
-          branchId: ctx.branchId
-        },
-        costResult,
-        tx
-      );
+      const accountingInvoice = {
+        ...input,
+        type: 'PURCHASE',
+        // Use the persisted financial breakdown consistently in the journal.
+        total: verifiedTotal,
+        totalAmount: verifiedTotal,
+        finalTotal: verifiedTotal,
+        subtotal: Number((savedDoc as any).subtotal ?? (savedDoc as any).subTotal ?? input.total),
+        discount: Number((savedDoc as any).discount ?? (savedDoc as any).discountTotal ?? 0),
+        discountPercent: Number((savedDoc as any).discountPercent ?? input.discountPercent ?? 0),
+        tax: Number((savedDoc as any).tax ?? (savedDoc as any).taxTotal ?? input.tax ?? 0),
+        otherFees: Number((savedDoc as any).otherFees ?? input.otherFees ?? 0),
+        status: input.isCash ? 'PAID' : 'PENDING',
+        id: refId,
+        invoiceId: (savedDoc as any)?.invoiceNumber || (savedDoc as any)?.invoiceId || userFacingInvoiceNumber || refId,
+        invoiceNumber: userFacingInvoiceNumber,
+        transactionUuid: ctx.idempotencyKey,
+        tenantId: ctx.tenantId,
+        branchId: ctx.branchId
+      };
+      await accountingEngine.postInvoice(accountingInvoice as any, costResult, tx);
+
+      if (finalStatus === 'POSTED' && input.isCash === true && verifiedTotal > 0) {
+        const cashFlowTable = tx?.table?.('cashFlow');
+        const usersTable = tx?.table?.('users');
+        const cashboxesTable = tx?.table?.('cashboxes');
+        if (!cashFlowTable || !usersTable || !cashboxesTable) throw new Error('PURCHASE_CASHFLOW_TRANSACTION_REQUIRED');
+
+        const actorId = typeof ctx.userId === 'string' ? ctx.userId.trim() : '';
+        if (!actorId) throw new Error('PURCHASE_CASHFLOW_ACTOR_REQUIRED');
+        const userRecord = await usersTable.get(actorId);
+        if (userRecord && (userRecord.tenantId !== ctx.tenantId || userRecord.branchId !== ctx.branchId)) {
+          throw new Error('PURCHASE_CASHFLOW_ACTOR_SCOPE_MISMATCH');
+        }
+
+        const assignedCashboxId = typeof userRecord?.cashboxId === 'string' ? userRecord.cashboxId.trim() : '';
+        let cashboxId: string | undefined;
+        if (assignedCashboxId) {
+          const cashbox = await cashboxesTable.get(assignedCashboxId);
+          if (!cashbox || cashbox.tenantId !== ctx.tenantId || cashbox.branchId !== ctx.branchId) {
+            throw new Error('PURCHASE_CASHFLOW_CASHBOX_SCOPE_MISMATCH');
+          }
+          cashboxId = assignedCashboxId;
+        }
+
+        const movementId = input.isEdit
+          ? `CF-PURCHASE-EDIT-${refId}-${ctx.idempotencyKey}`
+          : `CF-PURCHASE-${refId}`;
+        const movementType = isReturn ? 'دخل' : 'خرج';
+        const movement = {
+          id: movementId, transaction_id: movementId,
+          referenceId: refId, invoiceId: refId, date: effectiveDate,
+          type: movementType,
+          category: isReturn ? 'مرتجع مشتريات نقدي' : 'مشتريات نقدية',
+          name: isReturn ? `مرتجع مشتريات #${refId}` : `فاتورة مشتريات #${refId}`,
+          amount: verifiedTotal,
+          notes: input.notes || (isReturn ? `مرتجع مشتريات نقدي #${refId}` : `مشتريات نقدية #${refId}`),
+          tenantId: ctx.tenantId, branchId: ctx.branchId, userId: actorId,
+          idempotencyKey: ctx.idempotencyKey,
+          ...(cashboxId ? { cashboxId } : {})
+        };
+        const existingMovement = await cashFlowTable.get(movementId);
+        if (existingMovement) {
+          if (
+            existingMovement.id !== movement.id ||
+            existingMovement.transaction_id !== movement.transaction_id ||
+            (existingMovement.referenceId ?? existingMovement.invoiceId) !== refId ||
+            Number(existingMovement.amount) !== verifiedTotal ||
+            existingMovement.type !== movementType ||
+            existingMovement.tenantId !== ctx.tenantId ||
+            existingMovement.branchId !== ctx.branchId ||
+            existingMovement.userId !== actorId ||
+            (existingMovement.cashboxId || undefined) !== cashboxId ||
+            (existingMovement.idempotencyKey || ctx.idempotencyKey) !== ctx.idempotencyKey
+          ) throw new Error('PURCHASE_CASHFLOW_IDEMPOTENCY_CONFLICT');
+        } else {
+          if (!input.isEdit) {
+            const rows = typeof cashFlowTable.toArray === 'function' ? await cashFlowTable.toArray() : [];
+            if (rows.some((row: any) => row.referenceId === refId || row.invoiceId === refId)) {
+              throw new Error('PURCHASE_CASHFLOW_REFERENCE_CONFLICT');
+            }
+          }
+          await cashFlowTable.put(movement);
+        }
+      }
+
+      if ((globalThis as any).__FAIL_AT_STAGE__ === 'AFTER_CASHFLOW') {
+        throw new Error('SIMULATED_CASHFLOW_FAILURE');
+      }
 
       if ((globalThis as any).__FAIL_AT_STAGE__ === 'AFTER_JOURNAL') {
         throw new Error('SIMULATED_JOURNAL_FAILURE');
