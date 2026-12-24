@@ -204,23 +204,22 @@ export class ValidationService {
    * - Returns FALSE if duplicate exists (block the insert).
    * - Fails CLOSED (throws error) if DB query throws or table is unavailable,
    *   to guarantee transaction integrity and avoid silent duplicate inserts.
-   * - Allows duplicate IDs for RETURN types (they reference originals).
+   * - Enforces unique IDs for all invoice types including RETURN (returns reference originals via originalSaleId).
    * ============================================================
    */
   static async validateInvoiceIdUniqueness(
     id: string,
-    type: string,
+    _type: string,
     dbArg?: any
   ): Promise<boolean> {
     if (!id || typeof id !== 'string' || id.trim() === '') {
       return false;
     }
 
-    // Allow RETURN types to reuse IDs (they reference original invoices)
-    if (type && String(type).toUpperCase().includes('RETURN')) {
-      return true;
-    }
-
+    // Security (F-27): Return invoices must use their own unique primary ID
+    // (referencing the original invoice via originalSaleId/originalInvoiceId).
+    // Never bypass uniqueness checks for RETURN types, as doing so would allow
+    // put() to overwrite an existing invoice across branches or tenants.
     try {
       const database = dbArg || db;
 
@@ -229,10 +228,14 @@ export class ValidationService {
         throw new Error('DATABASE_CHECK_FAILED: جدول الفواتير غير متاح للتحقق من الفرادة.');
       }
 
-      // Check primary key 'id'
+      // Check primary key 'id' in both unified invoices and legacy sales tables
       if (typeof database.invoices.get === 'function') {
         const existing = await database.invoices.get(id);
         if (existing) return false;
+      }
+      if (database.sales && typeof database.sales.get === 'function') {
+        const existingSale = await database.sales.get(id);
+        if (existingSale) return false;
       }
 
       // Check indexed queries if where() is supported

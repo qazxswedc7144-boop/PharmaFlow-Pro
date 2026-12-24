@@ -6,6 +6,8 @@ import { useAuthStore } from '@/store/authStore';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { ensureActiveBranchRegistered, validateActiveBranchRecord } from './activeBranchRegistry';
 import { BranchService } from './BranchService';
+import { AuditService } from '@/services/system/AuditService';
+import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -17,6 +19,7 @@ describe('active branch registration', () => {
 
   beforeEach(async () => {
     TokenProvider.setSession({
+      id: 'user-a',
       tenantId: expected.tenantId,
       branchId: expected.branchId
     } as any, 'access-token', 'refresh-token');
@@ -139,19 +142,132 @@ describe('active branch registration', () => {
     expect(unifiedTransport.get).toHaveBeenCalledWith('/api/auth/branch-context');
   });
 
-  it('uses a tenant-bound active cached branch only when the browser is offline', async () => {
-    await db.branches.put({
+  it('rejects an active cached branch offline when no verified membership metadata exists and performs no writes', async () => {
+    const cached = {
       id: 'branch-a',
       tenantId: 'tenant-a',
       isActive: true
+    };
+    await db.branches.put(cached as any);
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+    vi.stubGlobal('navigator', { onLine: false });
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/OFFLINE_MEMBERSHIP_UNVERIFIABLE/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toEqual(cached);
+  });
+
+  it('rejects offline execution when the authenticated session has no user ID', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    TokenProvider.setSession({
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+    await db.branches.put({
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedUserIds: ['user-a']
+    } as any);
+
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+    const cachedBefore = await db.branches.get('branch-a');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_REQUIRED/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toEqual(cachedBefore);
+  });
+
+  it('rejects a missing session user ID online before requesting branch context and without local writes', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(TokenProvider, 'getCurrentSession').mockReturnValue({
+      user: null,
+      token: 'access-token',
+      refreshToken: 'refresh-token',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      isAuthenticated: true,
+      isOfflineSession: false
     } as any);
     const getSpy = vi.spyOn(unifiedTransport, 'get');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_REQUIRED/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toBeUndefined();
+  });
+
+  it('rejects a missing auth-store user ID online before any network request', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(TokenProvider, 'getCurrentSession').mockReturnValue({
+      user: { id: 'user-a' },
+      token: 'access-token',
+      refreshToken: 'refresh-token',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      isAuthenticated: true,
+      isOfflineSession: false
+    } as any);
+    useAuthStore.setState({ user: null } as any);
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_MISMATCH/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toBeUndefined();
+  });
+
+  it('rejects a session/auth-store user mismatch online before any network request', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(TokenProvider, 'getCurrentSession').mockReturnValue({
+      user: { id: 'user-a' },
+      token: 'access-token',
+      refreshToken: 'refresh-token',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      isAuthenticated: true,
+      isOfflineSession: false
+    } as any);
+    useAuthStore.setState({ user: { id: 'user-b' } as any } as any);
+    const getSpy = vi.spyOn(unifiedTransport, 'get');
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/SESSION_USER_MISMATCH/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toBeUndefined();
+  });
+
+  it('accepts offline execution only when cached membership verifies the authenticated user', async () => {
+    TokenProvider.setSession({ id: 'user-a', tenantId: 'tenant-a', branchId: 'branch-a' } as any, 'access-token', 'refresh-token');
+    const cached = {
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedUserIds: ['user-a']
+    };
+    await db.branches.put(cached as any);
     vi.stubGlobal('navigator', { onLine: false });
 
     const branch = await ensureActiveBranchRegistered(expected);
 
     expect(branch).toMatchObject({ id: 'branch-a', tenantId: 'tenant-a' });
-    expect(getSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects a verifiedForUserId that belongs to another user without modifying the cached branch', async () => {
+    TokenProvider.setSession({ id: 'user-a', tenantId: 'tenant-a', branchId: 'branch-a' } as any, 'access-token', 'refresh-token');
+    const cached = {
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedForUserId: 'other-user'
+    };
+    await db.branches.put(cached as any);
+    vi.stubGlobal('navigator', { onLine: false });
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+    expect(await db.branches.get('branch-a')).toEqual(cached);
   });
 });
 
@@ -186,6 +302,71 @@ describe('branch report data integrity', () => {
     }
   });
 
+  it('getBranches ignores remote verified membership metadata and preserves locally verified membership', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    await db.branches.put({
+      id: 'branch-a', tenantId: 'tenant-a', isActive: true,
+      verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    } as any);
+    vi.spyOn(unifiedTransport, 'get').mockResolvedValue({
+      success: true,
+      data: [{
+        id: 'branch-a', tenantId: 'tenant-a', isActive: true, name: 'Branch A',
+        verifiedUserIds: ['attacker'], verifiedForUserId: 'attacker'
+      }]
+    } as any);
+
+    const branches = await BranchService.getBranches();
+    expect(branches[0]).toMatchObject({
+      name: 'Branch A', verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    });
+    expect(await db.branches.get('branch-a')).toMatchObject({
+      verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    });
+  });
+
+  it('saveBranch ignores injected membership metadata and preserves registry-verified local membership', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    await db.branches.put({
+      id: 'branch-a', tenantId: 'tenant-a', isActive: true,
+      verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    } as any);
+    vi.spyOn(unifiedTransport, 'put').mockResolvedValue({ success: true, data: { id: 'branch-a' } } as any);
+    vi.spyOn(AuditService, 'log').mockResolvedValue(undefined as any);
+    vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
+
+    await BranchService.saveBranch({
+      id: 'branch-a', code: 'BR-A', name: 'Branch A', isActive: true,
+      verifiedUserIds: ['attacker'], verifiedForUserId: 'attacker'
+    } as any);
+
+    expect(await db.branches.get('branch-a')).toMatchObject({
+      name: 'Branch A', verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    });
+  });
+
+  it('drops injected membership metadata when saving a new branch without locally verified membership', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(unifiedTransport, 'post').mockResolvedValue({
+      success: true,
+      data: { id: 'branch-new' }
+    } as any);
+    vi.spyOn(AuditService, 'log').mockResolvedValue(undefined as any);
+    vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
+
+    await BranchService.saveBranch({
+      code: 'BR-NEW',
+      name: 'New Branch',
+      isActive: true,
+      verifiedUserIds: ['attacker'],
+      verifiedForUserId: 'attacker'
+    } as any);
+
+    const saved = await db.branches.get('branch-new');
+    expect(saved?.verifiedUserIds).toBeUndefined();
+    expect(saved?.verifiedForUserId).toBeUndefined();
+  });
+
   it('does not report a hardcoded 22% profit margin without FIFO COGS', async () => {
     await db.invoices.put({
       id: 'sale-report-test',
@@ -212,5 +393,71 @@ describe('branch report data integrity', () => {
 
     expect(predictions.demandForecasts).toEqual([]);
     expect(randomSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('active branch offline session and membership enforcement (Phase 2)', () => {
+  beforeEach(async () => {
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+    useAuthStore.getState().setActiveBranches(['branch-a'], true);
+    await db.branches.clear();
+    vi.restoreAllMocks();
+    vi.stubGlobal('navigator', { onLine: false });
+  });
+
+  afterEach(() => {
+    TokenProvider.clearSession();
+  });
+
+  it('rejects offline spoofed branchId even when that branch exists and is active in local Dexie for the same tenant', async () => {
+    await db.branches.bulkPut([
+      { id: 'branch-a', tenantId: 'tenant-a', isActive: true, verifiedUserIds: ['user-a'] },
+      { id: 'branch-b', tenantId: 'tenant-a', isActive: true, verifiedUserIds: ['user-b'] }
+    ] as any);
+
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'branch-b' })
+    ).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+  });
+
+  it('rejects offline branch when authStore activeBranchIds does not include it', async () => {
+    await db.branches.put({ id: 'branch-a', tenantId: 'tenant-a', isActive: true } as any);
+    useAuthStore.getState().setActiveBranches(['branch-other'], true);
+
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'branch-a' })
+    ).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+  });
+
+  it('rejects offline cached branch whose verifiedUserIds belongs to a different user', async () => {
+    await db.branches.put({
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedUserIds: ['other-user']
+    } as any);
+
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'branch-a' })
+    ).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+  });
+
+  it('rejects wildcard, blank, and forbidden default branch/tenant IDs', async () => {
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'BR-MAIN' })
+    ).rejects.toThrow(/TRUSTED_BRANCH_CONTEXT_REQUIRED/);
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: '*' })
+    ).rejects.toThrow(/TRUSTED_BRANCH_CONTEXT_REQUIRED/);
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: '   ' })
+    ).rejects.toThrow(/TRUSTED_BRANCH_CONTEXT_REQUIRED/);
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'TEN-DEV-001', branchId: 'branch-a' })
+    ).rejects.toThrow(/TRUSTED_TENANT_CONTEXT_REQUIRED/);
   });
 });

@@ -64,6 +64,70 @@ export interface ArchiveInvoice {
   [key: string]: unknown;
 }
 
+export interface ScopedArchiveLoaderCallbacks {
+  onStart: () => void;
+  onSuccess: (payload: { invoices: ArchiveInvoice[]; suppliers: any[]; customers: any[] }) => void;
+  onError: (message: string) => void;
+}
+
+export interface ScopedArchiveLoaderDeps {
+  getInvoicesArchive: () => Promise<any[]>;
+  getSuppliers: () => Promise<any[]>;
+  getCustomers: () => Promise<any[]>;
+}
+
+/**
+ * Race-safe archive loader that clears previous branch data immediately on scope
+ * change, drops stale out-of-order responses via a monotonically increasing
+ * request generation counter, and fails closed with an explicit error message.
+ */
+export function createScopedArchiveLoader(
+  deps: ScopedArchiveLoaderDeps,
+  callbacks: ScopedArchiveLoaderCallbacks
+) {
+  let latestRequestId = 0;
+
+  return {
+    load: async (scope: { tenantId?: string | null; branchId?: string | null }) => {
+      const requestId = ++latestRequestId;
+      callbacks.onStart();
+
+      const tenantId = typeof scope.tenantId === 'string' ? scope.tenantId.trim() : '';
+      const branchId = typeof scope.branchId === 'string' ? scope.branchId.trim() : '';
+      if (!tenantId || !branchId) {
+        if (requestId === latestRequestId) {
+          callbacks.onError('FAIL_CLOSED: تعذر تحميل الأرشيف لعدم توفر سياق مؤسسة وفرع موثوق.');
+        }
+        return;
+      }
+
+      try {
+        const [data, suppliers, customers] = await Promise.all([
+          deps.getInvoicesArchive(),
+          deps.getSuppliers().catch(() => []),
+          deps.getCustomers().catch(() => [])
+        ]);
+
+        if (requestId !== latestRequestId) return;
+        callbacks.onSuccess({
+          invoices: data as unknown as ArchiveInvoice[],
+          suppliers,
+          customers
+        });
+      } catch (err: unknown) {
+        if (requestId !== latestRequestId) return;
+        const message = err instanceof Error && err.message
+          ? err.message
+          : 'FAIL_CLOSED: تعذر تحميل أرشيف الفواتير لعدم توفر سياق فرع موثوق.';
+        callbacks.onError(message);
+      }
+    },
+    cancelPending: () => {
+      latestRequestId += 1;
+    }
+  };
+}
+
 export const isArchiveReturnInvoice = (inv: ArchiveInvoice): boolean => {
   const type = String(inv.type || '').toUpperCase();
   return inv.isReturn === true
@@ -153,11 +217,15 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const user = authService.getCurrentUser();
   const authStoreUser = useAuthStore(state => state.user);
   const authStoreRoles = useAuthStore(state => state.roles);
+  const activeTenantId = useAuthStore(state => state.tenantId);
+  const activeBranchId = useAuthStore(state => state.branchId);
   const hasPermission = useAuthStore(state => state.hasPermission);
   const isAdmin = isArchiveAdmin([user, authStoreUser], authStoreRoles, hasPermission);
   
   const [searchTerm, setSearchTerm] = useState(initialSearch || initialId || '');
   const [invoices, setInvoices] = useState<ArchiveInvoice[]>([]);
+  const [archiveLoadError, setArchiveLoadError] = useState<string | null>(null);
+  const archiveLoaderRef = useRef<ReturnType<typeof createScopedArchiveLoader> | null>(null);
   const [archiveSuppliers, setArchiveSuppliers] = useState<any[]>([]);
   const [archiveCustomers, setArchiveCustomers] = useState<any[]>([]);
   const [finalTotals, setFinalTotals] = useState<Record<string, number>>({});
@@ -360,18 +428,41 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   }, [searchTerm, filterType, quickFilter, paymentFilter, sortBy, appliedDateFilter]);
 
   useEffect(() => {
-    const loadArchive = async () => {
-      const [data, suppliers, customers] = await Promise.all([
-        InvoiceRepository.getInvoicesArchive(),
-        db.suppliers.toArray().catch(() => []),
-        db.customers.toArray().catch(() => [])
-      ]);
-      setInvoices(data as unknown as ArchiveInvoice[]);
-      setArchiveSuppliers(suppliers as any[]);
-      setArchiveCustomers(customers as any[]);
+    if (!archiveLoaderRef.current) {
+      archiveLoaderRef.current = createScopedArchiveLoader(
+        {
+          getInvoicesArchive: () => InvoiceRepository.getInvoicesArchive(),
+          getSuppliers: () => db.suppliers.toArray(),
+          getCustomers: () => db.customers.toArray()
+        },
+        {
+          onStart: () => {
+            setInvoices([]);
+            setArchiveLoadError(null);
+          },
+          onSuccess: ({ invoices: nextInvoices, suppliers, customers }) => {
+            setArchiveLoadError(null);
+            setInvoices(nextInvoices);
+            setArchiveSuppliers(suppliers);
+            setArchiveCustomers(customers);
+          },
+          onError: (message) => {
+            setInvoices([]);
+            setArchiveLoadError(message);
+          }
+        }
+      );
+    }
+
+    void archiveLoaderRef.current.load({
+      tenantId: activeTenantId,
+      branchId: activeBranchId
+    });
+
+    return () => {
+      archiveLoaderRef.current?.cancelPending();
     };
-    void loadArchive();
-  }, [version]);
+  }, [version, activeTenantId, activeBranchId]);
 
   const isReturnInvoice = isArchiveReturnInvoice;
   const getInvoiceTotal = (inv: ArchiveInvoice) => {
@@ -980,7 +1071,12 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
           <div className="w-2/12 text-left">إجراءات</div>
         </div>
 
-        {filteredInvoices.length === 0 ? (
+        {archiveLoadError ? (
+          <div role="alert" className="py-16 px-6 text-center bg-red-50/70 text-red-700 font-black">
+            <p>تعذر تحميل أرشيف الفواتير لعدم توفر سياق فرع موثوق</p>
+            <p className="mt-2 text-[11px] font-bold text-red-600/90">{archiveLoadError}</p>
+          </div>
+        ) : filteredInvoices.length === 0 ? (
           <div className="py-16 px-4 text-center text-slate-500 font-black bg-white">
             <p>{invoices.length === 0 ? 'الأرشيف فارغ حالياً' : 'لا توجد مستندات مطابقة للفلاتر'}</p>
             {hasActiveFilters && <button onClick={resetFilters} className="mt-3 px-4 py-2 rounded-xl bg-slate-100 text-[#1E4D4D] text-[10px]">إعادة تعيين الفلاتر</button>}
@@ -1138,7 +1234,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               <div className="min-w-0 flex-[1.35]">{lockedScope === 'SALE' ? 'العميل' : 'المورد'}</div><div className="min-w-0 flex-1">رقم الفاتورة</div><div className="min-w-0 flex-1 text-center">المبلغ</div><div className="min-w-0 flex-1 text-left">التاريخ</div>
             </div>
 
-            {filteredInvoices.length === 0 ? <div className="px-4 py-12 text-center text-xs font-bold text-slate-400">لا توجد فواتير مطابقة لهذا الأرشيف</div> : (
+            {archiveLoadError ? <div role="alert" className="px-4 py-10 text-center text-xs font-black text-red-700 bg-red-50/70"><p>تعذر تحميل أرشيف الفواتير لعدم توفر سياق فرع موثوق</p><p className="mt-1 text-[10px] font-bold text-red-600/90">{archiveLoadError}</p></div> : filteredInvoices.length === 0 ? <div className="px-4 py-12 text-center text-xs font-bold text-slate-400">لا توجد فواتير مطابقة لهذا الأرشيف</div> : (
               <List direction="rtl" height={Math.min(600, Math.max(300, filteredInvoices.length * 92))} itemCount={filteredInvoices.length} itemSize={92} width="100%" className="custom-scrollbar">
                 {({ index, style }) => {
                   const inv = filteredInvoices[index];

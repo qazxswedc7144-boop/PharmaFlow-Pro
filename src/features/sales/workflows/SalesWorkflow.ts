@@ -3,6 +3,12 @@ import { InvoiceItem, InvoiceStatus, Sale } from '@/types';
 import { ValidationService as validationService } from '@/services/integrity/ValidationService';
 import { UnifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
 import { ensureActiveBranchRegistered } from '@features/branches/services/activeBranchRegistry';
+import {
+  assertContextMatchesTrustedSession,
+  isForbiddenBranchId,
+  isForbiddenTenantId,
+  normalizeScopeId
+} from '@/core/security/trustedScope';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import { FinancialTransactionRepository } from '@/database/repositories/FinancialTransactionRepository';
 import { AccountingEngine as accountingEngine } from '@features/accounting/services/AccountingEngine';
@@ -185,18 +191,113 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
   }
 
   public async validateBusinessRules(input: SalesWorkflowInput, ctx?: WorkflowContext): Promise<void> {
-    if (!ctx || !ctx.tenantId || ctx.tenantId === 'default' || ctx.tenantId === 'default-tenant' || ctx.tenantId === 'TEN-DEV-001' || ctx.tenantId === 'tenant_default') {
-      throw new Error('FAIL_CLOSED: يتطلب تنفيذ فاتورة المبيعات وجود سياق مؤسسة موثوق (Trusted Tenant Context Required).');
+    const normalizedCtxTenantId = normalizeScopeId(ctx?.tenantId);
+    if (!ctx || isForbiddenTenantId(normalizedCtxTenantId)) {
+      throw new Error('FAIL_CLOSED: TRUSTED_TENANT_CONTEXT_REQUIRED: يتطلب تنفيذ فاتورة المبيعات وجود سياق مؤسسة موثوق (Trusted Tenant Context Required).');
     }
+    ctx.tenantId = normalizedCtxTenantId;
 
     // Resolve the authenticated active branch before WorkflowExecutionPipeline opens Dexie.
     const finalStatus = input.invoiceStatus || 'POSTED';
-    if (finalStatus === 'POSTED' || finalStatus === 'LOCKED') {
+    const requiresTrustedBranch = finalStatus === 'POSTED' || finalStatus === 'LOCKED' || input.isEdit === true;
+
+    // Bind ctx.tenantId and ctx.branchId strictly against the authenticated session.
+    const sessionScope = assertContextMatchesTrustedSession(ctx, {
+      requireBranch: requiresTrustedBranch
+    });
+    ctx.tenantId = sessionScope.tenantId;
+    if (requiresTrustedBranch) {
+      ctx.branchId = sessionScope.branchId;
       const trustedBranch = await ensureActiveBranchRegistered({
         tenantId: ctx.tenantId,
         branchId: ctx.branchId
       });
       ctx.branchId = trustedBranch.id;
+    }
+
+    const candidateInvoiceId = normalizeScopeId(input.id);
+    if (input.isEdit && !candidateInvoiceId) {
+      throw new Error('INVOICE_EDIT_ID_REQUIRED: يتطلب تعديل فاتورة المبيعات تحديد معرف الفاتورة الأصلية.');
+    }
+
+    // 0. Cross-Tenant & Cross-Branch Existing Invoice Validation (Fail-Closed)
+    // Runs for explicit edits AND for any supplied input.id (including CREATE / RETURN)
+    // so an attacker cannot overwrite an existing invoice by setting isEdit: false + isReturn: true.
+    if (candidateInvoiceId) {
+      const [existingInvoice, existingSale] = await Promise.all([
+        db.invoices.get(candidateInvoiceId),
+        db.sales && typeof db.sales.get === 'function'
+          ? db.sales.get(candidateInvoiceId)
+          : Promise.resolve(undefined)
+      ]);
+
+      const extractRecordScope = (rec: any) => ({
+        tenantId: normalizeScopeId(rec?.tenantId ?? rec?.tenant_id),
+        branchId: normalizeScopeId(rec?.branchId ?? rec?.branch_id)
+      });
+
+      if (existingInvoice && existingSale) {
+        const invScope = extractRecordScope(existingInvoice);
+        const saleScope = extractRecordScope(existingSale);
+        if (
+          !invScope.tenantId ||
+          !saleScope.tenantId ||
+          invScope.tenantId !== saleScope.tenantId ||
+          !invScope.branchId ||
+          !saleScope.branchId ||
+          invScope.branchId !== saleScope.branchId
+        ) {
+          throw new Error(
+            `INVOICE_SCOPE_UNVERIFIABLE: تعارض بيانات النطاق بين جدولي invoices وsales للفاتورة [${candidateInvoiceId}].`
+          );
+        }
+      }
+
+      const existing = existingInvoice || existingSale;
+      const trustedBranchId = normalizeScopeId(ctx.branchId);
+
+      if (input.isEdit) {
+        if (isForbiddenBranchId(trustedBranchId)) {
+          throw new Error('FAIL_CLOSED: TRUSTED_BRANCH_CONTEXT_REQUIRED: يتطلب تعديل فاتورة المبيعات وجود سياق فرع موثوق.');
+        }
+        if (!existing) {
+          throw new Error(`INVOICE_NOT_FOUND: لم يتم العثور على فاتورة المبيعات الأصلية [${candidateInvoiceId}] للتحقق من نطاقها قبل التعديل.`);
+        }
+
+        const existingType = String((existing as any)?.type || (existing as any)?.Type || '').trim().toUpperCase();
+        if (['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN', 'PURCHASES_RETURN'].includes(existingType)) {
+          throw new Error(`INVOICE_TYPE_MISMATCH: المستند [${candidateInvoiceId}] ليس فاتورة مبيعات.`);
+        }
+
+        const existingScope = extractRecordScope(existing);
+        if (isForbiddenTenantId(existingScope.tenantId)) {
+          throw new Error(`INVOICE_SCOPE_UNVERIFIABLE: فاتورة المبيعات [${candidateInvoiceId}] تفتقد معرف المؤسسة الموثوق.`);
+        }
+        if (existingScope.tenantId !== ctx.tenantId) {
+          throw new Error(`CROSS_TENANT_INVOICE_FORBIDDEN: فاتورة المبيعات [${candidateInvoiceId}] تابعة لمؤسسة أخرى.`);
+        }
+        if (isForbiddenBranchId(existingScope.branchId)) {
+          throw new Error(`INVOICE_SCOPE_UNVERIFIABLE: فاتورة المبيعات [${candidateInvoiceId}] تفتقد معرف الفرع الموثوق للتحقق قبل التعديل.`);
+        }
+        if (existingScope.branchId !== trustedBranchId) {
+          throw new Error(`CROSS_BRANCH_INVOICE_FORBIDDEN: فاتورة المبيعات [${candidateInvoiceId}] تابعة لفرع آخر ولا يمكن تعديلها من هذا الفرع.`);
+        }
+      } else if (existing) {
+        const existingScope = extractRecordScope(existing);
+        if (isForbiddenTenantId(existingScope.tenantId) || isForbiddenBranchId(existingScope.branchId)) {
+          throw new Error(`INVOICE_SCOPE_UNVERIFIABLE: السجل القائم [${candidateInvoiceId}] يفتقد نطاقاً موثوقاً ولا يمكن الكتابة فوقه.`);
+        }
+        if (existingScope.tenantId !== ctx.tenantId) {
+          throw new Error(`CROSS_TENANT_INVOICE_FORBIDDEN: لا يمكن الكتابة فوق فاتورة [${candidateInvoiceId}] تابعة لمؤسسة أخرى.`);
+        }
+        if (trustedBranchId && existingScope.branchId !== trustedBranchId) {
+          throw new Error(`CROSS_BRANCH_INVOICE_FORBIDDEN: لا يمكن الكتابة فوق فاتورة [${candidateInvoiceId}] تابعة لفرع آخر.`);
+        }
+        // Same-tenant, same-branch duplicate ID enforcement is handled by Step 5
+        // (IdempotencyRegistry + ValidationService.validateInvoiceIdUniqueness),
+        // preserving idempotent replays while rejecting non-replay overwrites
+        // (including isEdit: false + isReturn: true) with DUPLICATE_INVOICE_ID.
+      }
     }
 
     // Ensure input has an ID so validation, uniqueness checks, and execution share the exact same ID
@@ -294,14 +395,6 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
       // ValidationService models tax as an additive adjustment. Inclusive tax
       // is already inside the invoice total, so only exclusive tax is supplied.
       input.tax = pricing.taxMode === 'EXCLUSIVE' ? input.taxAmount : 0;
-    }
-
-    // 3. Cross-Tenant Existing Invoice Validation
-    if (input.isEdit && input.id) {
-      const existing = await db.invoices.get(input.id);
-      if (existing && ctx?.tenantId && existing.tenantId && existing.tenantId !== ctx.tenantId) {
-        throw new Error(`CROSS_TENANT_INVOICE_FORBIDDEN: فاتورة المبيعات [${input.id}] تابعة لمؤسسة أخرى.`);
-      }
     }
 
     // 4. Strict Invoice Validation Enforcement

@@ -16,6 +16,17 @@ const { mockDb, mockValidation, mockPolicy, mockAuthStore } = vi.hoisted(() => (
   },
   mockAuthStore: {
     hasPermission: vi.fn(),
+    isAuthenticated: true,
+    token: 'local-pricing-test-token',
+    tenantId: 'TENANT-LOCAL-001',
+    branchId: 'BRANCH-LOCAL-001',
+    activeBranchIds: ['BRANCH-LOCAL-001'],
+    branchContextLoaded: true,
+    user: {
+      id: 'USER-LOCAL-001',
+      tenantId: 'TENANT-LOCAL-001',
+      branchId: 'BRANCH-LOCAL-001',
+    },
   },
 }));
 

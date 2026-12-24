@@ -2,9 +2,50 @@
 import { db, getCurrentUserSession } from '@/core/db';
 import { Sale, Purchase } from '@/types';
 import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
+import {
+  FORBIDDEN_BRANCH_SCOPE_IDS,
+  FORBIDDEN_TENANT_SCOPE_IDS,
+  normalizeScopeId
+} from '@/core/security/trustedScope';
 
 const normalizeInvoiceType = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toUpperCase() : '';
+
+const extractDeclaredInvoiceTypes = (record: any): string[] =>
+  [record?.type, record?.Type, record?.invoiceType, record?.invoice_type]
+    .map(normalizeInvoiceType)
+    .filter(Boolean);
+
+const isPurchaseReturnRecord = (record: any): boolean => {
+  const types = extractDeclaredInvoiceTypes(record);
+  if (types.some(t => ['RETURN_PURCHASE', 'PURCHASE_RETURN', 'PURCHASES_RETURN'].includes(t))) {
+    return true;
+  }
+  const hasPurchaseMarker =
+    types.some(t => t === 'PURCHASE' || t.includes('PURCHASE')) ||
+    Boolean(record?.purchase_id || record?.purchaseId || record?.originalPurchaseId || record?.original_purchase_id);
+  const hasArabicPurchaseReturnMarker = types.some(type =>
+    (type.includes('مشتريات') || type.includes('شراء')) &&
+    (record?.isReturn === true || type.includes('مرتجع'))
+  );
+  return (record?.isReturn === true && hasPurchaseMarker) || hasArabicPurchaseReturnMarker;
+};
+
+export const isSalesReturnRecord = (record: any): boolean => {
+  if (!record || isPurchaseReturnRecord(record)) return false;
+  const types = extractDeclaredInvoiceTypes(record);
+  if (types.some(t => ['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN', 'PURCHASES_RETURN'].includes(t))) {
+    return false;
+  }
+  if (types.some(t => ['RETURN_SALE', 'SALE_RETURN', 'SALES_RETURN'].includes(t))) {
+    return true;
+  }
+  if (record.isReturn === true) {
+    // Only classify isReturn=true as a sales return when not marked as purchase
+    return types.length === 0 || types.some(t => t === 'SALE' || t.includes('SALE') || t.includes('RETURN') || t.includes('مرتجع'));
+  }
+  return false;
+};
 
 const matchesInvoiceType = (
   invoice: any,
@@ -49,9 +90,14 @@ const getInvoiceSequence = (value: unknown, type: 'SALE' | 'PURCHASE'): number |
 
 const getTrustedInvoiceScope = () => {
   const session = getCurrentUserSession();
-  const tenantId = typeof session.tenantId === 'string' ? session.tenantId.trim() : '';
-  const branchId = typeof session.branchId === 'string' ? session.branchId.trim() : '';
-  if (!tenantId || !branchId || tenantId === '*' || branchId === '*') {
+  const tenantId = normalizeScopeId(session.tenantId);
+  const branchId = normalizeScopeId(session.branchId);
+  if (
+    !tenantId ||
+    !branchId ||
+    FORBIDDEN_TENANT_SCOPE_IDS.has(tenantId) ||
+    FORBIDDEN_BRANCH_SCOPE_IDS.has(branchId)
+  ) {
     throw new Error('FAIL_CLOSED: Trusted tenantId and branchId are required for invoice access.');
   }
   return { tenantId, branchId };
@@ -61,21 +107,38 @@ const belongsToCurrentInvoiceScope = (
   record: any,
   scope: { tenantId: string; branchId: string }
 ): boolean => {
-  const recordTenantId = record?.tenantId ?? record?.tenant_id;
-  const recordBranchId = record?.branchId ?? record?.branch_id;
+  const rawTenantId = record?.tenantId ?? record?.tenant_id;
+  const rawBranchId = record?.branchId ?? record?.branch_id;
+  const recordTenantId = typeof rawTenantId === 'string' ? rawTenantId.trim() : '';
+  const recordBranchId = typeof rawBranchId === 'string' ? rawBranchId.trim() : '';
+  if (!recordTenantId || !recordBranchId) return false;
   return recordTenantId === scope.tenantId && recordBranchId === scope.branchId;
 };
 
 
 export const InvoiceRepository = {
   getUnifiedInvoice: async (id: string): Promise<(Sale | Purchase | Record<string, unknown>) | null> => {
-    // Try to find in sales then purchases
+    const scope = getTrustedInvoiceScope();
+    // Try to find in sales then purchases, enforcing strict tenant + branch isolation
     const sale = await db.sales.get(id);
-    if (sale) return { ...sale, finalTotal: sale.finalTotal || 0, paidAmount: sale.paidAmount || 0 };
-    
+    if (sale && belongsToCurrentInvoiceScope(sale, scope)) {
+      return { ...sale, finalTotal: sale.finalTotal || 0, paidAmount: sale.paidAmount || 0 };
+    }
+
     const purchase = await db.purchases.get(id);
-    if (purchase) return { ...purchase, finalTotal: purchase.totalAmount || 0, paidAmount: purchase.paidAmount || 0 };
-    
+    if (purchase && belongsToCurrentInvoiceScope(purchase, scope)) {
+      return { ...purchase, finalTotal: purchase.totalAmount || 0, paidAmount: purchase.paidAmount || 0 };
+    }
+
+    const unified = await db.invoices.get(id);
+    if (unified && belongsToCurrentInvoiceScope(unified, scope)) {
+      return {
+        ...unified,
+        finalTotal: (unified as any).finalTotal ?? (unified as any).totalAmount ?? 0,
+        paidAmount: (unified as any).paidAmount || 0
+      };
+    }
+
     return null;
   },
 
@@ -170,30 +233,37 @@ export const InvoiceRepository = {
   },
 
   getArchiveSales: async (): Promise<Sale[]> => {
-    return await db.sales.where('InvoiceStatus').equals('POSTED').toArray();
+    const scope = getTrustedInvoiceScope();
+    const sales = await db.sales.where('InvoiceStatus').equals('POSTED').toArray();
+    return sales.filter(sale => belongsToCurrentInvoiceScope(sale, scope));
   },
 
   getArchivePurchases: async (): Promise<Purchase[]> => {
-    return await db.purchases.where('invoiceStatus').equals('POSTED').toArray();
+    const scope = getTrustedInvoiceScope();
+    const purchases = await db.purchases.where('invoiceStatus').equals('POSTED').toArray();
+    return purchases.filter(purchase => belongsToCurrentInvoiceScope(purchase, scope));
   },
 
   getSavedInvoices: async (): Promise<Sale[]> => {
-    return await db.sales.where('InvoiceStatus').equals('DRAFT').toArray();
+    const scope = getTrustedInvoiceScope();
+    const drafts = await db.sales.where('InvoiceStatus').equals('DRAFT').toArray();
+    return drafts.filter(sale => belongsToCurrentInvoiceScope(sale, scope));
   },
 
   getRecentInvoices: async (): Promise<Array<(Sale | Purchase) & { entityType: 'SALE' | 'PURCHASE' }>> => {
+    const scope = getTrustedInvoiceScope();
     const ninetyDaysAgo = new Date();
     ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
     
-    const sales = await db.sales
+    const sales = (await db.sales
       .where('Date')
       .above(ninetyDaysAgo.toISOString())
-      .toArray();
+      .toArray()).filter(sale => belongsToCurrentInvoiceScope(sale, scope));
       
-    const purchases = await db.purchases
+    const purchases = (await db.purchases
       .where('date')
       .above(ninetyDaysAgo.toISOString())
-      .toArray();
+      .toArray()).filter(purchase => belongsToCurrentInvoiceScope(purchase, scope));
       
     return [
       ...sales.map(s => ({ ...s, entityType: 'SALE' as const })),
@@ -212,11 +282,34 @@ export const InvoiceRepository = {
   },
 
   getInvoicesArchive: async (): Promise<Array<(Sale | Purchase) & { entityType: 'SALE' | 'PURCHASE' }>> => {
-    const sales = await db.getSales();
-    const purchases = await db.getPurchases({ includeReturns: true });
+    const scope = getTrustedInvoiceScope();
+    const [rawSales, rawSalesReturns, rawPurchases] = await Promise.all([
+      db.getSales(),
+      db.invoices
+        .where('tenantId')
+        .equals(scope.tenantId)
+        .filter((inv: any) => isSalesReturnRecord(inv))
+        .toArray(),
+      db.getPurchases({ includeReturns: true })
+    ]);
+
+    const seenSaleIds = new Set<string>();
+    const scopedSales: any[] = [];
+    for (const sale of [...rawSales, ...rawSalesReturns]) {
+      if (!belongsToCurrentInvoiceScope(sale, scope)) continue;
+      const saleId = String((sale as any)?.id || '');
+      if (saleId && seenSaleIds.has(saleId)) continue;
+      if (saleId) seenSaleIds.add(saleId);
+      scopedSales.push(sale);
+    }
+
+    const scopedPurchases = rawPurchases.filter(purchase =>
+      belongsToCurrentInvoiceScope(purchase, scope)
+    );
+
     return [
-      ...sales.map(s => ({ ...s, entityType: 'SALE' as const })),
-      ...purchases.map(p => ({ ...p, entityType: 'PURCHASE' as const }))
+      ...scopedSales.map(s => ({ ...s, entityType: 'SALE' as const })),
+      ...scopedPurchases.map(p => ({ ...p, entityType: 'PURCHASE' as const }))
     ];
   },
 

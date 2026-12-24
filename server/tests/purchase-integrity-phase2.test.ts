@@ -76,7 +76,9 @@ describe('Purchase Phase 2 Integrity Verification', () => {
       code: branchId,
       name: 'Test Branch',
       tenantId: tenantId,
-      isActive: true
+      isActive: true,
+      verifiedUserIds: [userObj.id],
+      verifiedForUserId: userObj.id
     } as any);
 
     await db.branches.put({
