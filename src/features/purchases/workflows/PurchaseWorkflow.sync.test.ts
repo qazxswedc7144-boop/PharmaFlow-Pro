@@ -106,6 +106,15 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
         branchId: null
       } as any);
 
+      await db.branches.put({
+        id: branchId,
+        code: branchId,
+        name: 'فرع اختبار المرتجع',
+        tenantId,
+        isActive: true,
+        status: 'ACTIVE'
+      } as any);
+
       // This test exercises the real AccountingEngine.postInvoice and the real
       // UnifiedInventoryMutationEngine. Only external period lookup and
       // unrelated persistence/notification adapters are isolated.
