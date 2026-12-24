@@ -879,6 +879,8 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
         otherFees: Number((savedDoc as any).otherFees ?? input.otherFees ?? 0),
         status: input.isCash ? 'PAID' : 'PENDING',
         id: refId,
+        invoiceId: (savedDoc as any)?.invoiceNumber || (savedDoc as any)?.invoiceId || userFacingInvoiceNumber || refId,
+        invoiceNumber: userFacingInvoiceNumber,
         transactionUuid: ctx.idempotencyKey,
         tenantId: ctx.tenantId,
         branchId: ctx.branchId
