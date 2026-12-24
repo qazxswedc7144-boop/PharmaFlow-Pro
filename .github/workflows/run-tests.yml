@@ -161,6 +161,7 @@ jobs:
           src/features/sales/components/itemEntryModalLifecycle.test.ts
           src/features/purchases/hooks/usePurchases.supplier-blur.test.ts
           src/features/purchases/utils/purchasePaymentMethod.test.ts
+          src/features/sales/utils/archiveAdminAccess.test.ts
           src/core/errors/ErrorManager.pr06a.test.ts
           src/features/settings/components/tabs/UsersTab.dexie-password.test.ts
           src/features/settings/components/tabs/UsersTab.username-edit.test.ts
