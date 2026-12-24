@@ -192,6 +192,8 @@ jobs:
           server/services/reporting/report-query.service.test.ts
           server/tests/idempotency-middleware-security.test.ts
           src/services/print/sanitizeHTML.test.ts
+          src/core/integrity/transactionBoundary.strict-scope.test.ts
+          src/features/sales/workflows/SalesWorkflow.return-sync-atomicity.test.ts
         env:
           NODE_ENV: test
 
