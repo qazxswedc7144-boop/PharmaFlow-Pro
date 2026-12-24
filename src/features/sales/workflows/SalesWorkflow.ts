@@ -55,12 +55,114 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
   public id = 'SALE';
   public name = 'ترحيل فاتورة مبيعات (آلي)';
   public operationType = 'POST';
-  /** Documentation-only contract. The existing in-transaction SALE enqueue path is unchanged. */
+  /** Both standard sales and sales returns commit durable syncQueue/outbox rows atomically inside the domain transaction. */
+  public syncHandledInDomainTransaction = true;
   public syncContract: SyncContract = {
     entityType: 'SALE',
     operation: 'POST',
     buildPayload: (result) => toSaleSyncDTO(result) as unknown as Record<string, unknown>
   };
+
+  /**
+   * Builds the canonical SALES_RETURN sync payload so return posting writes
+   * syncQueue and outbox atomically inside the same Dexie transaction.
+   */
+  public buildReturnSyncPayload(
+    result: SalesWorkflowResult,
+    input?: Partial<SalesWorkflowInput>,
+    ctx?: Pick<WorkflowContext, 'startedAt' | 'workflowId'>
+  ): Record<string, unknown> {
+    const saleRecord = (result?.sale || {}) as Record<string, any>;
+    const returnId = String(result?.refId || saleRecord.id || ctx?.workflowId || '').trim();
+    const rawItems =
+      Array.isArray(saleRecord.items) && saleRecord.items.length > 0
+        ? saleRecord.items
+        : Array.isArray(input?.items)
+          ? input.items
+          : [];
+
+    const items = rawItems.map((item: Record<string, any>) => {
+      const productId = String(item.productId ?? item.product_id ?? '').trim();
+      const qty = Number(item.qty ?? item.quantity ?? 0);
+      const unitPrice = Number(item.unitPrice ?? item.unit_price ?? item.price ?? 0);
+      const rawUnitCost = item.unitCost ?? item.unit_cost ?? item.cost;
+      const parsedUnitCost =
+        rawUnitCost !== undefined && rawUnitCost !== null && rawUnitCost !== ''
+          ? Number(rawUnitCost)
+          : undefined;
+      return {
+        productId,
+        qty,
+        unitPrice,
+        ...(parsedUnitCost !== undefined && Number.isFinite(parsedUnitCost) && parsedUnitCost > 0
+          ? { unitCost: parsedUnitCost }
+          : {}),
+        ...(item.batchNumber ? { batchNumber: String(item.batchNumber).trim() } : {}),
+        ...(item.expiryDate ? { expiryDate: item.expiryDate } : {})
+      };
+    });
+
+    const rawPartnerId =
+      saleRecord.partnerId ??
+      saleRecord.partner_id ??
+      saleRecord.customerId ??
+      saleRecord.customer_id ??
+      input?.customerId;
+    const normalizedPartner = typeof rawPartnerId === 'string' ? rawPartnerId.trim() : rawPartnerId;
+    const customerId =
+      !normalizedPartner || normalizedPartner === 'CUST-GEN' || normalizedPartner === 'عميل نقدي'
+        ? undefined
+        : normalizedPartner;
+
+    const rawPaymentStatus = String(
+      saleRecord.paymentStatus ?? saleRecord.payment_status ?? saleRecord.financialStatus ?? ''
+    ).toUpperCase();
+    const isCashReturn =
+      saleRecord.isCash === true ||
+      input?.isCash === true ||
+      ['CASH', 'PAID'].includes(rawPaymentStatus);
+
+    const originalSaleId =
+      String(
+        input?.originalSaleId ??
+          input?.originalInvoiceId ??
+          saleRecord.originalSaleId ??
+          saleRecord.originalInvoiceId ??
+          ''
+      ).trim() || undefined;
+
+    const invoiceNumber = String(
+      saleRecord.invoiceNumber ??
+        saleRecord.SaleID ??
+        saleRecord.invoice_number ??
+        saleRecord.invoiceId ??
+        input?.invoiceNumber ??
+        returnId
+    ).trim();
+
+    return {
+      id: returnId,
+      returnId,
+      refId: returnId,
+      invoiceNumber,
+      type: 'RETURN_SALE',
+      isReturn: true,
+      date: saleRecord.date || input?.date || ctx?.startedAt,
+      paymentStatus: isCashReturn ? 'PAID' : 'UNPAID',
+      totalAmount: Number(
+        saleRecord.totalAmount ??
+          saleRecord.grandTotal ??
+          saleRecord.finalTotal ??
+          saleRecord.total ??
+          input?.total ??
+          0
+      ),
+      items,
+      ...(customerId ? { customerId } : {}),
+      ...(originalSaleId ? { originalSaleId } : {}),
+      ...(saleRecord.notes || input?.notes ? { notes: saleRecord.notes || input?.notes } : {})
+    };
+  }
   public requiredPermissions = ['sales.create', 'sales.edit'];
   public tables = [
     'invoices', 'invoiceItems', 'products', 'inventoryTransactions',

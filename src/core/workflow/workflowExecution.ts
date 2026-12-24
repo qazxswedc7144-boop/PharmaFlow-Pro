@@ -96,16 +96,33 @@ export class WorkflowExecutionPipeline {
           if (existing.status === 'COMMITTED') {
             const replayData = (existing.responseData || existing.result) as TResult;
             if (replayData) {
-              if (workflow.id.toUpperCase() === 'SALE' && (replayData as any)?.sale?.isReturn !== true) {
+              if (workflow.id.toUpperCase() === 'SALE') {
+                const isReplayReturn =
+                  (replayData as any)?.sale?.isReturn === true ||
+                  String((replayData as any)?.sale?.type || '').toUpperCase() === 'RETURN_SALE' ||
+                  (input as any)?.isReturn === true;
                 try {
                   const [{ DistributedSyncEngine }, { toSaleSyncDTO }] = await Promise.all([
                     import('@/features/sync/sync.engine'),
                     import('@/features/sync/saleSyncDto')
                   ]);
+                  const replaySyncOperation = isReplayReturn ? 'CREATE' : workflow.operationType;
+                  const replaySyncEntity = isReplayReturn ? 'SALES_RETURN' : 'SALE';
+                  const replaySyncPayload = isReplayReturn
+                    ? typeof (workflow as any).buildReturnSyncPayload === 'function'
+                      ? (workflow as any).buildReturnSyncPayload(replayData, input, ctx)
+                      : {
+                          id: (replayData as any)?.refId || ctx.workflowId,
+                          returnId: (replayData as any)?.refId || ctx.workflowId,
+                          ...(typeof replayData === 'object' && replayData !== null ? replayData : {}),
+                          isReturn: true
+                        }
+                    : toSaleSyncDTO(replayData);
+
                   await DistributedSyncEngine.getInstance().enqueue(
-                    workflow.operationType,
-                    toSaleSyncDTO(replayData),
-                    'SALE',
+                    replaySyncOperation,
+                    replaySyncPayload,
+                    replaySyncEntity,
                     ctx.idempotencyKey,
                     { tenantId: ctx.tenantId, branchId: ctx.branchId, requireOutbox: true }
                   );
@@ -217,8 +234,9 @@ export class WorkflowExecutionPipeline {
           // Step 11: Execute Domain Steps
           const res = await workflow.executeDomainSteps(input, ctx, tx);
 
-          // SALE persistence and both durable sync records share the same Dexie transaction.
-          if (workflow.id.toUpperCase() === 'SALE' && (res as any)?.sale?.isReturn !== true) {
+          // SALE (both standard sales and sales returns) persistence and both durable
+          // sync records (syncQueue + outbox) share the exact same Dexie transaction.
+          if (workflow.id.toUpperCase() === 'SALE') {
             if (!saleSyncDependencies) {
               throw new WorkflowExecutionError(
                 'SYNC_ENQUEUE_FAILED: Sale sync dependencies were not initialized before transaction start.',
@@ -226,18 +244,37 @@ export class WorkflowExecutionPipeline {
               );
             }
             const [{ DistributedSyncEngine }, { toSaleSyncDTO }] = saleSyncDependencies;
+            const isSalesReturn =
+              (res as any)?.sale?.isReturn === true ||
+              String((res as any)?.sale?.type || '').toUpperCase() === 'RETURN_SALE' ||
+              (input as any)?.isReturn === true;
+            const syncOperation = isSalesReturn ? 'CREATE' : workflow.operationType;
+            const syncEntity = isSalesReturn ? 'SALES_RETURN' : 'SALE';
+            const syncPayload = isSalesReturn
+              ? typeof (workflow as any).buildReturnSyncPayload === 'function'
+                ? (workflow as any).buildReturnSyncPayload(res, input, ctx)
+                : {
+                    id: (res as any)?.refId || ctx.workflowId,
+                    returnId: (res as any)?.refId || ctx.workflowId,
+                    ...(typeof res === 'object' && res !== null ? res : {}),
+                    isReturn: true
+                  }
+              : toSaleSyncDTO(res);
+
             const syncStartedAt = measureNow();
             const enqueueResult = await DistributedSyncEngine.getInstance().enqueueWithinTransaction(
-              workflow.operationType,
-              toSaleSyncDTO(res),
-              'SALE',
+              syncOperation,
+              syncPayload,
+              syncEntity,
               ctx.idempotencyKey,
               { tenantId: ctx.tenantId, branchId: ctx.branchId }
             );
             syncPersistenceDurationMs = Math.max(0, measureNow() - syncStartedAt);
             if (!enqueueResult?.mutationId || enqueueResult.idempotencyKey !== ctx.idempotencyKey) {
               throw new WorkflowExecutionError(
-                'SYNC_ENQUEUE_FAILED: Durable sale queue/outbox acknowledgement is incomplete.',
+                isSalesReturn
+                  ? 'SYNC_ENQUEUE_FAILED: Durable sales return queue/outbox acknowledgement is incomplete.'
+                  : 'SYNC_ENQUEUE_FAILED: Durable sale queue/outbox acknowledgement is incomplete.',
                 'SYNC_ENQUEUE_FAILED'
               );
             }
@@ -320,18 +357,9 @@ export class WorkflowExecutionPipeline {
         addPostCommitWarning('workflow-completed-event', eventError);
       }
 
-      if (workflow.id.toUpperCase() === 'SALE' && (domainResult as any)?.sale?.isReturn !== true) {
-        try {
-          const { DistributedSyncEngine } = await import('@/features/sync/sync.engine');
-          DistributedSyncEngine.getInstance().requestSync().catch((syncError: unknown) => {
-            addPostCommitWarning('sync-dispatch-request', syncError);
-          });
-        } catch (syncDispatchError) {
-          // The SALE queue/outbox pair was committed atomically with the invoice.
-          addPostCommitWarning('sync-dispatch-request', syncDispatchError);
-        }
-      } else if (workflow.syncHandledInDomainTransaction === true) {
-        // The workflow already committed its local queue/outbox pair atomically.
+      if (workflow.id.toUpperCase() === 'SALE' || workflow.syncHandledInDomainTransaction === true) {
+        // Both SALE (standard sales and sales returns) and domain-atomic workflows
+        // already committed their local queue/outbox pair inside the transaction.
         // Dispatch is deliberately fire-and-forget: local business success must
         // never wait for remote synchronization.
         try {
