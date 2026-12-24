@@ -341,6 +341,7 @@ describe('InvoiceRepository legacy return normalization & scoped archive loader 
     'F26-RET-ALT-INVOICETYPE-A',
     'F26-RET-ISRETURN-SALE-A',
     'F26-RET-PURCHASE-A',
+    'F26-RET-ARABIC-PURCHASE-A',
     'F26-RET-ALT-TYPE-B'
   ];
 
@@ -389,6 +390,29 @@ describe('InvoiceRepository legacy return normalization & scoped archive loader 
     expect(salesIds).not.toContain('F26-RET-ALT-TYPE-B');
     expect(isSalesReturnRecord({ type: 'PURCHASE', isReturn: true })).toBe(false);
     expect(isSalesReturnRecord({ invoice_type: 'RETURN_PURCHASE', isReturn: true })).toBe(false);
+  });
+
+  it('excludes an Arabic purchase-return invoiceType from sales returns and the sales archive', async () => {
+    await db.open();
+    const nowIso = new Date().toISOString();
+    setSession(tenantA, branchA);
+    const purchaseReturn = {
+      id: 'F26-RET-ARABIC-PURCHASE-A',
+      isReturn: true,
+      invoiceType: 'مرتجع مشتريات',
+      status: 'POSTED',
+      date: nowIso,
+      tenantId: tenantA,
+      branchId: branchA
+    };
+
+    await db.invoices.put(purchaseReturn as any);
+
+    expect(isSalesReturnRecord(purchaseReturn)).toBe(false);
+
+    const archive = await InvoiceRepository.getInvoicesArchive();
+    const salesIds = archive.filter(inv => inv.entityType === 'SALE').map(inv => inv.id);
+    expect(salesIds).not.toContain('F26-RET-ARABIC-PURCHASE-A');
   });
 
   it('clears previous branch archive immediately on branch switch and drops stale out-of-order responses (A -> B race)', async () => {
