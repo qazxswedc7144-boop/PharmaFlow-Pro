@@ -9,42 +9,22 @@ const CUSTOMER_ID = '22222222-2222-4222-8222-222222222222';
 
 const state = vi.hoisted(() => ({
   periodsLocked: false,
-  getCurrentSession: vi.fn(() => ({
-    isAuthenticated: true,
-    token: 'return-sync-atomicity-token',
-    tenantId: 'tenant-return-sync-atomicity',
-    branchId: 'branch-return-sync-atomicity',
-    user: {
-      id: 'user-return-sync-atomicity',
-      tenantId: 'tenant-return-sync-atomicity',
-      branchId: 'branch-return-sync-atomicity',
-      role: 'admin',
-    },
-  })),
 }));
 
-const branchRegistryState = vi.hoisted(() => ({
-  ensureActiveBranchRegistered: vi.fn(async ({ tenantId, branchId }: { tenantId: string; branchId: string }) => ({
-    id: branchId,
-    tenantId,
-    isActive: true,
-  })),
-}));
+// Non-security mocks ONLY (external network / observability / period-lock / schema fixture helpers):
+// - AccountingPeriodSyncService: avoids live HTTP period lookup in unit environment.
+// - TenantSalesPolicyService: avoids live HTTP tax/discount policy lookup.
+// - GlobalGuard: avoids system-wide freeze lock lookup unrelated to tenant/branch isolation.
+// - ProjectionEventBus, AuditService, UsageMeterService, observabilityService, DeviceManager: telemetry/side-channel stubs.
+// SECURITY LAYERS ARE 100% REAL (NOT MOCKED):
+// - TokenProvider (real in-memory session)
+// - useAuthStore (real auth state, permissions, activeBranchIds)
+// - WorkflowAuthorization.authorize (real RBAC + tenant + branch authorization)
+// - ensureActiveBranchRegistered (real ActiveBranchRegistry in offline/online paths)
+// - ValidationService.validateInvoiceIdUniqueness (real Dexie uniqueness check)
 
-vi.mock('@features/branches/services/activeBranchRegistry', () => ({
-  ensureActiveBranchRegistered: branchRegistryState.ensureActiveBranchRegistered,
-}));
-
-vi.mock('@/services/auth/tokenProvider', () => ({
-  TokenProvider: { getCurrentSession: state.getCurrentSession },
-}));
-
-vi.mock('@/services/integrity/ValidationService', () => ({
-  ValidationService: {
-    validateInvoice: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
-    validateInvoiceIdUniqueness: vi.fn().mockResolvedValue(true),
-    validatePurchaseInvoiceNumberUniqueness: vi.fn().mockResolvedValue(true),
-  },
+vi.mock('@/services/security/GlobalGuard', () => ({
+  GlobalGuard: { checkSystemState: vi.fn().mockResolvedValue(undefined) },
 }));
 
 vi.mock('@/features/sales/services/tenantSalesPolicy.service', () => ({
@@ -70,19 +50,6 @@ vi.mock('@/features/accounting/services/AccountingPeriodSyncService', () => ({
 
 vi.mock('@/services/system/ProjectionEventBus', () => ({
   ProjectionEventBus: { publish: vi.fn().mockResolvedValue(undefined) },
-}));
-
-vi.mock('@/core/workflow/workflowAuthorization', () => ({
-  WorkflowAuthorization: { authorize: vi.fn().mockResolvedValue(undefined) },
-}));
-
-vi.mock('@/core/workflow/workflowValidation', () => ({
-  WorkflowValidation: {
-    validate: vi.fn(async (workflow: any, input: any, ctx: any) => {
-      await workflow.validateInput(input);
-      await workflow.validateBusinessRules(input, ctx);
-    }),
-  },
 }));
 
 vi.mock('@/core/workflow/workflowHooks', () => ({
@@ -119,17 +86,6 @@ vi.mock('@features/auth/services/authService', () => ({
   authService: { getCurrentUser: () => ({ User_Email: 'return-sync@test.local' }) },
 }));
 
-vi.mock('@/store/authStore', () => ({
-  useAuthStore: {
-    getState: () => ({
-      user: null,
-      tenantId: TENANT_ID,
-      branchId: BRANCH_ID,
-      hasPermission: () => false,
-    }),
-  },
-}));
-
 vi.mock('@/features/sync/device.manager', () => ({
   DeviceManager: {
     getDeviceIdentity: () => ({ deviceId: 'device-return-sync' }),
@@ -138,6 +94,9 @@ vi.mock('@/features/sync/device.manager', () => ({
 }));
 
 import { db } from '@/core/db';
+import { TokenProvider } from '@/services/auth/tokenProvider';
+import { useAuthStore } from '@/store/authStore';
+import { ValidationService } from '@/services/integrity/ValidationService';
 import { UnifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { WorkflowExecutionPipeline } from '@/core/workflow/workflowExecution';
@@ -145,7 +104,28 @@ import { salesWorkflow } from './SalesWorkflow';
 import { DistributedSyncEngine } from '@/features/sync/sync.engine';
 import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
 
-const createContext = (suffix: string) => ({
+function setRealAuthenticatedSession(
+  tenantId: string,
+  branchId: string,
+  userId = USER_ID,
+  activeBranchIds: string[] = branchId ? [branchId] : [],
+  permissions: string[] = ['sales.create', 'sales.edit']
+) {
+  TokenProvider.setSession(
+    {
+      id: userId,
+      tenantId,
+      branchId,
+      role: 'admin',
+    } as any,
+    'real-test-access-token',
+    'real-test-refresh-token'
+  );
+  useAuthStore.getState().setServerPermissions(permissions, true);
+  useAuthStore.getState().setActiveBranches(activeBranchIds, true);
+}
+
+const createContext = (suffix: string, overrides: Record<string, any> = {}) => ({
   workflowId: `workflow-ret-sync-${suffix}`,
   idempotencyKey: `return-sync-${suffix}`,
   tenantId: TENANT_ID,
@@ -156,6 +136,7 @@ const createContext = (suffix: string) => ({
   operationType: 'POST',
   metadata: { warehouseId: 'WH-RET-SYNC' },
   permissions: ['sales.create', 'sales.edit'],
+  ...overrides,
 } as any);
 
 const createInput = (suffix: string, isCash = false, isReturn = false, originalSaleId?: string, quantity = 1) => ({
@@ -189,15 +170,16 @@ async function runSale(suffix: string, isCash = false, isReturn = false, origina
 describe('SalesWorkflow atomic sales return sync', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    TokenProvider.clearSession();
     delete (globalThis as any).__FAIL_AT_STAGE__;
     IdempotencyRegistry.clearInMemory();
   });
 
   beforeEach(async () => {
     state.periodsLocked = false;
-    state.getCurrentSession.mockClear();
-    branchRegistryState.ensureActiveBranchRegistered.mockClear();
     vi.restoreAllMocks();
+    vi.stubGlobal('navigator', { onLine: false });
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_ID, USER_ID, [BRANCH_ID]);
     delete (globalThis as any).__FAIL_AT_STAGE__;
 
     await db.delete();
@@ -210,6 +192,7 @@ describe('SalesWorkflow atomic sales return sync', () => {
       tenantId: TENANT_ID,
       name: 'Return sync branch',
       isActive: true,
+      verifiedUserIds: [USER_ID],
     } as any);
     await db.products.put({
       id: PRODUCT_ID,
@@ -267,11 +250,13 @@ describe('SalesWorkflow atomic sales return sync', () => {
     const inventoryEngine = UnifiedInventoryMutationEngine.getInstance();
     vi.spyOn(inventoryEngine as any, 'validateCommandBasics').mockResolvedValue(undefined);
 
+    vi.spyOn(ValidationService, 'validateInvoice').mockResolvedValue({ valid: true, errors: [] });
     const engine = DistributedSyncEngine.getInstance(db);
     vi.spyOn(engine, 'requestSync').mockResolvedValue(undefined);
   });
 
   it('commits cash and credit sales returns with atomic syncQueue/outbox inside the same transaction without post-commit enqueue', async () => {
+    vi.spyOn(ValidationService, 'validateInvoice').mockResolvedValue({ valid: true, errors: [] });
     const engine = DistributedSyncEngine.getInstance(db);
     const postCommitEnqueueSpy = vi.spyOn(engine, 'enqueue');
     const inTxEnqueueSpy = vi.spyOn(engine, 'enqueueWithinTransaction');
@@ -416,38 +401,39 @@ describe('SalesWorkflow atomic sales return sync', () => {
   });
 });
 
-describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', () => {
+describe('SalesWorkflow cross-branch and cross-tenant isolation without security mocks (F-27 Phase 2)', () => {
   const BRANCH_B_ID = 'branch-return-sync-other';
   const TENANT_B_ID = 'tenant-return-sync-other';
   const BRANCH_TENANT_B_ID = 'branch-tenant-b-f27';
+  const USER_B_ID = 'user-branch-b-f27';
   const CUSTOMER_B_ID = '33333333-3333-4333-8333-333333333333';
 
-  const setActiveSession = (tId: string, bId: string) => {
-    state.getCurrentSession.mockImplementation(() => ({
-      isAuthenticated: true,
-      token: 'f27-edit-isolation-token',
-      tenantId: tId,
-      branchId: bId,
-      user: {
-        id: USER_ID,
-        tenantId: tId,
-        branchId: bId,
-        role: 'admin',
-      },
-    }));
-  };
+  const captureSideEffectSnapshot = async () => ({
+    invoicesCount: (await db.invoices.toArray()).length,
+    salesCount: (await db.sales.toArray()).length,
+    warehouseQty: (await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity,
+    branchStockQty: (await db.branchInventory.get('branch-stock-f27-a'))?.stockQuantity,
+    customerBalance: (await db.customers.get(CUSTOMER_ID))?.balance,
+    journalsCount: (await db.journalEntries.toArray()).length,
+    ftCount: (await db.financialTransactions.toArray()).length,
+    cashFlowCount: (await db.cashFlow.toArray()).length,
+    outboxCount: (await db.outbox.toArray()).length,
+    queueCount: (await db.syncQueue.toArray()).length,
+  });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    setActiveSession(TENANT_ID, BRANCH_ID);
+    vi.unstubAllGlobals();
+    TokenProvider.clearSession();
     IdempotencyRegistry.clearInMemory();
   });
 
   beforeEach(async () => {
     state.periodsLocked = false;
-    branchRegistryState.ensureActiveBranchRegistered.mockClear();
     vi.restoreAllMocks();
-    setActiveSession(TENANT_ID, BRANCH_ID);
+    // Explicit OFFLINE mode so real ActiveBranchRegistry enforces local session + membership rules
+    vi.stubGlobal('navigator', { onLine: false });
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_ID, USER_ID, [BRANCH_ID]);
     delete (globalThis as any).__FAIL_AT_STAGE__;
 
     await db.delete();
@@ -455,8 +441,8 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
     IdempotencyRegistry.clearInMemory();
 
     await db.branches.bulkPut([
-      { id: BRANCH_ID, code: BRANCH_ID, tenantId: TENANT_ID, name: 'Branch A', isActive: true },
-      { id: BRANCH_B_ID, code: BRANCH_B_ID, tenantId: TENANT_ID, name: 'Branch B', isActive: true },
+      { id: BRANCH_ID, code: BRANCH_ID, tenantId: TENANT_ID, name: 'Branch A', isActive: true, verifiedUserIds: [USER_ID] },
+      { id: BRANCH_B_ID, code: BRANCH_B_ID, tenantId: TENANT_ID, name: 'Branch B', isActive: true, verifiedUserIds: [USER_B_ID] },
     ] as any);
     await db.products.put({
       id: PRODUCT_ID,
@@ -506,6 +492,8 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
       balance: 0,
     } as any);
 
+    // Keep validateInvoiceIdUniqueness 100% REAL; only stub generic field-format validateInvoice
+    vi.spyOn(ValidationService, 'validateInvoice').mockResolvedValue({ valid: true, errors: [] });
     vi.spyOn(CurrencyService, 'convertToBase').mockImplementation(async (amount: number) => ({
       baseAmount: amount,
       rate: 1,
@@ -518,145 +506,231 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
     vi.spyOn(engine, 'requestSync').mockResolvedValue(undefined);
   });
 
-  it('allows same-branch edit by Branch A user and replays idempotently without duplicating mutations', async () => {
-    const saleId = 'SALE-RETSYNC-F27-SAME-INIT';
-    const initialDraft = await WorkflowExecutionPipeline.run(
-      salesWorkflow,
-      {
-        ...createInput('F27-SAME-INIT', false, false, undefined, 1),
-        id: saleId,
-        invoiceStatus: 'DRAFT',
-      } as any,
-      createContext('F27-SAME-DRAFT'),
-    );
-    expect(initialDraft.success, initialDraft.error?.message || String(initialDraft.error)).toBe(true);
+  it('A: blocks Branch B overwriting Branch A invoice via isEdit: false + isReturn: true with ZERO side effects', async () => {
+    const initial = await runSale('F27-BYPASS-A', false, false);
+    expect(initial.success, initial.error?.message || String(initial.error)).toBe(true);
+    const saleId = 'SALE-RETSYNC-F27-BYPASS-A';
+    const originalRecord = await db.invoices.get(saleId);
+    const before = await captureSideEffectSnapshot();
 
-    const editCtx = createContext('F27-SAME-EDIT');
-    const makeEditInput = () => ({
-      ...createInput('F27-SAME-INIT', false, false, undefined, 1),
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_B_ID, USER_B_ID, [BRANCH_B_ID]);
+    const attackInput = {
+      ...createInput('F27-BYPASS-A', false, true, saleId, 1),
       id: saleId,
-      isEdit: true,
-      invoiceStatus: 'POSTED',
-      notes: 'Same-branch authorized edit',
+      isEdit: false,
+      isReturn: true,
+    };
+    const attackCtx = createContext('F27-BYPASS-A-ATTACK', {
+      branchId: BRANCH_B_ID,
+      userId: USER_B_ID,
     });
 
-    const editRes = await WorkflowExecutionPipeline.run(salesWorkflow, makeEditInput() as any, editCtx);
-    expect(editRes.success, editRes.error?.message || String(editRes.error)).toBe(true);
+    const res = await WorkflowExecutionPipeline.run(salesWorkflow, attackInput as any, attackCtx);
+    expect(res.success).toBe(false);
+    expect(res.error?.message || String(res.error)).toContain('CROSS_BRANCH_INVOICE_FORBIDDEN');
 
-    const outboxAfterFirstEdit = await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).toArray();
-    const queueAfterFirstEdit = await db.syncQueue.where('idempotencyKey').equals(editCtx.idempotencyKey).toArray();
-    expect(outboxAfterFirstEdit).toHaveLength(1);
-    expect(queueAfterFirstEdit).toHaveLength(1);
-
-    const replayEditRes = await WorkflowExecutionPipeline.run(salesWorkflow, makeEditInput() as any, createContext('F27-SAME-EDIT'));
-    expect(replayEditRes.success, replayEditRes.error?.message || String(replayEditRes.error)).toBe(true);
-    expect(await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
-    expect(await db.syncQueue.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_ID, USER_ID, [BRANCH_ID]);
+    expect(await db.invoices.get(saleId)).toEqual(originalRecord);
+    expect(await captureSideEffectSnapshot()).toEqual(before);
   });
 
-  it('rejects Branch B user editing Branch A invoice even with forged UI branchId, with zero side effects', async () => {
-    const initial = await runSale('F27-CROSS-BR', false, false);
-    expect(initial.success, initial.error?.message || String(initial.error)).toBe(true);
-    const saleId = 'SALE-RETSYNC-F27-CROSS-BR';
-
-    const stockBefore = (await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity;
-    const branchStockBefore = (await db.branchInventory.get('branch-stock-f27-a'))?.stockQuantity;
-    const customerBalBefore = (await db.customers.get(CUSTOMER_ID))?.balance;
-    const journalsBefore = (await db.journalEntries.toArray()).length;
-    const ftBefore = (await db.financialTransactions.toArray()).length;
-    const outboxBefore = (await db.outbox.toArray()).length;
-    const queueBefore = (await db.syncQueue.toArray()).length;
-
-    setActiveSession(TENANT_ID, BRANCH_B_ID);
-    const branchBCtx = {
-      ...createContext('F27-CROSS-BR-ATTACK'),
+  it('A2: blocks overwriting an invoice that exists only in legacy db.sales', async () => {
+    const legacyOnlyId = 'SALE-LEGACY-ONLY-A';
+    await db.sales.put({
+      id: legacyOnlyId,
       tenantId: TENANT_ID,
-      branchId: BRANCH_B_ID,
-    };
-    const forgedEditInput = {
-      ...createInput('F27-CROSS-BR', false, false, undefined, 1),
+      branchId: BRANCH_ID,
+      InvoiceStatus: 'POSTED',
+      Date: '2026-11-09T12:00:00.000Z',
+    } as any);
+    const before = await captureSideEffectSnapshot();
+
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_B_ID, USER_B_ID, [BRANCH_B_ID]);
+    const res = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      { ...createInput('LEGACY-ONLY', false, true, legacyOnlyId, 1), id: legacyOnlyId, isEdit: false, isReturn: true } as any,
+      createContext('LEGACY-ONLY-ATTACK', { branchId: BRANCH_B_ID, userId: USER_B_ID }),
+    );
+
+    expect(res.success).toBe(false);
+    expect(res.error?.message || String(res.error)).toContain('CROSS_BRANCH_INVOICE_FORBIDDEN');
+
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_ID, USER_ID, [BRANCH_ID]);
+    expect(await captureSideEffectSnapshot()).toEqual(before);
+  });
+
+  it('A3: rejects fail-closed (INVOICE_SCOPE_UNVERIFIABLE) when db.invoices and db.sales disagree on scope', async () => {
+    const conflictId = 'SALE-CONFLICT-SCOPE';
+    await db.invoices.put({ id: conflictId, type: 'SALE', tenantId: TENANT_ID, branchId: BRANCH_ID } as any);
+    await db.sales.put({ id: conflictId, tenantId: TENANT_ID, branchId: BRANCH_B_ID } as any);
+    const before = await captureSideEffectSnapshot();
+
+    const res = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      { ...createInput('CONFLICT', false, false, undefined, 1), id: conflictId, isEdit: true } as any,
+      createContext('CONFLICT-EDIT'),
+    );
+
+    expect(res.success).toBe(false);
+    expect(res.error?.message || String(res.error)).toContain('INVOICE_SCOPE_UNVERIFIABLE');
+    expect(await captureSideEffectSnapshot()).toEqual(before);
+  });
+
+  it('B & C: blocks spoofing ctx.branchId to an active local branch while OFFLINE and blocks session branch mismatch', async () => {
+    const initial = await runSale('F27-OFFLINE-SPOOF', false, false);
+    expect(initial.success).toBe(true);
+    const saleId = 'SALE-RETSYNC-F27-OFFLINE-SPOOF';
+    const before = await captureSideEffectSnapshot();
+
+    // Authenticated session is Branch B, but caller forges ctx.branchId = Branch A (which exists in db.branches!)
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_B_ID, USER_B_ID, [BRANCH_B_ID]);
+    const spoofedCtx = createContext('F27-OFFLINE-SPOOF-ATTACK', {
+      branchId: BRANCH_ID,
+      userId: USER_B_ID,
+    });
+    const spoofedInput = {
+      ...createInput('F27-OFFLINE-SPOOF', false, false, undefined, 1),
       id: saleId,
       isEdit: true,
       branchId: BRANCH_ID,
     };
 
-    const attackRes = await WorkflowExecutionPipeline.run(salesWorkflow, forgedEditInput as any, branchBCtx);
-    expect(attackRes.success).toBe(false);
-    expect(attackRes.error?.message || String(attackRes.error)).toContain('CROSS_BRANCH_INVOICE_FORBIDDEN');
+    const res = await WorkflowExecutionPipeline.run(salesWorkflow, spoofedInput as any, spoofedCtx);
+    expect(res.success).toBe(false);
+    expect(res.error?.message || String(res.error)).toContain('BRANCH_CONTEXT_MISMATCH');
 
-    setActiveSession(TENANT_ID, BRANCH_ID);
-    expect((await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity).toBe(stockBefore);
-    expect((await db.branchInventory.get('branch-stock-f27-a'))?.stockQuantity).toBe(branchStockBefore);
-    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(customerBalBefore);
-    expect((await db.journalEntries.toArray()).length).toBe(journalsBefore);
-    expect((await db.financialTransactions.toArray()).length).toBe(ftBefore);
-    expect((await db.outbox.toArray()).length).toBe(outboxBefore);
-    expect((await db.syncQueue.toArray()).length).toBe(queueBefore);
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_ID, USER_ID, [BRANCH_ID]);
+    expect(await captureSideEffectSnapshot()).toEqual(before);
   });
 
-  it('rejects editing an invoice belonging to another tenant with zero side effects', async () => {
+  it('D & E: rejects missing tenantId/branchId, wildcard *, whitespace, and forbidden defaults with ZERO side effects', async () => {
+    const before = await captureSideEffectSnapshot();
+
+    // Missing branchId
+    const resNoBranch = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      { ...createInput('NO-BR', false, false, undefined, 1), isEdit: true } as any,
+      createContext('NO-BR', { branchId: '' }),
+    );
+    expect(resNoBranch.success).toBe(false);
+    expect(resNoBranch.error?.message || String(resNoBranch.error)).toMatch(/TRUSTED_BRANCH_CONTEXT_REQUIRED|BRANCH_CONTEXT_MISMATCH/);
+
+    // Missing tenantId
+    const resNoTenant = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      createInput('NO-TEN', false, false, undefined, 1) as any,
+      createContext('NO-TEN', { tenantId: '' }),
+    );
+    expect(resNoTenant.success).toBe(false);
+    expect(resNoTenant.error?.message || String(resNoTenant.error)).toContain('TRUSTED_TENANT_CONTEXT_REQUIRED');
+
+    // Wildcard, whitespace, and forbidden defaults
+    for (const badBranch of ['*', '   ', 'BR-MAIN', 'default']) {
+      const resBadBranch = await WorkflowExecutionPipeline.run(
+        salesWorkflow,
+        createInput(`BAD-BR-${badBranch}`, false, false, undefined, 1) as any,
+        createContext(`BAD-BR-${badBranch}`, { branchId: badBranch }),
+      );
+      expect(resBadBranch.success).toBe(false);
+      expect(resBadBranch.error?.message || String(resBadBranch.error)).toMatch(/TRUSTED_BRANCH_CONTEXT_REQUIRED|BRANCH_CONTEXT_MISMATCH/);
+    }
+
+    for (const badTenant of ['*', '   ', 'TEN-DEV-001', 'default']) {
+      const resBadTenant = await WorkflowExecutionPipeline.run(
+        salesWorkflow,
+        createInput(`BAD-TEN-${badTenant}`, false, false, undefined, 1) as any,
+        createContext(`BAD-TEN-${badTenant}`, { tenantId: badTenant }),
+      );
+      expect(resBadTenant.success).toBe(false);
+      expect(resBadTenant.error?.message || String(resBadTenant.error)).toContain('TRUSTED_TENANT_CONTEXT_REQUIRED');
+    }
+
+    expect(await captureSideEffectSnapshot()).toEqual(before);
+  });
+
+  it('rejects editing a non-existent invoice (INVOICE_NOT_FOUND) and cross-tenant invoice with ZERO side effects', async () => {
     const initial = await runSale('F27-CROSS-TEN', false, false);
     expect(initial.success).toBe(true);
     const saleId = 'SALE-RETSYNC-F27-CROSS-TEN';
+    const before = await captureSideEffectSnapshot();
 
-    const stockBefore = (await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity;
-    const journalsBefore = (await db.journalEntries.toArray()).length;
-    const outboxBefore = (await db.outbox.toArray()).length;
+    // Non-existent ID
+    const resMissing = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      { ...createInput('MISSING-EDIT', false, false, undefined, 1), id: 'SALE-DOES-NOT-EXIST', isEdit: true } as any,
+      createContext('MISSING-EDIT'),
+    );
+    expect(resMissing.success).toBe(false);
+    expect(resMissing.error?.message || String(resMissing.error)).toContain('INVOICE_NOT_FOUND');
 
-    setActiveSession(TENANT_B_ID, BRANCH_TENANT_B_ID);
-    await db.branches.put({ id: BRANCH_TENANT_B_ID, code: BRANCH_TENANT_B_ID, tenantId: TENANT_B_ID, name: 'Tenant B Branch', isActive: true } as any);
+    // Cross-tenant edit
+    setRealAuthenticatedSession(TENANT_B_ID, BRANCH_TENANT_B_ID, USER_B_ID, [BRANCH_TENANT_B_ID]);
+    await db.branches.put({
+      id: BRANCH_TENANT_B_ID,
+      code: BRANCH_TENANT_B_ID,
+      tenantId: TENANT_B_ID,
+      name: 'Tenant B Branch',
+      isActive: true,
+      verifiedUserIds: [USER_B_ID],
+    } as any);
     await db.customers.put({ id: CUSTOMER_B_ID, Supplier_Name: 'Tenant B Customer', balance: 0, tenantId: TENANT_B_ID, branchId: BRANCH_TENANT_B_ID } as any);
     await db.products.put({ id: '44444444-4444-4444-8444-444444444444', tenantId: TENANT_B_ID, branchId: BRANCH_TENANT_B_ID, name: 'Tenant B Product', price: 100, CostPrice: 25, stock: 10, is_active: true } as any);
 
-    const otherTenantCtx = {
-      ...createContext('F27-CROSS-TEN-ATTACK'),
-      tenantId: TENANT_B_ID,
-      branchId: BRANCH_TENANT_B_ID,
-    };
-    const otherTenantInput = {
-      ...createInput('F27-CROSS-TEN', false, false, undefined, 1),
-      id: saleId,
-      customerId: CUSTOMER_B_ID,
-      isEdit: true,
-      items: [{ productId: '44444444-4444-4444-8444-444444444444', quantity: 1, qty: 1, price: 100, unitPrice: 100 }],
-    };
-
-    const res = await WorkflowExecutionPipeline.run(salesWorkflow, otherTenantInput as any, otherTenantCtx);
-    expect(res.success).toBe(false);
-    expect(res.error?.message || String(res.error)).toMatch(/CROSS_TENANT_INVOICE_FORBIDDEN|INVOICE_NOT_FOUND|FAIL_CLOSED/);
-
-    setActiveSession(TENANT_ID, BRANCH_ID);
-    expect((await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity).toBe(stockBefore);
-    expect((await db.journalEntries.toArray()).length).toBe(journalsBefore);
-    expect((await db.outbox.toArray()).length).toBe(outboxBefore);
-  });
-
-  it('rejects editing an invoice that lacks a trusted branchId (fail-closed) with zero side effects', async () => {
-    const legacySaleId = 'SALE-RETSYNC-F27-NO-BRANCH';
-    const getSpy = vi.spyOn(db.invoices, 'get').mockResolvedValueOnce({
-      id: legacySaleId,
-      type: 'SALE',
-      tenantId: TENANT_ID,
-      branchId: undefined,
-    } as any);
-
-    const journalsBefore = (await db.journalEntries.toArray()).length;
-    const outboxBefore = (await db.outbox.toArray()).length;
-
-    const editRes = await WorkflowExecutionPipeline.run(
+    const resCrossTenant = await WorkflowExecutionPipeline.run(
       salesWorkflow,
       {
-        ...createInput('F27-NO-BRANCH', false, false, undefined, 1),
-        id: legacySaleId,
+        ...createInput('F27-CROSS-TEN', false, false, undefined, 1),
+        id: saleId,
+        customerId: CUSTOMER_B_ID,
         isEdit: true,
+        items: [{ productId: '44444444-4444-4444-8444-444444444444', quantity: 1, qty: 1, price: 100, unitPrice: 100 }],
       } as any,
-      createContext('F27-NO-BRANCH-EDIT'),
+      createContext('F27-CROSS-TEN-ATTACK', {
+        tenantId: TENANT_B_ID,
+        branchId: BRANCH_TENANT_B_ID,
+        userId: USER_B_ID,
+      }),
     );
-    getSpy.mockRestore();
+    expect(resCrossTenant.success).toBe(false);
+    expect(resCrossTenant.error?.message || String(resCrossTenant.error)).toMatch(/CROSS_TENANT_INVOICE_FORBIDDEN|INVOICE_NOT_FOUND|FAIL_CLOSED/);
 
-    expect(editRes.success).toBe(false);
-    expect(editRes.error?.message || String(editRes.error)).toContain('INVOICE_SCOPE_UNVERIFIABLE');
-    expect((await db.journalEntries.toArray()).length).toBe(journalsBefore);
-    expect((await db.outbox.toArray()).length).toBe(outboxBefore);
+    setRealAuthenticatedSession(TENANT_ID, BRANCH_ID, USER_ID, [BRANCH_ID]);
+    expect(await captureSideEffectSnapshot()).toEqual(before);
+  });
+
+  it('I & J: allows valid independent sales return, same-branch edit, and idempotent replay without duplicating mutations', async () => {
+    const saleId = 'SALE-RETSYNC-F27-VALID-SALE';
+    const initialDraft = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      { ...createInput('F27-VALID-SALE', false, false, undefined, 1), id: saleId, invoiceStatus: 'DRAFT' } as any,
+      createContext('F27-VALID-DRAFT'),
+    );
+    expect(initialDraft.success, initialDraft.error?.message || String(initialDraft.error)).toBe(true);
+
+    // Authorized same-branch edit (DRAFT -> POSTED)
+    const editCtx = createContext('F27-VALID-EDIT');
+    const makeEditInput = () => ({
+      ...createInput('F27-VALID-SALE', false, false, undefined, 1),
+      id: saleId,
+      isEdit: true,
+      invoiceStatus: 'POSTED',
+      notes: 'Authorized same-branch edit',
+    });
+    const editRes = await WorkflowExecutionPipeline.run(salesWorkflow, makeEditInput() as any, editCtx);
+    expect(editRes.success, editRes.error?.message || String(editRes.error)).toBe(true);
+    expect(await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
+    expect(await db.syncQueue.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
+
+    // Idempotent replay
+    const replayRes = await WorkflowExecutionPipeline.run(salesWorkflow, makeEditInput() as any, createContext('F27-VALID-EDIT'));
+    expect(replayRes.success, replayRes.error?.message || String(replayRes.error)).toBe(true);
+    expect(await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
+    expect(await db.syncQueue.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
+
+    // Valid sales return with its OWN independent ID and originalSaleId reference
+    const returnRes = await runSale('F27-VALID-RETURN', false, true, saleId, 1);
+    expect(returnRes.success, returnRes.error?.message || String(returnRes.error)).toBe(true);
+    expect(await db.invoices.get('SALE-RETSYNC-F27-VALID-RETURN')).toBeTruthy();
+    expect(await db.invoices.get(saleId)).toBeTruthy();
   });
 });
