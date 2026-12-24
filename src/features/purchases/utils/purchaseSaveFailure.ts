@@ -44,7 +44,7 @@ export function getPurchaseSaveFailureMessage(error: unknown): string | null {
     return 'حدث تعارض في مفتاح سجل محلي أثناء الحفظ. لم يتم استبدال أي فاتورة موجودة؛ راجع تفاصيل الخطأ قبل إعادة المحاولة.';
   }
   if (arabicMessage) return arabicMessage;
-  if (/[\\u0600-\\u06FF]/.test(errorMessage)) return errorMessage;
+  if (/[\u0600-\u06FF]/.test(errorMessage)) return errorMessage;
   return null;
 }
 
