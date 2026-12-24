@@ -2,9 +2,46 @@
 import { db, getCurrentUserSession } from '@/core/db';
 import { Sale, Purchase } from '@/types';
 import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
+import {
+  FORBIDDEN_BRANCH_SCOPE_IDS,
+  FORBIDDEN_TENANT_SCOPE_IDS,
+  normalizeScopeId
+} from '@/core/security/trustedScope';
 
 const normalizeInvoiceType = (value: unknown): string =>
   typeof value === 'string' ? value.trim().toUpperCase() : '';
+
+const extractDeclaredInvoiceTypes = (record: any): string[] =>
+  [record?.type, record?.Type, record?.invoiceType, record?.invoice_type]
+    .map(normalizeInvoiceType)
+    .filter(Boolean);
+
+const isPurchaseReturnRecord = (record: any): boolean => {
+  const types = extractDeclaredInvoiceTypes(record);
+  if (types.some(t => ['RETURN_PURCHASE', 'PURCHASE_RETURN', 'PURCHASES_RETURN'].includes(t))) {
+    return true;
+  }
+  const hasPurchaseMarker =
+    types.some(t => t === 'PURCHASE' || t.includes('PURCHASE')) ||
+    Boolean(record?.purchase_id || record?.purchaseId || record?.originalPurchaseId || record?.original_purchase_id);
+  return record?.isReturn === true && hasPurchaseMarker;
+};
+
+export const isSalesReturnRecord = (record: any): boolean => {
+  if (!record || isPurchaseReturnRecord(record)) return false;
+  const types = extractDeclaredInvoiceTypes(record);
+  if (types.some(t => ['PURCHASE', 'RETURN_PURCHASE', 'PURCHASE_RETURN', 'PURCHASES_RETURN'].includes(t))) {
+    return false;
+  }
+  if (types.some(t => ['RETURN_SALE', 'SALE_RETURN', 'SALES_RETURN'].includes(t))) {
+    return true;
+  }
+  if (record.isReturn === true) {
+    // Only classify isReturn=true as a sales return when not marked as purchase
+    return types.length === 0 || types.some(t => t === 'SALE' || t.includes('SALE') || t.includes('RETURN') || t.includes('مرتجع'));
+  }
+  return false;
+};
 
 const matchesInvoiceType = (
   invoice: any,
@@ -47,25 +84,10 @@ const getInvoiceSequence = (value: unknown, type: 'SALE' | 'PURCHASE'): number |
   return Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : null;
 };
 
-const FORBIDDEN_TENANT_SCOPE_IDS = new Set([
-  '*',
-  'default',
-  'default-tenant',
-  'TEN-DEV-001',
-  'tenant_default'
-]);
-
-const FORBIDDEN_BRANCH_SCOPE_IDS = new Set([
-  '*',
-  'default',
-  'branch_default',
-  'BR-MAIN'
-]);
-
 const getTrustedInvoiceScope = () => {
   const session = getCurrentUserSession();
-  const tenantId = typeof session.tenantId === 'string' ? session.tenantId.trim() : '';
-  const branchId = typeof session.branchId === 'string' ? session.branchId.trim() : '';
+  const tenantId = normalizeScopeId(session.tenantId);
+  const branchId = normalizeScopeId(session.branchId);
   if (
     !tenantId ||
     !branchId ||
@@ -262,7 +284,7 @@ export const InvoiceRepository = {
       db.invoices
         .where('tenantId')
         .equals(scope.tenantId)
-        .filter((inv: any) => ['RETURN_SALE', 'SALE_RETURN', 'SALES_RETURN'].includes(normalizeInvoiceType(inv?.type)))
+        .filter((inv: any) => isSalesReturnRecord(inv))
         .toArray(),
       db.getPurchases({ includeReturns: true })
     ]);
