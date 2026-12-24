@@ -496,7 +496,8 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
           (existing as any).paymentStatus,
           (existing as any).payment_status,
           (existing as any).financialStatus,
-          (existing as any).financial_status
+          (existing as any).financial_status,
+          (existing as any).status
         ].map(value => String(value ?? '').trim().toUpperCase());
         const oldWasCash = (existing as any).isCash === true ||
           oldPaymentValues.some(value => ['CASH', 'PAID', 'SETTLED', 'نقد', 'نقدي', 'مدفوع', 'مدفوعة'].includes(value));
