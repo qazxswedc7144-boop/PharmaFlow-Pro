@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { resolvePurchasePaymentMethod } from '../utils/purchasePaymentMethod';
 import { configurationService } from '@/services/config/configurationService';
 import { db } from '@/core/db';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
@@ -29,7 +30,7 @@ import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
 import type { IdempotencyRecord } from '@/core/integrity/types';
 import { getPurchaseDraftSnapshot } from '../utils/recoverablePurchaseDraft';
 import { cleanupFailedPurchaseOperation } from '../utils/cleanupFailedPurchaseOperation';
-import { canResetAfterFailedPurchase, cleanupFailedPurchaseDrafts, getPurchaseSaveFailureMessage } from '../utils/purchaseSaveFailure';
+import { cleanupFailedPurchaseDrafts, getPurchaseSaveFailureMessage } from '../utils/purchaseSaveFailure';
 import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
 import { discardPurchaseDrafts } from '../utils/discardPurchaseDrafts';
 import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
@@ -220,7 +221,7 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
   useEffect(() => { const checkLock = async () => { try { const locked = await PeriodLockEngine.isPeriodLocked(header.date || ""); setIsDateLockedStatus(locked); } catch (e) { setIsDateLockedStatus(typeof navigator === 'undefined' || navigator.onLine !== false); console.error("checkLock failed:", e); } }; checkLock().catch(e => { setIsDateLockedStatus(typeof navigator === 'undefined' || navigator.onLine !== false); console.error("[usePurchases] checkLock fatal error:", e); }); }, [header.date]);
   const isLocked = useMemo(() => { const isWorkflowLocked = InvoiceWorkflowEngine.isLocked(header.status); const isPeriodLocked = isDateLockedStatus && authService.getCurrentUser()?.Role !== 'Admin'; return isWorkflowLocked || isPeriodLocked || hasDependencies; }, [header.status, isDateLockedStatus, hasDependencies]);
 
-  useEffect(() => { const fetchEditingInvoice = async () => { try { if (editingInvoiceId) { const inv: any = await InvoiceRepository.getPurchaseById(editingInvoiceId); if (inv) { setHeader({ invoice_number: inv.invoiceNumber || inv.invoice_number || inv.invoiceId || '', supplierInvoiceNumber: inv.supplierInvoiceNumber || '', supplier_id: inv.partnerId || inv.supplier_id || '', payment_method: inv.status === 'PAID' ? 'Cash' : 'Credit', status: inv.invoiceStatus || inv.status || 'DRAFT', payment_status: inv.payment_status || 'Unpaid', date: inv.date, notes: inv.notes || '', attachment: inv.attachment || '', isReturn: !!inv.isReturn || inv.type === 'RETURN_PURCHASE' || inv.invoiceType === 'مرتجع' }); const normalizedItems = (inv.items || []).map((i: any, idx: number) => ({ ...i, name: i.name || i.productName || i.Name || '', productName: i.productName || i.name || i.Name || '', qty: Number(i.qty ?? i.quantity ?? 0), quantity: Number(i.quantity ?? i.qty ?? 0), price: Number(i.price ?? i.unitPrice ?? 0), unitPrice: Number(i.unitPrice ?? i.price ?? 0), sum: Number(i.sum ?? ((i.qty ?? i.quantity ?? 0) * (i.price ?? i.unitPrice ?? 0))), row_order: i.row_order || idx + 1, expiryDate: normalizeToISODate(i.expiryDate || i.ExpiryDate || i.expiry_date || i.expirationDate || '') })); setItems(normalizedItems); setAdjData({ discountPercent: inv.discountPercent || 0, otherFees: inv.otherFees || 0, tax: inv.tax || 0 }); const deps = await InvoiceRepository.checkHasDependencies(editingInvoiceId, 'PURCHASE'); setHasDependencies(deps); } } else resetInvoiceState(); } catch (e) { console.error("fetchEditingInvoice failed:", e); } }; fetchEditingInvoice().catch(e => console.error("[usePurchases] fetchEditingInvoice fatal error:", e)); }, [editingInvoiceId, resetInvoiceState]);
+  useEffect(() => { const fetchEditingInvoice = async () => { try { if (editingInvoiceId) { const inv: any = await InvoiceRepository.getPurchaseById(editingInvoiceId); if (inv) { setHeader({ invoice_number: inv.invoiceNumber || inv.invoice_number || inv.invoiceId || '', supplierInvoiceNumber: inv.supplierInvoiceNumber || '', supplier_id: inv.partnerId || inv.supplier_id || '', payment_method: resolvePurchasePaymentMethod(inv), status: inv.invoiceStatus || inv.status || 'DRAFT', payment_status: inv.payment_status || 'Unpaid', date: inv.date, notes: inv.notes || '', attachment: inv.attachment || '', isReturn: !!inv.isReturn || inv.type === 'RETURN_PURCHASE' || inv.invoiceType === 'مرتجع' }); const normalizedItems = (inv.items || []).map((i: any, idx: number) => ({ ...i, name: i.name || i.productName || i.Name || '', productName: i.productName || i.name || i.Name || '', qty: Number(i.qty ?? i.quantity ?? 0), quantity: Number(i.quantity ?? i.qty ?? 0), price: Number(i.price ?? i.unitPrice ?? 0), unitPrice: Number(i.unitPrice ?? i.price ?? 0), sum: Number(i.sum ?? ((i.qty ?? i.quantity ?? 0) * (i.price ?? i.unitPrice ?? 0))), row_order: i.row_order || idx + 1, expiryDate: normalizeToISODate(i.expiryDate || i.ExpiryDate || i.expiry_date || i.expirationDate || '') })); setItems(normalizedItems); setAdjData({ discountPercent: inv.discountPercent || 0, otherFees: inv.otherFees || 0, tax: inv.tax || 0 }); const deps = await InvoiceRepository.checkHasDependencies(editingInvoiceId, 'PURCHASE'); setHasDependencies(deps); } } else resetInvoiceState(); } catch (e) { console.error("fetchEditingInvoice failed:", e); } }; fetchEditingInvoice().catch(e => console.error("[usePurchases] fetchEditingInvoice fatal error:", e)); }, [editingInvoiceId, resetInvoiceState]);
   useEffect(() => { let timer: NodeJS.Timeout | null = null; if (isLocked && editingInvoiceId) { timer = setTimeout(() => { (async () => { try { await db.updatePurchaseNotes(editingInvoiceId, header.notes); await db.updatePurchaseAttachment(editingInvoiceId, header.attachment || ''); } catch (e) { console.error("Auto-update header failed:", e); } })().catch(e => console.error("[usePurchases] Auto-update header fatal:", e)); }, 1000); } return () => { if (timer) clearTimeout(timer); }; }, [header.notes, header.attachment, isLocked, editingInvoiceId]);
 
   const draftPromptCheckedRef = useRef(false);
@@ -769,36 +770,16 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
         }
       }
 
-      // A persisted quarantine permits UI reset even if the stale active-draft
-      // cleanup failed. However, if operation artifacts could not be isolated,
-      // retain the form and operation key to prevent an unsafe retry.
-      const failedInvoiceIsolated = canResetAfterFailedPurchase({
-        quarantinePersisted: failedInvoiceQuarantined,
-        operationArtifactsCleaned: failedOperationArtifactsCleaned,
-        activeDraftCleanupComplete
-      });
-
-      if (failedInvoiceIsolated) {
+      // A failed save must never clear the live invoice form. Once the failed
+      // operation artifacts are verified as cleaned, rotate only its operation
+      // key so the user's unchanged draft can be safely submitted again.
+      if (failedOperationArtifactsCleaned) {
         currentOperationRef.current = null;
-        pendingProductsRef.current = [];
-        resetInvoiceState();
-        setFilteredProducts([]);
-        setSelectedProduct(null);
-        setManualItemName('');
-        setShowSearchDropdown(false);
-      } else {
-        // Do not discard in-memory invoice data if its quarantine/cleanup failed.
-        setSavePhase('failed');
       }
+      setSavePhase('failed');
 
       showNotification(
-        failedInvoiceIsolated
-          ? '❌ تعذر حفظ فاتورة المشتريات. تم عزل بيانات المحاولة الفاشلة وتنظيف المسودة النشطة.'
-          : failedInvoiceQuarantined && failedOperationArtifactsCleaned && !activeDraftCleanupComplete
-            ? 'تم حفظ نسخة العزل وتنظيف آثار العملية، لكن تعذر تنظيف المسودة النشطة؛ أبقينا بيانات الفاتورة ومفتاح العملية كما هما لمنع فقدانها أو إنشاء مستند مكرر.'
-            : failedInvoiceQuarantined
-              ? 'تم حفظ نسخة العزل، لكن تعذر تنظيف آثار العملية؛ بقيت بيانات النموذج لمنع إعادة المحاولة غير الآمنة.'
-              : 'تعذر حفظ الفاتورة وفشل حفظ نسخة العزل؛ بقيت البيانات الحالية محفوظة للمحاولة الآمنة.',
+        '❌ تعذر حفظ فاتورة المشتريات. تم الاحتفاظ ببيانات الفاتورة الحالية لتتمكن من المراجعة أو إعادة المحاولة.',
         'error'
       );
       addToast(getPurchaseSaveFailureMessage(error) || normalized.arabicMessage, 'error');
