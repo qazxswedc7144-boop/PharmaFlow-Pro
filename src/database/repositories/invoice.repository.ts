@@ -24,7 +24,11 @@ const isPurchaseReturnRecord = (record: any): boolean => {
   const hasPurchaseMarker =
     types.some(t => t === 'PURCHASE' || t.includes('PURCHASE')) ||
     Boolean(record?.purchase_id || record?.purchaseId || record?.originalPurchaseId || record?.original_purchase_id);
-  return record?.isReturn === true && hasPurchaseMarker;
+  const hasArabicPurchaseReturnMarker = types.some(type =>
+    (type.includes('مشتريات') || type.includes('شراء')) &&
+    (record?.isReturn === true || type.includes('مرتجع'))
+  );
+  return (record?.isReturn === true && hasPurchaseMarker) || hasArabicPurchaseReturnMarker;
 };
 
 export const isSalesReturnRecord = (record: any): boolean => {
