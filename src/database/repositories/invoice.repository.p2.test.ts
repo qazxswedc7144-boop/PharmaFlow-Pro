@@ -289,7 +289,7 @@ describe('InvoiceRepository cross-branch and cross-tenant archive isolation (F-2
     await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-A')).resolves.toMatchObject({ id: 'F26-SALE-A' });
     await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-B')).resolves.toBeNull();
     await expect(InvoiceRepository.getUnifiedInvoice('F26-PUR-B')).resolves.toBeNull();
-    await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-OTHER-TENANT')).resolves.toBeNull();
+    await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-OTHER-TENANT')).rejects.toThrow('FAIL_CLOSED');
   });
 
   it('fails closed when tenantId or branchId is missing, wildcard, or a forbidden default', async () => {

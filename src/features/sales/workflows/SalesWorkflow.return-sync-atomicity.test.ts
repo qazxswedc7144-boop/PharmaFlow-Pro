@@ -623,7 +623,7 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
 
     const res = await WorkflowExecutionPipeline.run(salesWorkflow, otherTenantInput as any, otherTenantCtx);
     expect(res.success).toBe(false);
-    expect(res.error?.message || String(res.error)).toMatch(/CROSS_TENANT_INVOICE_FORBIDDEN|INVOICE_NOT_FOUND/);
+    expect(res.error?.message || String(res.error)).toMatch(/CROSS_TENANT_INVOICE_FORBIDDEN|INVOICE_NOT_FOUND|FAIL_CLOSED/);
 
     setActiveSession(TENANT_ID, BRANCH_ID);
     expect((await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity).toBe(stockBefore);
