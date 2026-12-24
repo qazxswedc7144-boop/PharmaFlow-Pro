@@ -438,16 +438,16 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
   };
 
   afterEach(() => {
-    setActiveSession(TENANT_ID, BRANCH_ID);
     vi.restoreAllMocks();
+    setActiveSession(TENANT_ID, BRANCH_ID);
     IdempotencyRegistry.clearInMemory();
   });
 
   beforeEach(async () => {
-    setActiveSession(TENANT_ID, BRANCH_ID);
     state.periodsLocked = false;
     branchRegistryState.ensureActiveBranchRegistered.mockClear();
     vi.restoreAllMocks();
+    setActiveSession(TENANT_ID, BRANCH_ID);
     delete (globalThis as any).__FAIL_AT_STAGE__;
 
     await db.delete();
@@ -532,15 +532,15 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
     expect(initialDraft.success, initialDraft.error?.message || String(initialDraft.error)).toBe(true);
 
     const editCtx = createContext('F27-SAME-EDIT');
-    const editInput = {
+    const makeEditInput = () => ({
       ...createInput('F27-SAME-INIT', false, false, undefined, 1),
       id: saleId,
       isEdit: true,
       invoiceStatus: 'POSTED',
       notes: 'Same-branch authorized edit',
-    };
+    });
 
-    const editRes = await WorkflowExecutionPipeline.run(salesWorkflow, editInput as any, editCtx);
+    const editRes = await WorkflowExecutionPipeline.run(salesWorkflow, makeEditInput() as any, editCtx);
     expect(editRes.success, editRes.error?.message || String(editRes.error)).toBe(true);
 
     const outboxAfterFirstEdit = await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).toArray();
@@ -548,8 +548,8 @@ describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', ()
     expect(outboxAfterFirstEdit).toHaveLength(1);
     expect(queueAfterFirstEdit).toHaveLength(1);
 
-    const replayEditRes = await WorkflowExecutionPipeline.run(salesWorkflow, editInput as any, editCtx);
-    expect(replayEditRes.success).toBe(true);
+    const replayEditRes = await WorkflowExecutionPipeline.run(salesWorkflow, makeEditInput() as any, createContext('F27-SAME-EDIT'));
+    expect(replayEditRes.success, replayEditRes.error?.message || String(replayEditRes.error)).toBe(true);
     expect(await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
     expect(await db.syncQueue.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
   });
