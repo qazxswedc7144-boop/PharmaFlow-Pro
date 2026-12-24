@@ -149,3 +149,170 @@ describe('InvoiceRepository P2 safeguards', () => {
     await expect(InvoiceRepository.checkHasDependencies('P2-UNLINKED-PURCHASE', 'PURCHASE')).resolves.toBe(false);
   });
 });
+
+describe('InvoiceRepository cross-branch and cross-tenant archive isolation (F-26)', () => {
+  const tenantA = 'f26-tenant-a';
+  const tenantB = 'f26-tenant-b';
+  const branchA = 'f26-branch-a';
+  const branchB = 'f26-branch-b';
+
+  const setSession = (tId: string | null, bId: string | null) => {
+    TokenProvider.setSession(
+      { id: 'f26-user', tenantId: tId, branchId: bId } as any,
+      'f26-access-token',
+      'f26-refresh-token'
+    );
+  };
+
+  const f26Ids = [
+    'F26-SALE-A',
+    'F26-SALE-RET-A',
+    'F26-PUR-A',
+    'F26-PUR-RET-A',
+    'F26-DRAFT-A',
+    'F26-SALE-B',
+    'F26-SALE-RET-B',
+    'F26-PUR-B',
+    'F26-PUR-RET-B',
+    'F26-DRAFT-B',
+    'F26-SALE-OTHER-TENANT',
+    'F26-PUR-OTHER-TENANT'
+  ];
+
+  beforeEach(async () => {
+    await db.open();
+    const nowIso = new Date().toISOString();
+
+    setSession(tenantA, branchA);
+    await db.invoices.bulkPut([
+      { id: 'F26-SALE-A', type: 'SALE', status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA },
+      { id: 'F26-SALE-RET-A', type: 'RETURN_SALE', isReturn: true, status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA },
+      { id: 'F26-PUR-A', type: 'PURCHASE', status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA },
+      { id: 'F26-PUR-RET-A', type: 'RETURN_PURCHASE', isReturn: true, status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA }
+    ] as any);
+    await db.sales.bulkPut([
+      { id: 'F26-SALE-A', InvoiceStatus: 'POSTED', Date: nowIso, tenantId: tenantA, branchId: branchA },
+      { id: 'F26-DRAFT-A', InvoiceStatus: 'DRAFT', Date: nowIso, tenantId: tenantA, branchId: branchA }
+    ] as any);
+    await db.purchases.bulkPut([
+      { id: 'F26-PUR-A', invoiceStatus: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA }
+    ] as any);
+
+    await db.suppliers.put({ id: 'F26-SHARED-SUPPLIER', name: 'Shared Supplier', tenantId: tenantA, branchId: branchA } as any);
+    await db.products.put({ id: 'F26-SHARED-PRODUCT', name: 'Shared Product', price: 50, tenantId: tenantA, branchId: branchA } as any);
+
+    setSession(tenantA, branchB);
+    await db.invoices.bulkPut([
+      { id: 'F26-SALE-B', type: 'SALE', status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchB },
+      { id: 'F26-SALE-RET-B', type: 'RETURN_SALE', isReturn: true, status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchB },
+      { id: 'F26-PUR-B', type: 'PURCHASE', status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchB },
+      { id: 'F26-PUR-RET-B', type: 'RETURN_PURCHASE', isReturn: true, status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchB }
+    ] as any);
+    await db.sales.bulkPut([
+      { id: 'F26-SALE-B', InvoiceStatus: 'POSTED', Date: nowIso, tenantId: tenantA, branchId: branchB },
+      { id: 'F26-DRAFT-B', InvoiceStatus: 'DRAFT', Date: nowIso, tenantId: tenantA, branchId: branchB }
+    ] as any);
+    await db.purchases.bulkPut([
+      { id: 'F26-PUR-B', invoiceStatus: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchB }
+    ] as any);
+
+    setSession(tenantB, branchA);
+    await db.invoices.bulkPut([
+      { id: 'F26-SALE-OTHER-TENANT', type: 'SALE', status: 'POSTED', date: nowIso, tenantId: tenantB, branchId: branchA },
+      { id: 'F26-PUR-OTHER-TENANT', type: 'PURCHASE', status: 'POSTED', date: nowIso, tenantId: tenantB, branchId: branchA }
+    ] as any);
+    await db.sales.put({ id: 'F26-SALE-OTHER-TENANT', InvoiceStatus: 'POSTED', Date: nowIso, tenantId: tenantB, branchId: branchA } as any);
+    await db.purchases.put({ id: 'F26-PUR-OTHER-TENANT', invoiceStatus: 'POSTED', date: nowIso, tenantId: tenantB, branchId: branchA } as any);
+
+    setSession(tenantA, branchA);
+  });
+
+  afterEach(async () => {
+    for (const [tId, bId] of [[tenantA, branchA], [tenantA, branchB], [tenantB, branchA]]) {
+      setSession(tId, bId);
+      for (const id of f26Ids) {
+        await db.invoices.delete(id).catch(() => undefined);
+        await db.sales.delete(id).catch(() => undefined);
+        await db.purchases.delete(id).catch(() => undefined);
+      }
+    }
+    setSession(tenantA, branchA);
+    await db.suppliers.delete('F26-SHARED-SUPPLIER').catch(() => undefined);
+    await db.products.delete('F26-SHARED-PRODUCT').catch(() => undefined);
+    TokenProvider.clearSession();
+  });
+
+  it('shows Branch A sales, purchases, and returns while blocking Branch B and other tenants', async () => {
+    const archive = await InvoiceRepository.getInvoicesArchive();
+    const archiveIds = archive.map(inv => inv.id);
+
+    expect(archiveIds).toEqual(expect.arrayContaining([
+      'F26-SALE-A',
+      'F26-SALE-RET-A',
+      'F26-PUR-A',
+      'F26-PUR-RET-A'
+    ]));
+    expect(archiveIds).not.toContain('F26-SALE-B');
+    expect(archiveIds).not.toContain('F26-SALE-RET-B');
+    expect(archiveIds).not.toContain('F26-PUR-B');
+    expect(archiveIds).not.toContain('F26-PUR-RET-B');
+    expect(archiveIds).not.toContain('F26-SALE-OTHER-TENANT');
+    expect(archiveIds).not.toContain('F26-PUR-OTHER-TENANT');
+  });
+
+  it('prevents cross-branch bypass on direct repository archive and read methods', async () => {
+    const archiveSales = await InvoiceRepository.getArchiveSales();
+    const archivePurchases = await InvoiceRepository.getArchivePurchases();
+    const savedDrafts = await InvoiceRepository.getSavedInvoices();
+    const recent = await InvoiceRepository.getRecentInvoices();
+
+    expect(archiveSales.map(s => s.id)).toContain('F26-SALE-A');
+    expect(archiveSales.map(s => s.id)).not.toContain('F26-SALE-B');
+    expect(archiveSales.map(s => s.id)).not.toContain('F26-SALE-OTHER-TENANT');
+
+    expect(archivePurchases.map(p => p.id)).toContain('F26-PUR-A');
+    expect(archivePurchases.map(p => p.id)).not.toContain('F26-PUR-B');
+    expect(archivePurchases.map(p => p.id)).not.toContain('F26-PUR-OTHER-TENANT');
+
+    expect(savedDrafts.map(d => d.id)).toContain('F26-DRAFT-A');
+    expect(savedDrafts.map(d => d.id)).not.toContain('F26-DRAFT-B');
+
+    expect(recent.map(r => r.id)).toContain('F26-SALE-A');
+    expect(recent.map(r => r.id)).not.toContain('F26-SALE-B');
+    expect(recent.map(r => r.id)).not.toContain('F26-PUR-B');
+
+    await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-A')).resolves.toMatchObject({ id: 'F26-SALE-A' });
+    await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-B')).resolves.toBeNull();
+    await expect(InvoiceRepository.getUnifiedInvoice('F26-PUR-B')).resolves.toBeNull();
+    await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-OTHER-TENANT')).resolves.toBeNull();
+  });
+
+  it('fails closed when tenantId or branchId is missing, wildcard, or a forbidden default', async () => {
+    setSession(tenantA, '');
+    await expect(InvoiceRepository.getInvoicesArchive()).rejects.toThrow('FAIL_CLOSED');
+    await expect(InvoiceRepository.getArchiveSales()).rejects.toThrow('FAIL_CLOSED');
+    await expect(InvoiceRepository.getArchivePurchases()).rejects.toThrow('FAIL_CLOSED');
+    await expect(InvoiceRepository.getUnifiedInvoice('F26-SALE-A')).rejects.toThrow('FAIL_CLOSED');
+
+    setSession('', branchA);
+    await expect(InvoiceRepository.getInvoicesArchive()).rejects.toThrow('FAIL_CLOSED');
+
+    setSession(tenantA, '*');
+    await expect(InvoiceRepository.getInvoicesArchive()).rejects.toThrow('FAIL_CLOSED');
+
+    setSession(tenantA, 'BR-MAIN');
+    await expect(InvoiceRepository.getInvoicesArchive()).rejects.toThrow('FAIL_CLOSED');
+  });
+
+  it('keeps tenant-shared suppliers and products accessible from Branch B while isolating invoices', async () => {
+    setSession(tenantA, branchB);
+    const archiveB = await InvoiceRepository.getInvoicesArchive();
+    expect(archiveB.map(inv => inv.id)).toContain('F26-SALE-B');
+    expect(archiveB.map(inv => inv.id)).not.toContain('F26-SALE-A');
+
+    const suppliers = await db.suppliers.toArray();
+    const products = await db.products.toArray();
+    expect(suppliers.some(s => s.id === 'F26-SHARED-SUPPLIER')).toBe(true);
+    expect(products.some(p => p.id === 'F26-SHARED-PRODUCT')).toBe(true);
+  });
+});
