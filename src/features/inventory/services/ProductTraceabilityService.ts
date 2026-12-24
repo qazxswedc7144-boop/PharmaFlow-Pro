@@ -30,6 +30,7 @@ export interface CustomerSaleRecord {
 export interface ProductMovementRecord {
   id: string;
   date: string;
+  createdAt?: string;
   type: 'PURCHASE' | 'SALE' | 'PURCHASE_RETURN' | 'SALE_RETURN' | 'ADJUSTMENT' | 'TRANSFER';
   documentId: string;
   partyName: string;
@@ -102,6 +103,12 @@ const inTraceScope = (record: any, scope: TraceabilityScope) =>
   (record?.tenantId || record?.tenant_id) === scope.tenantId &&
   (record?.branchId || record?.branch_id) === scope.branchId;
 const notDeletedTraceRecord = (record: any) => !record?.isDeleted && !record?.deletedAt && !record?.deleted_at;
+
+const resolveCreatedAt = (...values: unknown[]): string | undefined => {
+  const value = values.find(candidate => candidate instanceof Date || (typeof candidate === 'string' && candidate.trim()));
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === 'string' ? value : undefined;
+};
 
 const resolveLayerAliases = (record: any, aliases: string[]) =>
   resolveConsistentTraceabilityId(aliases.map(alias => record?.[alias]));
@@ -239,6 +246,7 @@ export class ProductTraceabilityService {
       const { isPurchase, isSale, isReturn } = classifyTraceabilityInvoice(inv);
       const status = String(inv.documentStatus || inv.invoiceStatus || inv.InvoiceStatus || inv.status || 'POSTED').toUpperCase();
       const invDate = inv.date || inv.Date || inv.createdAt || '';
+      const invCreatedAt = resolveCreatedAt(inv.createdAt, inv.created_at, inv.Created_At);
       const docId = inv.invoice_number || inv.invoiceNumber || inv.invoiceId || inv.SaleID || inv.id || '';
 
       // Skip voided / cancelled documents
@@ -269,6 +277,7 @@ export class ProductTraceabilityService {
             movements.push({
               id: `MOV-PR-${inv.id}-${it.id || Math.random()}`,
               date: invDate,
+              createdAt: invCreatedAt,
               type: 'PURCHASE_RETURN',
               documentId: docId,
               partyName: suppName,
@@ -304,6 +313,7 @@ export class ProductTraceabilityService {
             movements.push({
               id: `MOV-PUR-${inv.id}-${it.id || Math.random()}`,
               date: invDate,
+              createdAt: invCreatedAt,
               type: 'PURCHASE',
               documentId: docId,
               partyName: suppName,
@@ -323,6 +333,7 @@ export class ProductTraceabilityService {
             movements.push({
               id: `MOV-SR-${inv.id}-${it.id || Math.random()}`,
               date: invDate,
+              createdAt: invCreatedAt,
               type: 'SALE_RETURN',
               documentId: docId,
               partyName: custName,
@@ -354,6 +365,7 @@ export class ProductTraceabilityService {
             movements.push({
               id: `MOV-SALE-${inv.id}-${it.id || Math.random()}`,
               date: invDate,
+              createdAt: invCreatedAt,
               type: 'SALE',
               documentId: docId,
               partyName: custName,
@@ -373,6 +385,7 @@ export class ProductTraceabilityService {
       const rawType = String(tx.TransactionType || tx.type || '').toUpperCase();
       if (!['ADJUSTMENT', 'DAMAGE', 'INVENTORY_COUNT', 'TRANSFER', 'TRANSFER_IN', 'TRANSFER_OUT'].includes(rawType)) continue;
       const txDate = tx.TransactionDate || tx.date || tx.createdAt || '';
+      const txCreatedAt = resolveCreatedAt(tx.createdAt, tx.created_at, tx.Created_At);
       const rawQty = Number(tx.QuantityChange ?? tx.quantityChange ?? tx.quantity ?? 0);
       const qtyChange = rawType === 'TRANSFER_IN' ? Math.abs(rawQty)
         : rawType === 'TRANSFER_OUT' || rawType === 'DAMAGE' ? -Math.abs(rawQty)
@@ -382,6 +395,7 @@ export class ProductTraceabilityService {
       movements.push({
         id: tx.TransactionID || tx.id || `TX-${Date.now()}`,
         date: txDate,
+        createdAt: txCreatedAt,
         type: movementType as any,
         documentId: tx.SourceDocumentID || tx.sourceDocId || tx.id || 'ADJ-MANUAL',
         partyName: 'المستودع الرئيسي',

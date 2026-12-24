@@ -88,7 +88,50 @@ describe('ledger rows and labels', () => {
       { id: 'a', type: 'SALE', date: '2026-01-01', quantityChange: -1 }
     ], 8);
     expect(rows.map(row => row.id)).toEqual(['a', 'z']);
+
+    const duplicateIds = buildLedgerRows([
+      { id: 'same', type: 'SALE', date: '2026-01-01', quantityChange: -1, partyName: 'first' },
+      { id: 'same', type: 'SALE', date: '2026-01-01', quantityChange: -1, partyName: 'second' }
+    ], 8);
+    expect(duplicateIds.map(row => row.partyDisplay)).toEqual(['first', 'second']);
   });
+
+  it('sorts same-day movements by exact creation time and rebuilds balances from current stock', () => {
+    const rows = buildLedgerRows([
+      { id: 'purchase', type: 'PURCHASE', date: '2026-12-23', createdAt: '2026-12-23T09:00:00.000Z', quantityChange: 4 },
+      { id: 'sale', type: 'SALE', date: '2026-12-23', createdAt: '2026-12-23T10:00:00.000Z', quantityChange: -4 },
+      { id: 'sale-return-1', type: 'SALE_RETURN', date: '2026-12-23', createdAt: '2026-12-23T11:00:00.000Z', quantityChange: 2 },
+      { id: 'sale-return-2', type: 'SALE_RETURN', date: '2026-12-23', createdAt: '2026-12-23T12:00:00.000Z', quantityChange: 2 },
+      { id: 'purchase-return', type: 'PURCHASE_RETURN', date: '2026-12-23', createdAt: '2026-12-23T13:00:00.000Z', quantityChange: -4 }
+    ], 0);
+
+    expect(rows.map(row => row.typeLabel)).toEqual([
+      'مرتجع مشتريات', 'مرتجع مبيعات', 'مرتجع مبيعات', 'مبيعات', 'مشتريات'
+    ]);
+    expect(rows.map(row => row.balanceAfter)).toEqual([0, 4, 2, 0, 4]);
+  });
+
+  it('sorts by document day before creation time across different days', () => {
+    const rows = buildLedgerRows([
+      { id: 'new-day', type: 'SALE', date: '2026-12-24', createdAt: '2026-12-24T08:00:00.000Z', quantityChange: -2 },
+      { id: 'old-day', type: 'PURCHASE', date: '2026-12-23', createdAt: '2026-12-23T23:00:00.000Z', quantityChange: 5 }
+    ], 3);
+
+    expect(rows.map(row => row.id)).toEqual(['new-day', 'old-day']);
+    expect(rows.map(row => row.balanceAfter)).toEqual([3, 5]);
+  });
+
+  it('handles missing and invalid creation times without producing unstable comparisons', () => {
+    const rows = buildLedgerRows([
+      { id: 'missing-time', type: 'SALE', date: '2026-12-23', quantityChange: -1 },
+      { id: 'valid-time', type: 'SALE', date: '2026-12-23', createdAt: '2026-12-23T15:00:00.000Z', quantityChange: -1 },
+      { id: 'invalid-time', type: 'SALE', date: '2026-12-23', createdAt: 'not-a-date', quantityChange: -1 }
+    ], 0);
+
+    expect(rows.map(row => row.id)).toEqual(['valid-time', 'invalid-time', 'missing-time']);
+    expect(rows.every(row => Number.isFinite(row.balanceAfter))).toBe(true);
+  });
+
   it('filters Arabic, English, date, party and notes', () => {
     const rows = buildLedgerRows([{ id: '1', type: 'SALE_RETURN', date: '2026-03-04', quantityChange: 1, partyName: 'عميل أحمد', notes: 'مرتجع تالف' }], 4);
     expect(filterLedgerRows(rows, 'مرتجع')).toHaveLength(1);
