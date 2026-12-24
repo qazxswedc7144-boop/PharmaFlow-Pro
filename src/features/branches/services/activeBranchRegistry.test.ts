@@ -6,6 +6,8 @@ import { useAuthStore } from '@/store/authStore';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { ensureActiveBranchRegistered, validateActiveBranchRecord } from './activeBranchRegistry';
 import { BranchService } from './BranchService';
+import { AuditService } from '@/services/system/AuditService';
+import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -156,6 +158,7 @@ describe('active branch registration', () => {
   });
 
   it('rejects offline execution when the authenticated session has no user ID', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
     TokenProvider.setSession({
       tenantId: 'tenant-a',
       branchId: 'branch-a'
@@ -171,6 +174,7 @@ describe('active branch registration', () => {
   });
 
   it('accepts offline execution only when cached membership verifies the authenticated user', async () => {
+    TokenProvider.setSession({ tenantId: 'tenant-a', branchId: 'branch-a', user: { id: 'user-a' } } as any, 'access-token', 'refresh-token');
     const cached = {
       id: 'branch-a',
       tenantId: 'tenant-a',
@@ -186,6 +190,7 @@ describe('active branch registration', () => {
   });
 
   it('rejects a verifiedForUserId that belongs to another user without modifying the cached branch', async () => {
+    TokenProvider.setSession({ tenantId: 'tenant-a', branchId: 'branch-a', user: { id: 'user-a' } } as any, 'access-token', 'refresh-token');
     const cached = {
       id: 'branch-a',
       tenantId: 'tenant-a',
@@ -229,6 +234,49 @@ describe('branch report data integrity', () => {
     } finally {
       TokenProvider.clearSession();
     }
+  });
+
+  it('getBranches ignores remote verified membership metadata and preserves locally verified membership', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    await db.branches.put({
+      id: 'branch-a', tenantId: 'tenant-a', isActive: true,
+      verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    } as any);
+    vi.spyOn(unifiedTransport, 'get').mockResolvedValue({
+      success: true,
+      data: [{
+        id: 'branch-a', tenantId: 'tenant-a', isActive: true, name: 'Branch A',
+        verifiedUserIds: ['attacker'], verifiedForUserId: 'attacker'
+      }]
+    } as any);
+
+    const branches = await BranchService.getBranches();
+    expect(branches[0]).toMatchObject({
+      name: 'Branch A', verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    });
+    expect(await db.branches.get('branch-a')).toMatchObject({
+      verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    });
+  });
+
+  it('saveBranch ignores injected membership metadata and preserves registry-verified local membership', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    await db.branches.put({
+      id: 'branch-a', tenantId: 'tenant-a', isActive: true,
+      verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    } as any);
+    vi.spyOn(unifiedTransport, 'put').mockResolvedValue({ success: true, data: { id: 'branch-a' } } as any);
+    vi.spyOn(AuditService, 'log').mockResolvedValue(undefined as any);
+    vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
+
+    await BranchService.saveBranch({
+      id: 'branch-a', code: 'BR-A', name: 'Branch A', isActive: true,
+      verifiedUserIds: ['attacker'], verifiedForUserId: 'attacker'
+    } as any);
+
+    expect(await db.branches.get('branch-a')).toMatchObject({
+      name: 'Branch A', verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
+    });
   });
 
   it('does not report a hardcoded 22% profit margin without FIFO COGS', async () => {
