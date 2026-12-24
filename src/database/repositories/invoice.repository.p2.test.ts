@@ -2,7 +2,8 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
-import { InvoiceRepository } from './invoice.repository';
+import { InvoiceRepository, isSalesReturnRecord } from './invoice.repository';
+import { createScopedArchiveLoader } from '@/features/sales/pages/InvoicesArchiveModule';
 
 const tenantId = 'invoice-repository-p2-tenant';
 const branchId = 'invoice-repository-p2-branch';
@@ -319,5 +320,172 @@ describe('InvoiceRepository cross-branch and cross-tenant archive isolation (F-2
     const products = await db.products.toArray();
     expect(suppliers.some(s => s.id === 'F26-SHARED-SUPPLIER')).toBe(true);
     expect(products.some(p => p.id === 'F26-SHARED-PRODUCT')).toBe(true);
+  });
+});
+
+describe('InvoiceRepository legacy return normalization & scoped archive loader (Phase 2)', () => {
+  const tenantA = 'f26-p2-tenant-a';
+  const branchA = 'f26-p2-branch-a';
+  const branchB = 'f26-p2-branch-b';
+
+  const setSession = (tId: string | null, bId: string | null) => {
+    TokenProvider.setSession(
+      { id: 'f26-p2-user', tenantId: tId, branchId: bId } as any,
+      'f26-p2-access-token',
+      'f26-p2-refresh-token'
+    );
+  };
+
+  const legacyIds = [
+    'F26-RET-ALT-TYPE-A',
+    'F26-RET-ALT-INVOICETYPE-A',
+    'F26-RET-ISRETURN-SALE-A',
+    'F26-RET-PURCHASE-A',
+    'F26-RET-ALT-TYPE-B'
+  ];
+
+  afterEach(async () => {
+    for (const bId of [branchA, branchB]) {
+      setSession(tenantA, bId);
+      for (const id of legacyIds) {
+        await db.invoices.delete(id).catch(() => undefined);
+      }
+    }
+    TokenProvider.clearSession();
+  });
+
+  it('normalizes legacy sales return fields (Type, invoiceType, isReturn) while excluding purchase returns and other branches', async () => {
+    await db.open();
+    const nowIso = new Date().toISOString();
+
+    setSession(tenantA, branchA);
+    await db.invoices.bulkPut([
+      { id: 'F26-RET-ALT-TYPE-A', Type: 'SALE_RETURN', status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA },
+      { id: 'F26-RET-ALT-INVOICETYPE-A', invoiceType: 'SALES_RETURN', status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA },
+      { id: 'F26-RET-ISRETURN-SALE-A', type: 'SALE', isReturn: true, status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA },
+      { id: 'F26-RET-PURCHASE-A', type: 'PURCHASE', isReturn: true, status: 'POSTED', date: nowIso, tenantId: tenantA, branchId: branchA }
+    ] as any);
+
+    setSession(tenantA, branchB);
+    await db.invoices.put({
+      id: 'F26-RET-ALT-TYPE-B',
+      Type: 'SALE_RETURN',
+      status: 'POSTED',
+      date: nowIso,
+      tenantId: tenantA,
+      branchId: branchB
+    } as any);
+
+    setSession(tenantA, branchA);
+    const archive = await InvoiceRepository.getInvoicesArchive();
+    const salesIds = archive.filter(inv => inv.entityType === 'SALE').map(inv => inv.id);
+
+    expect(salesIds).toEqual(expect.arrayContaining([
+      'F26-RET-ALT-TYPE-A',
+      'F26-RET-ALT-INVOICETYPE-A',
+      'F26-RET-ISRETURN-SALE-A'
+    ]));
+    expect(salesIds).not.toContain('F26-RET-PURCHASE-A');
+    expect(salesIds).not.toContain('F26-RET-ALT-TYPE-B');
+    expect(isSalesReturnRecord({ type: 'PURCHASE', isReturn: true })).toBe(false);
+    expect(isSalesReturnRecord({ invoice_type: 'RETURN_PURCHASE', isReturn: true })).toBe(false);
+  });
+
+  it('clears previous branch archive immediately on branch switch and drops stale out-of-order responses (A -> B race)', async () => {
+    let displayedInvoices: any[] = [{ id: 'STALE-A' }];
+    let lastError: string | null = null;
+    const clearedSnapshots: number[] = [];
+
+    let resolveA!: (rows: any[]) => void;
+    let resolveB!: (rows: any[]) => void;
+    let callCount = 0;
+
+    const loader = createScopedArchiveLoader(
+      {
+        getInvoicesArchive: () => {
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise(res => { resolveA = res; });
+          }
+          return new Promise(res => { resolveB = res; });
+        },
+        getSuppliers: async () => [],
+        getCustomers: async () => []
+      },
+      {
+        onStart: () => {
+          displayedInvoices = [];
+          lastError = null;
+          clearedSnapshots.push(displayedInvoices.length);
+        },
+        onSuccess: ({ invoices }) => {
+          displayedInvoices = invoices;
+          lastError = null;
+        },
+        onError: (msg) => {
+          displayedInvoices = [];
+          lastError = msg;
+        }
+      }
+    );
+
+    const loadA = loader.load({ tenantId: tenantA, branchId: branchA });
+    expect(displayedInvoices).toEqual([]);
+
+    const loadB = loader.load({ tenantId: tenantA, branchId: branchB });
+    expect(clearedSnapshots).toEqual([0, 0]);
+
+    // Branch B finishes first
+    resolveB([{ id: 'BRANCH-B-INV', entityType: 'SALE' }]);
+    await loadB;
+    expect(displayedInvoices.map(i => i.id)).toEqual(['BRANCH-B-INV']);
+    expect(lastError).toBeNull();
+
+    // Delayed Branch A response arrives AFTER Branch B -> must be ignored!
+    resolveA([{ id: 'BRANCH-A-LEAK', entityType: 'SALE' }]);
+    await loadA;
+    expect(displayedInvoices.map(i => i.id)).toEqual(['BRANCH-B-INV']);
+    expect(displayedInvoices.map(i => i.id)).not.toContain('BRANCH-A-LEAK');
+  });
+
+  it('clears displayed invoices and surfaces explicit error on missing branch context or FAIL_CLOSED rejection', async () => {
+    let displayedInvoices: any[] = [{ id: 'PREV-BRANCH-A-INV' }];
+    let lastError: string | null = null;
+
+    const loader = createScopedArchiveLoader(
+      {
+        getInvoicesArchive: async () => {
+          throw new Error('FAIL_CLOSED: Trusted tenantId and branchId are required for invoice access.');
+        },
+        getSuppliers: async () => [],
+        getCustomers: async () => []
+      },
+      {
+        onStart: () => {
+          displayedInvoices = [];
+          lastError = null;
+        },
+        onSuccess: ({ invoices }) => {
+          displayedInvoices = invoices;
+          lastError = null;
+        },
+        onError: (msg) => {
+          displayedInvoices = [];
+          lastError = msg;
+        }
+      }
+    );
+
+    // 1. Missing branchId fails closed before calling repository
+    await loader.load({ tenantId: tenantA, branchId: '' });
+    expect(displayedInvoices).toEqual([]);
+    expect(lastError).toContain('FAIL_CLOSED');
+
+    // 2. Repository FAIL_CLOSED error clears previous data and surfaces error (not silent empty success)
+    displayedInvoices = [{ id: 'PREV-BRANCH-A-INV' }];
+    lastError = null;
+    await loader.load({ tenantId: tenantA, branchId: branchA });
+    expect(displayedInvoices).toEqual([]);
+    expect(lastError).toContain('FAIL_CLOSED');
   });
 });

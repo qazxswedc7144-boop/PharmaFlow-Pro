@@ -214,3 +214,69 @@ describe('branch report data integrity', () => {
     expect(randomSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('active branch offline session and membership enforcement (Phase 2)', () => {
+  beforeEach(async () => {
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+    useAuthStore.getState().setActiveBranches(['branch-a'], true);
+    await db.branches.clear();
+    vi.restoreAllMocks();
+    vi.stubGlobal('navigator', { onLine: false });
+  });
+
+  afterEach(() => {
+    TokenProvider.clearSession();
+  });
+
+  it('rejects offline spoofed branchId even when that branch exists and is active in local Dexie for the same tenant', async () => {
+    await db.branches.bulkPut([
+      { id: 'branch-a', tenantId: 'tenant-a', isActive: true, verifiedUserIds: ['user-a'] },
+      { id: 'branch-b', tenantId: 'tenant-a', isActive: true, verifiedUserIds: ['user-b'] }
+    ] as any);
+
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'branch-b' })
+    ).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+  });
+
+  it('rejects offline branch when authStore activeBranchIds does not include it', async () => {
+    await db.branches.put({ id: 'branch-a', tenantId: 'tenant-a', isActive: true } as any);
+    useAuthStore.getState().setActiveBranches(['branch-other'], true);
+
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'branch-a' })
+    ).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+  });
+
+  it('rejects offline cached branch whose verifiedUserIds belongs to a different user', async () => {
+    await db.branches.put({
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedUserIds: ['other-user']
+    } as any);
+
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'branch-a' })
+    ).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+  });
+
+  it('rejects wildcard, blank, and forbidden default branch/tenant IDs', async () => {
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: 'BR-MAIN' })
+    ).rejects.toThrow(/TRUSTED_BRANCH_CONTEXT_REQUIRED/);
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: '*' })
+    ).rejects.toThrow(/TRUSTED_BRANCH_CONTEXT_REQUIRED/);
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'tenant-a', branchId: '   ' })
+    ).rejects.toThrow(/TRUSTED_BRANCH_CONTEXT_REQUIRED/);
+    await expect(
+      ensureActiveBranchRegistered({ tenantId: 'TEN-DEV-001', branchId: 'branch-a' })
+    ).rejects.toThrow(/TRUSTED_TENANT_CONTEXT_REQUIRED/);
+  });
+});
