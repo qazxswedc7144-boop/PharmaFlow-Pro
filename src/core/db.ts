@@ -1412,24 +1412,106 @@ export class PharmaFlowDB extends Dexie {
       if (!this.isOpen()) await this.open();
       assertPersistentStorageAvailable('Safe transaction');
       
+      if (!Array.isArray(tables) || tables.length === 0) {
+        throw new Error(
+          'TRANSACTION_SCOPE_EMPTY: [DB.safeTransaction] A non-empty transaction table scope is required.'
+        );
+      }
+
+      const requestedTables = tables.map((table) =>
+        typeof table === 'string' ? table.trim() : ''
+      );
+      if (requestedTables.some((table) => !table)) {
+        throw new Error(
+          'TRANSACTION_SCOPE_INVALID: [DB.safeTransaction] Transaction table names must be non-empty strings.'
+        );
+      }
+
+      const uniqueRequestedTables = Array.from(new Set(requestedTables));
       const existingTableNames = this.getExistingTableNames();
-      const safeTables = tables || [];
-      const validTables = safeTables.filter(t => existingTableNames.includes(t));
-      
-      // If we are in 'rw' mode and missing tables, we might have strict Dexie errors.
-      // We log but proceed with available tables.
-      if (validTables.length < safeTables.length) {
-         console.warn(`[DB] Transaction tables missing: ${safeTables.filter(t => !existingTableNames.includes(t))}`);
+      const existingTableSet = new Set(existingTableNames);
+      const missingTables = uniqueRequestedTables.filter((table) => !existingTableSet.has(table));
+      if (missingTables.length > 0) {
+        throw new Error(
+          `TRANSACTION_SCOPE_MISSING_TABLES: [DB.safeTransaction] Required tables are missing from the database schema: ${missingTables.join(', ')}`
+        );
       }
 
-      // 1. Detect Nested Transaction Execution
-      if ((Dexie as any).currentTransaction) {
-        console.log("[DB] Re-using parent active transaction zone to prevent early commit");
-        return await operation((Dexie as any).currentTransaction);
+      // Reuse an active parent transaction only after verifying its mode and full table scope.
+      const parentTx = (Dexie as any).currentTransaction;
+      if (parentTx) {
+        const parentMode = String(parentTx.mode || '').toLowerCase();
+        if (
+          (mode === 'rw' && parentMode !== 'readwrite' && parentMode !== 'rw') ||
+          (mode === 'r' &&
+            parentMode !== 'readonly' &&
+            parentMode !== 'r' &&
+            parentMode !== 'readwrite' &&
+            parentMode !== 'rw')
+        ) {
+          throw new Error(
+            `TRANSACTION_SCOPE_MODE_MISMATCH: [DB.safeTransaction] Active parent transaction mode (${parentMode || 'unknown'}) cannot satisfy required ${mode} mode.`
+          );
+        }
+
+        const parentStoreNames = new Set<string>();
+        const addParentStoreName = (candidate: any) => {
+          const name =
+            typeof candidate === 'string'
+              ? candidate.trim()
+              : typeof candidate?.name === 'string'
+                ? candidate.name.trim()
+                : '';
+          if (name) parentStoreNames.add(name);
+        };
+
+        const declaredStoreNames = parentTx.storeNames;
+        if (
+          declaredStoreNames &&
+          typeof declaredStoreNames !== 'string' &&
+          typeof declaredStoreNames[Symbol.iterator] === 'function'
+        ) {
+          for (const name of declaredStoreNames as Iterable<unknown>) {
+            addParentStoreName(name);
+          }
+        }
+
+        const parentTables = parentTx.tables;
+        if (parentTables instanceof Map) {
+          for (const [key, value] of parentTables.entries()) {
+            addParentStoreName(key);
+            addParentStoreName(value);
+          }
+        } else if (Array.isArray(parentTables)) {
+          for (const table of parentTables) addParentStoreName(table);
+        } else if (parentTables && typeof parentTables === 'object') {
+          for (const [key, value] of Object.entries(parentTables)) {
+            addParentStoreName(key);
+            addParentStoreName(value);
+          }
+        }
+
+        if (parentStoreNames.size === 0) {
+          throw new Error(
+            'TRANSACTION_SCOPE_PARENT_UNVERIFIABLE: [DB.safeTransaction] Active parent transaction scope could not be verified.'
+          );
+        }
+
+        const uncoveredTables = uniqueRequestedTables.filter(
+          (table) => !parentStoreNames.has(table)
+        );
+        if (uncoveredTables.length > 0) {
+          throw new Error(
+            `TRANSACTION_SCOPE_PARENT_MISMATCH: [DB.safeTransaction] Active parent transaction does not cover required tables: ${uncoveredTables.join(', ')}`
+          );
+        }
+
+        console.log("[DB] Re-using verified parent active transaction zone");
+        return await operation(parentTx);
       }
 
-      // 2. Wrap block using Dexie's explicit transaction system and return via Dexie promise chain
-      return await this.transaction(mode as any, validTables.length > 0 ? validTables : existingTableNames, async (trans) => {
+      // Start a transaction only with the exact, validated table scope.
+      return await this.transaction(mode as any, uniqueRequestedTables, async (trans) => {
         // 🚨 تم إزالة حلقة الـ keepAlive الـ recursive التي كانت تحتجز قاعدة البيانات
         return await operation(trans);
       });
