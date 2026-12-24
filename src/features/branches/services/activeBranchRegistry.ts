@@ -84,8 +84,14 @@ export async function ensureActiveBranchRegistered(
     session.branchId ?? authState.branchId ?? (session.user as any)?.branchId ?? (session.user as any)?.branch_id
   );
   const sessionUserId = normalizeScopeId(
-    (session.user as any)?.id ?? (session.user as any)?.user_id ?? (authState.user as any)?.id ?? (authState.user as any)?.user_id
+    (session.user as any)?.id ?? (session.user as any)?.user_id
   );
+  const authUserId = normalizeScopeId(
+    (authState.user as any)?.id ?? (authState.user as any)?.user_id
+  );
+  if (sessionUserId && authUserId && sessionUserId !== authUserId) {
+    throw new Error('SESSION_USER_MISMATCH: Authenticated session user does not match auth store user.');
+  }
 
   const expectedBranchId = normalizeScopeId(expected.branchId);
   if (expectedBranchId && isForbiddenBranchId(expectedBranchId)) {
@@ -133,12 +139,16 @@ export async function ensureActiveBranchRegistered(
       ? (trustedLocalBranch as any).verifiedUserIds.map(normalizeScopeId).filter(Boolean)
       : [];
     const verifiedSingleUser = normalizeScopeId((trustedLocalBranch as any).verifiedForUserId);
-    if (sessionUserId && (verifiedUsers.length > 0 || verifiedSingleUser)) {
-      const isUserVerifiedForBranch =
-        verifiedUsers.includes(sessionUserId) || verifiedSingleUser === sessionUserId;
-      if (!isUserVerifiedForBranch) {
-        throw new Error('BRANCH_CONTEXT_MISMATCH: Cached local branch is not verified for the current user.');
-      }
+    if (!sessionUserId) {
+      throw new Error('OFFLINE_MEMBERSHIP_UNVERIFIABLE: Authenticated session user ID is required offline.');
+    }
+    if (verifiedUsers.length === 0 && !verifiedSingleUser) {
+      throw new Error('OFFLINE_MEMBERSHIP_UNVERIFIABLE: Cached branch has no verified user membership.');
+    }
+    const isUserVerifiedForBranch =
+      verifiedUsers.includes(sessionUserId) || verifiedSingleUser === sessionUserId;
+    if (!isUserVerifiedForBranch) {
+      throw new Error('BRANCH_CONTEXT_MISMATCH: Cached local branch is not verified for the current user.');
     }
     return trustedLocalBranch;
   }
