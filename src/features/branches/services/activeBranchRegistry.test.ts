@@ -174,7 +174,7 @@ describe('active branch registration', () => {
   });
 
   it('accepts offline execution only when cached membership verifies the authenticated user', async () => {
-    TokenProvider.setSession({ tenantId: 'tenant-a', branchId: 'branch-a', user: { id: 'user-a' } } as any, 'access-token', 'refresh-token');
+    TokenProvider.setSession({ id: 'user-a', tenantId: 'tenant-a', branchId: 'branch-a' } as any, 'access-token', 'refresh-token');
     const cached = {
       id: 'branch-a',
       tenantId: 'tenant-a',
@@ -190,7 +190,7 @@ describe('active branch registration', () => {
   });
 
   it('rejects a verifiedForUserId that belongs to another user without modifying the cached branch', async () => {
-    TokenProvider.setSession({ tenantId: 'tenant-a', branchId: 'branch-a', user: { id: 'user-a' } } as any, 'access-token', 'refresh-token');
+    TokenProvider.setSession({ id: 'user-a', tenantId: 'tenant-a', branchId: 'branch-a' } as any, 'access-token', 'refresh-token');
     const cached = {
       id: 'branch-a',
       tenantId: 'tenant-a',
@@ -277,6 +277,28 @@ describe('branch report data integrity', () => {
     expect(await db.branches.get('branch-a')).toMatchObject({
       name: 'Branch A', verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
     });
+  });
+
+  it('drops injected membership metadata when saving a new branch without locally verified membership', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.spyOn(unifiedTransport, 'post').mockResolvedValue({
+      success: true,
+      data: { id: 'branch-new' }
+    } as any);
+    vi.spyOn(AuditService, 'log').mockResolvedValue(undefined as any);
+    vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
+
+    await BranchService.saveBranch({
+      code: 'BR-NEW',
+      name: 'New Branch',
+      isActive: true,
+      verifiedUserIds: ['attacker'],
+      verifiedForUserId: 'attacker'
+    } as any);
+
+    const saved = await db.branches.get('branch-new');
+    expect(saved?.verifiedUserIds).toBeUndefined();
+    expect(saved?.verifiedForUserId).toBeUndefined();
   });
 
   it('does not report a hardcoded 22% profit margin without FIFO COGS', async () => {
