@@ -30,7 +30,7 @@ import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
 import type { IdempotencyRecord } from '@/core/integrity/types';
 import { getPurchaseDraftSnapshot } from '../utils/recoverablePurchaseDraft';
 import { cleanupFailedPurchaseOperation } from '../utils/cleanupFailedPurchaseOperation';
-import { canResetAfterFailedPurchase, cleanupFailedPurchaseDrafts, getPurchaseSaveFailureMessage } from '../utils/purchaseSaveFailure';
+import { cleanupFailedPurchaseDrafts, getPurchaseSaveFailureMessage } from '../utils/purchaseSaveFailure';
 import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
 import { discardPurchaseDrafts } from '../utils/discardPurchaseDrafts';
 import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
@@ -770,36 +770,16 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
         }
       }
 
-      // A persisted quarantine permits UI reset even if the stale active-draft
-      // cleanup failed. However, if operation artifacts could not be isolated,
-      // retain the form and operation key to prevent an unsafe retry.
-      const failedInvoiceIsolated = canResetAfterFailedPurchase({
-        quarantinePersisted: failedInvoiceQuarantined,
-        operationArtifactsCleaned: failedOperationArtifactsCleaned,
-        activeDraftCleanupComplete
-      });
-
-      if (failedInvoiceIsolated) {
+      // A failed save must never clear the live invoice form. Once the failed
+      // operation artifacts are verified as cleaned, rotate only its operation
+      // key so the user's unchanged draft can be safely submitted again.
+      if (failedOperationArtifactsCleaned) {
         currentOperationRef.current = null;
-        pendingProductsRef.current = [];
-        resetInvoiceState();
-        setFilteredProducts([]);
-        setSelectedProduct(null);
-        setManualItemName('');
-        setShowSearchDropdown(false);
-      } else {
-        // Do not discard in-memory invoice data if its quarantine/cleanup failed.
-        setSavePhase('failed');
       }
+      setSavePhase('failed');
 
       showNotification(
-        failedInvoiceIsolated
-          ? '❌ تعذر حفظ فاتورة المشتريات. تم عزل بيانات المحاولة الفاشلة وتنظيف المسودة النشطة.'
-          : failedInvoiceQuarantined && failedOperationArtifactsCleaned && !activeDraftCleanupComplete
-            ? 'تم حفظ نسخة العزل وتنظيف آثار العملية، لكن تعذر تنظيف المسودة النشطة؛ أبقينا بيانات الفاتورة ومفتاح العملية كما هما لمنع فقدانها أو إنشاء مستند مكرر.'
-            : failedInvoiceQuarantined
-              ? 'تم حفظ نسخة العزل، لكن تعذر تنظيف آثار العملية؛ بقيت بيانات النموذج لمنع إعادة المحاولة غير الآمنة.'
-              : 'تعذر حفظ الفاتورة وفشل حفظ نسخة العزل؛ بقيت البيانات الحالية محفوظة للمحاولة الآمنة.',
+        '❌ تعذر حفظ فاتورة المشتريات. تم الاحتفاظ ببيانات الفاتورة الحالية لتتمكن من المراجعة أو إعادة المحاولة.',
         'error'
       );
       addToast(getPurchaseSaveFailureMessage(error) || normalized.arabicMessage, 'error');
