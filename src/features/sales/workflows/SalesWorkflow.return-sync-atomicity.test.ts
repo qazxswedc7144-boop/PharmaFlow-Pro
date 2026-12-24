@@ -415,3 +415,238 @@ describe('SalesWorkflow atomic sales return sync', () => {
     expect(await db.outbox.where('idempotencyKey').equals('return-sync-QUEUE-FAIL').count()).toBe(0);
   });
 });
+
+describe('SalesWorkflow cross-branch and cross-tenant edit isolation (F-27)', () => {
+  const BRANCH_B_ID = 'branch-return-sync-other';
+  const TENANT_B_ID = 'tenant-return-sync-other';
+  const CUSTOMER_B_ID = '33333333-3333-4333-8333-333333333333';
+
+  const setActiveSession = (tId: string, bId: string) => {
+    state.getCurrentSession.mockImplementation(() => ({
+      isAuthenticated: true,
+      token: 'f27-edit-isolation-token',
+      tenantId: tId,
+      branchId: bId,
+      user: {
+        id: USER_ID,
+        tenantId: tId,
+        branchId: bId,
+        role: 'admin',
+      },
+    }));
+  };
+
+  afterEach(() => {
+    setActiveSession(TENANT_ID, BRANCH_ID);
+    vi.restoreAllMocks();
+    IdempotencyRegistry.clearInMemory();
+  });
+
+  beforeEach(async () => {
+    setActiveSession(TENANT_ID, BRANCH_ID);
+    state.periodsLocked = false;
+    branchRegistryState.ensureActiveBranchRegistered.mockClear();
+    vi.restoreAllMocks();
+    delete (globalThis as any).__FAIL_AT_STAGE__;
+
+    await db.delete();
+    await db.open();
+    IdempotencyRegistry.clearInMemory();
+
+    await db.branches.bulkPut([
+      { id: BRANCH_ID, code: BRANCH_ID, tenantId: TENANT_ID, name: 'Branch A', isActive: true },
+      { id: BRANCH_B_ID, code: BRANCH_B_ID, tenantId: TENANT_ID, name: 'Branch B', isActive: true },
+    ] as any);
+    await db.products.put({
+      id: PRODUCT_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      name: 'Shared F27 Product',
+      price: 100,
+      CostPrice: 25,
+      stock: 10,
+      is_active: true,
+    } as any);
+    await db.warehouseStock.put({
+      id: 'warehouse-stock-f27-a',
+      warehouseId: 'WH-RET-SYNC',
+      productId: PRODUCT_ID,
+      quantity: 10,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+    } as any);
+    await db.branchInventory.put({
+      id: 'branch-stock-f27-a',
+      branchId: BRANCH_ID,
+      productId: PRODUCT_ID,
+      stockQuantity: 10,
+      tenantId: TENANT_ID,
+    } as any);
+    await db.inventory_layers.put({
+      id: 'fifo-layer-f27-a',
+      item_id: PRODUCT_ID,
+      product_id: PRODUCT_ID,
+      tenant_id: TENANT_ID,
+      tenantId: TENANT_ID,
+      branch_id: BRANCH_ID,
+      branchId: BRANCH_ID,
+      quantity_initial: 10,
+      quantity_remaining: 10,
+      unit_cost: 25,
+      unit_cost_currency: 'BASE',
+      created_at: '2026-11-08T00:00:00.000Z',
+      expiry_date: '2027-12-31T00:00:00.000Z',
+    } as any);
+    await db.customers.put({
+      id: CUSTOMER_ID,
+      tenantId: TENANT_ID,
+      branchId: BRANCH_ID,
+      Supplier_Name: 'Branch A Customer',
+      balance: 0,
+    } as any);
+
+    vi.spyOn(CurrencyService, 'convertToBase').mockImplementation(async (amount: number) => ({
+      baseAmount: amount,
+      rate: 1,
+    }));
+
+    const inventoryEngine = UnifiedInventoryMutationEngine.getInstance();
+    vi.spyOn(inventoryEngine as any, 'validateCommandBasics').mockResolvedValue(undefined);
+
+    const engine = DistributedSyncEngine.getInstance(db);
+    vi.spyOn(engine, 'requestSync').mockResolvedValue(undefined);
+  });
+
+  it('allows same-branch edit by Branch A user and replays idempotently without duplicating mutations', async () => {
+    const initial = await runSale('F27-SAME-INIT', false, false);
+    expect(initial.success, initial.error?.message || String(initial.error)).toBe(true);
+    const saleId = 'SALE-RETSYNC-F27-SAME-INIT';
+
+    const editCtx = createContext('F27-SAME-EDIT');
+    const editInput = {
+      ...createInput('F27-SAME-INIT', false, false, undefined, 1),
+      id: saleId,
+      isEdit: true,
+      notes: 'Same-branch authorized edit',
+    };
+
+    const editRes = await WorkflowExecutionPipeline.run(salesWorkflow, editInput as any, editCtx);
+    expect(editRes.success, editRes.error?.message || String(editRes.error)).toBe(true);
+
+    const outboxAfterFirstEdit = await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).toArray();
+    const queueAfterFirstEdit = await db.syncQueue.where('idempotencyKey').equals(editCtx.idempotencyKey).toArray();
+    expect(outboxAfterFirstEdit).toHaveLength(1);
+    expect(queueAfterFirstEdit).toHaveLength(1);
+
+    const replayEditRes = await WorkflowExecutionPipeline.run(salesWorkflow, editInput as any, editCtx);
+    expect(replayEditRes.success).toBe(true);
+    expect(await db.outbox.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
+    expect(await db.syncQueue.where('idempotencyKey').equals(editCtx.idempotencyKey).count()).toBe(1);
+  });
+
+  it('rejects Branch B user editing Branch A invoice even with forged UI branchId, with zero side effects', async () => {
+    const initial = await runSale('F27-CROSS-BR', false, false);
+    expect(initial.success, initial.error?.message || String(initial.error)).toBe(true);
+    const saleId = 'SALE-RETSYNC-F27-CROSS-BR';
+
+    const stockBefore = (await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity;
+    const branchStockBefore = (await db.branchInventory.get('branch-stock-f27-a'))?.stockQuantity;
+    const customerBalBefore = (await db.customers.get(CUSTOMER_ID))?.balance;
+    const journalsBefore = (await db.journalEntries.toArray()).length;
+    const ftBefore = (await db.financialTransactions.toArray()).length;
+    const outboxBefore = (await db.outbox.toArray()).length;
+    const queueBefore = (await db.syncQueue.toArray()).length;
+
+    setActiveSession(TENANT_ID, BRANCH_B_ID);
+    const branchBCtx = {
+      ...createContext('F27-CROSS-BR-ATTACK'),
+      tenantId: TENANT_ID,
+      branchId: BRANCH_B_ID,
+    };
+    const forgedEditInput = {
+      ...createInput('F27-CROSS-BR', false, false, undefined, 1),
+      id: saleId,
+      isEdit: true,
+      branchId: BRANCH_ID,
+    };
+
+    const attackRes = await WorkflowExecutionPipeline.run(salesWorkflow, forgedEditInput as any, branchBCtx);
+    expect(attackRes.success).toBe(false);
+    expect(attackRes.error?.message || String(attackRes.error)).toContain('CROSS_BRANCH_INVOICE_FORBIDDEN');
+
+    setActiveSession(TENANT_ID, BRANCH_ID);
+    expect((await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity).toBe(stockBefore);
+    expect((await db.branchInventory.get('branch-stock-f27-a'))?.stockQuantity).toBe(branchStockBefore);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(customerBalBefore);
+    expect((await db.journalEntries.toArray()).length).toBe(journalsBefore);
+    expect((await db.financialTransactions.toArray()).length).toBe(ftBefore);
+    expect((await db.outbox.toArray()).length).toBe(outboxBefore);
+    expect((await db.syncQueue.toArray()).length).toBe(queueBefore);
+  });
+
+  it('rejects editing an invoice belonging to another tenant with zero side effects', async () => {
+    const initial = await runSale('F27-CROSS-TEN', false, false);
+    expect(initial.success).toBe(true);
+    const saleId = 'SALE-RETSYNC-F27-CROSS-TEN';
+
+    const stockBefore = (await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity;
+    const journalsBefore = (await db.journalEntries.toArray()).length;
+    const outboxBefore = (await db.outbox.toArray()).length;
+
+    setActiveSession(TENANT_B_ID, BRANCH_ID);
+    await db.branches.put({ id: BRANCH_ID, code: BRANCH_ID, tenantId: TENANT_B_ID, name: 'Tenant B Branch', isActive: true } as any);
+    await db.customers.put({ id: CUSTOMER_B_ID, Supplier_Name: 'Tenant B Customer', balance: 0, tenantId: TENANT_B_ID, branchId: BRANCH_ID } as any);
+    await db.products.put({ id: '44444444-4444-4444-8444-444444444444', tenantId: TENANT_B_ID, branchId: BRANCH_ID, name: 'Tenant B Product', price: 100, CostPrice: 25, stock: 10, is_active: true } as any);
+
+    const otherTenantCtx = {
+      ...createContext('F27-CROSS-TEN-ATTACK'),
+      tenantId: TENANT_B_ID,
+      branchId: BRANCH_ID,
+    };
+    const otherTenantInput = {
+      ...createInput('F27-CROSS-TEN', false, false, undefined, 1),
+      id: saleId,
+      customerId: CUSTOMER_B_ID,
+      isEdit: true,
+      items: [{ productId: '44444444-4444-4444-8444-444444444444', quantity: 1, qty: 1, price: 100, unitPrice: 100 }],
+    };
+
+    const res = await WorkflowExecutionPipeline.run(salesWorkflow, otherTenantInput as any, otherTenantCtx);
+    expect(res.success).toBe(false);
+    expect(res.error?.message || String(res.error)).toMatch(/CROSS_TENANT_INVOICE_FORBIDDEN|INVOICE_NOT_FOUND/);
+
+    setActiveSession(TENANT_ID, BRANCH_ID);
+    expect((await db.warehouseStock.get('warehouse-stock-f27-a'))?.quantity).toBe(stockBefore);
+    expect((await db.journalEntries.toArray()).length).toBe(journalsBefore);
+    expect((await db.outbox.toArray()).length).toBe(outboxBefore);
+  });
+
+  it('rejects editing an invoice that lacks a trusted branchId (fail-closed) with zero side effects', async () => {
+    const legacySaleId = 'SALE-RETSYNC-F27-NO-BRANCH';
+    const getSpy = vi.spyOn(db.invoices, 'get').mockResolvedValueOnce({
+      id: legacySaleId,
+      type: 'SALE',
+      tenantId: TENANT_ID,
+      branchId: undefined,
+    } as any);
+
+    const journalsBefore = (await db.journalEntries.toArray()).length;
+    const outboxBefore = (await db.outbox.toArray()).length;
+
+    const editRes = await WorkflowExecutionPipeline.run(
+      salesWorkflow,
+      {
+        ...createInput('F27-NO-BRANCH', false, false, undefined, 1),
+        id: legacySaleId,
+        isEdit: true,
+      } as any,
+      createContext('F27-NO-BRANCH-EDIT'),
+    );
+    getSpy.mockRestore();
+
+    expect(editRes.success).toBe(false);
+    expect(editRes.error?.message || String(editRes.error)).toContain('INVOICE_SCOPE_UNVERIFIABLE');
+    expect((await db.journalEntries.toArray()).length).toBe(journalsBefore);
+    expect((await db.outbox.toArray()).length).toBe(outboxBefore);
+  });
+});
