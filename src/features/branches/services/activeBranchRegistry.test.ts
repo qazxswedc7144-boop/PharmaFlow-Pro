@@ -139,19 +139,64 @@ describe('active branch registration', () => {
     expect(unifiedTransport.get).toHaveBeenCalledWith('/api/auth/branch-context');
   });
 
-  it('uses a tenant-bound active cached branch only when the browser is offline', async () => {
-    await db.branches.put({
+  it('rejects an active cached branch offline when no verified membership metadata exists and performs no writes', async () => {
+    const cached = {
       id: 'branch-a',
       tenantId: 'tenant-a',
       isActive: true
-    } as any);
+    };
+    await db.branches.put(cached as any);
     const getSpy = vi.spyOn(unifiedTransport, 'get');
+    vi.stubGlobal('navigator', { onLine: false });
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/OFFLINE_MEMBERSHIP_UNVERIFIABLE/);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(await db.branches.get('branch-a')).toEqual(cached);
+  });
+
+  it('rejects offline execution when the authenticated session has no user ID', async () => {
+    TokenProvider.setSession({
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+    await db.branches.put({
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedUserIds: ['user-a']
+    } as any);
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/OFFLINE_MEMBERSHIP_UNVERIFIABLE/);
+  });
+
+  it('accepts offline execution only when cached membership verifies the authenticated user', async () => {
+    const cached = {
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedUserIds: ['user-a']
+    };
+    await db.branches.put(cached as any);
     vi.stubGlobal('navigator', { onLine: false });
 
     const branch = await ensureActiveBranchRegistered(expected);
 
     expect(branch).toMatchObject({ id: 'branch-a', tenantId: 'tenant-a' });
-    expect(getSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects a verifiedForUserId that belongs to another user without modifying the cached branch', async () => {
+    const cached = {
+      id: 'branch-a',
+      tenantId: 'tenant-a',
+      isActive: true,
+      verifiedForUserId: 'other-user'
+    };
+    await db.branches.put(cached as any);
+    vi.stubGlobal('navigator', { onLine: false });
+
+    await expect(ensureActiveBranchRegistered(expected)).rejects.toThrow(/BRANCH_CONTEXT_MISMATCH/);
+    expect(await db.branches.get('branch-a')).toEqual(cached);
   });
 });
 
