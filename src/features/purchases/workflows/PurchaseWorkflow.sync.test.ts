@@ -73,6 +73,7 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
   });
 
   afterEach(async () => {
+    delete (globalThis as any).__FAIL_AT_STAGE__;
     vi.restoreAllMocks();
     await (db as any).syncQueue.clear();
     await (db as any).outbox.clear();
