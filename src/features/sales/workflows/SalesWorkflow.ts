@@ -191,12 +191,17 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
 
     // Resolve the authenticated active branch before WorkflowExecutionPipeline opens Dexie.
     const finalStatus = input.invoiceStatus || 'POSTED';
-    if (finalStatus === 'POSTED' || finalStatus === 'LOCKED') {
+    const requiresTrustedBranch = finalStatus === 'POSTED' || finalStatus === 'LOCKED' || input.isEdit === true;
+    if (requiresTrustedBranch) {
       const trustedBranch = await ensureActiveBranchRegistered({
         tenantId: ctx.tenantId,
         branchId: ctx.branchId
       });
       ctx.branchId = trustedBranch.id;
+    }
+
+    if (input.isEdit && (!input.id || !String(input.id).trim())) {
+      throw new Error('INVOICE_EDIT_ID_REQUIRED: يتطلب تعديل فاتورة المبيعات تحديد معرف الفاتورة الأصلية.');
     }
 
     // Ensure input has an ID so validation, uniqueness checks, and execution share the exact same ID
@@ -296,11 +301,40 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
       input.tax = pricing.taxMode === 'EXCLUSIVE' ? input.taxAmount : 0;
     }
 
-    // 3. Cross-Tenant Existing Invoice Validation
-    if (input.isEdit && input.id) {
-      const existing = await db.invoices.get(input.id);
-      if (existing && ctx?.tenantId && existing.tenantId && existing.tenantId !== ctx.tenantId) {
-        throw new Error(`CROSS_TENANT_INVOICE_FORBIDDEN: فاتورة المبيعات [${input.id}] تابعة لمؤسسة أخرى.`);
+    // 3. Cross-Tenant & Cross-Branch Existing Invoice Validation (Fail-Closed)
+    if (input.isEdit) {
+      const editInvoiceId = String(input.id || '').trim();
+      if (!editInvoiceId) {
+        throw new Error('INVOICE_EDIT_ID_REQUIRED: يتطلب تعديل فاتورة المبيعات تحديد معرف الفاتورة الأصلية.');
+      }
+
+      const forbiddenBranches = new Set(['BR-MAIN', 'branch_default', 'default', '*']);
+      const trustedBranchId = typeof ctx.branchId === 'string' ? ctx.branchId.trim() : '';
+      if (!trustedBranchId || forbiddenBranches.has(trustedBranchId)) {
+        throw new Error('FAIL_CLOSED: TRUSTED_BRANCH_CONTEXT_REQUIRED: يتطلب تعديل فاتورة المبيعات وجود سياق فرع موثوق.');
+      }
+
+      const existing = (await db.invoices.get(editInvoiceId)) || (await db.sales.get(editInvoiceId));
+      if (!existing) {
+        throw new Error(`INVOICE_NOT_FOUND: لم يتم العثور على فاتورة المبيعات الأصلية [${editInvoiceId}] للتحقق من نطاقها قبل التعديل.`);
+      }
+
+      const rawExistingTenantId = existing.tenantId ?? (existing as any).tenant_id;
+      const existingTenantId = typeof rawExistingTenantId === 'string' ? rawExistingTenantId.trim() : '';
+      if (!existingTenantId) {
+        throw new Error(`INVOICE_SCOPE_UNVERIFIABLE: فاتورة المبيعات [${editInvoiceId}] تفتقد معرف المؤسسة الموثوق.`);
+      }
+      if (existingTenantId !== ctx.tenantId) {
+        throw new Error(`CROSS_TENANT_INVOICE_FORBIDDEN: فاتورة المبيعات [${editInvoiceId}] تابعة لمؤسسة أخرى.`);
+      }
+
+      const rawExistingBranchId = existing.branchId ?? (existing as any).branch_id;
+      const existingBranchId = typeof rawExistingBranchId === 'string' ? rawExistingBranchId.trim() : '';
+      if (!existingBranchId || forbiddenBranches.has(existingBranchId)) {
+        throw new Error(`INVOICE_SCOPE_UNVERIFIABLE: فاتورة المبيعات [${editInvoiceId}] تفتقد معرف الفرع الموثوق للتحقق قبل التعديل.`);
+      }
+      if (existingBranchId !== trustedBranchId) {
+        throw new Error(`CROSS_BRANCH_INVOICE_FORBIDDEN: فاتورة المبيعات [${editInvoiceId}] تابعة لفرع آخر ولا يمكن تعديلها من هذا الفرع.`);
       }
     }
 
