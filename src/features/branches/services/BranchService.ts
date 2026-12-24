@@ -352,6 +352,10 @@ export class BranchService {
       }
     }
 
+    // Remove caller-supplied membership claims before consulting the local registry.
+    delete (payload as any).verifiedUserIds;
+    delete (payload as any).verifiedForUserId;
+
     // Preserve only locally verified membership metadata; never accept it from the caller payload.
     const existingBranch = await db.branches.get(id);
     if (Array.isArray((existingBranch as any)?.verifiedUserIds)) {
