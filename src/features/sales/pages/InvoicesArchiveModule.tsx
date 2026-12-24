@@ -151,8 +151,10 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
   const { currency, version, refreshGlobal, addToast } = useUI();
   const { setEditingInvoiceId } = useAppStore();
   const user = authService.getCurrentUser();
-  const authState = useAuthStore.getState();
-  const isAdmin = isArchiveAdmin([user, authState.user], authState.roles, authState.hasPermission);
+  const authStoreUser = useAuthStore(state => state.user);
+  const authStoreRoles = useAuthStore(state => state.roles);
+  const hasPermission = useAuthStore(state => state.hasPermission);
+  const isAdmin = isArchiveAdmin([user, authStoreUser], authStoreRoles, hasPermission);
   
   const [searchTerm, setSearchTerm] = useState(initialSearch || initialId || '');
   const [invoices, setInvoices] = useState<ArchiveInvoice[]>([]);
