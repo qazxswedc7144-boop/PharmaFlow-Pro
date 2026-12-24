@@ -89,8 +89,11 @@ export async function ensureActiveBranchRegistered(
   const authUserId = normalizeScopeId(
     (authState.user as any)?.id ?? (authState.user as any)?.user_id
   );
-  if (sessionUserId && authUserId && sessionUserId !== authUserId) {
-    throw new Error('SESSION_USER_MISMATCH: Authenticated session user does not match auth store user.');
+  if (!sessionUserId) {
+    throw new Error('SESSION_USER_REQUIRED: Authenticated session user ID is required to verify active branch.');
+  }
+  if (!authUserId || sessionUserId !== authUserId) {
+    throw new Error('SESSION_USER_MISMATCH: Authenticated session user does not match a valid auth store user ID.');
   }
 
   const expectedBranchId = normalizeScopeId(expected.branchId);
