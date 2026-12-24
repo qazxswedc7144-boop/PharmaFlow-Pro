@@ -257,6 +257,7 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
       const cashFlowNet = (await db.cashFlow.toArray()).reduce((net, movement: any) =>
         net + (movement.type === 'دخل' ? Number(movement.amount) : -Number(movement.amount)), 0
       );
+      expect(await db.cashFlow.count()).toBe(4);
       expect(cashFlowNet).toBe(0);
 
       const warehouseRows = await db.warehouseStock
