@@ -1,0 +1,68 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '@/core/db';
+import { TransactionBoundary } from './transactionBoundary';
+
+describe('Strict Transaction Scope (TransactionBoundary.executeAtomic)', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await db.open();
+  });
+
+  it('rejects TransactionBoundary.executeAtomic (Fail-Closed) when any required table is missing from schema', async () => {
+    const operation = vi.fn(async () => 'should-not-run');
+
+    await expect(
+      TransactionBoundary.executeAtomic(['products', 'non_existent_table_xyz'], operation)
+    ).rejects.toThrow(/TRANSACTION_SCOPE_MISSING_TABLES.*non_existent_table_xyz/);
+
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it('rejects TransactionBoundary.executeAtomic when table scope is empty or contains blank names', async () => {
+    const operation = vi.fn(async () => 'should-not-run');
+
+    await expect(TransactionBoundary.executeAtomic([], operation))
+      .rejects.toThrow(/TRANSACTION_SCOPE_EMPTY/);
+
+    await expect(TransactionBoundary.executeAtomic(['products', '   '], operation))
+      .rejects.toThrow(/TRANSACTION_SCOPE_INVALID/);
+
+    expect(operation).not.toHaveBeenCalled();
+  });
+
+  it('rejects nested TransactionBoundary.executeAtomic when the active parent transaction does not cover all required tables', async () => {
+    const childOperation = vi.fn(async () => 'should-not-run');
+
+    await expect(
+      db.transaction('rw', [db.products], async () => {
+        return await TransactionBoundary.executeAtomic(['products', 'outbox'], childOperation);
+      })
+    ).rejects.toThrow(/TRANSACTION_SCOPE_PARENT_MISMATCH.*outbox/);
+
+    expect(childOperation).not.toHaveBeenCalled();
+  });
+
+  it('rejects nested TransactionBoundary.executeAtomic when an active read-only parent transaction cannot satisfy rw mode', async () => {
+    const childOperation = vi.fn(async () => 'should-not-run');
+
+    await expect(
+      db.transaction('r', [db.products, db.outbox], async () => {
+        return await TransactionBoundary.executeAtomic(['products'], childOperation);
+      })
+    ).rejects.toThrow(/TRANSACTION_SCOPE_MODE_MISMATCH/);
+
+    expect(childOperation).not.toHaveBeenCalled();
+  });
+
+  it('allows nested TransactionBoundary.executeAtomic reuse when the active parent transaction covers all required tables and rw mode', async () => {
+    const result = await db.transaction('rw', [db.products, db.outbox, db.syncQueue], async (parentTx) => {
+      return await TransactionBoundary.executeAtomic(['products', 'outbox'], async (childTx) => {
+        expect(childTx).toBe(parentTx);
+        return 'nested-ok';
+      });
+    });
+
+    expect(result).toBe('nested-ok');
+  });
+});
