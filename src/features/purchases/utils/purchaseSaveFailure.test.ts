@@ -87,6 +87,18 @@ describe('purchase save failure recovery regression', () => {
       .toContain('لم يتم استبدال أي فاتورة موجودة');
   });
 
+  it('preserves explicit Arabic domain messages instead of replacing them with a generic error', () => {
+    expect(getPurchaseSaveFailureMessage({
+      message: 'FAIL_CLOSED: TRUSTED_BRANCH_CONTEXT_REQUIRED',
+      arabicMessage: 'يلزم فرع موثوق للمؤسسة قبل ترحيل القيد.'
+    })).toBe('يلزم فرع موثوق للمؤسسة قبل ترحيل القيد.');
+  });
+
+  it('preserves clear Arabic validation text in the raw error message', () => {
+    expect(getPurchaseSaveFailureMessage(new Error('تعذر ترحيل القيد بسبب عدم اتزان المدين والدائن.')))
+      .toBe('تعذر ترحيل القيد بسبب عدم اتزان المدين والدائن.');
+  });
+
   it('T-03 leaves non-duplicate failures to the existing error handler', () => {
     expect(getPurchaseSaveFailureMessage(new Error('SIMULATED_PURCHASE_DOC_FAILURE'))).toBeNull();
   });
