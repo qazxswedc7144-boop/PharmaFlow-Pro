@@ -340,6 +340,38 @@ describe('SalesWorkflow atomic sales return sync', () => {
     });
   });
 
+  it('reuses the exact syncQueue/outbox pair on idempotent sales return replay without duplicating records or mutating balances/stock', async () => {
+    const saleId = 'SALE-RETSYNC-REPLAY-SALE';
+    const saleRes = await runSale('REPLAY-SALE', false, false);
+    expect(saleRes.success, saleRes.error?.message || String(saleRes.error)).toBe(true);
+
+    const firstReturn = await runSale('REPLAY-RET', false, true, saleId);
+    expect(firstReturn.success, firstReturn.error?.message || String(firstReturn.error)).toBe(true);
+    expect(firstReturn.syncStatus).toBe('ENQUEUED');
+
+    const initialQueue = await db.syncQueue.where('idempotencyKey').equals('return-sync-REPLAY-RET').toArray();
+    const initialOutbox = await db.outbox.where('idempotencyKey').equals('return-sync-REPLAY-RET').toArray();
+    expect(initialQueue).toHaveLength(1);
+    expect(initialOutbox).toHaveLength(1);
+    const originalMutationId = initialQueue[0]!.mutationId;
+    expect(initialOutbox[0]!.mutationId).toBe(originalMutationId);
+
+    // Replay the exact same return with the same idempotencyKey
+    const replayReturn = await runSale('REPLAY-RET', false, true, saleId);
+    expect(replayReturn.success, replayReturn.error?.message || String(replayReturn.error)).toBe(true);
+    expect(replayReturn.syncStatus).toBe('ENQUEUED');
+
+    const afterReplayQueue = await db.syncQueue.where('idempotencyKey').equals('return-sync-REPLAY-RET').toArray();
+    const afterReplayOutbox = await db.outbox.where('idempotencyKey').equals('return-sync-REPLAY-RET').toArray();
+    expect(afterReplayQueue).toHaveLength(1);
+    expect(afterReplayOutbox).toHaveLength(1);
+    expect(afterReplayQueue[0]!.mutationId).toBe(originalMutationId);
+    expect(afterReplayOutbox[0]!.mutationId).toBe(originalMutationId);
+    expect((await db.customers.get(CUSTOMER_ID))?.balance).toBe(0);
+    expect((await db.warehouseStock.get('warehouse-stock-return-sync'))?.quantity).toBe(10);
+    expect((await db.branchInventory.get('branch-stock-return-sync'))?.stockQuantity).toBe(10);
+  });
+
   it('rolls back sales return invoice, stock, receivables, financial transaction and journal completely when outbox or syncQueue fails', async () => {
     const saleId = 'SALE-RETSYNC-FAIL-SALE';
     const saleRes = await runSale('FAIL-SALE', false, false);

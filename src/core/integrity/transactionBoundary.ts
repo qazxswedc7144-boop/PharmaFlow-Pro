@@ -36,7 +36,7 @@ export class TransactionBoundary {
    * Runs an operation inside a strict, atomic database transaction boundary.
    * Every declared table must exist in the live database schema (Fail-Closed),
    * and any active parent transaction must satisfy both write mode ('rw')
-   * and full table coverage before it may be reused.
+   * and verifiable full table coverage before it may be reused.
    * If any step fails, Dexie rolls back all table writes in the transaction.
    * NO silent table filtering or direct execution fallback is permitted.
    */
@@ -89,6 +89,12 @@ export class TransactionBoundary {
       }
 
       const parentStoreNames = extractParentTransactionStoreNames(parentTx);
+      if (parentStoreNames.size === 0) {
+        throw new Error(
+          'TRANSACTION_SCOPE_PARENT_UNVERIFIABLE: [TransactionBoundary] Active parent transaction scope could not be verified (Fail-Closed).'
+        );
+      }
+
       const uncoveredTables = requestedTables.filter((t) => !parentStoreNames.has(t));
       if (uncoveredTables.length > 0) {
         throw new Error(

@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import Dexie from 'dexie';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/core/db';
 import { TransactionBoundary } from './transactionBoundary';
 
@@ -7,6 +8,10 @@ describe('Strict Transaction Scope (TransactionBoundary.executeAtomic)', () => {
   beforeEach(async () => {
     vi.restoreAllMocks();
     await db.open();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('rejects TransactionBoundary.executeAtomic (Fail-Closed) when any required table is missing from schema', async () => {
@@ -51,6 +56,30 @@ describe('Strict Transaction Scope (TransactionBoundary.executeAtomic)', () => {
         return await TransactionBoundary.executeAtomic(['products'], childOperation);
       })
     ).rejects.toThrow(/TRANSACTION_SCOPE_MODE_MISMATCH/);
+
+    expect(childOperation).not.toHaveBeenCalled();
+  });
+
+  it('rejects nested TransactionBoundary.executeAtomic (Fail-Closed) when parent transaction scope cannot be verified', async () => {
+    const childOperation = vi.fn(async () => 'should-not-run');
+    const originalDescriptor = Object.getOwnPropertyDescriptor(Dexie, 'currentTransaction');
+
+    Object.defineProperty(Dexie, 'currentTransaction', {
+      configurable: true,
+      get: () => ({ mode: 'readwrite' }),
+    });
+
+    try {
+      await expect(
+        TransactionBoundary.executeAtomic(['products'], childOperation)
+      ).rejects.toThrow(/TRANSACTION_SCOPE_PARENT_UNVERIFIABLE/);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(Dexie, 'currentTransaction', originalDescriptor);
+      } else {
+        delete (Dexie as any).currentTransaction;
+      }
+    }
 
     expect(childOperation).not.toHaveBeenCalled();
   });
