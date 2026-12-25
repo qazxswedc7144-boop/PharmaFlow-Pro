@@ -211,6 +211,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       branchId: 'BRANCH-A',
       isActive: true
     } as any);
+    await seedFifoLayer('FIFO-PROD-A-CENTRAL', 'PROD-A', 'TENANT-A', 'BRANCH-A', 50);
     await db.warehouseStock.put({
       id: 'WHS-A',
       warehouseId: 'WH-MAIN',
@@ -279,6 +280,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         branchId: 'BRANCH-A',
         isActive: true
       } as any);
+      await seedFifoLayer('FIFO-PROD-A-WAREHOUSE', 'PROD-A', 'TENANT-A', 'BRANCH-A', 50);
       await db.warehouseStock.put({
         id: 'WHS-A-1',
         warehouseId: 'WH-A',
