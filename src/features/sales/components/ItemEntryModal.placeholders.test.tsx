@@ -27,8 +27,8 @@ describe('ItemEntryModal price and stock placeholder contracts', () => {
   });
   it('invalidates sale-price reads on item changes and modal close and validates active tenant/branch', () => {
     expect(source).toContain('lastSalePriceRequestIdRef.current += 1');
-    expect(source).toContain('tenantNow !== tenantAtStart');
-    expect(source).toContain('branchNow !== branchAtStart');
+    expect(source).toContain('tenantNow === tenantAtStart');
+    expect(source).toContain('branchNow === branchAtStart');
   });
   it('uses projected branch stock only after matching live stock has loaded', () => {
     expect(source).toContain('const projectedStockPlaceholder');
@@ -42,6 +42,13 @@ describe('ItemEntryModal price and stock placeholder contracts', () => {
     expect(source).toContain('setTempPrice(String(faintPriceHint))');
     expect(source).toContain('w-8 h-8 flex items-center justify-center');
     expect(source).toContain('pr-10 pl-2 md:pr-11 md:pl-3');
+    const buttonStart = source.indexOf('aria-label="تعبئة السعر المقترح"');
+    const buttonEnd = source.indexOf('</button>', buttonStart);
+    const quickFillHandler = source.slice(buttonStart, buttonEnd);
+    expect(quickFillHandler).toContain('setTempPrice(String(faintPriceHint))');
+    expect(quickFillHandler).not.toContain('onAdd(');
+    expect(quickFillHandler).not.toContain('onClose(');
+    expect(source).toContain('sum: parseFloat(tempQty as string) * parseFloat(tempPrice as string)');
   });
   it('keeps the existing return-mode details path and excludes returns from normal-sale hints', () => {
     expect(source).toContain("if (isReturnMode && mode === 'sale')");
