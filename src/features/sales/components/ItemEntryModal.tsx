@@ -12,6 +12,7 @@ import { useToast } from '@/hooks/useToast';
 import { getItemEntryModalSessionKey, shouldInitializeItemEntryModal } from './itemEntryModalLifecycle';
 import { getProjectedAutocompleteStock } from '@features/inventory/utils/projectedAutocompleteStock';
 import { resolveLiveStockForProducts } from '@features/inventory/utils/resolveLiveStockForProducts';
+import { resolveLastPurchasePriceForBranch } from '@features/purchases/utils/lastPurchasePrice';
 import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPurchaseProduct';
 import { generateEntityUuid } from '@/utils/uuid';
 import { formatProductRegistrationError } from './productRegistrationError';
@@ -128,6 +129,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   
   // Phase 3.1A - Sales Intelligence State
   const [availableStock, setAvailableStock] = useState<number | null>(null);
+  const [lastPurchasePrice, setLastPurchasePrice] = useState<number | null>(null);
   const [loadedStockProductId, setLoadedStockProductId] = useState<string | null>(null);
   const [lastSellingPriceSuggestion, setLastSellingPriceSuggestion] = useState<number | null>(null);
   const [priceInsight, setPriceInsight] = useState<string>('');
@@ -270,6 +272,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     const currentRequestId = ++requestIdRef.current;
     setAvailableStock(null);
     setLoadedStockProductId(null);
+    if (mode === 'purchase') setLastPurchasePrice(null);
     setFifoCostLayers([]);
     if (mode === 'sale' && !isReturnMode) setIsLoadingFifoCost(true);
     else setIsLoadingFifoCost(false);
@@ -283,6 +286,11 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         mode
       );
       if (currentRequestId !== requestIdRef.current) return;
+      if (mode === 'purchase') {
+        const latestPurchase = await resolveLastPurchasePriceForBranch(prodId);
+        if (currentRequestId !== requestIdRef.current) return;
+        setLastPurchasePrice(latestPurchase?.price ?? null);
+      }
       const resolvedCatalogPrice = Number((prod as any)?.price ?? (prod as any)?.UnitPrice ?? (prod as any)?.unitPrice);
       if (Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0) {
         setCatalogSalePrice(resolvedCatalogPrice);
@@ -373,6 +381,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         setIsLoadingFifoCost(false);
         setAvailableStock(null);
         setLoadedStockProductId(null);
+        if (mode === 'purchase') setLastPurchasePrice(null);
       }
       console.warn('[ItemEntryModal] Failed to fetch product intelligence:', err);
     }
@@ -468,6 +477,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   }, [isOpen, initialDataSessionKey]);
 
   const resetForm = () => {
+    requestIdRef.current += 1;
     manualPriceEditedRef.current = false;
     allowExpiryRefreshRef.current = true;
     setCatalogSalePrice(null);
@@ -481,6 +491,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     setCategoryName('');
     setIsConfirmedNewProduct(false);
     setAvailableStock(null);
+    setLastPurchasePrice(null);
     setLastSellingPriceSuggestion(null);
     setPriceInsight('');
       setSelectedProductId(null);
@@ -531,6 +542,17 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           : {};
         if (currentSearchRequestId !== searchRequestIdRef.current) return;
 
+        if (mode === 'purchase' && !selectedProductId && activeTenantId) {
+          const exactProduct = findTenantProductByNormalizedName(candidates, manualItemName, activeTenantId);
+          const exactProductId = String(exactProduct?.id || exactProduct?.ProductID || '').trim();
+          if (exactProduct && exactProductId) {
+            void loadProductIntelligenceRef.current(
+              exactProductId,
+              { ...exactProduct, id: exactProductId, Name: exactProduct.Name || exactProduct.name || '' } as ProductItem
+            );
+          }
+        }
+
         const uniqueResults = deduplicateTenantAutocompleteProducts(
           candidates,
           stockMap,
@@ -551,7 +573,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     return () => {
       clearTimeout(timer);
     };
-  }, [manualItemName, mode, isReturnMode]);
+  }, [manualItemName, mode, isReturnMode, selectedProductId]);
 
   const loadLastSaleDetails = useCallback(async (productId: string) => {
     try {
@@ -809,8 +831,12 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   hasUserEditedNameRef.current = true;
   setManualItemName(e.target.value); 
   setSelectedProductId(null);
-  setAvailableStock(null);
-  setLoadedStockProductId(null);
+  if (mode === 'purchase') {
+    requestIdRef.current += 1;
+    setLastPurchasePrice(null);
+    setAvailableStock(null);
+    setLoadedStockProductId(null);
+  }
   setFifoCostLayers([]);
   setIsLoadingFifoCost(false);
   setFilteredProducts([]);
@@ -910,10 +936,10 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   enterKeyHint="next"
                   className={`w-full box-border h-10 md:h-12 bg-slate-50 border rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none ${
                     mode === 'sale' && !isReturnMode && availableStock !== null && selectedProductId && Number(tempQty) > getProjectedAutocompleteStock({ id: selectedProductId }, mode, invoiceItems, availableStock, { isReturnMode, excludeItemId: initialData?.id })
-                      ? 'border-red-400 bg-red-50 text-red-600' 
+                      ? 'border-red-400 bg-red-50 text-red-600'
                       : 'border-slate-200'
-                  }`} 
-                  placeholder="0" 
+                  } ${mode === 'purchase' ? 'placeholder:text-slate-400/75' : ''}`}
+                  placeholder={mode === 'purchase' && availableStock !== null ? String(availableStock) : '0'} 
                 />
               </div>
 
@@ -975,8 +1001,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                   onKeyDown={e => focusNextField(e, () => noteInputRef.current)}
                   inputMode="decimal"
                   enterKeyHint="next"
-                  className={'w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white ' + (mode === 'sale' && !canOverrideSalePrice ? 'bg-slate-100/80 cursor-not-allowed opacity-85' : 'bg-slate-50')}
-                  placeholder="0.00"
+                  className={'w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl px-2 md:px-3 text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white ' + (mode === 'sale' && !canOverrideSalePrice ? 'bg-slate-100/80 cursor-not-allowed opacity-85' : 'bg-slate-50') + (mode === 'purchase' ? ' placeholder:text-slate-400/75' : '')}
+                  placeholder={mode === 'purchase' && lastPurchasePrice !== null && lastPurchasePrice > 0 ? String(lastPurchasePrice) : '0.00'}
                 />
                 {mode === 'sale' && !isReturnMode && isLoadingFifoCost && (
                   <p className="mt-1 text-[10px] font-bold text-slate-500" role="status">جارٍ التحقق من تكلفة FIFO للفرع الحالي...</p>
