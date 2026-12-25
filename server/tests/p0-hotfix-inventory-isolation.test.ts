@@ -207,6 +207,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       id: 'PROD-A',
       name: 'Product A',
       stock: 50,
+      costPrice: 12.5,
       tenantId: 'TENANT-A',
       branchId: 'BRANCH-A',
       isActive: true
@@ -276,6 +277,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         id: 'PROD-A',
         name: 'Product A',
         stock: 50,
+        costPrice: 12.5,
         tenantId: 'TENANT-A',
         branchId: 'BRANCH-A',
         isActive: true
@@ -1021,6 +1023,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
 
       // Delete cross-tenant product refused
       await ProductRepository.delete(productB1);
+      TokenProvider.setSession({ tenantId: tenantBeta, branchId: branchBeta } as any, 'tok', 'ref');
       const foreignProd = await db.products.get(productB1);
       expect(foreignProd?.is_active).not.toBe(false);
     });
