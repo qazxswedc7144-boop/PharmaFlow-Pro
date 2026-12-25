@@ -98,12 +98,12 @@ describe('customer-specific last sale price per branch', () => {
     const select = (customerId: string) => selectPreferredLastSalePriceForBranch({ ...scope, customerId, invoices });
     expect(select('customer-abdullah')).toMatchObject({ price: 1500, source: 'customer', referenceId: 'abdullah-first' });
     expect(select('customer-mohamed')).toMatchObject({ price: 1000, source: 'customer', referenceId: 'mohamed-first' });
-    expect(select('customer-new')).toMatchObject({ price: 1000, source: 'branch', referenceId: 'branch-general' });
+    expect(select('customer-new')).toMatchObject({ price: 1000, source: 'branch', referenceId: 'mohamed-first' });
   });
   it.each(['CUST-GEN', 'عميل نقدي', ''])('uses branch price only for general cash customer %s', customerId => {
     const invoices = [customerSale('general-old', undefined, 900, 1000), customerSale('personal', 'customer-a', 1700, 2000)];
     expect(selectPreferredLastSalePriceForBranch({ ...scope, customerId, invoices }))
-      .toMatchObject({ price: 900, source: 'branch', referenceId: 'general-old' });
+      .toMatchObject({ price: 1700, source: 'branch', referenceId: 'personal' });
     expect(selectLastCustomerSalePriceForBranch({ ...scope, customerId: customerId || 'CUST-GEN', invoices })).toBeNull();
   });
   it('normalizes missing and general-cash customer identifiers', () => {

@@ -6,7 +6,7 @@ const source = readFileSync(resolve(process.cwd(), 'src/features/sales/component
 
 describe('ItemEntryModal price and stock placeholder contracts', () => {
   it('uses customer-aware branch-scoped last-sale data for every sale mode', () => {
-    expect(source).toContain("import { resolveLastSalePriceForBranch } from '../utils/lastSalePrice'");
+    expect(source).toContain("import { normalizeSpecificCustomerId, resolveLastSalePriceForBranch } from '../utils/lastSalePrice'");
     expect(source).toContain('resolveLastSalePriceForBranch(prodId, requestedCustomerId)');
     expect(source).toContain('await refreshLastSalePrice(prodId, customerId)');
     expect(source).toContain("const faintPriceHint = mode === 'purchase'");
