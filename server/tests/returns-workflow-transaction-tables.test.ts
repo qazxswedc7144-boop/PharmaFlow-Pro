@@ -58,6 +58,9 @@ describe('Returns Workflows — WorkflowExecutionPipeline Dexie Transaction Tabl
       branchId,
       roles: ['SuperAdmin'],
       permissions: userObj.permissions,
+      permissionsLoaded: true,
+      activeBranchIds: [branchId],
+      branchContextLoaded: true,
       isAuthenticated: true
     });
 
