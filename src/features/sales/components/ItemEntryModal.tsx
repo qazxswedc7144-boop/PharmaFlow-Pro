@@ -310,8 +310,10 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           const currentSession = getCurrentUserSession();
           const tenantNow = typeof currentSession?.tenantId === 'string' ? currentSession.tenantId.trim() : '';
           const branchNow = typeof currentSession?.branchId === 'string' ? currentSession.branchId.trim() : '';
-          if (saleRequestId !== lastSalePriceRequestIdRef.current || !isOpen || lastSalePriceProductIdRef.current !== prodId || tenantNow !== tenantAtStart || branchNow !== branchAtStart) return;
-          setLastSalePrice(latestSale?.price ?? null);
+          const isCurrentSalePriceRequest = saleRequestId === lastSalePriceRequestIdRef.current &&
+            isOpen && lastSalePriceProductIdRef.current === prodId &&
+            tenantNow === tenantAtStart && branchNow === branchAtStart;
+          if (isCurrentSalePriceRequest) setLastSalePrice(latestSale?.price ?? null);
         }
       }
       const resolvedCatalogPrice = Number((prod as any)?.price ?? (prod as any)?.UnitPrice ?? (prod as any)?.unitPrice);
@@ -522,6 +524,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     setLastSellingPriceSuggestion(null);
     setPriceInsight('');
       setSelectedProductId(null);
+  selectedProductIdRef.current = null;
   setFilteredProducts([]);
   setLiveStockByProduct({});
   setShowSearchDropdown(false);

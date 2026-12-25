@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { selectLastSalePriceForBranch } from './lastSalePrice';
+import { selectLastSalePriceForBranch, type LastSalePriceSelectionInput } from './lastSalePrice';
+
+type SaleRecord = NonNullable<LastSalePriceSelectionInput['invoices']>[number];
 
 const scope = { productId: 'product-a', tenantId: 'tenant-a', branchId: 'branch-a' };
-const sale = (id: string, price: number, createdAt: string | number, overrides: Record<string, unknown> = {}) => ({
+const sale = (id: string, price: number, createdAt: string | number, overrides: Partial<SaleRecord> = {}): SaleRecord => ({
   id, type: 'SALE', tenantId: scope.tenantId, branchId: scope.branchId,
   documentStatus: 'POSTED', paymentStatus: 'UNPAID', createdAt,
   items: [{ productId: scope.productId, unitPrice: price }], ...overrides
-});
+} as SaleRecord);
 
 describe('last sale price branch isolation', () => {
   it('requires exact tenant and branch ownership and fails closed for missing ownership', () => {

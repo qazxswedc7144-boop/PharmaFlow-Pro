@@ -32,6 +32,10 @@ type SaleInvoiceRecord = {
   invoiceStatus?: string;
   InvoiceStatus?: string;
   status?: string;
+  paymentStatus?: string;
+  payment_status?: string;
+  financialStatus?: string;
+  financial_status?: string;
   createdAt?: string | number | Date;
   created_at?: string | number | Date;
   Created_At?: string | number | Date;
@@ -87,7 +91,7 @@ function parseTimestamp(value: unknown): number | null {
     const timestamp = value.getTime();
     return Number.isFinite(timestamp) ? timestamp : null;
   }
-  if (typeof value === 'number' || (typeof value === 'string' && /^-?\\d+(\\.\\d+)?$/.test(value.trim()))) {
+  if (typeof value === 'number' || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value.trim()))) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric)) return null;
     const milliseconds = Math.abs(numeric) < 100_000_000_000 ? numeric * 1000 : numeric;
