@@ -272,13 +272,15 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   }, []);
 
   const refreshLastSalePrice = useCallback(async (prodId: string, requestedCustomerId: string | undefined) => {
+    const customerAtStart = normalizeSpecificCustomerId(requestedCustomerId);
+    if (!isOpen || lastSalePriceProductIdRef.current !== prodId ||
+        customerAtStart !== normalizeSpecificCustomerId(customerIdRef.current)) return;
     const salePriceRequestId = ++lastSalePriceRequestIdRef.current;
     const sessionAtStart = getCurrentUserSession();
     const tenantAtStart = typeof sessionAtStart?.tenantId === 'string' ? sessionAtStart.tenantId.trim() : '';
     const branchAtStart = typeof sessionAtStart?.branchId === 'string' ? sessionAtStart.branchId.trim() : '';
-    const customerAtStart = normalizeSpecificCustomerId(requestedCustomerId);
     setLastSalePrice(null);
-    if (!tenantAtStart || !branchAtStart || !isOpen || lastSalePriceProductIdRef.current !== prodId) return;
+    if (!tenantAtStart || !branchAtStart) return;
     try {
       const latestSale = await resolveLastSalePriceForBranch(prodId, requestedCustomerId);
       const currentSession = getCurrentUserSession();
