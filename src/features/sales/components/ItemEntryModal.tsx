@@ -152,6 +152,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const categoryInputRef = useRef<HTMLSelectElement>(null);
   const requestIdRef = useRef<number>(0); // منع تسابق طلبات بيانات الصنف
   const searchRequestIdRef = useRef<number>(0);
+  const selectedProductIdRef = useRef<string | null>(selectedProductId);
+  selectedProductIdRef.current = selectedProductId;
   const manualPriceEditedRef = useRef<boolean>(false); // حماية السعر الذي أدخله المستخدم من التحميلات المتأخرة
   const allowExpiryRefreshRef = useRef<boolean>(true);
   const modalWasOpenRef = useRef(false);
@@ -477,7 +479,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   }, [isOpen, initialDataSessionKey]);
 
   const resetForm = () => {
-    requestIdRef.current += 1;
+    if (mode === 'purchase') requestIdRef.current += 1;
     manualPriceEditedRef.current = false;
     allowExpiryRefreshRef.current = true;
     setCatalogSalePrice(null);
@@ -491,7 +493,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     setCategoryName('');
     setIsConfirmedNewProduct(false);
     setAvailableStock(null);
-    setLastPurchasePrice(null);
+    if (mode === 'purchase') setLastPurchasePrice(null);
     setLastSellingPriceSuggestion(null);
     setPriceInsight('');
       setSelectedProductId(null);
@@ -542,7 +544,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
           : {};
         if (currentSearchRequestId !== searchRequestIdRef.current) return;
 
-        if (mode === 'purchase' && !selectedProductId && activeTenantId) {
+        if (mode === 'purchase' && !selectedProductIdRef.current && activeTenantId) {
           const exactProduct = findTenantProductByNormalizedName(candidates, manualItemName, activeTenantId);
           const exactProductId = String(exactProduct?.id || exactProduct?.ProductID || '').trim();
           if (exactProduct && exactProductId) {
@@ -573,7 +575,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     return () => {
       clearTimeout(timer);
     };
-  }, [manualItemName, mode, isReturnMode, selectedProductId]);
+  }, [manualItemName, mode, isReturnMode]);
 
   const loadLastSaleDetails = useCallback(async (productId: string) => {
     try {
@@ -831,11 +833,11 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   hasUserEditedNameRef.current = true;
   setManualItemName(e.target.value); 
   setSelectedProductId(null);
+  setAvailableStock(null);
+  setLoadedStockProductId(null);
   if (mode === 'purchase') {
     requestIdRef.current += 1;
     setLastPurchasePrice(null);
-    setAvailableStock(null);
-    setLoadedStockProductId(null);
   }
   setFifoCostLayers([]);
   setIsLoadingFifoCost(false);

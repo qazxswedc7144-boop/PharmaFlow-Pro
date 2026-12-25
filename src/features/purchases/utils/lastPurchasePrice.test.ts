@@ -12,7 +12,7 @@ const purchase = (id: string, price: number, createdAt: number, paymentStatus = 
 describe('last purchase price branch isolation', () => {
   it('selects the newer purchase price when two purchases are one minute apart', () => {
     const result = selectLastPurchasePriceForBranch({
-      ...scope, invoices: [purchase('purchase-4', 1000, 1000, 'Cash'), purchase('purchase-2', 1200, 1200, 'Credit')]
+      ...scope, invoices: [purchase('purchase-4', 1000, 1000, 'Cash'), purchase('purchase-2', 1200, 61000, 'Credit')]
     });
     expect(result).toMatchObject({ price: 1200, source: 'invoice', referenceId: 'purchase-2' });
   });
