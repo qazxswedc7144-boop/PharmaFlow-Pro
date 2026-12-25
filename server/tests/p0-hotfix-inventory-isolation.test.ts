@@ -12,6 +12,22 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
   const validBranch = 'REAL-BRANCH-001';
   const productId = 'PROD-TEST-001';
 
+  const seedFifoLayer = async (id: string, itemId: string, tenantId: string, branchId: string, quantity: number, unitCost = 12.5) => {
+    await db.inventory_layers.put({ id, product_id: itemId, item_id: itemId, quantity_initial: quantity, quantity_remaining: quantity, unit_cost: unitCost, unit_cost_currency: 'BASE', reference_id: id, purchase_id: id, created_at: new Date().toISOString(), lastModified: new Date().toISOString(), tenant_id: tenantId, tenantId, branch_id: branchId, branchId } as any);
+  };
+
+  const seedLegacyRecord = async (table: any, record: any) => {
+    const storeName = table.name as string;
+    const nativeDb = (db as any).backendDB();
+    const transaction = nativeDb.transaction(storeName, 'readwrite');
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error || new Error('IndexedDB write failed for ' + storeName));
+      transaction.onabort = () => reject(transaction.error || new Error('IndexedDB write aborted for ' + storeName));
+      transaction.objectStore(storeName).put(record);
+    });
+  };
+
   beforeEach(async () => {
     vi.clearAllMocks();
 
@@ -23,16 +39,14 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       role: 'ADMIN'
     } as any, 'token', 'refresh');
 
-    vi.spyOn(AccountingPeriodSyncService, 'getPeriods').mockResolvedValue([{
-      id: 'TEST-OPEN-PERIOD',
-      tenantId: validTenant,
-      Start_Date: '2020-01-01T00:00:00.000Z',
-      End_Date: '2035-12-31T23:59:59.999Z',
-      Is_Locked: false
-    } as any]);
+    vi.spyOn(AccountingPeriodSyncService, 'getPeriods').mockImplementation(async () => {
+      const tenantId = TokenProvider.getCurrentSession().tenantId || validTenant;
+      return [{ id: 'TEST-OPEN-PERIOD-' + tenantId, tenantId, Start_Date: '2020-01-01T00:00:00.000Z', End_Date: '2035-12-31T23:59:59.999Z', Is_Locked: false } as any];
+    });
 
     await db.products.clear();
     await db.inventoryTransactions.clear();
+    await db.inventory_layers.clear();
     await db.warehouseStock.clear();
     await db.branchInventory.clear();
     
@@ -61,6 +75,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       branchId: validBranch,
       isActive: true
     } as any);
+    await seedFifoLayer('FIFO-TEST-PRODUCT', productId, validTenant, validBranch, 100);
 
     await db.warehouseStock.add({
       id: `WHS-MAIN-${productId}`,
@@ -168,6 +183,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       tenantId: 'REAL-ACC-999'
     } as any);
 
+    await seedFifoLayer('FIFO-REAL-ACC-999', tenantProductId, 'REAL-ACC-999', 'REAL-BR-999', 100);
     await InventoryService.updateStock(tenantProductId, -5);
     
     const product = await db.products.get(tenantProductId);
@@ -424,7 +440,8 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         partnerId: 'PARTNER-A',
         Price: 95,
         date: '2026-01-01',
-        tenantId: tenantA
+        tenantId: tenantA,
+        branchId: 'BR-A'
       } as any);
 
       // Seed Price History for Product B (Tenant B)
@@ -435,7 +452,8 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         partnerId: 'PARTNER-B',
         Price: 195,
         date: '2026-01-02',
-        tenantId: tenantB
+        tenantId: tenantB,
+        branchId: 'BR-B'
       } as any);
 
       // Seed Purchase Invoice for Product A (Tenant A)
@@ -444,6 +462,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         id: 'INV-PUR-A-1',
         type: 'PURCHASE',
         tenantId: tenantA,
+        branchId: 'BR-A',
         date: '2026-01-10',
         items: [{ productId: productA, unitPrice: 90, quantity: 10 }]
       } as any);
@@ -454,6 +473,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         id: 'INV-PUR-B-1',
         type: 'PURCHASE',
         tenantId: tenantB,
+        branchId: 'BR-B',
         date: '2026-01-12',
         items: [{ productId: productB, unitPrice: 180, quantity: 5 }]
       } as any);
@@ -537,12 +557,12 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         isActive: true
       } as any);
 
-      await db.products.put({
+      await seedLegacyRecord(db.products, {
         id: productUnbound,
         name: 'Sec Product Unbound',
-        // No tenantId
+        // No tenantId: intentionally preserve the legacy orphan fixture.
         isActive: true
-      } as any);
+      });
 
       await db.priceHistory.put({
         id: 'PH-SEC-A-1',
@@ -707,7 +727,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       // Seed Unbound Product (no tenantId); keep a valid tenant session,
       // while leaving the record itself deliberately unbound.
       TokenProvider.setSession({ tenantId: tenantAlpha, branchId: branchAlpha } as any, 'tok', 'ref');
-      await db.products.put({
+      await seedLegacyRecord(db.products, {
         id: productUnbound,
         name: 'Unbound Legacy Aspirin',
         barcode: 'BAR-UNBOUND',
@@ -718,7 +738,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         ExpiryDate: expirySoon,
         Is_Active: true,
         is_active: true
-      } as any);
+      });
 
       // Seed Inventory Transactions for productA1:
       // Valid Tenant Alpha transactions (+20, +30)
@@ -726,6 +746,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         id: 'ITX-A-1',
         productId: productA1,
         tenantId: tenantAlpha,
+        branchId: branchAlpha,
         QuantityChange: 20,
         TransactionType: 'PURCHASE'
       } as any);
@@ -734,26 +755,25 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         id: 'ITX-A-2',
         productId: productA1,
         tenantId: tenantAlpha,
+        branchId: branchAlpha,
         QuantityChange: 30,
         TransactionType: 'PURCHASE'
       } as any);
 
-      // Foreign Tenant Beta transaction (+100) referencing productA1
+      // Foreign Tenant Beta transaction (+100) referencing productA1.
+      TokenProvider.setSession({ tenantId: tenantBeta, branchId: branchBeta } as any, 'tok', 'ref');
       await db.inventoryTransactions.put({
         id: 'ITX-B-1',
         productId: productA1,
         tenantId: tenantBeta,
+        branchId: branchBeta,
         QuantityChange: 100,
         TransactionType: 'PURCHASE'
       } as any);
 
-      // Unbound transaction (+50) referencing productA1 without tenantId
-      await db.inventoryTransactions.put({
-        id: 'ITX-UNBOUND-1',
-        productId: productA1,
-        QuantityChange: 50,
-        TransactionType: 'ADJUSTMENT'
-      } as any);
+      // Legacy orphan transaction: native IndexedDB bypasses Dexie hooks in this fixture only.
+      TokenProvider.setSession({ tenantId: tenantAlpha, branchId: branchAlpha } as any, 'tok', 'ref');
+      await seedLegacyRecord(db.inventoryTransactions, { id: 'ITX-UNBOUND-1', productId: productA1, QuantityChange: 50, TransactionType: 'ADJUSTMENT' });
 
       // Seed purchasesByItem for productA1:
       await db.purchasesByItem.put({
