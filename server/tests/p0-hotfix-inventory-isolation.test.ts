@@ -765,6 +765,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         tenantId: tenantAlpha
       } as any);
 
+      TokenProvider.setSession({ tenantId: tenantBeta, branchId: branchBeta } as any, 'tok', 'ref');
       await db.purchasesByItem.put({
         id: 'PBI-B-1',
         productId: productA1,
@@ -774,6 +775,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         tenantId: tenantBeta
       } as any);
 
+      TokenProvider.setSession({ tenantId: tenantAlpha, branchId: branchAlpha } as any, 'tok', 'ref');
       await db.purchasesByItem.put({
         id: 'PBI-UNBOUND-1',
         productId: productA1,
