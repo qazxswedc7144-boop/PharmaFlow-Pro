@@ -194,6 +194,16 @@ jobs:
           src/services/print/sanitizeHTML.test.ts
           src/core/integrity/transactionBoundary.strict-scope.test.ts
           src/features/sales/workflows/SalesWorkflow.return-sync-atomicity.test.ts
+          server/services/rbac/policy.engine.test.ts
+          server/tests/organization-owner-and-roles-hardening.test.ts
+          server/tests/rbac-routes-grant-ceiling.test.ts
+          server/tests/security-routes-hardening.test.ts
+          server/tests/p0-hotfix-inventory-isolation.test.ts
+          server/tests/sync-cross-tenant-security.test.ts
+          server/tests/sync-period-rejection-phase1.test.ts
+          src/features/inventory/services/fifoEngine.transactional.test.ts
+          src/core/workflow/workflowAuthorization.test.ts
+          server/tests/p0-hotfix-metrics-backup.test.ts
         env:
           NODE_ENV: test
 
@@ -205,6 +215,7 @@ jobs:
           --maxWorkers=1
           server/tests/purchase-lifecycle-financial-integrity.test.ts
           server/tests/supplier-payment-financial-integrity.test.ts
+          server/tests/returns-workflow-transaction-tables.test.ts
         env:
           NODE_ENV: test
 

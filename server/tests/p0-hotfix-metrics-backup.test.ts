@@ -26,7 +26,8 @@ const mockResponse = () => {
 
 describe("P0 Hotfix: Sync Metrics & Backup Scheduler Security Tests", () => {
   describe("PART A: Sync Metrics Tenant Safety (Router Logic)", () => {
-    const metricsHandler = (syncRouter.stack.find(s => s.route?.path === '/metrics')?.route?.stack[0]?.handle) as any;
+    const metricsRoute = syncRouter.stack.find(s => s.route?.path === '/metrics')?.route;
+    const metricsHandler = metricsRoute?.stack[metricsRoute.stack.length - 1]?.handle as any;
 
     it("1. metrics handler rejects if req.user.tenantId is missing", async () => {
       const req: any = { user: {} };
