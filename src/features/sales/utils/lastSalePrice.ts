@@ -4,6 +4,7 @@ export interface LastSalePrice {
   price: number;
   referenceId: string;
   timestamp: number;
+  source: 'customer' | 'branch';
 }
 
 type SaleLine = {
@@ -24,6 +25,12 @@ type SaleInvoiceRecord = {
   invoice_type?: string;
   tenantId?: string;
   tenant_id?: string;
+  partnerId?: string | null;
+  partner_id?: string | null;
+  customerId?: string | null;
+  customer_id?: string | null;
+  customerName?: string;
+  customer_name?: string;
   branchId?: string;
   branch_id?: string;
   isReturn?: boolean;
@@ -54,6 +61,16 @@ export interface LastSalePriceSelectionInput {
   branchId: string;
   invoices?: readonly SaleInvoiceRecord[];
   sales?: readonly SaleInvoiceRecord[];
+}
+
+export function normalizeSpecificCustomerId(customerId: unknown): string | null {
+  if (typeof customerId !== 'string') return null;
+  const normalized = customerId.trim();
+  return normalized && normalized !== 'CUST-GEN' && normalized !== 'عميل نقدي' ? normalized : null;
+}
+
+function invoiceCustomerId(invoice: SaleInvoiceRecord): string | null {
+  return normalizeSpecificCustomerId(invoice.partnerId ?? invoice.partner_id ?? invoice.customerId ?? invoice.customer_id);
 }
 
 const EXCLUDED_LIFECYCLE_STATUSES = new Set(['VOID', 'CANCELLED', 'CANCELED', 'DRAFT', 'DELETED']);
@@ -120,7 +137,7 @@ function lineProductId(line: SaleLine): string {
   return typeof value === 'string' ? value : '';
 }
 
-export function selectLastSalePriceForBranch(input: LastSalePriceSelectionInput): LastSalePrice | null {
+function selectLastSalePrice(input: LastSalePriceSelectionInput, source: LastSalePrice['source'], customerId?: string): LastSalePrice | null {
   const { productId, tenantId, branchId, invoices = [], sales = [] } = input;
   if (!productId.trim() || !tenantId.trim() || !branchId.trim()) return null;
   const uniqueInvoices = new Map<string, { invoice: SaleInvoiceRecord; legacySalesTable: boolean }>();
@@ -136,20 +153,39 @@ export function selectLastSalePriceForBranch(input: LastSalePriceSelectionInput)
   for (const [id, entry] of uniqueInvoices) {
     const { invoice, legacySalesTable } = entry;
     if (!isEligibleSaleInvoice(invoice, tenantId, branchId, legacySalesTable)) continue;
+    if (source === 'customer' && invoiceCustomerId(invoice) !== customerId) continue;
     const items = Array.isArray(invoice.items) ? invoice.items
       : Array.isArray(invoice.Items) ? invoice.Items
       : Array.isArray(invoice.invoiceItems) ? invoice.invoiceItems : [];
     for (const item of items) {
       if (lineProductId(item) !== productId) continue;
       const price = Number(item.unitPrice ?? item.unit_price ?? item.price);
-      if (Number.isFinite(price) && price > 0) candidates.push({ price, referenceId: id, timestamp: invoiceTimestamp(invoice) });
+      if (Number.isFinite(price) && price > 0) candidates.push({ price, referenceId: id, timestamp: invoiceTimestamp(invoice), source });
     }
   }
   candidates.sort((left, right) => right.timestamp - left.timestamp || right.referenceId.localeCompare(left.referenceId));
   return candidates[0] ?? null;
 }
 
-export async function resolveLastSalePriceForBranch(productId: string): Promise<LastSalePrice | null> {
+export function selectLastSalePriceForBranch(input: LastSalePriceSelectionInput): LastSalePrice | null {
+  return selectLastSalePrice(input, 'branch');
+}
+
+export function selectLastCustomerSalePriceForBranch(input: LastSalePriceSelectionInput & { customerId: string }): LastSalePrice | null {
+  const customerId = normalizeSpecificCustomerId(input.customerId);
+  return customerId ? selectLastSalePrice(input, 'customer', customerId) : null;
+}
+
+export function selectPreferredLastSalePriceForBranch(input: LastSalePriceSelectionInput & { customerId?: string | null }): LastSalePrice | null {
+  const customerId = normalizeSpecificCustomerId(input.customerId);
+  if (customerId) {
+    const customerPrice = selectLastCustomerSalePriceForBranch({ ...input, customerId });
+    if (customerPrice) return customerPrice;
+  }
+  return selectLastSalePriceForBranch(input);
+}
+
+export async function resolveLastSalePriceForBranch(productId: string, customerId?: string | null): Promise<LastSalePrice | null> {
   if (!productId.trim()) return null;
   const session = getCurrentUserSession();
   const tenantId = typeof session?.tenantId === 'string' ? session.tenantId.trim() : '';
@@ -157,8 +193,8 @@ export async function resolveLastSalePriceForBranch(productId: string): Promise<
   if (!tenantId || !branchId) return null;
   try {
     const [invoices, sales] = await Promise.all([db.invoices.toArray(), db.sales.toArray()]);
-    return selectLastSalePriceForBranch({
-      productId, tenantId, branchId,
+    return selectPreferredLastSalePriceForBranch({
+      productId, tenantId, branchId, customerId,
       invoices: invoices as unknown as SaleInvoiceRecord[],
       sales: sales as SaleInvoiceRecord[]
     });

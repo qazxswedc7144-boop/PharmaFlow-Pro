@@ -12,7 +12,7 @@ import { getItemEntryModalSessionKey, shouldInitializeItemEntryModal } from './i
 import { getProjectedAutocompleteStock } from '@features/inventory/utils/projectedAutocompleteStock';
 import { resolveLiveStockForProducts } from '@features/inventory/utils/resolveLiveStockForProducts';
 import { resolveLastPurchasePriceForBranch } from '@features/purchases/utils/lastPurchasePrice';
-import { resolveLastSalePriceForBranch } from '../utils/lastSalePrice';
+import { normalizeSpecificCustomerId, resolveLastSalePriceForBranch } from '../utils/lastSalePrice';
 import { createNewPurchaseProductRecord } from '@features/inventory/utils/newPurchaseProduct';
 import { generateEntityUuid } from '@/utils/uuid';
 import { formatProductRegistrationError } from './productRegistrationError';
@@ -132,8 +132,6 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const [lastPurchasePrice, setLastPurchasePrice] = useState<number | null>(null);
   const [lastSalePrice, setLastSalePrice] = useState<number | null>(null);
   const [loadedStockProductId, setLoadedStockProductId] = useState<string | null>(null);
-  const [lastSellingPriceSuggestion, setLastSellingPriceSuggestion] = useState<number | null>(null);
-  const [priceInsight, setPriceInsight] = useState<string>('');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [catalogSalePrice, setCatalogSalePrice] = useState<number | null>(null);
   const [fifoCostLayers, setFifoCostLayers] = useState<any[]>([]);
@@ -154,6 +152,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   const requestIdRef = useRef<number>(0); // منع تسابق طلبات بيانات الصنف
   const lastSalePriceRequestIdRef = useRef<number>(0);
   const lastSalePriceProductIdRef = useRef<string | null>(null);
+  const customerIdRef = useRef(customerId);
+  customerIdRef.current = customerId;
   const searchRequestIdRef = useRef<number>(0);
   const selectedProductIdRef = useRef<string | null>(selectedProductId);
   selectedProductIdRef.current = selectedProductId;
@@ -271,6 +271,29 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     return savedProductId;
   }, []);
 
+  const refreshLastSalePrice = useCallback(async (prodId: string, requestedCustomerId: string | undefined) => {
+    const salePriceRequestId = ++lastSalePriceRequestIdRef.current;
+    const sessionAtStart = getCurrentUserSession();
+    const tenantAtStart = typeof sessionAtStart?.tenantId === 'string' ? sessionAtStart.tenantId.trim() : '';
+    const branchAtStart = typeof sessionAtStart?.branchId === 'string' ? sessionAtStart.branchId.trim() : '';
+    const customerAtStart = normalizeSpecificCustomerId(requestedCustomerId);
+    setLastSalePrice(null);
+    if (!tenantAtStart || !branchAtStart || !isOpen || lastSalePriceProductIdRef.current !== prodId) return;
+    try {
+      const latestSale = await resolveLastSalePriceForBranch(prodId, requestedCustomerId);
+      const currentSession = getCurrentUserSession();
+      const tenantNow = typeof currentSession?.tenantId === 'string' ? currentSession.tenantId.trim() : '';
+      const branchNow = typeof currentSession?.branchId === 'string' ? currentSession.branchId.trim() : '';
+      const customerNow = normalizeSpecificCustomerId(customerIdRef.current);
+      const isCurrentSalePriceRequest = salePriceRequestId === lastSalePriceRequestIdRef.current &&
+        isOpen && lastSalePriceProductIdRef.current === prodId &&
+        tenantNow === tenantAtStart && branchNow === branchAtStart && customerNow === customerAtStart;
+      if (isCurrentSalePriceRequest) setLastSalePrice(latestSale?.price ?? null);
+    } catch {
+      // Advisory lookup failure must never clear or replace user-entered values.
+    }
+  }, [isOpen]);
+
   // Load one branch-scoped live stock snapshot, plus expiry and price intelligence.
   const loadProductIntelligence = useCallback(async (prodId: string, currentProd?: ProductItem) => {
     if (!prodId) return;
@@ -279,7 +302,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     setLoadedStockProductId(null);
     setCatalogSalePrice(null);
     if (mode === 'purchase') setLastPurchasePrice(null);
-    if (mode === 'sale' && !isReturnMode) setLastSalePrice(null);
+    if (mode === 'sale') setLastSalePrice(null);
     setFifoCostLayers([]);
     if (mode === 'sale' && !isReturnMode) setIsLoadingFifoCost(true);
     else setIsLoadingFifoCost(false);
@@ -298,24 +321,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         if (currentRequestId !== requestIdRef.current) return;
         setLastPurchasePrice(latestPurchase?.price ?? null);
       }
-      if (mode === 'sale' && !isReturnMode) {
-        const saleRequestId = ++lastSalePriceRequestIdRef.current;
-        const sessionAtStart = getCurrentUserSession();
-        const tenantAtStart = typeof sessionAtStart?.tenantId === 'string' ? sessionAtStart.tenantId.trim() : '';
-        const branchAtStart = typeof sessionAtStart?.branchId === 'string' ? sessionAtStart.branchId.trim() : '';
-        if (!tenantAtStart || !branchAtStart || lastSalePriceProductIdRef.current !== prodId) {
-          setLastSalePrice(null);
-        } else {
-          const latestSale = await resolveLastSalePriceForBranch(prodId);
-          const currentSession = getCurrentUserSession();
-          const tenantNow = typeof currentSession?.tenantId === 'string' ? currentSession.tenantId.trim() : '';
-          const branchNow = typeof currentSession?.branchId === 'string' ? currentSession.branchId.trim() : '';
-          const isCurrentSalePriceRequest = saleRequestId === lastSalePriceRequestIdRef.current &&
-            isOpen && lastSalePriceProductIdRef.current === prodId &&
-            tenantNow === tenantAtStart && branchNow === branchAtStart;
-          if (isCurrentSalePriceRequest) setLastSalePrice(latestSale?.price ?? null);
-        }
-      }
+      if (mode === 'sale') await refreshLastSalePrice(prodId, customerId);
       const resolvedCatalogPrice = Number((prod as any)?.price ?? (prod as any)?.UnitPrice ?? (prod as any)?.unitPrice);
       if (Number.isFinite(resolvedCatalogPrice) && resolvedCatalogPrice >= 0) {
         setCatalogSalePrice(resolvedCatalogPrice);
@@ -391,7 +397,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
       if (mode === 'sale') {
         const authoritativePrice = (prod as any)?.price ?? (prod as any)?.UnitPrice ?? (prod as any)?.unitPrice;
-        const allowAutomaticSystemPrice = isReturnMode || (!isReturnMode && !canOverrideSalePrice && !isEditSession);
+        const allowAutomaticSystemPrice = !canOverrideSalePrice && !isEditSession;
         if (allowAutomaticSystemPrice && authoritativePrice !== undefined && authoritativePrice !== null && !manualPriceEditedRef.current) {
           setTempPrice(authoritativePrice);
         }
@@ -405,7 +411,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       }
       console.warn('[ItemEntryModal] Failed to fetch product intelligence:', err);
     }
-  }, [mode, isReturnMode, canOverrideSalePrice, isEditSession, isOpen]);
+  }, [mode, isReturnMode, canOverrideSalePrice, isEditSession, isOpen, customerId, refreshLastSalePrice]);
 
   // مراقبة الـ Visual Viewport للتعامل مع كيبورد أندرويد كروم
   useEffect(() => {
@@ -502,6 +508,11 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     }, 120);
   }, [isOpen, initialDataSessionKey]);
 
+  useEffect(() => {
+    if (mode !== 'sale' || !isOpen || !selectedProductId) return;
+    void refreshLastSalePrice(selectedProductId, customerId);
+  }, [customerId, selectedProductId, isOpen, mode, refreshLastSalePrice]);
+
   const resetForm = () => {
     requestIdRef.current += 1;
     lastSalePriceRequestIdRef.current += 1;
@@ -521,8 +532,6 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     setAvailableStock(null);
     if (mode === 'purchase') setLastPurchasePrice(null);
     setLastSalePrice(null);
-    setLastSellingPriceSuggestion(null);
-    setPriceInsight('');
       setSelectedProductId(null);
   selectedProductIdRef.current = null;
   setFilteredProducts([]);
@@ -609,63 +618,49 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   }, [manualItemName, mode, isReturnMode]);
 
   const loadLastSaleDetails = useCallback(async (productId: string) => {
+    const session = getCurrentUserSession();
+    const tenantId = typeof session?.tenantId === 'string' ? session.tenantId.trim() : '';
+    const branchId = typeof session?.branchId === 'string' ? session.branchId.trim() : '';
+    if (!tenantId || !branchId) return;
     try {
-      let saleItems = await db.invoiceItems
-        .where('product_id')
-        .equals(productId)
-        .toArray()
-        .catch(() => []);
-      if (saleItems.length === 0) {
-        saleItems = await db.invoiceItems
-          .filter((item: any) => item.productId === productId)
-          .toArray();
-      }
-      const invoiceIds = Array.from(new Set(
-        saleItems
-          .map((item: any) => item.parent_id || item.invoiceId || item.invoice_id)
-          .filter((invoiceId: any) => invoiceId !== undefined && invoiceId !== null && invoiceId !== '')
-      ));
-      const invoices = invoiceIds.length > 0
-        ? await db.invoices.bulkGet(invoiceIds).catch(() => [])
-        : [];
+      let saleItems = await db.invoiceItems.where('product_id').equals(productId).toArray().catch(() => []);
+      if (saleItems.length === 0) saleItems = await db.invoiceItems.filter((item: any) => item.productId === productId).toArray();
+      const invoiceIds = Array.from(new Set(saleItems.map((item: any) => item.parent_id || item.invoiceId || item.invoice_id)
+        .filter((invoiceId: any) => invoiceId !== undefined && invoiceId !== null && invoiceId !== '')));
+      const invoices = invoiceIds.length > 0 ? await db.invoices.bulkGet(invoiceIds).catch(() => []) : [];
       const invoicesById = new Map(invoiceIds.map((invoiceId, index) => [invoiceId, invoices[index]]));
-      const matchingSales = saleItems
-        .map((item: any) => {
-          const invoiceId = item.parent_id || item.invoiceId || item.invoice_id;
-          return { item, invoice: invoiceId ? invoicesById.get(invoiceId) || null : null };
-        })
-        .filter(({ invoice }: any) => {
-          if (!invoice) return false;
-          const type = String(invoice.type || invoice.Type || '').toUpperCase();
-          if (type !== 'SALE' || invoice.isReturn === true) return false;
-          if (!customerId) return true;
-          return (invoice.customer_id || invoice.customerId || invoice.partner_id || invoice.partnerId) === customerId;
-        })
-        .sort((a: any, b: any) => {
-          const dateA = new Date(a.invoice.date || a.invoice.Date || a.invoice.createdAt || 0).getTime();
-          const dateB = new Date(b.invoice.date || b.invoice.Date || b.invoice.createdAt || 0).getTime();
-          return dateB - dateA;
-        });
-
+      const requestedCustomerId = normalizeSpecificCustomerId(customerId);
+      const matchingSales = saleItems.map((item: any) => {
+        const invoiceId = item.parent_id || item.invoiceId || item.invoice_id;
+        return { item, invoice: invoiceId ? invoicesById.get(invoiceId) || null : null };
+      }).filter(({ invoice }: any) => {
+        if (!invoice) return false;
+        const tenantValues = [invoice.tenantId, invoice.tenant_id]
+          .filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0);
+        const branchValues = [invoice.branchId, invoice.branch_id]
+          .filter((value: unknown): value is string => typeof value === 'string' && value.trim().length > 0);
+        if (!tenantValues.length || !branchValues.length ||
+            !tenantValues.every((value: string) => value.trim() === tenantId) ||
+            !branchValues.every((value: string) => value.trim() === branchId)) return false;
+        if (String(invoice.type || invoice.Type || '').toUpperCase() !== 'SALE' || invoice.isReturn === true) return false;
+        if (!requestedCustomerId) return true;
+        return normalizeSpecificCustomerId(invoice.partnerId ?? invoice.partner_id ?? invoice.customerId ?? invoice.customer_id) === requestedCustomerId;
+      }).sort((a: any, b: any) => {
+        const dateA = new Date(a.invoice.createdAt || a.invoice.created_at || a.invoice.date || a.invoice.Date || 0).getTime();
+        const dateB = new Date(b.invoice.createdAt || b.invoice.created_at || b.invoice.date || b.invoice.Date || 0).getTime();
+        return dateB - dateA;
+      });
       const latest = matchingSales[0]?.item;
       if (!latest) return;
-
-      const lastPrice = Number(latest.unitPrice ?? latest.unit_price ?? latest.price);
-      if (Number.isFinite(lastPrice) && lastPrice > 0) {
-        if (!manualPriceEditedRef.current) setTempPrice(lastPrice);
-        setLastSellingPriceSuggestion(lastPrice);
-        setPriceInsight(`آخر سعر بيع مسجل: ${lastPrice} ${currency}`);
-      }
-
+      // Metadata only: isolated lastSalePrice resolver is the sole price-hint source.
       const expiry = latest.expiryDate || latest.expiry_date;
       if (expiry) setTempExpiry(normalizeToISODate(expiry));
-
       const category = latest.category || latest.categoryName;
       if (category) setCategoryName(category);
     } catch (err) {
-      console.warn('[ItemEntryModal] Failed to load last sale details:', err);
+      console.warn('[ItemEntryModal] Failed to load isolated last sale details:', err);
     }
-  }, [customerId, currency]);
+  }, [customerId]);
 
   const selectProduct = (p: ProductItem) => {
     manualPriceEditedRef.current = false;
@@ -673,7 +668,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
     lastSalePriceProductIdRef.current = p.id;
     lastSalePriceRequestIdRef.current += 1;
     setLastSalePrice(null);
-    if (mode === 'sale' && !isReturnMode && canOverrideSalePrice && !isEditSession) setTempPrice('');
+    if (mode === 'sale' && canOverrideSalePrice && !isEditSession) setTempPrice('');
     const originalProductId = initialDataRef.current?.productId || (initialDataRef.current?.product as any)?.id || null;
     allowExpiryRefreshRef.current = !initialDataRef.current?.expiryDate || p.id !== originalProductId;
     setManualItemName(p.Name || '');
@@ -695,7 +690,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
   const faintPriceHint = mode === 'purchase'
     ? (lastPurchasePrice !== null && lastPurchasePrice > 0 ? lastPurchasePrice : null)
-    : mode === 'sale' && !isReturnMode
+    : mode === 'sale'
       ? (lastSalePrice !== null && lastSalePrice > 0
           ? lastSalePrice
           : catalogSalePrice !== null && catalogSalePrice > 0 ? catalogSalePrice : null)
@@ -848,7 +843,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   };
 
   const showPriceQuickFill = faintPriceHint !== null && faintPriceHint > 0 &&
-    (mode === 'purchase' || (mode === 'sale' && !isReturnMode && canOverrideSalePrice));
+    (mode === 'purchase' || (mode === 'sale' && canOverrideSalePrice));
 
   return (
     <>
@@ -888,7 +883,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
   requestIdRef.current += 1;
   lastSalePriceRequestIdRef.current += 1;
   setLastSalePrice(null);
-  if (mode === 'sale' && !isReturnMode && canOverrideSalePrice && !isEditSession) {
+  if (mode === 'sale' && canOverrideSalePrice && !isEditSession) {
     setTempPrice('');
     manualPriceEditedRef.current = false;
   }
@@ -962,18 +957,11 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                     {getProjectedAutocompleteStock({ id: selectedProductId }, mode, invoiceItems, availableStock, { isReturnMode, draftQty: tempQty, excludeItemId: initialData?.id })}
                   </span>
                 </div>
-                {mode === 'sale' && !isReturnMode && lastSalePrice !== null && (
+                {mode === 'sale' && lastSalePrice !== null && (
                   <div className="flex items-center gap-1 text-slate-600 font-bold">
                     <TrendingUp size={12} className="text-emerald-600" />
                     <span>آخر بيع:</span>
                     <span className="font-mono text-emerald-800 font-bold">{lastSalePrice} {currency}</span>
-                  </div>
-                )}
-                {mode === 'sale' && isReturnMode && lastSellingPriceSuggestion !== null && (
-                  <div className="flex items-center gap-1 text-slate-600 font-bold" title={priceInsight || undefined}>
-                    <TrendingUp size={12} className="text-emerald-600" />
-                    <span>آخر بيع:</span>
-                    <span className="font-mono text-emerald-800 font-bold">{lastSellingPriceSuggestion} {currency}</span>
                   </div>
                 )}
               </div>
@@ -1069,7 +1057,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
                     inputMode="decimal"
                     enterKeyHint="next"
                     data-testid="item-entry-price"
-                    className={'w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white ' + (mode === 'sale' && !canOverrideSalePrice ? 'bg-slate-100/80 cursor-not-allowed opacity-85 px-2 md:px-3' : 'bg-slate-50') + (showPriceQuickFill ? ' pr-10 pl-2 md:pr-11 md:pl-3' : ' px-2 md:px-3') + ((mode === 'purchase' || (mode === 'sale' && !isReturnMode)) ? ' placeholder:text-slate-400/75' : '')}
+                    className={'w-full box-border h-10 md:h-12 border border-slate-200 rounded-xl text-center text-[14px] md:text-base font-semibold text-[#1E4D4D] outline-none focus:bg-white ' + (mode === 'sale' && !canOverrideSalePrice ? 'bg-slate-100/80 cursor-not-allowed opacity-85 px-2 md:px-3' : 'bg-slate-50') + (showPriceQuickFill ? ' pr-10 pl-2 md:pr-11 md:pl-3' : ' px-2 md:px-3') + ((mode === 'purchase' || mode === 'sale') ? ' placeholder:text-slate-400/75' : '')}
                     placeholder={faintPriceHint !== null ? String(faintPriceHint) : '0.00'}
                   />
                   {showPriceQuickFill && (

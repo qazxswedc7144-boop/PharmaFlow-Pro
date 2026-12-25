@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectLastSalePriceForBranch, type LastSalePriceSelectionInput } from './lastSalePrice';
+import { normalizeSpecificCustomerId, selectLastCustomerSalePriceForBranch, selectLastSalePriceForBranch, selectPreferredLastSalePriceForBranch, type LastSalePriceSelectionInput } from './lastSalePrice';
 
 type SaleRecord = NonNullable<LastSalePriceSelectionInput['invoices']>[number];
 
@@ -83,5 +83,74 @@ describe('last sale price branch isolation', () => {
       ...scope,
       invoices: [sale('zero', 0, 2000), sale('alias', 1250, 1000, { items: [{ product_id: scope.productId, unit_price: 1250 }] })]
     })?.price).toBe(1250);
+  });
+});
+
+describe('customer-specific last sale price per branch', () => {
+  const customerSale = (id: string, customerId: string | undefined, price: number, createdAt: number, overrides: Partial<SaleRecord> = {}): SaleRecord =>
+    sale(id, price, createdAt, { customerId, ...overrides });
+  it('keeps Abdullah and Mohamed prices independent and falls back to latest branch price for a new customer', () => {
+    const invoices = [
+      customerSale('branch-general', undefined, 1000, 1000),
+      customerSale('abdullah-first', 'customer-abdullah', 1500, 2000),
+      customerSale('mohamed-first', 'customer-mohamed', 1000, 3000)
+    ];
+    const select = (customerId: string) => selectPreferredLastSalePriceForBranch({ ...scope, customerId, invoices });
+    expect(select('customer-abdullah')).toMatchObject({ price: 1500, source: 'customer', referenceId: 'abdullah-first' });
+    expect(select('customer-mohamed')).toMatchObject({ price: 1000, source: 'customer', referenceId: 'mohamed-first' });
+    expect(select('customer-new')).toMatchObject({ price: 1000, source: 'branch', referenceId: 'branch-general' });
+  });
+  it.each(['CUST-GEN', 'عميل نقدي', ''])('uses branch price only for general cash customer %s', customerId => {
+    const invoices = [customerSale('general-old', undefined, 900, 1000), customerSale('personal', 'customer-a', 1700, 2000)];
+    expect(selectPreferredLastSalePriceForBranch({ ...scope, customerId, invoices }))
+      .toMatchObject({ price: 900, source: 'branch', referenceId: 'general-old' });
+    expect(selectLastCustomerSalePriceForBranch({ ...scope, customerId: customerId || 'CUST-GEN', invoices })).toBeNull();
+  });
+  it('normalizes missing and general-cash customer identifiers', () => {
+    expect(normalizeSpecificCustomerId(undefined)).toBeNull();
+    expect(normalizeSpecificCustomerId(null)).toBeNull();
+    expect(normalizeSpecificCustomerId('   ')).toBeNull();
+    expect(normalizeSpecificCustomerId('CUST-GEN')).toBeNull();
+    expect(normalizeSpecificCustomerId('عميل نقدي')).toBeNull();
+    expect(normalizeSpecificCustomerId(' customer-a ')).toBe('customer-a');
+  });
+  it('rejects customer history from another branch or tenant and falls back only to current branch history', () => {
+    const invoices = [
+      customerSale('foreign-branch', 'customer-a', 1800, 4000, { branchId: 'branch-b' }),
+      customerSale('foreign-tenant', 'customer-a', 1900, 5000, { tenantId: 'tenant-b' }),
+      customerSale('local-general', undefined, 1200, 1000)
+    ];
+    expect(selectPreferredLastSalePriceForBranch({ ...scope, customerId: 'customer-a', invoices }))
+      .toMatchObject({ price: 1200, source: 'branch', referenceId: 'local-general' });
+    expect(selectLastCustomerSalePriceForBranch({ ...scope, customerId: 'customer-a', invoices })).toBeNull();
+  });
+  it('uses partnerId, partner_id, customerId, then customer_id and never guesses from names', () => {
+    const invoices = [
+      customerSale('partner-camel', undefined, 1100, 1000, { partnerId: 'customer-a', customerId: 'other' }),
+      customerSale('partner-snake', undefined, 1200, 2000, { partnerId: null, partner_id: 'customer-a' }),
+      customerSale('customer-camel', undefined, 1300, 3000, { partnerId: null, partner_id: null, customerId: 'customer-a' }),
+      customerSale('customer-snake', undefined, 1400, 4000, { partnerId: null, partner_id: null, customerId: null, customer_id: 'customer-a' }),
+      customerSale('name-only', undefined, 2000, 9000, { customerName: 'Abdullah' })
+    ];
+    expect(selectLastCustomerSalePriceForBranch({ ...scope, customerId: 'customer-a', invoices }))
+      .toMatchObject({ price: 1400, referenceId: 'customer-snake', source: 'customer' });
+    expect(selectLastCustomerSalePriceForBranch({ ...scope, customerId: 'abdullah', invoices: [customerSale('name-only', undefined, 2000, 9000, { customerName: 'Abdullah' })] })).toBeNull();
+  });
+  it('excludes returns, cancelled and draft customer invoices but accepts unpaid credit sales', () => {
+    const invoices = [
+      customerSale('valid-credit', 'customer-a', 1500, 1000, { paymentStatus: 'UNPAID' }),
+      customerSale('return-flag', 'customer-a', 2200, 3000, { isReturn: true }),
+      customerSale('return-type', 'customer-a', 2100, 4000, { type: 'RETURN_SALE' }),
+      customerSale('cancelled', 'customer-a', 2000, 5000, { documentStatus: 'CANCELLED' }),
+      customerSale('draft', 'customer-a', 1900, 6000, { documentStatus: 'DRAFT' })
+    ];
+    expect(selectLastCustomerSalePriceForBranch({ ...scope, customerId: 'customer-a', invoices }))
+      .toMatchObject({ price: 1500, referenceId: 'valid-credit', source: 'customer' });
+  });
+  it('deduplicates customer invoice copies by id', () => {
+    const invoices = [customerSale('same-id', 'customer-a', 1500, 1000)];
+    const sales = [customerSale('same-id', 'customer-a', 1900, 3000), customerSale('different-id', 'customer-a', 1600, 2000)];
+    expect(selectLastCustomerSalePriceForBranch({ ...scope, customerId: 'customer-a', invoices, sales }))
+      .toMatchObject({ price: 1600, referenceId: 'different-id', source: 'customer' });
   });
 });
