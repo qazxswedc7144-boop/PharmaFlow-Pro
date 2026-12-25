@@ -150,6 +150,24 @@ describe('Returns Workflows — WorkflowExecutionPipeline Dexie Transaction Tabl
       return baseFetch(input, init);
     }) as any;
 
+    await db.inventory_layers.put({
+      id: 'FIFO-HIST-SR-01',
+      product_id: productId,
+      item_id: productId,
+      quantity_initial: 10,
+      quantity_remaining: 0,
+      unit_cost: 12,
+      unit_cost_currency: 'BASE',
+      reference_id: 'HIST-PUR-SR-01',
+      purchase_id: 'HIST-PUR-SR-01',
+      created_at: '2026-01-01T00:00:00.000Z',
+      lastModified: '2026-01-01T00:00:00.000Z',
+      tenant_id: tenantId,
+      tenantId,
+      branch_id: branchId,
+      branchId
+    } as any);
+
     const ctx = WorkflowContextFactory.create('SALES_RETURN', {
       tenantId,
       branchId,
@@ -210,8 +228,10 @@ describe('Returns Workflows — WorkflowExecutionPipeline Dexie Transaction Tabl
     expect(batches[0]?.quantity).toBe(4);
 
     const layers = await db.inventory_layers.filter((l: any) => l.product_id === productId).toArray();
-    expect(layers.length).toBe(1);
-    expect(layers[0]?.quantity_remaining).toBe(4);
+    const returnLayers = layers.filter((l: any) => l.id !== 'FIFO-HIST-SR-01');
+    expect(returnLayers.length).toBe(1);
+    expect(returnLayers[0]?.quantity_remaining).toBe(4);
+    expect(Number(returnLayers[0]?.unit_cost)).toBe(12);
 
     const customer = await db.customers.get(customerId);
     expect(customer?.balance).toBe(400);
