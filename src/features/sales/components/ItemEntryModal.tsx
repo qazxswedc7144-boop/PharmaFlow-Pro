@@ -546,11 +546,11 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
 
         if (mode === 'purchase' && !selectedProductIdRef.current && activeTenantId) {
           const exactProduct = findTenantProductByNormalizedName(candidates, manualItemName, activeTenantId);
-          const exactProductId = String(exactProduct?.id || exactProduct?.ProductID || '').trim();
+          const exactProductId = String(exactProduct?.id || '').trim();
           if (exactProduct && exactProductId) {
             void loadProductIntelligenceRef.current(
               exactProductId,
-              { ...exactProduct, id: exactProductId, Name: exactProduct.Name || exactProduct.name || '' } as ProductItem
+              { ...exactProduct, id: exactProductId, Name: exactProduct.Name }
             );
           }
         }

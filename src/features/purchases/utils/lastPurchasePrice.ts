@@ -48,11 +48,8 @@ const isEligiblePurchaseInvoice = (invoice: any, tenantId: string, branchId: str
   const statuses = [invoice.documentStatus, invoice.document_status, invoice.InvoiceStatus, invoice.invoiceStatus, invoice.status]
     .filter(v => v !== undefined && v !== null && v !== '')
     .map(v => String(v).trim().toUpperCase());
-  if (statuses.some(s => ['VOID', 'CANCELLED', 'CANCELED', 'DRAFT'].includes(s))) return false;
-  if (!statuses.some(s => ['POSTED', 'LOCKED'].includes(s))) return false;
-  const paymentStatus = invoice.paymentStatus ?? invoice.payment_status;
-  if (paymentStatus !== undefined && paymentStatus !== null && paymentStatus !== '' &&
-      !['CASH', 'CREDIT'].includes(String(paymentStatus).trim().toUpperCase())) return false;
+  if (statuses.some(s => ['VOID', 'CANCELLED', 'CANCELED', 'DRAFT', 'DELETED'].includes(s))) return false;
+  if (statuses.length > 0 && !statuses.some(s => ['POSTED', 'LOCKED', 'PAID', 'COMPLETED', 'ACTIVE'].includes(s))) return false;
   return true;
 };
 const getInvoiceId = (invoice: any, fallback: string): string =>
@@ -77,7 +74,7 @@ export function selectLastPurchasePriceForBranch(input: LastPurchasePriceSelecti
       : Array.isArray(invoice.invoiceItems) ? invoice.invoiceItems : [];
     items.forEach((item: any) => {
       if (getLineProductId(item) !== productId) return;
-      const price = Number(item?.unitPrice ?? item?.price);
+      const price = Number(item?.unitPrice ?? item?.unit_price ?? item?.price ?? item?.unitCost ?? item?.unit_cost);
       if (Number.isFinite(price) && price > 0) invoiceCandidates.push({ id, price, timestamp: getInvoiceTimestamp(invoice) });
     });
   });

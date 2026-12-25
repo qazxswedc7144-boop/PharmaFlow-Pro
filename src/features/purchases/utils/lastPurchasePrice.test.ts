@@ -20,9 +20,22 @@ describe('last purchase price branch isolation', () => {
     const result = selectLastPurchasePriceForBranch({ ...scope, invoices: [purchase('purchase-' + paymentStatus, 1200, 1200, paymentStatus)] });
     expect(result?.price).toBe(1200);
   });
+  it.each(['Paid', 'نقداً'])('accepts a posted purchase with payment status %s', paymentStatus => {
+    const result = selectLastPurchasePriceForBranch({
+      ...scope,
+      invoices: [purchase('purchase-paid-' + paymentStatus, 1250, 1300, paymentStatus)]
+    });
+    expect(result?.price).toBe(1250);
+  });
+  it('accepts a valid legacy purchase invoice without documentStatus', () => {
+    const legacyPurchase = purchase('legacy-purchase', 1350, 1400, 'Unpaid') as Record<string, unknown>;
+    delete legacyPurchase.documentStatus;
+    const result = selectLastPurchasePriceForBranch({ ...scope, invoices: [legacyPurchase] });
+    expect(result?.price).toBe(1350);
+  });
   it.each([
     ['VOID', { documentStatus: 'VOID' }], ['CANCELLED', { documentStatus: 'CANCELLED' }],
-    ['DRAFT', { documentStatus: 'DRAFT' }], ['isReturn', { isReturn: true }],
+    ['DRAFT', { documentStatus: 'DRAFT' }], ['DELETED', { documentStatus: 'DELETED' }], ['isReturn', { isReturn: true }],
     ['RETURN_PURCHASE', { type: 'RETURN_PURCHASE' }]
   ])('excludes %s purchase records', (_label, override) => {
     const result = selectLastPurchasePriceForBranch({
