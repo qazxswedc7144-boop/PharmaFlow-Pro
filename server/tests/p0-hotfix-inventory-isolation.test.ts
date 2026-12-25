@@ -5,6 +5,7 @@ import { InventoryService } from '@/features/inventory/services/InventoryService
 import { ProductRepository } from '@/features/inventory/services/ProductRepository';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { PriceHistoryRepository } from '@/database/repositories/PriceHistoryRepository';
+import { AccountingPeriodSyncService } from '@/features/accounting/services/AccountingPeriodSyncService';
 
 describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
   const validTenant = 'REAL-TENANT-001';
@@ -21,6 +22,14 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       branchId: validBranch,
       role: 'ADMIN'
     } as any, 'token', 'refresh');
+
+    vi.spyOn(AccountingPeriodSyncService, 'getPeriods').mockResolvedValue([{
+      id: 'TEST-OPEN-PERIOD',
+      tenantId: validTenant,
+      Start_Date: '2020-01-01T00:00:00.000Z',
+      End_Date: '2035-12-31T23:59:59.999Z',
+      Is_Locked: false
+    } as any]);
 
     await db.products.clear();
     await db.inventoryTransactions.clear();
@@ -134,27 +143,34 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       isActive: true
     } as any);
 
-    // Update product to match new tenant for test
-    await db.products.update(productId, { tenantId: 'REAL-ACC-999', branchId: 'REAL-BR-999' });
+    const tenantProductId = 'PROD-REAL-ACC-999';
+    await db.products.add({
+      id: tenantProductId,
+      name: 'Tenant 999 Product',
+      stock: 100,
+      tenantId: 'REAL-ACC-999',
+      branchId: 'REAL-BR-999',
+      isActive: true
+    } as any);
     await db.warehouseStock.put({
-      id: `WHS-MAIN-${productId}`,
+      id: `WHS-MAIN-${tenantProductId}`,
       warehouseId: 'WH-MAIN',
-      productId,
+      productId: tenantProductId,
       quantity: 100,
       tenantId: 'REAL-ACC-999',
       branchId: 'REAL-BR-999'
     } as any);
     await db.branchInventory.put({
-      id: `INV-REAL-BR-999-${productId}`,
+      id: `INV-REAL-BR-999-${tenantProductId}`,
       branchId: 'REAL-BR-999',
-      productId,
+      productId: tenantProductId,
       stockQuantity: 100,
       tenantId: 'REAL-ACC-999'
     } as any);
 
-    await InventoryService.updateStock(productId, -5);
+    await InventoryService.updateStock(tenantProductId, -5);
     
-    const product = await db.products.get(productId);
+    const product = await db.products.get(tenantProductId);
     expect(product?.stock).toBe(95);
 
     const tx = await db.inventoryTransactions.toArray();
@@ -209,7 +225,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
     } as any);
     TokenProvider.setSession({ tenantId: 'TENANT-A', branchId: 'BRANCH-B' } as any, 'token', 'refresh');
 
-    await expect(InventoryService.updateStock(productId, 10)).rejects.toThrow(/CROSS_TENANT_VIOLATION/);
+    await expect(InventoryService.updateStock(productId, 10)).rejects.toThrow(/CROSS_TENANT_VIOLATION|FAIL_CLOSED: Unauthorized direct read on 'products'/);
   });
 
   it('C. missing branchId where required => rejected', async () => {
@@ -378,6 +394,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
     const productB = 'PROD-READ-B';
 
     beforeEach(async () => {
+      TokenProvider.setSession({ tenantId: tenantA, branchId: 'BR-A' } as any, 'tok', 'ref');
       // Seed Product A for Tenant A
       await db.products.put({
         id: productA,
@@ -389,6 +406,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       } as any);
 
       // Seed Product B for Tenant B
+      TokenProvider.setSession({ tenantId: tenantB, branchId: 'BR-B' } as any, 'tok', 'ref');
       await db.products.put({
         id: productB,
         name: 'Product B',
@@ -421,6 +439,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       } as any);
 
       // Seed Purchase Invoice for Product A (Tenant A)
+      TokenProvider.setSession({ tenantId: tenantA, branchId: 'BR-A' } as any, 'tok', 'ref');
       await db.invoices.put({
         id: 'INV-PUR-A-1',
         type: 'PURCHASE',
@@ -430,6 +449,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       } as any);
 
       // Seed Purchase Invoice for Product B (Tenant B)
+      TokenProvider.setSession({ tenantId: tenantB, branchId: 'BR-B' } as any, 'tok', 'ref');
       await db.invoices.put({
         id: 'INV-PUR-B-1',
         type: 'PURCHASE',
@@ -509,6 +529,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
     const productUnbound = 'PROD-SEC-UNBOUND';
 
     beforeEach(async () => {
+      TokenProvider.setSession({ tenantId: tenantA, branchId: 'BR-A' } as any, 'tok', 'ref');
       await db.products.put({
         id: productA,
         name: 'Sec Product A',
@@ -615,7 +636,8 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
 
     beforeEach(async () => {
       vi.clearAllMocks();
-      TokenProvider.setSession({ tenantId: undefined, branchId: undefined, user: undefined } as any, '', '');
+      // Clear protected tables only under an authenticated tenant context.
+      TokenProvider.setSession({ tenantId: tenantAlpha, branchId: branchAlpha } as any, 'tok', 'ref');
       await db.products.clear();
       await db.inventoryTransactions.clear();
       await db.purchasesByItem.clear();
@@ -623,6 +645,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       await db.invoices.clear();
       await db.priceHistory.clear();
 
+      TokenProvider.setSession({ tenantId: tenantAlpha, branchId: branchAlpha } as any, 'tok', 'ref');
       const now = new Date();
       const expirySoon = new Date(now.getTime() + 10 * 24 * 60 * 60 * 1000).toISOString(); // 10 days
       const expiryFar = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000).toISOString(); // 60 days
@@ -663,6 +686,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       } as any);
 
       // Seed Tenant B Products (with matching overlapping barcode)
+      TokenProvider.setSession({ tenantId: tenantBeta, branchId: branchBeta } as any, 'tok', 'ref');
       await db.products.put({
         id: productB1,
         name: 'Ibuprofen 400mg',
@@ -680,7 +704,9 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         is_active: true
       } as any);
 
-      // Seed Unbound Product (no tenantId)
+      // Seed Unbound Product (no tenantId); keep a valid tenant session,
+      // while leaving the record itself deliberately unbound.
+      TokenProvider.setSession({ tenantId: tenantAlpha, branchId: branchAlpha } as any, 'tok', 'ref');
       await db.products.put({
         id: productUnbound,
         name: 'Unbound Legacy Aspirin',
