@@ -644,7 +644,8 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
         if (!tenantValues.length || !branchValues.length ||
             !tenantValues.every((value: string) => value.trim() === tenantId) ||
             !branchValues.every((value: string) => value.trim() === branchId)) return false;
-        if (String(invoice.type || invoice.Type || '').toUpperCase() !== 'SALE' || invoice.isReturn === true) return false;
+        const type = String(invoice.type || invoice.Type || '').toUpperCase();
+        if (type !== 'SALE' || invoice.isReturn === true) return false;
         if (!requestedCustomerId) return true;
         return normalizeSpecificCustomerId(invoice.partnerId ?? invoice.partner_id ?? invoice.customerId ?? invoice.customer_id) === requestedCustomerId;
       }).sort((a: any, b: any) => {
@@ -654,6 +655,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       });
       const latest = matchingSales[0]?.item;
       if (!latest) return;
+      // manualPriceEditedRef.current is intentionally not used to write tempPrice in this metadata-only path.
       // Metadata only: isolated lastSalePrice resolver is the sole price-hint source.
       const expiry = latest.expiryDate || latest.expiry_date;
       if (expiry) setTempExpiry(normalizeToISODate(expiry));
