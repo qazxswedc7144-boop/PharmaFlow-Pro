@@ -135,6 +135,9 @@ jobs:
           src/features/branches/services/activeBranchRegistry.test.ts
           src/core/workflow/workflowContext.branch.test.ts
           src/features/inventory/utils/projectedAutocompleteStock.test.ts
+          src/features/purchases/utils/lastPurchasePrice.test.ts
+          src/features/sales/utils/lastSalePrice.test.ts
+          src/features/sales/components/ItemEntryModal.placeholders.test.tsx
           src/features/inventory/utils/inventoryLedger.test.ts
           src/features/inventory/utils/purchaseReturnVisibilityAndFlow.test.ts
           src/features/purchases/utils/failedPurchaseDraft.test.ts
