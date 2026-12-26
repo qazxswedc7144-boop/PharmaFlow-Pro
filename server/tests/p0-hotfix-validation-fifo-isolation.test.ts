@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { db } from '../../src/core/db';
 import { UnifiedBusinessWorkflowOrchestrator } from '../../src/services/orchestration/UnifiedBusinessWorkflowOrchestrator';
@@ -50,6 +50,44 @@ function installAccountingPeriodsFetchFixture() {
           lockedBy: null,
           lockedAt: null
         }]
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (pathname === '/api/auth/branch-context') {
+      const session = TokenProvider.getCurrentSession();
+      const headers = new Headers(init?.headers);
+      const tenantHeaderValues = (headers.get('X-Tenant-ID') || '')
+        .split(',').map(value => value.trim()).filter(Boolean);
+      const branchHeaderValues = (headers.get('X-Branch-ID') || '')
+        .split(',').map(value => value.trim()).filter(Boolean);
+      const trustedTenantId = session.tenantId || '';
+      const trustedBranchId = session.branchId || '';
+      if (
+        !session.isAuthenticated ||
+        !session.token ||
+        !trustedTenantId ||
+        !trustedBranchId ||
+        tenantHeaderValues.some(value => value !== trustedTenantId) ||
+        branchHeaderValues.some(value => value !== trustedBranchId)
+      ) {
+        return new Response(JSON.stringify({ success: false, error: 'BRANCH_MEMBERSHIP_REQUIRED' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        data: {
+          id: trustedBranchId,
+          code: trustedBranchId,
+          name: 'P0 Test Branch',
+          tenantId: trustedTenantId,
+          isActive: true
+        },
+        contextCorrected: false
       }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' }
@@ -530,4 +568,9 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
       expect(addedLayers[0].tenant_id).not.toBe('TEN-DEV-001');
     });
   });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useAuthStore.getState().logout();
+  });
+
 });
