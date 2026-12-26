@@ -307,6 +307,12 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     }
     return error;
   };
+  const readTenantRecordForMutation = (table: any, key: any, operation: string) =>
+    (Dexie as any).Promise.resolve()
+      .then(() => originalGet.call(table, key))
+      .catch((error: any) => {
+        throw translateTenantMutationReadError(error, table, operation);
+      });
 
   if (originalPut) {
     TableProto.put = function(this: any, item: any, key?: any) {
@@ -336,7 +342,7 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     TableProto.get = function(this: any, key: any) {
       if (!isTenantScoped(this)) return originalGet.call(this, key);
       const session = requireTenantForTable(this, 'Read');
-      return originalGet.call(this, key).then((record: any) => {
+      return readTenantRecordForMutation(this, key, 'Unauthorized data modification attempt').then((record: any) => {
         assertTenantUnchanged(this, session.tenantId, 'Read');
         if (record && (!record.tenantId || record.tenantId !== session.tenantId)) {
           throw new Error(`FAIL_CLOSED: Unauthorized direct read on '${this.name}'.`);
@@ -350,7 +356,7 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     TableProto.update = function(this: any, key: any, changes: any) {
       if (!isTenantScoped(this)) return originalUpdate.call(this, key, changes);
       const session = requireTenantForTable(this, 'Update');
-      return originalGet.call(this, key).then((record: any) => {
+      return readTenantRecordForMutation(this, key, 'Unauthorized data deletion attempt').then((record: any) => {
         assertTenantUnchanged(this, session.tenantId, 'Update');
         // Preserve Dexie's 0 result for a genuinely missing key, but never allow
         // a caller to silently target a row owned by another tenant or an orphan.
@@ -494,9 +500,7 @@ function installTenantTablePrototypeGuards(TableProto: any) {
             throw new Error(`FAIL_CLOSED: Cross-tenant bulk upsert rejected on '${this.name}'.`);
           }
           const key = Array.isArray(keys) ? keys[index] : extractPrimaryKey(this, item);
-          const existing = key === undefined || key === null ? undefined : await originalGet.call(this, key).catch((error: any) => {
-            throw translateTenantMutationReadError(error, this, 'Unauthorized bulk upsert target');
-          });
+          const existing = key === undefined || key === null ? undefined : await readTenantRecordForMutation(this, key, 'Unauthorized bulk upsert target');
           if (existing && (!existing.tenantId || existing.tenantId !== session.tenantId)) {
             throw new Error(`FAIL_CLOSED: Unauthorized bulk upsert target on '${this.name}'.`);
           }
@@ -518,18 +522,14 @@ function installTenantTablePrototypeGuards(TableProto: any) {
         const session = requireTenantForTable(this, 'Bulk delete');
         for (const key of keys) {
           assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
-          const record = await originalGet.call(this, key).catch((error: any) => {
-            throw translateTenantMutationReadError(error, this, 'Unauthorized bulk delete target');
-          });
+          const record = await readTenantRecordForMutation(this, key, 'Unauthorized bulk delete target');
           if (record && (!record.tenantId || record.tenantId !== session.tenantId)) {
             throw new Error(`FAIL_CLOSED: Unauthorized bulk delete target on '${this.name}'.`);
           }
         }
         for (const key of keys) {
           assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
-          const record = await originalGet.call(this, key).catch((error: any) => {
-            throw translateTenantMutationReadError(error, this, 'Unauthorized bulk delete target');
-          });
+          const record = await readTenantRecordForMutation(this, key, 'Unauthorized bulk delete target');
           if (record) {
             assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
             await originalDelete.call(this, key);
