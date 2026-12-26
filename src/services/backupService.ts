@@ -280,7 +280,6 @@ export const BackupService = {
       validateBackupTenantRows(tablesSource, tenantScope);
       await this.performRestore({ ...decryptedData, tenantId: tenantScope.tenantId, tables: tablesSource }, 'External backup', 'EXTERNAL', false);
       assertBackupTenantScope(tenantScope);
-      await db.addAuditLog('RESTORE', 'SYSTEM', 'EXTERNAL', 'System safely restored from tenant-scoped external backup');
     } catch (error: any) {
       if (error?.message?.includes('DECRYPTION_FAILED') || error?.message?.toLowerCase().includes('decryption')) {
         throw new Error("عذراً، كلمة مرور فك التشفير غير صحيحة أو البيانات تعرضت للتلف.");
@@ -463,7 +462,7 @@ export const BackupService = {
       existingNames.includes(tableName) && Array.isArray(tablesSource[tableName]) &&
       isTenantScopedBackupTable(tableName, tablesSource[tableName])
     );
-    const validationNames = ['invoices', 'sales', 'purchases', 'products', 'journalEntries'];
+    const validationNames = ['invoices', 'sales', 'purchases', 'products', 'journalEntries', 'Audit_Log'];
     const transactionNames = [...new Set([...restoreNames, ...validationNames])].filter(name => existingNames.includes(name));
     const tableInstances = transactionNames.map(name => db.table(name));
 
@@ -479,19 +478,18 @@ export const BackupService = {
       await this.validateRestoredData();
       await this.verifyRestoreSuccess();
       assertBackupTenantScope(tenantScope);
+      const auditEntry: AuditLogEntry = {
+        id: db.generateId('AUD'),
+        user_id: authService.getCurrentUser()?.User_Email || 'SYSTEM',
+        action: 'RESTORE' as any,
+        target_type: 'SYSTEM' as any,
+        target_id: id,
+        timestamp: new Date().toISOString(),
+        details: `Tenant-scoped restore completed: ${name} (${id})`,
+        tenantId: tenantScope.tenantId
+      } as any;
+      await db.Audit_Log.add(auditEntry);
     });
-
-    const auditEntry: AuditLogEntry = {
-      id: db.generateId('AUD'),
-      user_id: authService.getCurrentUser()?.User_Email || 'SYSTEM',
-      action: 'RESTORE' as any,
-      target_type: 'SYSTEM' as any,
-      target_id: id,
-      timestamp: new Date().toISOString(),
-      details: `Tenant-scoped restore completed: ${name} (${id})`,
-      tenantId: tenantScope.tenantId
-    } as any;
-    await db.Audit_Log.add(auditEntry);
   },
 
   validateSnapshotIntegrity(snapshot: any) {
