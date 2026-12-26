@@ -451,6 +451,10 @@ describe('PURCHASE PHASE 2 — Reversal Precision & Financial Integrity', () => 
     await db.suppliers.put({ id: sharedSupplier, Supplier_Name: 'Shared Supplier', balance: 0, tenantId: tenant1, is_active: true } as any);
     await db.products.put({ id: sharedProduct, name: 'Shared Med', stock: 1000, price: 50, costPrice: 40, tenantId: tenant1, is_active: true } as any);
 
+    // The beforeEach default ACC-102 (code 102) also matches the core template.
+    // Remove it so the configured branch account is the single unambiguous candidate.
+    await db.accounts.delete('ACC-102');
+
     // 2. Setup Accounts for both branches
     await db.accounts.bulkPut([
       { id: 'ACC-A-102', code: '102-A', name: 'Inventory A', type: 'Asset', tenantId: tenant1, branchId: branchA, balance: 0 },
