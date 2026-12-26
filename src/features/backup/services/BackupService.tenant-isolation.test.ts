@@ -16,9 +16,9 @@ vi.mock('@/shared/network/transport/unifiedTransport', () => ({
         return {
           status: 'success',
           data: {
-            salt: 'tenant-backup-test-salt',
-            iv: 'tenant-backup-test-iv',
-            encrypted_data: Buffer.from(body.text, 'utf8').toString('base64'),
+            salt: 'a1b2c3d4',
+            iv: '0102030405060708',
+            encrypted_data: Buffer.from(body.text, 'utf8').toString('hex'),
             version: 'test'
           }
         };
@@ -26,7 +26,7 @@ vi.mock('@/shared/network/transport/unifiedTransport', () => ({
       if (path.endsWith('/decrypt-backup')) {
         return {
           status: 'success',
-          data: { decryptedText: Buffer.from(body.encrypted_data, 'base64').toString('utf8') }
+          data: { decryptedText: Buffer.from(body.encrypted_data, 'hex').toString('utf8') }
         };
       }
       return { status: 'error', message: 'Unexpected backup transport request.' };
