@@ -240,6 +240,7 @@ function consumeSelfCredentialUpgradeCapability(
  * a WeakSet prevents duplicate wrapping when prototypes are shared.
  */
 const patchedTenantTablePrototypes = new WeakSet<object>();
+const TENANT_TABLE_GUARD_ORIGINAL = Symbol.for('PharmaFlowPro.tenantTableGuardOriginal');
 
 function installTenantTablePrototypeGuards(TableProto: any) {
   if (!TableProto || (typeof TableProto !== 'object' && typeof TableProto !== 'function')) {
@@ -247,18 +248,25 @@ function installTenantTablePrototypeGuards(TableProto: any) {
   }
   if (patchedTenantTablePrototypes.has(TableProto)) return;
 
-  const originalPut = TableProto.put;
-  const originalAdd = TableProto.add;
-  const originalGet = TableProto.get;
-  const originalUpdate = TableProto.update;
-  const originalDelete = TableProto.delete;
-  const originalBulkGet = TableProto.bulkGet;
-  const originalBulkPut = TableProto.bulkPut;
-  const originalBulkAdd = TableProto.bulkAdd;
-  const originalBulkDelete = TableProto.bulkDelete;
-  const originalClear = TableProto.clear;
-  const originalToArray = TableProto.toArray;
-  const originalCount = TableProto.count;
+  const unwrapTenantTableMethod = (method: any) => {
+    let current = method;
+    while (typeof current === 'function' && current[TENANT_TABLE_GUARD_ORIGINAL]) {
+      current = current[TENANT_TABLE_GUARD_ORIGINAL];
+    }
+    return current;
+  };
+  const originalPut = unwrapTenantTableMethod(TableProto.put);
+  const originalAdd = unwrapTenantTableMethod(TableProto.add);
+  const originalGet = unwrapTenantTableMethod(TableProto.get);
+  const originalUpdate = unwrapTenantTableMethod(TableProto.update);
+  const originalDelete = unwrapTenantTableMethod(TableProto.delete);
+  const originalBulkGet = unwrapTenantTableMethod(TableProto.bulkGet);
+  const originalBulkPut = unwrapTenantTableMethod(TableProto.bulkPut);
+  const originalBulkAdd = unwrapTenantTableMethod(TableProto.bulkAdd);
+  const originalBulkDelete = unwrapTenantTableMethod(TableProto.bulkDelete);
+  const originalClear = unwrapTenantTableMethod(TableProto.clear);
+  const originalToArray = unwrapTenantTableMethod(TableProto.toArray);
+  const originalCount = unwrapTenantTableMethod(TableProto.count);
   const requiredTableMethods = {
     put: originalPut, add: originalAdd, get: originalGet, update: originalUpdate, delete: originalDelete,
     bulkGet: originalBulkGet, bulkPut: originalBulkPut, bulkAdd: originalBulkAdd,
@@ -294,16 +302,24 @@ function installTenantTablePrototypeGuards(TableProto: any) {
 
   if (originalPut) {
     TableProto.put = function(this: any, item: any, key?: any) {
-      assertCoreLedgerInputOwnership(this, item, 'Put');
-      ensureItemPrimaryKey(this, item);
+      try {
+        assertCoreLedgerInputOwnership(this, item, 'Put');
+        ensureItemPrimaryKey(this, item);
+      } catch (error) {
+        return (Dexie as any).Promise.reject(error);
+      }
       return originalPut.call(this, item, key);
     };
   }
 
   if (originalAdd) {
     TableProto.add = function(this: any, item: any, key?: any) {
-      assertCoreLedgerInputOwnership(this, item, 'Add');
-      ensureItemPrimaryKey(this, item);
+      try {
+        assertCoreLedgerInputOwnership(this, item, 'Add');
+        ensureItemPrimaryKey(this, item);
+      } catch (error) {
+        return (Dexie as any).Promise.reject(error);
+      }
       return originalAdd.call(this, item, key);
     };
   }
@@ -536,6 +552,17 @@ function installTenantTablePrototypeGuards(TableProto: any) {
         }
       });
     };
+  }
+  const originalMethods: Record<string, any> = {
+    put: originalPut, add: originalAdd, get: originalGet, update: originalUpdate, delete: originalDelete,
+    bulkGet: originalBulkGet, bulkPut: originalBulkPut, bulkAdd: originalBulkAdd,
+    bulkDelete: originalBulkDelete, clear: originalClear, toArray: originalToArray, count: originalCount
+  };
+  for (const [methodName, originalMethod] of Object.entries(originalMethods)) {
+    const wrappedMethod = TableProto[methodName];
+    if (typeof wrappedMethod === 'function' && typeof originalMethod === 'function' && wrappedMethod !== originalMethod) {
+      Object.defineProperty(wrappedMethod, TENANT_TABLE_GUARD_ORIGINAL, { value: originalMethod });
+    }
   }
   patchedTenantTablePrototypes.add(TableProto);
 }
