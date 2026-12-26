@@ -207,11 +207,6 @@ jobs:
           src/features/inventory/services/fifoEngine.transactional.test.ts
           src/core/workflow/workflowAuthorization.test.ts
           server/tests/p0-hotfix-metrics-backup.test.ts
-          server/tests/purchase-dexie-period-transaction-safety.test.ts
-          server/tests/purchase-phase1-contract-integrity.test.ts
-          server/tests/purchase-phase2-accounting-integrity.test.ts
-          server/tests/purchase-phase2-reversal-precision.test.ts
-          server/tests/purchase-total-enforcement.test.ts
           src/core/db.core-ledger-ownership.phase1a.test.ts
           src/features/inventory/services/UnifiedInventoryMutationEngine.purchase-transaction.test.ts
           src/features/accounting/workflows/VoucherCashFlowProjection.test.ts
@@ -234,6 +229,11 @@ jobs:
           server/tests/purchase-lifecycle-financial-integrity.test.ts
           server/tests/supplier-payment-financial-integrity.test.ts
           server/tests/returns-workflow-transaction-tables.test.ts
+          server/tests/purchase-dexie-period-transaction-safety.test.ts
+          server/tests/purchase-phase1-contract-integrity.test.ts
+          server/tests/purchase-phase2-accounting-integrity.test.ts
+          server/tests/purchase-phase2-reversal-precision.test.ts
+          server/tests/purchase-total-enforcement.test.ts
         env:
           NODE_ENV: test
 

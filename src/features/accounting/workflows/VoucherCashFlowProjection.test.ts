@@ -267,6 +267,7 @@ describe('Voucher cash-flow projection', () => {
       paymentMethod: 'CASH',
       userId: actorId,
       cashboxId,
+      cashFlowMovementId: 'CF-VOUCHER-voucher-cancel-cashflow-test',
       tenantId,
       branchId
     };
