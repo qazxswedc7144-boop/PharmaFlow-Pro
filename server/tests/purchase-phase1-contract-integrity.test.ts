@@ -229,6 +229,7 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
     })) as { success: boolean; refId: string };
     expect(res2.success).toBe(true);
 
+    setupUserSession(tenant1, branchId);
     const tenant1Invoice = await db.invoices.get(res1.refId);
     expect(tenant1Invoice?.invoiceNumber).toBe('PUR-1');
     expect(tenant1Invoice?.supplierInvoiceNumber).toBe(sharedNumber);
