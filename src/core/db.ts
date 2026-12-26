@@ -72,7 +72,7 @@ const TENANT_SCOPED_TABLES = new Set([
   'branchTransfers', 'branchInventory', 'inventoryCorrectionCases',
   'cashboxes', 'cashFlow', 'users', 'userPermissions', 'vouchers', 'receipts', 'payments',
   'financialHealthSnapshots', 'systemAlerts', 'accountingPeriods', 'tenantSalesPolicies', 'invoiceAdjustments',
-  'inventoryTransactions', 'settlements', 'financialTransactions'
+  'inventoryTransactions', 'settlements', 'financialTransactions', 'systemBackups'
 ]);
 
 /** Shared classification used by backup/restore to match the same tenant boundary as Dexie guards. */

@@ -76,6 +76,23 @@ describe('P0-01 tenant-scoped backup and restore', () => {
     vi.mocked(TokenProvider.getCurrentSession).mockReset();
   });
 
+  it('backup metadata records are isolated by tenant in Dexie', async () => {
+    const record = (id: string, tenantId: string) => ({
+      id, tenantId, backupName: id, backupType: 'MANUAL', createdAt: new Date().toISOString(),
+      createdBy: `user-${tenantId}`, dataSnapshot: '{}', status: 'SUCCESS',
+      sizeInKB: 1, checksumHash: 'test', restoreTested: false, systemVersion: 'test'
+    });
+    setTenant('tenant-a');
+    await db.systemBackups.put(record('backup-meta-a', 'tenant-a') as any);
+    setTenant('tenant-b');
+    await db.systemBackups.put(record('backup-meta-b', 'tenant-b') as any);
+    setTenant('tenant-a');
+    const visible = await db.systemBackups.toArray();
+    expect(visible.some((item: any) => item.id === 'backup-meta-a')).toBe(true);
+    expect(visible.some((item: any) => item.id === 'backup-meta-b')).toBe(false);
+    expect(await db.systemBackups.get('backup-meta-b')).toBeUndefined();
+  });
+
   it('legacy export contains Tenant A rows and excludes Tenant B rows', async () => {
     await seedProducts();
     const exported = await LegacyBackupService.exportDatabase();
