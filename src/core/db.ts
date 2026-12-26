@@ -342,7 +342,7 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     TableProto.get = function(this: any, key: any) {
       if (!isTenantScoped(this)) return originalGet.call(this, key);
       const session = requireTenantForTable(this, 'Read');
-      return readTenantRecordForMutation(this, key, 'Unauthorized data modification attempt').then((record: any) => {
+      return originalGet.call(this, key).then((record: any) => {
         assertTenantUnchanged(this, session.tenantId, 'Read');
         if (record && (!record.tenantId || record.tenantId !== session.tenantId)) {
           throw new Error(`FAIL_CLOSED: Unauthorized direct read on '${this.name}'.`);
@@ -356,7 +356,7 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     TableProto.update = function(this: any, key: any, changes: any) {
       if (!isTenantScoped(this)) return originalUpdate.call(this, key, changes);
       const session = requireTenantForTable(this, 'Update');
-      return readTenantRecordForMutation(this, key, 'Unauthorized data deletion attempt').then((record: any) => {
+      return readTenantRecordForMutation(this, key, 'Unauthorized data modification attempt').then((record: any) => {
         assertTenantUnchanged(this, session.tenantId, 'Update');
         // Preserve Dexie's 0 result for a genuinely missing key, but never allow
         // a caller to silently target a row owned by another tenant or an orphan.
@@ -376,8 +376,6 @@ function installTenantTablePrototypeGuards(TableProto: any) {
           assertTenantUnchanged(this, session.tenantId, 'Update');
           return updated;
         });
-      }).catch((error: any) => {
-        throw translateTenantMutationReadError(error, this, 'Unauthorized data modification attempt');
       });
     };
   }
@@ -386,7 +384,7 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     TableProto.delete = function(this: any, key: any) {
       if (!isTenantScoped(this)) return originalDelete.call(this, key);
       const session = requireTenantForTable(this, 'Delete');
-      return originalGet.call(this, key).then((record: any) => {
+      return readTenantRecordForMutation(this, key, 'Unauthorized data deletion attempt').then((record: any) => {
         assertTenantUnchanged(this, session.tenantId, 'Delete');
         if (record && (!record.tenantId || record.tenantId !== session.tenantId)) {
           throw new Error(`FAIL_CLOSED: Unauthorized data deletion attempt on '${this.name}'.`);
@@ -395,8 +393,6 @@ function installTenantTablePrototypeGuards(TableProto: any) {
           assertTenantUnchanged(this, session.tenantId, 'Delete');
           return result;
         });
-      }).catch((error: any) => {
-        throw translateTenantMutationReadError(error, this, 'Unauthorized data deletion attempt');
       });
     };
   }
