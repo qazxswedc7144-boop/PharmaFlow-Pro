@@ -205,7 +205,7 @@ describe('P0 Repair — Dexie TransactionInactiveError & Pre-Transaction Period 
     const pay2 = await UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({
       partnerId: supplierId,
       amount: 350,
-      paymentMethod: 'BANK',
+      paymentMethod: 'TRANSFER',
       allocations: { [purchaseRes.refId]: 350 },
       transactionUuid: 'TX-P0-PARTIAL-PAY-02',
       notes: 'دفعة ثانية'
