@@ -56,6 +56,29 @@ function installAccountingPeriodsFetchFixture() {
       });
     }
 
+    if (pathname === '/api/invoices/sales-policy') {
+      const session = TokenProvider.getCurrentSession();
+      if (!session.isAuthenticated || !session.token || !session.tenantId) {
+        return new Response(JSON.stringify({ success: false, error: 'TENANT_REQUIRED' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        policy: {
+          tenantId: session.tenantId,
+          maxDiscountPercent: '100',
+          taxRatePercent: '0',
+          taxMode: 'NONE',
+          updatedAt: '2026-11-23T00:00:00.000Z'
+        }
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
     if (pathname === '/api/auth/branch-context') {
       const session = TokenProvider.getCurrentSession();
       const headers = new Headers(init?.headers);
