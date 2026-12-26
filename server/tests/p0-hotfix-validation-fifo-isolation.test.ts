@@ -305,6 +305,36 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
     });
 
     it('ignores a tampered declared total and persists catalog-derived amount in invoice and ledger', async () => {
+      // Match the canonical sales lifecycle fixture: physical stock must have
+      // a branch-scoped FIFO cost layer and ledger accounts before posting.
+      await db.branchInventory.put({
+        id: `INV-${branchId}-${productId}`,
+        branchId,
+        productId,
+        quantity: 100,
+        stockQuantity: 100,
+        tenantId
+      } as any);
+      await FIFOEngine.addPurchaseLayer(
+        productId,
+        100,
+        20,
+        'P0-TEST-INITIAL-PURCHASE',
+        tenantId,
+        undefined,
+        undefined,
+        undefined,
+        branchId
+      );
+      await db.accounts.bulkPut([
+        { id: 'ACC-101', code: '1010', name: 'الصندوق الرئيسي', type: 'Asset', tenantId, branchId, balance: 100000 },
+        { id: 'ACC-102', code: '1020', name: 'المخزون', type: 'Asset', tenantId, branchId, balance: 50000 },
+        { id: 'ACC-103', code: '1030', name: 'العملاء - ذمم مدينة', type: 'Asset', tenantId, branchId, balance: 0 },
+        { id: 'ACC-104', code: '1040', name: 'البنك', type: 'Asset', tenantId, branchId, balance: 200000 },
+        { id: 'ACC-401', code: '4010', name: 'إيرادات المبيعات', type: 'Revenue', tenantId, branchId, balance: 0 },
+        { id: 'ACC-501', code: '5010', name: 'تكلفة البضاعة المباعة', type: 'Expense', tenantId, branchId, balance: 0 }
+      ] as any);
+
       const result = await UnifiedBusinessWorkflowOrchestrator.processSale({
         customerId,
         items: [
