@@ -241,6 +241,13 @@ function consumeSelfCredentialUpgradeCapability(
  */
 const patchedTenantTablePrototypes = new WeakSet<object>();
 const TENANT_TABLE_GUARD_ORIGINAL = Symbol.for('PharmaFlowPro.tenantTableGuardOriginal');
+const unwrapTenantTableGuardMethod = (method: any) => {
+  let current = method;
+  while (typeof current === 'function' && current[TENANT_TABLE_GUARD_ORIGINAL]) {
+    current = current[TENANT_TABLE_GUARD_ORIGINAL];
+  }
+  return current;
+};
 
 function installTenantTablePrototypeGuards(TableProto: any) {
   if (!TableProto || (typeof TableProto !== 'object' && typeof TableProto !== 'function')) {
@@ -248,25 +255,18 @@ function installTenantTablePrototypeGuards(TableProto: any) {
   }
   if (patchedTenantTablePrototypes.has(TableProto)) return;
 
-  const unwrapTenantTableMethod = (method: any) => {
-    let current = method;
-    while (typeof current === 'function' && current[TENANT_TABLE_GUARD_ORIGINAL]) {
-      current = current[TENANT_TABLE_GUARD_ORIGINAL];
-    }
-    return current;
-  };
-  const originalPut = unwrapTenantTableMethod(TableProto.put);
-  const originalAdd = unwrapTenantTableMethod(TableProto.add);
-  const originalGet = unwrapTenantTableMethod(TableProto.get);
-  const originalUpdate = unwrapTenantTableMethod(TableProto.update);
-  const originalDelete = unwrapTenantTableMethod(TableProto.delete);
-  const originalBulkGet = unwrapTenantTableMethod(TableProto.bulkGet);
-  const originalBulkPut = unwrapTenantTableMethod(TableProto.bulkPut);
-  const originalBulkAdd = unwrapTenantTableMethod(TableProto.bulkAdd);
-  const originalBulkDelete = unwrapTenantTableMethod(TableProto.bulkDelete);
-  const originalClear = unwrapTenantTableMethod(TableProto.clear);
-  const originalToArray = unwrapTenantTableMethod(TableProto.toArray);
-  const originalCount = unwrapTenantTableMethod(TableProto.count);
+  const originalPut = unwrapTenantTableGuardMethod(TableProto.put);
+  const originalAdd = unwrapTenantTableGuardMethod(TableProto.add);
+  const originalGet = unwrapTenantTableGuardMethod(TableProto.get);
+  const originalUpdate = unwrapTenantTableGuardMethod(TableProto.update);
+  const originalDelete = unwrapTenantTableGuardMethod(TableProto.delete);
+  const originalBulkGet = unwrapTenantTableGuardMethod(TableProto.bulkGet);
+  const originalBulkPut = unwrapTenantTableGuardMethod(TableProto.bulkPut);
+  const originalBulkAdd = unwrapTenantTableGuardMethod(TableProto.bulkAdd);
+  const originalBulkDelete = unwrapTenantTableGuardMethod(TableProto.bulkDelete);
+  const originalClear = unwrapTenantTableGuardMethod(TableProto.clear);
+  const originalToArray = unwrapTenantTableGuardMethod(TableProto.toArray);
+  const originalCount = unwrapTenantTableGuardMethod(TableProto.count);
   const requiredTableMethods = {
     put: originalPut, add: originalAdd, get: originalGet, update: originalUpdate, delete: originalDelete,
     bulkGet: originalBulkGet, bulkPut: originalBulkPut, bulkAdd: originalBulkAdd,
@@ -2942,11 +2942,14 @@ function wrapTable(realTable: any, tableName: string): any {
       const tenantScoped = TENANT_SCOPED_TABLES.has(tableName) || tenantIndexed;
       const requireScope = (operation: string) => requireTenantForTable(tObj, operation);
       const assertScope = (tenantId: string, operation: string) => assertTenantUnchanged(tObj, tenantId, operation);
-      const rawGet = tObj.get.bind(tObj);
-      const rawPut = tObj.put.bind(tObj);
-      const rawAdd = tObj.add.bind(tObj);
-      const rawDelete = tObj.delete.bind(tObj);
-      const rawToCollection = () => tObj.toCollection();
+      // wrapTable owns the public db.table proxy checks. Capture the original
+      // Dexie methods underneath the instance Table guards to avoid nested
+      // interception (for example, an update's ownership check becoming a read denial).
+      const rawGet = unwrapTenantTableGuardMethod(tObj.get).bind(tObj);
+      const rawPut = unwrapTenantTableGuardMethod(tObj.put).bind(tObj);
+      const rawAdd = unwrapTenantTableGuardMethod(tObj.add).bind(tObj);
+      const rawDelete = unwrapTenantTableGuardMethod(tObj.delete).bind(tObj);
+      const rawToCollection = () => unwrapTenantTableGuardMethod(tObj.toCollection).call(tObj);
 
       if (tenantScoped && tProp === 'get') {
         return async (key: any) => {
