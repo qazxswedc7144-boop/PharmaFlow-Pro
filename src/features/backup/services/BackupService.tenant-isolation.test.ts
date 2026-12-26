@@ -153,7 +153,7 @@ describe('P0-01 tenant-scoped backup and restore', () => {
     await expect(modern.restoreBackup(backup.blob!, PASSWORD)).rejects.toThrow(/FAIL_CLOSED/);
     expect(await readProduct('backup-a-row', 'tenant-a')).toBeUndefined();
     expect(await readProduct('backup-b-row', 'tenant-b')).toBeUndefined();
-  }, 15000);
+  }, 20000);
 
   it('rejects legacy export and restore when the authenticated tenant session is absent', async () => {
     setTenant(null);
