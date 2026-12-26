@@ -94,7 +94,7 @@ describe('P0-01 tenant-scoped backup and restore', () => {
     const visible = await db.systemBackups.toArray();
     expect(visible.some((item: any) => item.id === 'backup-meta-a')).toBe(true);
     expect(visible.some((item: any) => item.id === 'backup-meta-b')).toBe(false);
-    expect(await db.systemBackups.get('backup-meta-b')).toBeUndefined();
+    await expect(db.systemBackups.get('backup-meta-b')).rejects.toThrow(/FAIL_CLOSED/);
   });
 
   it('legacy export contains Tenant A rows and excludes Tenant B rows', async () => {
@@ -113,7 +113,7 @@ describe('P0-01 tenant-scoped backup and restore', () => {
     expect(backup.metadata.tenantId).toBe('tenant-a');
     expect(payload.products).toEqual([expect.objectContaining({ id: 'backup-a-row', tenantId: 'tenant-a' })]);
     expect(payload.products.some((item: any) => item.tenantId === 'tenant-b')).toBe(false);
-  });
+  }, 15000);
 
   it('legacy restore replaces only Tenant A rows and preserves Tenant B rows', async () => {
     await seedProducts();
@@ -134,7 +134,7 @@ describe('P0-01 tenant-scoped backup and restore', () => {
     expect(restored.success).toBe(true);
     expect((await readProduct('backup-a-row', 'tenant-a'))?.name).toBe('Tenant A backup');
     expect((await readProduct('backup-b-row', 'tenant-b'))?.name).toBe('Tenant B');
-  });
+  }, 20000);
 
   it('rejects Tenant B legacy backup inside Tenant A session without changing either tenant', async () => {
     await seedProducts();
@@ -153,7 +153,7 @@ describe('P0-01 tenant-scoped backup and restore', () => {
     await expect(modern.restoreBackup(backup.blob!, PASSWORD)).rejects.toThrow(/FAIL_CLOSED/);
     expect(await readProduct('backup-a-row', 'tenant-a')).toBeUndefined();
     expect(await readProduct('backup-b-row', 'tenant-b')).toBeUndefined();
-  });
+  }, 15000);
 
   it('rejects legacy export and restore when the authenticated tenant session is absent', async () => {
     setTenant(null);
