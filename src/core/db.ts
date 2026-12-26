@@ -234,8 +234,19 @@ function consumeSelfCredentialUpgradeCapability(
   return true;
 }
 
-if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
-  const TableProto = (Dexie as any).Table.prototype;
+/**
+ * Install the tenant Table guards on a Dexie Table prototype.
+ * Dexie 3.2.4 exposes its inner Table constructor through each db instance;
+ * a WeakSet prevents duplicate wrapping when prototypes are shared.
+ */
+const patchedTenantTablePrototypes = new WeakSet<object>();
+
+function installTenantTablePrototypeGuards(TableProto: any) {
+  if (!TableProto || (typeof TableProto !== 'object' && typeof TableProto !== 'function')) {
+    throw new Error('[SECURITY] Dexie Table prototype is unavailable; tenant table guards cannot initialize.');
+  }
+  if (patchedTenantTablePrototypes.has(TableProto)) return;
+
   const originalPut = TableProto.put;
   const originalAdd = TableProto.add;
   const originalGet = TableProto.get;
@@ -509,6 +520,25 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
       });
     };
   }
+  patchedTenantTablePrototypes.add(TableProto);
+}
+
+/**
+ * Install guards on the Table constructor owned by this Dexie instance.
+ * This also protects Tables returned by tx.table() for the same instance.
+ */
+function installTenantTableGuards(dbInstance: Dexie) {
+  const TableProto = (dbInstance as any)?.Table?.prototype;
+  if (!TableProto) {
+    throw new Error('[SECURITY] Instance Dexie Table prototype is unavailable; tenant table guards cannot initialize.');
+  }
+  installTenantTablePrototypeGuards(TableProto);
+}
+
+// Preserve the existing global Dexie Table protection while ensuring that
+// instance-specific Table prototypes receive the same guards below.
+if (typeof Dexie !== 'undefined' && (Dexie as any).Table?.prototype) {
+  installTenantTablePrototypeGuards((Dexie as any).Table.prototype);
 }
 
 /**
@@ -1353,6 +1383,7 @@ export class PharmaFlowDB extends Dexie {
       });
     });
 
+    installTenantTableGuards(this);
     installTenantCollectionGuards(this);
   }
 
