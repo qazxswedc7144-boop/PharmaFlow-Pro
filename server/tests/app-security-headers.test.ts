@@ -12,6 +12,7 @@ import { buildApp } from "../app.js";
 describe("application security response headers", () => {
   let server: Server | undefined;
   const originalNodeEnv = process.env.NODE_ENV;
+  const originalDatabaseUrl = process.env.DATABASE_URL;
 
   async function startServer(nodeEnv: string): Promise<string> {
     process.env.NODE_ENV = nodeEnv;
@@ -32,6 +33,8 @@ describe("application security response headers", () => {
     }
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalNodeEnv;
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDatabaseUrl;
     vi.clearAllMocks();
   });
 
