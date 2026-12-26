@@ -46,7 +46,6 @@ export const PriceHistoryRepository = {
   ): Promise<void> => {
     const session = getCurrentUserSession();
     const sessionTenantId = typeof session?.tenantId === 'string' ? session.tenantId.trim() : '';
-    const sessionBranchId = typeof session?.branchId === 'string' ? session.branchId.trim() : '';
     if (sessionTenantId && tenantId && tenantId !== sessionTenantId) {
       throw new Error('TENANT_CONFLICT: Authenticated session tenant takes precedence over caller-supplied tenant.');
     }
