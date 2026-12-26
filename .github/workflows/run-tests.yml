@@ -208,6 +208,7 @@ jobs:
           src/core/workflow/workflowAuthorization.test.ts
           server/tests/p0-hotfix-metrics-backup.test.ts
           src/core/db.core-ledger-ownership.phase1a.test.ts
+          src/features/backup/services/BackupService.tenant-isolation.test.ts
           src/features/inventory/services/UnifiedInventoryMutationEngine.purchase-transaction.test.ts
           src/features/accounting/workflows/VoucherCashFlowProjection.test.ts
           server/tests/p0-hotfix-validation-fifo-isolation.test.ts

@@ -4,6 +4,11 @@ import { authService } from '@features/auth/services/authService';
 import { SystemBackup, AuditLogEntry } from '@/types';
 import { EncryptionService, hexToUint8Array, uint8ArrayToHex } from '@/services/security/EncryptionService';
 import { IntegritySweepService } from '@/services/integrity/IntegritySweepService';
+import {
+  requireBackupTenantScope, assertBackupTenantScope, filterBackupRowsForTenant,
+  validateBackupTenantManifest, validateBackupTenantRows, isTenantScopedBackupTable,
+  deleteTenantBackupRows
+} from '@/services/backupTenantScope';
 
 /**
  * Packs cryptographic elements cleanly into a 100% binary container (No Base64 format!)
@@ -112,6 +117,7 @@ export const BackupService = {
    * Encrypts and GZIP-compresses a detailed snapshot of the database tables
    */
   async createBackup(name: string, type: SystemBackup['backupType'], isIncremental = false, password?: string): Promise<string> {
+    const tenantScope = requireBackupTenantScope();
     // If an active Dexie transaction is running, defer the backup so Web Crypto operations do not break the transaction context
     if ((db.db as any)?.currentTransaction) {
       console.warn(`[BackupService] Active transaction detected. Scheduling background backup for "${name}" to preserve IndexedDB atomic transaction context.`);
@@ -164,8 +170,9 @@ export const BackupService = {
         status: 'SUCCESS',
         restoreTested: false,
         isIncremental,
-        parentBackupId
-      };
+        parentBackupId,
+        tenantId: tenantScope.tenantId
+      } as SystemBackup;
 
       await db.systemBackups.add(backupRecord);
       
@@ -203,18 +210,21 @@ export const BackupService = {
    * COLLECTS DATABASE
    */
   async exportDatabase(): Promise<any> {
+    const tenantScope = requireBackupTenantScope();
     const tables: any = {};
     const tableNames = typeof db.getExistingTableNames === 'function' ? db.getExistingTableNames() : db.tables.map(t => t.name);
-    
     for (const name of tableNames) {
-      tables[name] = await (db.db as any)[name].toArray();
+      const rows = await db.table(name).toArray();
+      tables[name] = filterBackupRowsForTenant(name, rows, tenantScope);
     }
-
+    assertBackupTenantScope(tenantScope);
     return {
       version: "1.0",
       timestamp: Date.now(),
       updatedAt: Date.now(),
       device_id: this.getDeviceId(),
+      tenantId: tenantScope.tenantId,
+      metadata: { tenantId: tenantScope.tenantId },
       tables
     };
   },
@@ -241,16 +251,11 @@ export const BackupService = {
    * RESTORE ENTRY POINT WITH AUTOMATED TRANSACTIONAL ROLLBACK SECURITY
    */
   async restoreBackup(file: File | Blob, password: string): Promise<void> {
-    // 1. Gather a complete database snapshot image before any mutation to enable rollback state recovery
-    const rollbackSnapshot = await this.collectFullSnapshot();
-    
+    const tenantScope = requireBackupTenantScope();
     try {
       const arrayBuffer = await (file instanceof File ? file.arrayBuffer() : new Response(file).arrayBuffer());
       const containerBytes = new Uint8Array(arrayBuffer);
-      
       let decryptedData: any;
-      
-      // Magic-byte identification matching
       const signature = new TextDecoder().decode(containerBytes.subarray(0, 8));
       if (signature === "PFBACKUP") {
         const parsed = readBinaryContainer(containerBytes);
@@ -260,62 +265,53 @@ export const BackupService = {
           encrypted_data: uint8ArrayToHex(parsed.encryptedData)
         }, password);
       } else {
-        // Formatted fallback or legacy fallback if required
-        const text = new TextDecoder().decode(containerBytes);
-        const encryptedObj = JSON.parse(text);
+        const encryptedObj = JSON.parse(new TextDecoder().decode(containerBytes));
         decryptedData = await EncryptionService.decryptBackup(encryptedObj, password);
       }
-      
       if (!decryptedData || typeof decryptedData !== 'object') {
         throw new Error('RESTORE_FAILED: Decrypted snapshot is empty or unusable.');
       }
-
-      // 2. Clear current database table schemas
-      await this.clearAllTables();
-
-      // 3. Bulk populate
+      validateBackupTenantManifest(decryptedData, tenantScope);
       const tablesSource = decryptedData.tables || decryptedData;
-      await this.restoreTables(tablesSource);
-
-      // 4. Run post-restore enterprise data validation
-      await this.validateRestoredData();
-
-      // Recalculate system references & audit logging
-      await this.rebuildSystemState();
-      await db.addAuditLog('RESTORE', 'SYSTEM', 'EXTERNAL', `System safely restored from external binary backup file`);
-
+      validateBackupTenantRows(tablesSource, tenantScope);
+      await this.performRestore({ ...decryptedData, tenantId: tenantScope.tenantId, tables: tablesSource }, 'External backup', 'EXTERNAL', false);
+      assertBackupTenantScope(tenantScope);
+      await db.addAuditLog('RESTORE', 'SYSTEM', 'EXTERNAL', 'System safely restored from tenant-scoped external backup');
     } catch (error: any) {
-      console.error("Critical Restore Error! Activating safety state rollback...", error);
-      
-      // REBOOT / ROLLBACK STATE PROCESS
-      try {
-        await this.clearAllTables();
-        await this.restoreTables(rollbackSnapshot);
-        await this.rebuildSystemState();
-      } catch (rollbackError) {
-        console.error("Rollback execution error! System dataset might need deep reset.", rollbackError);
-      }
-
-      if (error.message.includes('DECRYPTION_FAILED') || error.message.includes('decryption')) {
+      if (error?.message?.includes('DECRYPTION_FAILED') || error?.message?.toLowerCase().includes('decryption')) {
         throw new Error("عذراً، كلمة مرور فك التشفير غير صحيحة أو البيانات تعرضت للتلف.");
       }
-      throw new Error(`فشلت محاولة استيراد النسخة الاحتياطية لعدم اجتياز شروط السلامة. تم التراجع عن الخطوة تلقائياً: ${error.message || String(error)}`);
+      throw new Error(`فشلت محاولة استيراد النسخة الاحتياطية: ${error?.message || String(error)}`);
     }
   },
 
-  async clearAllTables() {
-    const tables = typeof db.getExistingTableNames === 'function' ? db.getExistingTableNames() : db.tables.map(t => t.name);
-    for (const table of tables) {
-      await (db.db as any)[table].clear();
-    }
+  async clearAllTables(tenantId?: string) {
+    const tenantScope = requireBackupTenantScope(tenantId);
+    const tableNames = typeof db.getExistingTableNames === 'function' ? db.getExistingTableNames() : db.tables.map(t => t.name);
+    const tables = tableNames.map((name: string) => db.table(name)).filter((table: any) => isTenantScopedBackupTable(table.name));
+    if (!tables.length) return;
+    await db.transaction('rw', tables, async () => {
+      for (const table of tables) await deleteTenantBackupRows(table, tenantScope);
+      assertBackupTenantScope(tenantScope);
+    });
   },
 
-  async restoreTables(tables: any) {
-    for (const tableName in tables) {
-      if ((db.db as any)[tableName] && Array.isArray(tables[tableName])) {
-        await (db.db as any)[tableName].bulkPut(tables[tableName]);
+  async restoreTables(tables: any, tenantId?: string) {
+    const tenantScope = requireBackupTenantScope(tenantId);
+    validateBackupTenantRows(tables, tenantScope);
+    const tableNames = Object.keys(tables || {}).filter(name =>
+      Array.isArray(tables[name]) && db.tables.some((table: any) => table.name === name) &&
+      isTenantScopedBackupTable(name, tables[name])
+    );
+    const tableInstances = tableNames.map(name => db.table(name));
+    if (!tableInstances.length) return;
+    await db.transaction('rw', tableInstances, async () => {
+      for (const tableName of tableNames) {
+        assertBackupTenantScope(tenantScope);
+        const rows = tables[tableName];
+        if (rows.length) await db.table(tableName).bulkPut(rows);
       }
-    }
+    });
   },
 
   /**
@@ -365,15 +361,14 @@ export const BackupService = {
   },
 
   async collectFullSnapshot() {
+    const tenantScope = requireBackupTenantScope();
     const existing = typeof db.getExistingTableNames === 'function' ? db.getExistingTableNames() : [];
-    
     const getSafeData = async (tableName: string) => {
       if (existing.length > 0 && !existing.includes(tableName)) return [];
-      const table = (db.db as any)[tableName];
-      return table ? await table.toArray() : [];
+      const rows = await db.table(tableName).toArray();
+      return filterBackupRowsForTenant(tableName, rows, tenantScope);
     };
-
-    return {
+    const snapshot = {
       sales: await getSafeData('sales'),
       purchases: await getSafeData('purchases'),
       journalEntries: await getSafeData('journalEntries'),
@@ -388,19 +383,20 @@ export const BackupService = {
       accounts: await getSafeData('accounts'),
       warehouseStock: await getSafeData('warehouseStock')
     };
+    assertBackupTenantScope(tenantScope);
+    return { ...snapshot, tenantId: tenantScope.tenantId };
   },
 
   async collectIncrementalSnapshot(since: string) {
+    const tenantScope = requireBackupTenantScope();
     const filterSince = (item: any) => (item.lastModified || item.timestamp || item.TransactionDate || item.date || item.Modified_At) > since;
     const existing = typeof db.getExistingTableNames === 'function' ? db.getExistingTableNames() : [];
-    
     const getSafeData = async (tableName: string) => {
       if (existing.length > 0 && !existing.includes(tableName)) return [];
-      const table = (db.db as any)[tableName];
-      return table ? await table.toArray() : [];
+      const rows = await db.table(tableName).toArray();
+      return filterBackupRowsForTenant(tableName, rows, tenantScope);
     };
-
-    return {
+    const snapshot = {
       sales: (await getSafeData('sales')).filter(filterSince),
       purchases: (await getSafeData('purchases')).filter(filterSince),
       journalEntries: (await getSafeData('journalEntries')).filter(filterSince),
@@ -414,115 +410,83 @@ export const BackupService = {
       audit_log: (await getSafeData('Audit_Log')).filter(filterSince),
       warehouseStock: (await getSafeData('warehouseStock')).filter(filterSince)
     };
+    assertBackupTenantScope(tenantScope);
+    return { ...snapshot, tenantId: tenantScope.tenantId };
   },
 
   /**
    * DATABASE SNAPSHOT RESTORATION WITH AUTO-ROLLBACK PROTECTION
    */
   async restoreFromBackup(backupId: string, password?: string): Promise<void> {
+    const tenantScope = requireBackupTenantScope();
     const user = authService.getCurrentUser();
     if (user?.Role !== 'Admin') {
       throw new Error('RESTORE_DENIED: Only administrators can perform system restore operations.');
     }
-
     const backup = await db.systemBackups.get(backupId);
     if (!backup || backup.status !== 'SUCCESS') {
       throw new Error('RESTORE_FAILED: Selected backup snapshot is missing or invalid.');
     }
-
     if (!backup.dataSnapshot || !backup.dataSnapshot.trim()) {
-      throw new Error(
-        'RESTORE_UNSUPPORTED: لا يمكن استعادة هذه النسخة مباشرة؛ ' +
-        'تم إنشاؤها عبر نظام النسخ الحديث (.pfb). ' +
-        'يرجى استعادتها من مركز النسخ الاحتياطي.'
-      );
+      throw new Error('RESTORE_UNSUPPORTED: This backup format must be restored through the modern backup center.');
     }
-
-    const rollbackSnapshot = await this.collectFullSnapshot();
-
     try {
-      let snapshot: any;
-      const encryptionPassword = password || undefined;
-
       const encryptedObj = JSON.parse(backup.dataSnapshot);
-      snapshot = await EncryptionService.decryptBackup(encryptedObj, encryptionPassword);
-
-      if (!snapshot || typeof snapshot !== 'object') {
-        throw new Error('RESTORE_FAILED: Empty snapshot schema data decrypted.');
-      }
-
-      await this.performRestore(snapshot, backup.backupName, backup.id, backup.isIncremental);
-
+      const snapshot = await EncryptionService.decryptBackup(encryptedObj, password || undefined);
+      if (!snapshot || typeof snapshot !== 'object') throw new Error('RESTORE_FAILED: Empty snapshot schema data decrypted.');
+      validateBackupTenantManifest(snapshot, tenantScope);
+      await this.performRestore(snapshot, backup.backupName, backup.id, Boolean(backup.isIncremental));
       backup.restoreTested = true;
       await db.systemBackups.put(backup);
-
-    } catch (e: any) {
-      console.error("Internal snapshot restore failed! Initiating rollback...", e);
-      
-      try {
-        await this.clearAllTables();
-        await this.restoreTables(rollbackSnapshot);
-        await this.rebuildSystemState();
-      } catch (rErr) {
-        console.error("Rollback fail safe error:", rErr);
+      assertBackupTenantScope(tenantScope);
+    } catch (error: any) {
+      if (error?.message?.includes('DECRYPTION_FAILED')) {
+        throw new Error('فشل فك التشفير: كلمة المرور الخاطئة أو مفتاح تشفير معطوب.');
       }
-
-      if (e.message.includes('DECRYPTION_FAILED')) {
-        throw new Error("فشل فك التشفير: كلمة المرور الخاطئة أو مفتاح تشفير معطوب.");
-      }
-      throw new Error(`فشلت استعادة النظام للنسخة الداخلية وتم التراجع لآخر حالة آمنة: ${e.message || String(e)}`);
+      throw new Error(`فشلت استعادة النظام: ${error?.message || String(error)}`);
     }
   },
 
   async performRestore(snapshot: any, name: string, id: string = 'EXTERNAL', isIncremental: boolean = false): Promise<void> {
-    const user = authService.getCurrentUser();
-    
-    // Deep structural check on snapshot elements
+    const tenantScope = requireBackupTenantScope();
     this.validateSnapshotIntegrity(snapshot);
-    
-    await db.runTransaction(async () => {
-      // Clear transactional stores
-      await db.sales.clear();
-      await db.purchases.clear();
-      await db.journalEntries.clear();
-      await db.inventoryTransactions.clear();
-      await db.financialTransactions.clear();
-      await db.voucherInvoiceLinks.clear();
-      await db.settlements.clear();
-      await db.Audit_Log.clear();
-      if (db.warehouseStock) await db.warehouseStock.clear();
-      
-      if (!isIncremental) {
-        await db.products.clear();
-        await db.customers.clear();
-        await db.suppliers.clear();
-        await db.accounts.clear();
-      }
+    validateBackupTenantManifest(snapshot, tenantScope);
+    const tablesSource = snapshot.tables || snapshot;
+    validateBackupTenantRows(tablesSource, tenantScope);
+    const existingNames = typeof db.getExistingTableNames === 'function' ? db.getExistingTableNames() : db.tables.map((table: any) => table.name);
+    const restoreNames = Object.keys(tablesSource).filter(tableName =>
+      existingNames.includes(tableName) && Array.isArray(tablesSource[tableName]) &&
+      isTenantScopedBackupTable(tableName, tablesSource[tableName])
+    );
+    const validationNames = ['invoices', 'sales', 'purchases', 'products', 'journalEntries'];
+    const transactionNames = [...new Set([...restoreNames, ...validationNames])].filter(name => existingNames.includes(name));
+    const tableInstances = transactionNames.map(name => db.table(name));
 
-      // Restore data mapping
-      const tablesSource = snapshot.tables || snapshot;
-      for (const table in tablesSource) {
-        if (table === 'settings') continue;
-        if ((db.db as any)[table] && Array.isArray(tablesSource[table])) {
-          await (db.db as any)[table].bulkPut(tablesSource[table]);
-        }
+    await db.transaction('rw', tableInstances, async () => {
+      for (const tableName of restoreNames) {
+        assertBackupTenantScope(tenantScope);
+        const table = db.table(tableName);
+        const rows = tablesSource[tableName];
+        if (!isIncremental) await deleteTenantBackupRows(table, tenantScope);
+        if (rows.length) await table.bulkPut(rows);
       }
-
       await this.rebuildSystemState();
+      await this.validateRestoredData();
       await this.verifyRestoreSuccess();
-
-      // Log success audit
-      const auditEntry: AuditLogEntry = {
-        id: db.generateId('AUD'),
-        user_id: user?.User_Email || 'SYSTEM',
-        action: 'RESTORE' as any,
-        target_type: 'SYSTEM' as any,
-        target_id: id,
-        timestamp: new Date().toISOString(),
-        details: `System restored from internal index record: ${name} (${id})`
-      };
-      await db.Audit_Log.add(auditEntry);
+      assertBackupTenantScope(tenantScope);
     });
+
+    const auditEntry: AuditLogEntry = {
+      id: db.generateId('AUD'),
+      user_id: authService.getCurrentUser()?.User_Email || 'SYSTEM',
+      action: 'RESTORE' as any,
+      target_type: 'SYSTEM' as any,
+      target_id: id,
+      timestamp: new Date().toISOString(),
+      details: `Tenant-scoped restore completed: ${name} (${id})`,
+      tenantId: tenantScope.tenantId
+    } as any;
+    await db.Audit_Log.add(auditEntry);
   },
 
   validateSnapshotIntegrity(snapshot: any) {

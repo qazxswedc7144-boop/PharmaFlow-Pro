@@ -14,6 +14,11 @@ import { BackupStorageAdapter, UploadProgressCallback } from './storage/BackupSt
 import { firebaseStorageAdapter } from './storage/FirebaseStorageAdapter';
 import { db } from '@/core/db';
 import { CryptoService, EncryptedPayload } from '@/services/security/CryptoService';
+import {
+  requireBackupTenantScope, assertBackupTenantScope, filterBackupRowsForTenant,
+  validateBackupTenantManifest, validateBackupTenantRows, isTenantScopedBackupTable,
+  deleteTenantBackupRows
+} from '@/services/backupTenantScope';
 
 /** Maximum allowed backup archive size (100 MB) */
 const MAX_BACKUP_FILE_SIZE_BYTES = 100 * 1024 * 1024;
@@ -56,15 +61,30 @@ export class BackupService {
     if (!password || !password.trim()) {
       throw new Error("يرجى إدخال كلمة مرور النسخة الاحتياطية");
     }
+    const tenantScope = requireBackupTenantScope(options?.tenantId);
+    if (options?.branchId !== undefined && options.branchId !== tenantScope.branchId) {
+      throw new Error('FAIL_CLOSED: Backup branch does not match the authenticated session.');
+    }
     const sanitizedData = this.sanitizeDataBeforeBackup(data);
-    const serializedData = JSON.stringify(sanitizedData);
+    const sourceTables = sanitizedData?.tables && typeof sanitizedData.tables === 'object'
+      ? sanitizedData.tables
+      : sanitizedData;
+    const scopedTables: Record<string, any> = {};
+    for (const [key, value] of Object.entries(sourceTables || {})) {
+      scopedTables[key] = Array.isArray(value) ? filterBackupRowsForTenant(key, value, tenantScope) : value;
+    }
+    const sanitizedPayload = sanitizedData?.tables && typeof sanitizedData.tables === 'object'
+      ? { ...sanitizedData, tenantId: tenantScope.tenantId, tables: scopedTables }
+      : { ...scopedTables, tenantId: tenantScope.tenantId };
+    const serializedData = JSON.stringify(sanitizedPayload);
     const encryptedPayload = CryptoService.encrypt(serializedData, password);
     const encryptedPayloadString = JSON.stringify(encryptedPayload);
     const checksum = await this.calculateChecksum(encryptedPayloadString);
 
-    const tenantId = options?.tenantId || 'tenant_default';
-    const branchId = options?.branchId;
-    const createdBy = options?.createdBy || 'system';
+    const tenantId = tenantScope.tenantId;
+    const branchId = tenantScope.branchId;
+    const createdBy = options?.createdBy || tenantScope.userId;
+    assertBackupTenantScope(tenantScope);
 
     const metadata: BackupMetadata = {
       id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2, 15),
@@ -195,6 +215,7 @@ export class BackupService {
     options?: RestoreOptions
   ): Promise<RestoreResult> {
     const mode = options?.mode || 'RESTORE';
+    const tenantScope = mode === 'PREVIEW' ? null : requireBackupTenantScope(options?.targetTenantId);
 
     // Mode: PREVIEW
     if (mode === 'PREVIEW') {
@@ -214,11 +235,10 @@ export class BackupService {
     // 1-11: Full validation & parsing pipeline (Zero DB Mutation)
     const { plan, sanitizedTables, version, metadata } = await this.parseAndValidateBackupPayload(file, password);
 
-    // Tenant Isolation Check
-    if (options?.targetTenantId && metadata?.tenantId) {
-      if (metadata.tenantId !== options.targetTenantId && metadata.tenantId !== 'tenant_default') {
-        throw new Error(`خطأ في عزل البيانات: النسخة تتبع المشترك [${metadata.tenantId}] ولا تطابق المشترك الحالي [${options.targetTenantId}].`);
-      }
+    // Manifest and every tenant-owned row were checked before any database mutation.
+    if (tenantScope) {
+      validateBackupTenantManifest({ tenantId: metadata?.tenantId, metadata, tables: sanitizedTables }, tenantScope);
+      validateBackupTenantRows(sanitizedTables, tenantScope);
     }
 
     // Mode: VALIDATE or DRY_RUN (Guarantee zero DB mutation)
@@ -245,33 +265,27 @@ export class BackupService {
 
     const validTables = plan.tablesToRestore.filter(t => existingTableNames.includes(t));
 
-    if (validTables.length > 0) {
-      const tableInstances = validTables.map(t => {
-        try {
-          return db.table(t);
-        } catch {
-          return null;
+    const tenantTables = validTables.filter(tableName =>
+      isTenantScopedBackupTable(tableName, sanitizedTables[tableName])
+    );
+    const tableInstances = tenantTables.map(tableName => db.table(tableName));
+    if (tableInstances.length > 0 && tenantScope) {
+      await db.transaction('rw', tableInstances, async () => {
+        for (const tableName of tenantTables) {
+          assertBackupTenantScope(tenantScope);
+          const rows = sanitizedTables[tableName];
+          const table = db.table(tableName);
+          await deleteTenantBackupRows(table, tenantScope);
+          if (rows.length) await table.bulkPut(rows);
+          restoredTables.push(tableName);
+          restoredRecords += rows.length;
         }
-      }).filter(Boolean);
-
-      if (tableInstances.length > 0) {
-        await db.transaction('rw', tableInstances, async () => {
-          for (const tableName of validTables) {
-            const rows = sanitizedTables[tableName];
-            if (Array.isArray(rows)) {
-              const table = db.table(tableName);
-              if (table) {
-                await table.clear();
-                if (rows.length > 0) {
-                  await table.bulkPut(rows);
-                }
-                restoredTables.push(tableName);
-                restoredRecords += rows.length;
-              }
-            }
-          }
-        });
-      }
+        assertBackupTenantScope(tenantScope);
+      });
+    }
+    const skippedUnscoped = validTables.filter(tableName => !tenantTables.includes(tableName));
+    if (skippedUnscoped.length) {
+      plan.warnings.push(`Skipped unscoped/global tables to avoid cross-tenant mutation: ${skippedUnscoped.join(', ')}.`);
     }
 
     // Audit Log for Restoration
@@ -279,7 +293,8 @@ export class BackupService {
       if (db.auditLogs) {
         await db.auditLogs.add({
           id: `AUDIT-RESTORE-${Date.now()}`,
-          userId: 'system',
+          userId: tenantScope?.userId || 'system',
+          tenantId: tenantScope?.tenantId,
           action: 'RESTORE',
           details: `استعادة نسخة احتياطية: ${restoredRecords} سجل تم استعادتها في ${restoredTables.length} جدول`,
           timestamp: new Date().toISOString()
@@ -453,6 +468,7 @@ export class BackupService {
    * Comprehensive validation & parsing pipeline (Memory-only, no DB writes).
    */
   private async parseAndValidateBackupPayload(file: File | Blob, password: string): Promise<InternalParsedBackup> {
+    const tenantScope = requireBackupTenantScope();
     // 1. Password validation
     if (!password || !password.trim()) {
       throw new Error("يرجى إدخال كلمة مرور النسخة الاحتياطية");
@@ -555,6 +571,7 @@ export class BackupService {
     if (!parsedData || typeof parsedData !== 'object' || Array.isArray(parsedData)) {
       throw new Error("هيكل النسخة الاحتياطية غير صالح.");
     }
+    validateBackupTenantManifest({ ...parsedData, metadata }, tenantScope);
 
     const version = String(parsedData.version || parsedData.backupVersion || metadata?.version || '1.0.0');
     const warnings: string[] = [];
@@ -617,6 +634,8 @@ export class BackupService {
       recordCounts[tableName] = cleanedRows.length;
       totalRecords += cleanedRows.length;
     }
+
+    validateBackupTenantRows(sanitizedTables, tenantScope);
 
     const plan: RestorePlan = {
       tablesToRestore: Object.keys(sanitizedTables),

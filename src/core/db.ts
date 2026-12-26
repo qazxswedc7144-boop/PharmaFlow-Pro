@@ -75,6 +75,16 @@ const TENANT_SCOPED_TABLES = new Set([
   'inventoryTransactions', 'settlements', 'financialTransactions'
 ]);
 
+/** Shared classification used by backup/restore to match the same tenant boundary as Dexie guards. */
+export function isTenantScopedTable(table: any): boolean {
+  if (!table || typeof table.name !== 'string') return false;
+  return TENANT_SCOPED_TABLES.has(table.name) || (table.schema?.indexes || []).some((index: any) =>
+    index?.keyPath === 'tenantId' ||
+    (Array.isArray(index?.keyPath) && index.keyPath.includes('tenantId'))
+  );
+}
+
+
 const CORE_LEDGER_TABLES = new Set(['inventoryTransactions', 'settlements', 'financialTransactions']);
 
 function requireCoreLedgerSession(tableName: string, operation: string) {
