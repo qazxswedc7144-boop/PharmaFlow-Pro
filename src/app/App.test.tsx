@@ -249,7 +249,7 @@ describe('ModuleBackButton restore contract', () => {
     const rowStart = purchasesInvoiceSource.indexOf('grid-cols-[0.85fr_2.65fr]');
     const rowEnd = purchasesInvoiceSource.indexOf('/* حقل مخفي لرفع الملفات */', rowStart);
     const headerRow = purchasesInvoiceSource.slice(rowStart, rowEnd);
-    const numberPlaceholderIndex = headerRow.indexOf('placeholder="ادخل رقم الفاتورة"');
+    const numberPlaceholderIndex = headerRow.indexOf('placeholder="رقم الفاتورة"');
     const numberInputStart = headerRow.lastIndexOf('<input', numberPlaceholderIndex);
     const numberInputEnd = headerRow.indexOf('/>', numberPlaceholderIndex);
     const numberInput = headerRow.slice(numberInputStart, numberInputEnd + 2);
@@ -262,7 +262,7 @@ describe('ModuleBackButton restore contract', () => {
     expect(numberInput).toContain('inputMode="numeric"');
     expect(numberInput).toContain('value={header.supplierInvoiceNumber}');
     expect(numberInput).toContain('onChange={(e) => setHeader({ ...header, supplierInvoiceNumber: e.target.value })}');
-    expect(numberInput).toContain('placeholder="ادخل رقم الفاتورة"');
+    expect(numberInput).toContain('placeholder="رقم الفاتورة"');
     expect(numberInput).not.toContain('readOnly');
     expect(headerRow).toContain('placeholder="ملاحظة"');
     expect(headerRow).toContain('pl-10');
