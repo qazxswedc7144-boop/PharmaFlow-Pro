@@ -118,6 +118,7 @@ export class BackupService {
           createdAt: metadata.date.toISOString(),
           backupType: metadata.type as any,
           createdBy,
+          tenantId,
           systemVersion: metadata.version,
           dataSnapshot: '',
           checksumHash: metadata.checksum,
@@ -572,6 +573,9 @@ export class BackupService {
       throw new Error("هيكل النسخة الاحتياطية غير صالح.");
     }
     validateBackupTenantManifest({ ...parsedData, metadata }, tenantScope);
+    if (parsedData.tenantId !== tenantScope.tenantId || metadata?.tenantId !== tenantScope.tenantId) {
+      throw new Error('FAIL_CLOSED: Backup payload and manifest must both declare the authenticated tenantId.');
+    }
 
     const version = String(parsedData.version || parsedData.backupVersion || metadata?.version || '1.0.0');
     const warnings: string[] = [];

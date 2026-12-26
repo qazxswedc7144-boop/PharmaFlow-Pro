@@ -136,7 +136,10 @@ export const BackupService = {
       let parentBackupId: string | undefined;
 
       if (isIncremental) {
-        const lastBackup = await db.systemBackups.orderBy('createdAt').reverse().first();
+        const tenantBackups = (await db.systemBackups.toArray())
+          .filter((backup: any) => backup.tenantId === tenantScope.tenantId)
+          .sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt));
+        const lastBackup = tenantBackups[0];
         if (lastBackup) {
           parentBackupId = lastBackup.id;
           snapshot = await this.collectIncrementalSnapshot(lastBackup.createdAt);
@@ -184,6 +187,7 @@ export const BackupService = {
       console.error('Backup creation failed:', error);
       const failedRecord: any = {
         id: backupId,
+        tenantId: tenantScope.tenantId,
         backupName: name,
         backupType: type,
         createdAt: now,
@@ -427,6 +431,7 @@ export const BackupService = {
     if (!backup || backup.status !== 'SUCCESS') {
       throw new Error('RESTORE_FAILED: Selected backup snapshot is missing or invalid.');
     }
+    requireBackupTenantScope((backup as any).tenantId);
     if (!backup.dataSnapshot || !backup.dataSnapshot.trim()) {
       throw new Error('RESTORE_UNSUPPORTED: This backup format must be restored through the modern backup center.');
     }
@@ -522,18 +527,25 @@ export const BackupService = {
   },
 
   async cleanupOldBackups() {
-    const backups = await db.systemBackups.orderBy('createdAt').toArray();
+    const tenantScope = requireBackupTenantScope();
+    const backups = (await db.systemBackups.orderBy('createdAt').toArray())
+      .filter((backup: any) => backup.tenantId === tenantScope.tenantId);
     if (backups.length > 30) {
       const toDelete = backups.slice(0, backups.length - 30);
-      for (const b of toDelete) {
-        await db.systemBackups.delete(b.id);
+      for (const backup of toDelete) {
+        assertBackupTenantScope(tenantScope);
+        await db.systemBackups.delete(backup.id);
       }
     }
   },
 
   async runScheduledBackup() {
     const now = new Date();
-    const lastBackup = await db.systemBackups.orderBy('createdAt').reverse().first();
+    const tenantScope = requireBackupTenantScope();
+    const tenantBackups = (await db.systemBackups.toArray())
+      .filter((backup: any) => backup.tenantId === tenantScope.tenantId)
+      .sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt));
+    const lastBackup = tenantBackups[0];
     
     let shouldBackup = false;
     let type: SystemBackup['backupType'] = 'SCHEDULED_DAILY';
@@ -577,7 +589,10 @@ export const BackupService = {
         errors.push("Data integrity sweep failed. Critical inconsistencies detected.");
       }
 
-      const lastBackup = await db.systemBackups.orderBy('createdAt').reverse().first();
+      const tenantScope = requireBackupTenantScope();
+      const lastBackup = (await db.systemBackups.toArray())
+        .filter((backup: any) => backup.tenantId === tenantScope.tenantId)
+        .sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt))[0];
       if (lastBackup && lastBackup.status === 'SUCCESS' && lastBackup.dataSnapshot) {
         try {
           const encryptedObj = JSON.parse(lastBackup.dataSnapshot);
