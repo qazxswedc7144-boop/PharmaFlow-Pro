@@ -74,10 +74,9 @@ export function validateBackupTenantManifest(snapshot: any, scope: BackupTenantS
 
 export async function deleteTenantBackupRows(table: any, scope: BackupTenantScope): Promise<number> {
   const tenantIndexes = table.schema?.indexes || [];
-  const hasTenantIndex = tenantIndexes.some((index: any) =>
-    index?.keyPath === 'tenantId' ||
-    (Array.isArray(index?.keyPath) && index.keyPath.includes('tenantId'))
-  );
+  // Use where('tenantId') only when Dexie has a direct single-key index.
+  // Compound tenant indexes are still scoped, but require the guarded key fallback below.
+  const hasTenantIndex = tenantIndexes.some((index: any) => index?.keyPath === 'tenantId');
   if (hasTenantIndex) {
     let collection = table.where('tenantId').equals(scope.tenantId);
     if (['syncQueue', 'sync_queue', 'outbox'].includes(table.name)) {
