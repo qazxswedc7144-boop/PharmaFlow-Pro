@@ -34,6 +34,25 @@ export function buildApp(options: BuildAppOptions = {}): express.Express {
   app.set("trust proxy", 1);
   app.disable('x-powered-by');
 
+  // Security headers must cover health checks, API routes, errors, and 404 responses.
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    strictTransportSecurity: process.env.NODE_ENV === "production"
+      ? { maxAge: 31536000, includeSubDomains: false }
+      : false,
+    xFrameOptions: { action: "deny" },
+    xContentTypeOptions: true,
+    xXssProtection: true,
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+  }));
+
   // 1. Health checks (Public): liveness must not depend on external services.
   const livenessResponse = () => ({
     status: "ok",
@@ -90,18 +109,6 @@ export function buildApp(options: BuildAppOptions = {}): express.Express {
       next();
     });
   }
-
-  // 2. Security Headers & Rate Limiting
-  app.use(helmet({
-    contentSecurityPolicy: false,
-    crossOriginEmbedderPolicy: false,
-    crossOriginResourcePolicy: { policy: "cross-origin" },
-    hsts: false,
-    xFrameOptions: false,
-    xssFilter: true,
-    noSniff: true,
-    referrerPolicy: { policy: "strict-origin-when-cross-origin" }
-  }));
 
   const limiter = rateLimit({
     windowMs: 15 * 60 * 1000,
