@@ -234,20 +234,39 @@ function consumeSelfCredentialUpgradeCapability(
   return true;
 }
 
-if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
-  const TableProto = (Dexie as any).Table.prototype;
-  const originalPut = TableProto.put;
-  const originalAdd = TableProto.add;
-  const originalGet = TableProto.get;
-  const originalUpdate = TableProto.update;
-  const originalDelete = TableProto.delete;
-  const originalBulkGet = TableProto.bulkGet;
-  const originalBulkPut = TableProto.bulkPut;
-  const originalBulkAdd = TableProto.bulkAdd;
-  const originalBulkDelete = TableProto.bulkDelete;
-  const originalClear = TableProto.clear;
-  const originalToArray = TableProto.toArray;
-  const originalCount = TableProto.count;
+/**
+ * Install the tenant Table guards on a Dexie Table prototype.
+ * Dexie 3.2.4 exposes its inner Table constructor through each db instance;
+ * a WeakSet prevents duplicate wrapping when prototypes are shared.
+ */
+const patchedTenantTablePrototypes = new WeakSet<object>();
+const TENANT_TABLE_GUARD_ORIGINAL = Symbol.for('PharmaFlowPro.tenantTableGuardOriginal');
+const unwrapTenantTableGuardMethod = (method: any) => {
+  let current = method;
+  while (typeof current === 'function' && current[TENANT_TABLE_GUARD_ORIGINAL]) {
+    current = current[TENANT_TABLE_GUARD_ORIGINAL];
+  }
+  return current;
+};
+
+function installTenantTablePrototypeGuards(TableProto: any) {
+  if (!TableProto || (typeof TableProto !== 'object' && typeof TableProto !== 'function')) {
+    throw new Error('[SECURITY] Dexie Table prototype is unavailable; tenant table guards cannot initialize.');
+  }
+  if (patchedTenantTablePrototypes.has(TableProto)) return;
+
+  const originalPut = unwrapTenantTableGuardMethod(TableProto.put);
+  const originalAdd = unwrapTenantTableGuardMethod(TableProto.add);
+  const originalGet = unwrapTenantTableGuardMethod(TableProto.get);
+  const originalUpdate = unwrapTenantTableGuardMethod(TableProto.update);
+  const originalDelete = unwrapTenantTableGuardMethod(TableProto.delete);
+  const originalBulkGet = unwrapTenantTableGuardMethod(TableProto.bulkGet);
+  const originalBulkPut = unwrapTenantTableGuardMethod(TableProto.bulkPut);
+  const originalBulkAdd = unwrapTenantTableGuardMethod(TableProto.bulkAdd);
+  const originalBulkDelete = unwrapTenantTableGuardMethod(TableProto.bulkDelete);
+  const originalClear = unwrapTenantTableGuardMethod(TableProto.clear);
+  const originalToArray = unwrapTenantTableGuardMethod(TableProto.toArray);
+  const originalCount = unwrapTenantTableGuardMethod(TableProto.count);
   const requiredTableMethods = {
     put: originalPut, add: originalAdd, get: originalGet, update: originalUpdate, delete: originalDelete,
     bulkGet: originalBulkGet, bulkPut: originalBulkPut, bulkAdd: originalBulkAdd,
@@ -281,18 +300,37 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
     }
   };
 
+  const translateTenantMutationHookError = (error: any, table: any, operation: 'Bulk upsert' | 'Bulk delete') => {
+    const errorMessage = String(error?.message ?? error ?? '');
+    if (operation === 'Bulk upsert' && errorMessage.includes('FAIL_CLOSED: Unauthorized data modification attempt')) {
+      return new Error(`FAIL_CLOSED: Unauthorized bulk upsert target on '${table.name}'.`);
+    }
+    if (operation === 'Bulk delete' && errorMessage.includes('FAIL_CLOSED: Unauthorized data deletion attempt')) {
+      return new Error(`FAIL_CLOSED: Unauthorized bulk delete target on '${table.name}'.`);
+    }
+    return error;
+  };
+
   if (originalPut) {
     TableProto.put = function(this: any, item: any, key?: any) {
-      assertCoreLedgerInputOwnership(this, item, 'Put');
-      ensureItemPrimaryKey(this, item);
+      try {
+        assertCoreLedgerInputOwnership(this, item, 'Put');
+        ensureItemPrimaryKey(this, item);
+      } catch (error) {
+        return (Dexie as any).Promise.reject(error);
+      }
       return originalPut.call(this, item, key);
     };
   }
 
   if (originalAdd) {
     TableProto.add = function(this: any, item: any, key?: any) {
-      assertCoreLedgerInputOwnership(this, item, 'Add');
-      ensureItemPrimaryKey(this, item);
+      try {
+        assertCoreLedgerInputOwnership(this, item, 'Add');
+        ensureItemPrimaryKey(this, item);
+      } catch (error) {
+        return (Dexie as any).Promise.reject(error);
+      }
       return originalAdd.call(this, item, key);
     };
   }
@@ -311,30 +349,34 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
     };
   }
 
-  if (originalUpdate && originalGet) {
+  if (originalUpdate) {
     TableProto.update = function(this: any, key: any, changes: any) {
       if (!isTenantScoped(this)) return originalUpdate.call(this, key, changes);
       const session = requireTenantForTable(this, 'Update');
-      return originalGet.call(this, key).then((record: any) => {
+      assertTenantUnchanged(this, session.tenantId, 'Update');
+      if (
+        changes &&
+        typeof changes === 'object' &&
+        Object.prototype.hasOwnProperty.call(changes, 'tenantId') &&
+        changes.tenantId !== session.tenantId
+      ) {
+        return (Dexie as any).Promise.reject(new Error('FAIL_CLOSED: tenantId modification is strictly forbidden.'));
+      }
+      return originalUpdate.call(this, key, changes).then((updated: number) => {
         assertTenantUnchanged(this, session.tenantId, 'Update');
-        // Preserve Dexie's 0 result for a genuinely missing key, but never allow
-        // a caller to silently target a row owned by another tenant or an orphan.
-        if (!record) return 0;
-        if (!record.tenantId || record.tenantId !== session.tenantId) {
-          throw new Error(`FAIL_CLOSED: Unauthorized data modification attempt on '${this.name}'.`);
-        }
-        if (
-          changes &&
-          typeof changes === 'object' &&
-          Object.prototype.hasOwnProperty.call(changes, 'tenantId') &&
-          changes.tenantId !== record.tenantId
-        ) {
-          throw new Error('FAIL_CLOSED: tenantId modification is strictly forbidden.');
-        }
-        return originalUpdate.call(this, key, changes).then((updated: number) => {
-          assertTenantUnchanged(this, session.tenantId, 'Update');
-          return updated;
-        });
+        return updated;
+      });
+    };
+  }
+
+  if (originalDelete) {
+    TableProto.delete = function(this: any, key: any) {
+      if (!isTenantScoped(this)) return originalDelete.call(this, key);
+      const session = requireTenantForTable(this, 'Delete');
+      assertTenantUnchanged(this, session.tenantId, 'Delete');
+      return originalDelete.call(this, key).then((result: any) => {
+        assertTenantUnchanged(this, session.tenantId, 'Delete');
+        return result;
       });
     };
   }
@@ -418,7 +460,7 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
     };
   }
 
-  if (originalBulkPut && originalGet && originalPut) {
+  if (originalBulkPut && originalPut) {
     TableProto.bulkPut = function(this: any, items: any[], keysOrOptions?: any, optionsArg?: any) {
       if (!isTenantScoped(this)) {
         if (Array.isArray(items)) items.forEach(item => ensureItemPrimaryKey(this, item));
@@ -437,22 +479,19 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
           if (!item || typeof item !== 'object' || (item.tenantId && item.tenantId !== session.tenantId)) {
             throw new Error(`FAIL_CLOSED: Cross-tenant bulk upsert rejected on '${this.name}'.`);
           }
-          const key = Array.isArray(keys) ? keys[index] : extractPrimaryKey(this, item);
-          const existing = key === undefined || key === null ? undefined : await originalGet.call(this, key);
-          if (existing && (!existing.tenantId || existing.tenantId !== session.tenantId)) {
-            throw new Error(`FAIL_CLOSED: Unauthorized bulk upsert target on '${this.name}'.`);
-          }
           const value = { ...item, tenantId: session.tenantId, userId: item.userId || session.userId };
           ensureItemPrimaryKey(this, value);
           assertTenantUnchanged(this, session.tenantId, 'Bulk upsert');
           result.push(await originalPut.call(this, value, Array.isArray(keys) ? keys[index] : undefined));
         }
         return options?.allKeys === true ? result : result[result.length - 1];
+      }).catch((error: any) => {
+        throw translateTenantMutationHookError(error, this, 'Bulk upsert');
       });
     };
   }
 
-  if (originalBulkDelete && originalGet && originalDelete) {
+  if (originalBulkDelete && originalDelete) {
     TableProto.bulkDelete = function(this: any, keys: any[]) {
       if (!isTenantScoped(this)) return originalBulkDelete.call(this, keys);
       if (!Array.isArray(keys)) throw new Error('FAIL_CLOSED: Invalid bulk delete keys.');
@@ -460,19 +499,10 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
         const session = requireTenantForTable(this, 'Bulk delete');
         for (const key of keys) {
           assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
-          const record = await originalGet.call(this, key);
-          if (record && (!record.tenantId || record.tenantId !== session.tenantId)) {
-            throw new Error(`FAIL_CLOSED: Unauthorized bulk delete target on '${this.name}'.`);
-          }
+          await originalDelete.call(this, key);
         }
-        for (const key of keys) {
-          assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
-          const record = await originalGet.call(this, key);
-          if (record) {
-            assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
-            await originalDelete.call(this, key);
-          }
-        }
+      }).catch((error: any) => {
+        throw translateTenantMutationHookError(error, this, 'Bulk delete');
       });
     };
   }
@@ -509,6 +539,36 @@ if (typeof Dexie !== 'undefined' && (Dexie as any).Table) {
       });
     };
   }
+  const originalMethods: Record<string, any> = {
+    put: originalPut, add: originalAdd, get: originalGet, update: originalUpdate, delete: originalDelete,
+    bulkGet: originalBulkGet, bulkPut: originalBulkPut, bulkAdd: originalBulkAdd,
+    bulkDelete: originalBulkDelete, clear: originalClear, toArray: originalToArray, count: originalCount
+  };
+  for (const [methodName, originalMethod] of Object.entries(originalMethods)) {
+    const wrappedMethod = TableProto[methodName];
+    if (typeof wrappedMethod === 'function' && typeof originalMethod === 'function' && wrappedMethod !== originalMethod) {
+      Object.defineProperty(wrappedMethod, TENANT_TABLE_GUARD_ORIGINAL, { value: originalMethod });
+    }
+  }
+  patchedTenantTablePrototypes.add(TableProto);
+}
+
+/**
+ * Install guards on the Table constructor owned by this Dexie instance.
+ * This also protects Tables returned by tx.table() for the same instance.
+ */
+function installTenantTableGuards(dbInstance: Dexie) {
+  const TableProto = (dbInstance as any)?.Table?.prototype;
+  if (!TableProto) {
+    throw new Error('[SECURITY] Instance Dexie Table prototype is unavailable; tenant table guards cannot initialize.');
+  }
+  installTenantTablePrototypeGuards(TableProto);
+}
+
+// Preserve the existing global Dexie Table protection while ensuring that
+// instance-specific Table prototypes receive the same guards below.
+if (typeof Dexie !== 'undefined' && (Dexie as any).Table?.prototype) {
+  installTenantTablePrototypeGuards((Dexie as any).Table.prototype);
 }
 
 /**
@@ -1353,6 +1413,7 @@ export class PharmaFlowDB extends Dexie {
       });
     });
 
+    installTenantTableGuards(this);
     installTenantCollectionGuards(this);
   }
 
@@ -2881,7 +2942,10 @@ function wrapTable(realTable: any, tableName: string): any {
       const tenantScoped = TENANT_SCOPED_TABLES.has(tableName) || tenantIndexed;
       const requireScope = (operation: string) => requireTenantForTable(tObj, operation);
       const assertScope = (tenantId: string, operation: string) => assertTenantUnchanged(tObj, tenantId, operation);
-      const rawGet = tObj.get.bind(tObj);
+      // wrapTable owns the public db.table proxy checks. Capture the original
+      // Dexie methods underneath the instance Table guards to avoid nested
+      // interception (for example, an update's ownership check becoming a read denial).
+      const rawGet = unwrapTenantTableGuardMethod(tObj.get).bind(tObj);
       const rawPut = tObj.put.bind(tObj);
       const rawAdd = tObj.add.bind(tObj);
       const rawDelete = tObj.delete.bind(tObj);

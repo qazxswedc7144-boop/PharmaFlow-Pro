@@ -207,6 +207,7 @@ jobs:
           src/features/inventory/services/fifoEngine.transactional.test.ts
           src/core/workflow/workflowAuthorization.test.ts
           server/tests/p0-hotfix-metrics-backup.test.ts
+          src/core/db.core-ledger-ownership.phase1a.test.ts
         env:
           NODE_ENV: test
 
