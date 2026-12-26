@@ -244,7 +244,7 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
 
       await expect(
         UnifiedBusinessWorkflowOrchestrator.processSale(invalidPayload)
-      ).rejects.toThrow(/INVOICE_VALIDATION_FAILED|Quantity must be a positive integer/i);
+      ).rejects.toThrow(/INVALID_SALE_QUANTITY|INVOICE_VALIDATION_FAILED|Quantity must be a positive integer/i);
 
       // Verify ZERO database persistence
       expect(await db.invoices.count()).toBe(0);
@@ -275,8 +275,10 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
       expect(await db.inventoryTransactions.count()).toBe(0);
     });
 
-    it('rejects sales invoice when declared total does not match item totals', async () => {
-      const mismatchPayload = {
+    it('rejects catalog price override without sales.price.override permission before persistence', async () => {
+      expect(useAuthStore.getState().hasPermission('sales.price.override')).toBe(false);
+
+      const overridePayload = {
         customerId,
         items: [
           {
@@ -286,14 +288,60 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
             price: 50
           } as any
         ],
-        total: 500 // Declared 500 but items total 100
+        total: 100
       };
 
       await expect(
-        UnifiedBusinessWorkflowOrchestrator.processSale(mismatchPayload)
-      ).rejects.toThrow(/INVOICE_VALIDATION_FAILED|Total mismatch/i);
+        UnifiedBusinessWorkflowOrchestrator.processSale(overridePayload)
+      ).rejects.toThrow(/PRICE_OVERRIDE_FORBIDDEN/i);
 
       expect(await db.invoices.count()).toBe(0);
+      expect(await db.inventoryTransactions.count()).toBe(0);
+      expect(await db.financialTransactions.count()).toBe(0);
+      expect(await db.journalEntries.count()).toBe(0);
+      expect(await db.journalLines.count()).toBe(0);
+      expect((await db.customers.get(customerId))?.balance).toBe(0);
+      expect((await db.products.get(productId))?.stock).toBe(100);
+    });
+
+    it('ignores a tampered declared total and persists catalog-derived amount in invoice and ledger', async () => {
+      const result = await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [
+          {
+            productId,
+            quantity: 2,
+            unitPrice: 30,
+            price: 30
+          } as any
+        ],
+        total: 500
+      });
+
+      expect(result.success).toBe(true);
+      const invoice = await db.invoices.get(result.refId);
+      expect(invoice?.totalAmount).toBe(60);
+      expect(invoice?.finalTotal).toBe(60);
+
+      const transactions = await db.financialTransactions
+        .where('Reference_ID').equals(result.refId).toArray();
+      expect(transactions).toHaveLength(1);
+      expect(transactions[0].Amount).toBe(60);
+
+      const entries = await db.journalEntries
+        .where('sourceId').equals(result.refId).toArray();
+      expect(entries).toHaveLength(1);
+      expect(entries[0].TotalAmount).toBe(60);
+
+      const lines = await db.journalLines
+        .where('entryId').equals(entries[0].id).toArray();
+      const totalDebit = lines.reduce((sum, line) => sum + (line.debit || 0), 0);
+      const totalCredit = lines.reduce((sum, line) => sum + (line.credit || 0), 0);
+      expect(totalDebit).toBe(60);
+      expect(totalCredit).toBe(60);
+      expect(totalDebit).toBe(totalCredit);
+      expect((await db.customers.get(customerId))?.balance).toBe(60);
+      expect((await db.products.get(productId))?.stock).toBe(98);
     });
 
     it('rejects purchase invoice with empty or invalid items array', async () => {
