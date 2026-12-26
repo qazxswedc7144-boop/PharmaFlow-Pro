@@ -5,7 +5,6 @@ import { useAccountingStore } from '@/store/accountingStore';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
-import { configurationService } from '@/services/config/configurationService';
 
 describe('PURCHASE PHASE 2 — Reversal Precision & Financial Integrity', () => {
   const tenant1 = 'TENANT-PRECISION';
@@ -451,27 +450,12 @@ describe('PURCHASE PHASE 2 — Reversal Precision & Financial Integrity', () => 
     await db.suppliers.put({ id: sharedSupplier, Supplier_Name: 'Shared Supplier', balance: 0, tenantId: tenant1, is_active: true } as any);
     await db.products.put({ id: sharedProduct, name: 'Shared Med', stock: 1000, price: 50, costPrice: 40, tenantId: tenant1, is_active: true } as any);
 
-    // Replace the default account fixture entirely: retain the required cash/payables
-    // accounts, but avoid a second tenant-wide match for the branch-configured inventory account.
-    await db.accounts.clear();
-    await db.accounts.bulkPut([
-      { id: 'ACC-101', code: '101', name: 'Cash', type: 'Asset', tenantId: tenant1, branchId: branchA, balance: 100000 },
-      { id: 'ACC-201', code: '201', name: 'Payables', type: 'Liability', tenantId: tenant1, branchId: branchA, balance: 0 }
-    ] as any);
-
-    // 2. Setup Accounts for both branches
-    await db.accounts.bulkPut([
-      { id: 'ACC-A-102', code: '102-A', name: 'Inventory A', type: 'Asset', tenantId: tenant1, branchId: branchA, balance: 0 },
-      { id: 'ACC-B-102', code: '102-B', name: 'Inventory B', type: 'Asset', tenantId: tenant1, branchId: branchB, balance: 0 }
-    ] as any);
+    // Reuse the canonical tenant-level chart of accounts seeded by beforeEach.
+    // Branch isolation is carried by branchId on each journal entry, not by separate
+    // branch-specific core-account mappings.
 
     // 3. Purchase in Branch B
     setupUserSession(tenant1, branchB);
-    // Custom accounting setting for Branch B
-    vi.spyOn(configurationService, 'getSync').mockImplementation((key: string) => {
-      if (key === 'ACCOUNT_INVENTORY') return 'ACC-B-102';
-      return null;
-    });
 
     const resB = (await useAccountingStore.getState().addInvoice({
       type: 'PURCHASE',
@@ -481,10 +465,6 @@ describe('PURCHASE PHASE 2 — Reversal Precision & Financial Integrity', () => 
 
     // 4. Purchase in Branch A (same invoice ID if manually set, or different)
     setupUserSession(tenant1, branchA);
-    vi.spyOn(configurationService, 'getSync').mockImplementation((key: string) => {
-      if (key === 'ACCOUNT_INVENTORY') return 'ACC-A-102';
-      return null;
-    });
 
     const resA = (await useAccountingStore.getState().addInvoice({
       type: 'PURCHASE',
@@ -502,6 +482,7 @@ describe('PURCHASE PHASE 2 — Reversal Precision & Financial Integrity', () => 
     // 6. Verify Branch B is untouched
     const entriesB = await db.journalEntries.where('sourceId').equals(invoiceIdB).toArray();
     expect(entriesB.length).toBe(1);
+    expect(entriesB.every((entry: any) => entry.branchId === branchB)).toBe(true);
     expect((entriesB[0] as any).reversedBy).toBeUndefined();
 
     const ftsB = await db.financialTransactions.where('Reference_ID').equals(invoiceIdB).toArray();
@@ -511,6 +492,7 @@ describe('PURCHASE PHASE 2 — Reversal Precision & Financial Integrity', () => 
     // 7. Verify Branch A has reversals
     const entriesA = await db.journalEntries.where('sourceId').equals(invoiceIdA).toArray();
     expect(entriesA.length).toBe(3); // Orig + Rev + New
+    expect(entriesA.every((entry: any) => entry.branchId === branchA)).toBe(true);
     expect(entriesA.find(e => e.sourceType === 'AUTO_REVERSAL')).toBeDefined();
 
     const ftsA = await db.financialTransactions.where('Reference_ID').equals(invoiceIdA).toArray();
