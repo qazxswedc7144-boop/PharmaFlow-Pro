@@ -35,8 +35,10 @@ describe("application security response headers", () => {
     vi.clearAllMocks();
   });
 
-  async function expectSecurityHeaders(baseUrl: string, path: string): Promise<Headers> {
-    const response = await fetch(`${baseUrl}${path}`);
+  async function expectSecurityHeaders(baseUrl: string, path: string, secure = false): Promise<Headers> {
+    const response = await fetch(`${baseUrl}${path}`, {
+      headers: secure ? { "x-forwarded-proto": "https" } : undefined,
+    });
     expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(response.headers.get("x-frame-options")).toBe("DENY");
@@ -70,7 +72,7 @@ describe("application security response headers", () => {
 
   it("enables HSTS in production without includeSubDomains", async () => {
     const baseUrl = await startServer("production");
-    const headers = await expectSecurityHeaders(baseUrl, "/live");
+    const headers = await expectSecurityHeaders(baseUrl, "/live", true);
     const hsts = headers.get("strict-transport-security");
     expect(hsts).toContain("max-age=31536000");
     expect(hsts).not.toContain("includeSubDomains");
