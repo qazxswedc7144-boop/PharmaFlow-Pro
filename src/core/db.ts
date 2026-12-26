@@ -301,8 +301,8 @@ function installTenantTablePrototypeGuards(TableProto: any) {
   };
 
   const translateTenantMutationReadError = (error: any, table: any, operation: string) => {
-    const directReadDenial = `FAIL_CLOSED: Unauthorized direct read on '${table?.name}'.`;
-    if (error === directReadDenial || error?.message === directReadDenial) {
+    const errorMessage = String(error?.message ?? error ?? '');
+    if (errorMessage.includes('FAIL_CLOSED: Unauthorized direct read')) {
       return new Error(`FAIL_CLOSED: ${operation} on '${table.name}'.`);
     }
     return error;
@@ -376,6 +376,8 @@ function installTenantTablePrototypeGuards(TableProto: any) {
           assertTenantUnchanged(this, session.tenantId, 'Update');
           return updated;
         });
+      }).catch((error: any) => {
+        throw translateTenantMutationReadError(error, this, 'Unauthorized data modification attempt');
       });
     };
   }
@@ -393,6 +395,8 @@ function installTenantTablePrototypeGuards(TableProto: any) {
           assertTenantUnchanged(this, session.tenantId, 'Delete');
           return result;
         });
+      }).catch((error: any) => {
+        throw translateTenantMutationReadError(error, this, 'Unauthorized data deletion attempt');
       });
     };
   }
@@ -506,6 +510,8 @@ function installTenantTablePrototypeGuards(TableProto: any) {
           result.push(await originalPut.call(this, value, Array.isArray(keys) ? keys[index] : undefined));
         }
         return options?.allKeys === true ? result : result[result.length - 1];
+      }).catch((error: any) => {
+        throw translateTenantMutationReadError(error, this, 'Unauthorized bulk upsert target');
       });
     };
   }
@@ -531,6 +537,8 @@ function installTenantTablePrototypeGuards(TableProto: any) {
             await originalDelete.call(this, key);
           }
         }
+      }).catch((error: any) => {
+        throw translateTenantMutationReadError(error, this, 'Unauthorized bulk delete target');
       });
     };
   }
