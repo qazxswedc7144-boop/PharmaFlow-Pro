@@ -2946,10 +2946,10 @@ function wrapTable(realTable: any, tableName: string): any {
       // Dexie methods underneath the instance Table guards to avoid nested
       // interception (for example, an update's ownership check becoming a read denial).
       const rawGet = unwrapTenantTableGuardMethod(tObj.get).bind(tObj);
-      const rawPut = unwrapTenantTableGuardMethod(tObj.put).bind(tObj);
-      const rawAdd = unwrapTenantTableGuardMethod(tObj.add).bind(tObj);
-      const rawDelete = unwrapTenantTableGuardMethod(tObj.delete).bind(tObj);
-      const rawToCollection = () => unwrapTenantTableGuardMethod(tObj.toCollection).call(tObj);
+      const rawPut = tObj.put.bind(tObj);
+      const rawAdd = tObj.add.bind(tObj);
+      const rawDelete = tObj.delete.bind(tObj);
+      const rawToCollection = () => tObj.toCollection();
 
       if (tenantScoped && tProp === 'get') {
         return async (key: any) => {
