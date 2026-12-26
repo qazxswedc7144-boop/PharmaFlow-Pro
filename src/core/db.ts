@@ -369,9 +369,9 @@ function installTenantTablePrototypeGuards(TableProto: any) {
         return originalUpdate.call(this, key, changes).then((updated: number) => {
           assertTenantUnchanged(this, session.tenantId, 'Update');
           return updated;
-        }).catch((error: any) => {
+        });
+      }).catch((error: any) => {
         throw translateTenantMutationReadError(error, this, 'Unauthorized data modification attempt');
-      });
       });
     };
   }
@@ -388,9 +388,9 @@ function installTenantTablePrototypeGuards(TableProto: any) {
         return originalDelete.call(this, key).then((result: any) => {
           assertTenantUnchanged(this, session.tenantId, 'Delete');
           return result;
-        }).catch((error: any) => {
+        });
+      }).catch((error: any) => {
         throw translateTenantMutationReadError(error, this, 'Unauthorized data deletion attempt');
-      });
       });
     };
   }
