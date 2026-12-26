@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { db } from '../../src/core/db';
 import { UnifiedBusinessWorkflowOrchestrator } from '../../src/services/orchestration/UnifiedBusinessWorkflowOrchestrator';
@@ -7,6 +7,123 @@ import { WorkerClient } from '@/features/workers/worker.client';
 import { FIFOEngine } from '@/features/inventory/services/fifoEngine';
 import { IdempotencyRegistry } from '../../src/core/integrity/idempotencyRegistry';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+import { useAuthStore } from '@/store/authStore';
+const originalFetch = globalThis.fetch.bind(globalThis);
+
+function installAccountingPeriodsFetchFixture() {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const requestUrl = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+    const pathname = requestUrl.startsWith('http')
+      ? new URL(requestUrl).pathname
+      : requestUrl.split('?')[0];
+
+    if (pathname === '/api/accounting/periods') {
+      const session = TokenProvider.getCurrentSession();
+      const headers = new Headers(init?.headers);
+      const tenantHeaderValues = (headers.get('X-Tenant-ID') || '')
+        .split(',').map(value => value.trim()).filter(Boolean);
+      const trustedTenantId = session.tenantId || '';
+      if (
+        !session.isAuthenticated ||
+        !session.token ||
+        !trustedTenantId ||
+        tenantHeaderValues.some(value => value !== trustedTenantId)
+      ) {
+        return new Response(JSON.stringify({ success: false, error: 'TENANT_CONTEXT_MISMATCH' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      const periodId = `p0-open-period-${trustedTenantId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      return new Response(JSON.stringify({
+        success: true,
+        periods: [{
+          id: periodId,
+          clientId: periodId,
+          startDate: '2000-01-01T00:00:00.000Z',
+          endDate: '2100-12-31T23:59:59.999Z',
+          isLocked: false,
+          lockedBy: null,
+          lockedAt: null
+        }]
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (pathname === '/api/invoices/sales-policy') {
+      const session = TokenProvider.getCurrentSession();
+      if (!session.isAuthenticated || !session.token || !session.tenantId) {
+        return new Response(JSON.stringify({ success: false, error: 'TENANT_REQUIRED' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        policy: {
+          tenantId: session.tenantId,
+          maxDiscountPercent: '100',
+          taxRatePercent: '0',
+          taxMode: 'NONE',
+          updatedAt: '2026-11-23T00:00:00.000Z'
+        }
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (pathname === '/api/auth/branch-context') {
+      const session = TokenProvider.getCurrentSession();
+      const headers = new Headers(init?.headers);
+      const tenantHeaderValues = (headers.get('X-Tenant-ID') || '')
+        .split(',').map(value => value.trim()).filter(Boolean);
+      const branchHeaderValues = (headers.get('X-Branch-ID') || '')
+        .split(',').map(value => value.trim()).filter(Boolean);
+      const trustedTenantId = session.tenantId || '';
+      const trustedBranchId = session.branchId || '';
+      if (
+        !session.isAuthenticated ||
+        !session.token ||
+        !trustedTenantId ||
+        !trustedBranchId ||
+        tenantHeaderValues.some(value => value !== trustedTenantId) ||
+        branchHeaderValues.some(value => value !== trustedBranchId)
+      ) {
+        return new Response(JSON.stringify({ success: false, error: 'BRANCH_MEMBERSHIP_REQUIRED' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        data: {
+          id: trustedBranchId,
+          code: trustedBranchId,
+          name: 'P0 Test Branch',
+          tenantId: trustedTenantId,
+          isActive: true
+        },
+        contextCorrected: false
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (pathname.startsWith('/api/')) {
+      throw new Error(`Unexpected API request in P0 FIFO test fixture: ${pathname}`);
+    }
+    return originalFetch(input, init);
+  });
+}
+
 
 describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safety Suite', () => {
   const tenantId = 'TENANT-HOTFIX-P0-01';
@@ -20,6 +137,26 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
     vi.clearAllMocks();
     (globalThis as any).__FAIL_AT_STAGE__ = undefined;
     IdempotencyRegistry.clearInMemory();
+
+    // Authenticated session
+    const userSession = {
+      id: 'usr-p0-auditor',
+      user_id: 'usr-p0-auditor',
+      User_Name: 'P0 Security Auditor',
+      User_Email: 'auditor@pharmaflow.test',
+      Role: 'SuperAdmin',
+      User_Role: 'SuperAdmin',
+      tenantId,
+      tenant_id: tenantId,
+      branchId,
+      branch_id: branchId,
+      permissions: ['ALL', 'sales.create', 'sales.edit', 'purchases.create', 'purchases.edit']
+    };
+
+    TokenProvider.setSession(userSession as any, 'mock-jwt-p0-audit', 'mock-refresh-p0-audit');
+    useAuthStore.getState().setServerPermissions(userSession.permissions);
+    useAuthStore.getState().setActiveBranches([branchId]);
+    installAccountingPeriodsFetchFixture();
 
     // Reset database tables
     await db.invoices.clear();
@@ -40,23 +177,6 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
     await db.idempotencyRecords.clear();
     await db.idempotencyKeys.clear();
     await db.auditLogs.clear();
-
-    // Authenticated session
-    const userSession = {
-      id: 'usr-p0-auditor',
-      user_id: 'usr-p0-auditor',
-      User_Name: 'P0 Security Auditor',
-      User_Email: 'auditor@pharmaflow.test',
-      Role: 'SuperAdmin',
-      User_Role: 'SuperAdmin',
-      tenantId,
-      tenant_id: tenantId,
-      branchId,
-      branch_id: branchId,
-      permissions: ['ALL', 'sales.create', 'sales.edit', 'purchases.create', 'purchases.edit']
-    };
-
-    TokenProvider.setSession(userSession as any, 'mock-jwt-p0-audit', 'mock-refresh-p0-audit');
 
     // Seed test master records
     await db.customers.add({
@@ -87,6 +207,7 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
       stock: 100,
       costPrice: 20,
       sellingPrice: 30,
+      price: 30,
       isActive: true,
       tenantId,
       branchId
@@ -123,7 +244,7 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
 
       await expect(
         UnifiedBusinessWorkflowOrchestrator.processSale(invalidPayload)
-      ).rejects.toThrow(/INVOICE_VALIDATION_FAILED|Quantity must be a positive integer/i);
+      ).rejects.toThrow(/INVALID_SALE_QUANTITY|INVOICE_VALIDATION_FAILED|Quantity must be a positive integer/i);
 
       // Verify ZERO database persistence
       expect(await db.invoices.count()).toBe(0);
@@ -154,8 +275,10 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
       expect(await db.inventoryTransactions.count()).toBe(0);
     });
 
-    it('rejects sales invoice when declared total does not match item totals', async () => {
-      const mismatchPayload = {
+    it('rejects catalog price override without sales.price.override permission before persistence', async () => {
+      expect(useAuthStore.getState().hasPermission('sales.price.override')).toBe(false);
+
+      const overridePayload = {
         customerId,
         items: [
           {
@@ -165,14 +288,99 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
             price: 50
           } as any
         ],
-        total: 500 // Declared 500 but items total 100
+        total: 100
       };
 
       await expect(
-        UnifiedBusinessWorkflowOrchestrator.processSale(mismatchPayload)
-      ).rejects.toThrow(/INVOICE_VALIDATION_FAILED|Total mismatch/i);
+        UnifiedBusinessWorkflowOrchestrator.processSale(overridePayload)
+      ).rejects.toThrow(/PRICE_OVERRIDE_FORBIDDEN/i);
 
       expect(await db.invoices.count()).toBe(0);
+      expect(await db.inventoryTransactions.count()).toBe(0);
+      expect(await db.financialTransactions.count()).toBe(0);
+      expect(await db.journalEntries.count()).toBe(0);
+      expect(await db.journalLines.count()).toBe(0);
+      expect((await db.customers.get(customerId))?.balance).toBe(0);
+      expect((await db.products.get(productId))?.stock).toBe(100);
+    });
+
+    it('ignores a tampered declared total and persists catalog-derived amount in invoice and ledger', async () => {
+      // Match the canonical sales lifecycle fixture: physical stock must have
+      // a branch-scoped FIFO cost layer and ledger accounts before posting.
+      await db.branchInventory.put({
+        id: `INV-${branchId}-${productId}`,
+        branchId,
+        productId,
+        quantity: 100,
+        stockQuantity: 100,
+        tenantId
+      } as any);
+      await FIFOEngine.addPurchaseLayer(
+        productId,
+        100,
+        20,
+        'P0-TEST-INITIAL-PURCHASE',
+        tenantId,
+        undefined,
+        undefined,
+        undefined,
+        branchId
+      );
+      await db.accounts.bulkPut([
+        { id: 'ACC-101', code: '1010', name: 'الصندوق الرئيسي', type: 'Asset', tenantId, branchId, balance: 100000 },
+        { id: 'ACC-102', code: '1020', name: 'المخزون', type: 'Asset', tenantId, branchId, balance: 50000 },
+        { id: 'ACC-103', code: '1030', name: 'العملاء - ذمم مدينة', type: 'Asset', tenantId, branchId, balance: 0 },
+        { id: 'ACC-104', code: '1040', name: 'البنك', type: 'Asset', tenantId, branchId, balance: 200000 },
+        { id: 'ACC-401', code: '4010', name: 'إيرادات المبيعات', type: 'Revenue', tenantId, branchId, balance: 0 },
+        { id: 'ACC-501', code: '5010', name: 'تكلفة البضاعة المباعة', type: 'Expense', tenantId, branchId, balance: 0 }
+      ] as any);
+
+      const result = await UnifiedBusinessWorkflowOrchestrator.processSale({
+        customerId,
+        items: [
+          {
+            productId,
+            quantity: 2,
+            unitPrice: 30,
+            price: 30
+          } as any
+        ],
+        total: 500
+      });
+
+      expect(result.success).toBe(true);
+      const invoice = await db.invoices.get(result.refId);
+      expect(invoice?.totalAmount).toBe(60);
+      expect(invoice?.finalTotal).toBe(60);
+
+      const transactions = await db.financialTransactions
+        .where('Reference_ID').equals(result.refId).toArray();
+      expect(transactions).toHaveLength(1);
+      expect(transactions[0].Amount).toBe(60);
+
+      const entries = await db.journalEntries
+        .where('sourceId').equals(result.refId).toArray();
+      expect(entries).toHaveLength(1);
+      expect(entries[0].TotalAmount).toBe(60);
+
+      const lines = await db.journalLines
+        .where('entryId').equals(entries[0].id).toArray();
+      const sumByAccount = (accountId: string, side: 'debit' | 'credit') =>
+        lines
+          .filter(line => line.accountId === accountId)
+          .reduce((sum, line) => sum + Number(line[side] || 0), 0);
+      expect(sumByAccount('ACC-103', 'debit')).toBe(60);
+      expect(sumByAccount('ACC-401', 'credit')).toBe(60);
+      expect(sumByAccount('ACC-501', 'debit')).toBe(40);
+      expect(sumByAccount('ACC-102', 'credit')).toBe(40);
+
+      const totalDebit = lines.reduce((sum, line) => sum + (line.debit || 0), 0);
+      const totalCredit = lines.reduce((sum, line) => sum + (line.credit || 0), 0);
+      expect(totalDebit).toBe(100);
+      expect(totalCredit).toBe(100);
+      expect(totalDebit).toBe(totalCredit);
+      expect((await db.customers.get(customerId))?.balance).toBe(60);
+      expect((await db.products.get(productId))?.stock).toBe(98);
     });
 
     it('rejects purchase invoice with empty or invalid items array', async () => {
@@ -471,4 +679,9 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
       expect(addedLayers[0].tenant_id).not.toBe('TEN-DEV-001');
     });
   });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useAuthStore.getState().logout();
+  });
+
 });

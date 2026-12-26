@@ -149,22 +149,23 @@ function cancellationTransaction(voucher: any, originalMovement: any) {
     isReversal: true,
     reversalOf: 'ft-original-cashflow-test'
   };
+  const originalFt = {
+    id: 'ft-original-cashflow-test',
+    Transaction_Type: 'Receipt',
+    Reference_ID: voucher.id,
+    Reference_Table: 'Vouchers',
+    Entity_Type: 'Customer',
+    Entity_Name: voucher.partnerId,
+    Amount: voucher.amount,
+    Paid_Amount: voucher.amount,
+    Direction: 'Credit',
+    tenantId,
+    branchId
+  };
   const ftTable = {
     where: vi.fn(() => ({
       equals: vi.fn(() => ({
-        toArray: vi.fn(async () => [{
-          id: 'ft-original-cashflow-test',
-          Transaction_Type: 'Receipt',
-          Reference_ID: voucher.id,
-          Reference_Table: 'Vouchers',
-          Entity_Type: 'Customer',
-          Entity_Name: voucher.partnerId,
-          Amount: voucher.amount,
-          Paid_Amount: voucher.amount,
-          Direction: 'Credit',
-          tenantId,
-          branchId
-        }])
+        toArray: vi.fn(async () => [originalFt])
       }))
     })),
     get: vi.fn(async (id: string) => id === updatedOriginalFt.id ? updatedOriginalFt : id === reversalFt.id ? reversalFt : undefined)
@@ -194,7 +195,24 @@ function cancellationTransaction(voucher: any, originalMovement: any) {
     syncQueue,
     outbox
   };
-  return { movements, tx: { table: vi.fn((name: string) => tables[name]) } };
+  const idbtrans = {
+    objectStore: vi.fn((storeName: string) => {
+      if (storeName !== 'financialTransactions') throw new Error(`Unexpected object store: ${storeName}`);
+      return {
+        index: vi.fn((indexName: string) => {
+          if (indexName !== 'Reference_ID') throw new Error(`Unexpected financial transaction index: ${indexName}`);
+          return {
+            getAll: vi.fn((referenceId: string) => {
+              const request: any = { result: referenceId === voucher.id ? [originalFt] : [] };
+              queueMicrotask(() => request.onsuccess?.());
+              return request;
+            })
+          };
+        })
+      };
+    })
+  };
+  return { movements, tx: { idbtrans, table: vi.fn((name: string) => tables[name]) } };
 }
 
 describe('Voucher cash-flow projection', () => {
@@ -267,6 +285,7 @@ describe('Voucher cash-flow projection', () => {
       paymentMethod: 'CASH',
       userId: actorId,
       cashboxId,
+      cashFlowMovementId: 'CF-VOUCHER-voucher-cancel-cashflow-test',
       tenantId,
       branchId
     };

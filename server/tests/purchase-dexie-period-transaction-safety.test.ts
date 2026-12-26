@@ -16,6 +16,7 @@ describe('P0 Repair — Dexie TransactionInactiveError & Pre-Transaction Period 
   const supplierId = 'SUP-P0-DEXIE-01';
   const productId = 'PROD-P0-DEXIE-01';
   const warehouseId = 'WH-MAIN';
+  const PURCHASE_TEST_PERMISSIONS = ['purchases.create', 'purchases.edit', 'accounting.voucher.create', 'vouchers.create'];
 
   let baseFetch: typeof globalThis.fetch;
 
@@ -37,19 +38,12 @@ describe('P0 Repair — Dexie TransactionInactiveError & Pre-Transaction Period 
       tenant_id: tenantId,
       branchId,
       branch_id: branchId,
-      permissions: ['ALL', 'purchases.create', 'purchases.edit', 'accounting.voucher.create', 'vouchers.create']
+      permissions: PURCHASE_TEST_PERMISSIONS
     };
 
     TokenProvider.setSession(userObj as any, 'mock-jwt-p0-dexie', 'mock-refresh-p0-dexie');
-    useAuthStore.setState({
-      user: userObj as any,
-      token: 'mock-jwt-p0-dexie',
-      tenantId,
-      branchId,
-      roles: ['SuperAdmin'],
-      permissions: ['ALL', 'purchases.create', 'purchases.edit', 'accounting.voucher.create', 'vouchers.create'],
-      isAuthenticated: true
-    });
+    useAuthStore.getState().setServerPermissions(PURCHASE_TEST_PERMISSIONS, true);
+    useAuthStore.getState().setActiveBranches([branchId], true);
 
     if (!db.isOpen()) await db.open();
 
@@ -120,6 +114,7 @@ describe('P0 Repair — Dexie TransactionInactiveError & Pre-Transaction Period 
     (globalThis as any).__FAIL_AT_STAGE__ = undefined;
     globalThis.fetch = baseFetch;
     AccountingPeriodSyncService.invalidate();
+    useAuthStore.getState().logout();
   });
 
   it('1. Never executes fetch inside an active Dexie transaction during credit & cash purchases', async () => {
@@ -210,7 +205,7 @@ describe('P0 Repair — Dexie TransactionInactiveError & Pre-Transaction Period 
     const pay2 = await UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({
       partnerId: supplierId,
       amount: 350,
-      paymentMethod: 'BANK',
+      paymentMethod: 'TRANSFER',
       allocations: { [purchaseRes.refId]: 350 },
       transactionUuid: 'TX-P0-PARTIAL-PAY-02',
       notes: 'دفعة ثانية'
