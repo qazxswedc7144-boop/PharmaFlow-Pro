@@ -300,6 +300,14 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     }
   };
 
+  const translateTenantMutationReadError = (error: any, table: any, operation: string) => {
+    const directReadDenial = `FAIL_CLOSED: Unauthorized direct read on '${table?.name}'.`;
+    if (error instanceof Error && error.message === directReadDenial) {
+      return new Error(`FAIL_CLOSED: ${operation} on '${table.name}'.`);
+    }
+    return error;
+  };
+
   if (originalPut) {
     TableProto.put = function(this: any, item: any, key?: any) {
       try {
@@ -361,7 +369,9 @@ function installTenantTablePrototypeGuards(TableProto: any) {
         return originalUpdate.call(this, key, changes).then((updated: number) => {
           assertTenantUnchanged(this, session.tenantId, 'Update');
           return updated;
-        });
+        }).catch((error: any) => {
+        throw translateTenantMutationReadError(error, this, 'Unauthorized data modification attempt');
+      });
       });
     };
   }
@@ -378,7 +388,9 @@ function installTenantTablePrototypeGuards(TableProto: any) {
         return originalDelete.call(this, key).then((result: any) => {
           assertTenantUnchanged(this, session.tenantId, 'Delete');
           return result;
-        });
+        }).catch((error: any) => {
+        throw translateTenantMutationReadError(error, this, 'Unauthorized data deletion attempt');
+      });
       });
     };
   }
@@ -482,7 +494,9 @@ function installTenantTablePrototypeGuards(TableProto: any) {
             throw new Error(`FAIL_CLOSED: Cross-tenant bulk upsert rejected on '${this.name}'.`);
           }
           const key = Array.isArray(keys) ? keys[index] : extractPrimaryKey(this, item);
-          const existing = key === undefined || key === null ? undefined : await originalGet.call(this, key);
+          const existing = key === undefined || key === null ? undefined : await originalGet.call(this, key).catch((error: any) => {
+            throw translateTenantMutationReadError(error, this, 'Unauthorized bulk upsert target');
+          });
           if (existing && (!existing.tenantId || existing.tenantId !== session.tenantId)) {
             throw new Error(`FAIL_CLOSED: Unauthorized bulk upsert target on '${this.name}'.`);
           }
@@ -504,14 +518,18 @@ function installTenantTablePrototypeGuards(TableProto: any) {
         const session = requireTenantForTable(this, 'Bulk delete');
         for (const key of keys) {
           assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
-          const record = await originalGet.call(this, key);
+          const record = await originalGet.call(this, key).catch((error: any) => {
+            throw translateTenantMutationReadError(error, this, 'Unauthorized bulk delete target');
+          });
           if (record && (!record.tenantId || record.tenantId !== session.tenantId)) {
             throw new Error(`FAIL_CLOSED: Unauthorized bulk delete target on '${this.name}'.`);
           }
         }
         for (const key of keys) {
           assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
-          const record = await originalGet.call(this, key);
+          const record = await originalGet.call(this, key).catch((error: any) => {
+            throw translateTenantMutationReadError(error, this, 'Unauthorized bulk delete target');
+          });
           if (record) {
             assertTenantUnchanged(this, session.tenantId, 'Bulk delete');
             await originalDelete.call(this, key);
