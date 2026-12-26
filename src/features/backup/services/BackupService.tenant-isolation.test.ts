@@ -9,6 +9,31 @@ vi.mock('@/services/auth/tokenProvider', () => ({
   TokenProvider: { getCurrentSession: vi.fn() }
 }));
 
+vi.mock('@/shared/network/transport/unifiedTransport', () => ({
+  unifiedTransport: {
+    post: vi.fn(async (path: string, body: any) => {
+      if (path.endsWith('/encrypt-backup')) {
+        return {
+          status: 'success',
+          data: {
+            salt: 'tenant-backup-test-salt',
+            iv: 'tenant-backup-test-iv',
+            encrypted_data: Buffer.from(body.text, 'utf8').toString('base64'),
+            version: 'test'
+          }
+        };
+      }
+      if (path.endsWith('/decrypt-backup')) {
+        return {
+          status: 'success',
+          data: { decryptedText: Buffer.from(body.encrypted_data, 'base64').toString('utf8') }
+        };
+      }
+      return { status: 'error', message: 'Unexpected backup transport request.' };
+    })
+  }
+}));
+
 const setTenant = (tenantId: string | null) => {
   vi.mocked(TokenProvider.getCurrentSession).mockReturnValue(tenantId ? ({
     isAuthenticated: true,

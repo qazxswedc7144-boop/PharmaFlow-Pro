@@ -275,6 +275,9 @@ export class BackupService {
         for (const tableName of tenantTables) {
           assertBackupTenantScope(tenantScope);
           const rows = sanitizedTables[tableName];
+          if (!Array.isArray(rows)) {
+            throw new Error(`FAIL_CLOSED: Restore table '${tableName}' is not a valid row array.`);
+          }
           const table = db.table(tableName);
           await deleteTenantBackupRows(table, tenantScope);
           if (rows.length) await table.bulkPut(rows);
