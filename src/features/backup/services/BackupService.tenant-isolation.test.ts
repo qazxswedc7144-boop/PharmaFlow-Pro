@@ -16,8 +16,8 @@ vi.mock('@/shared/network/transport/unifiedTransport', () => ({
         return {
           status: 'success',
           data: {
-            salt: 'a1b2c3d4',
-            iv: '0102030405060708',
+            salt: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+            iv: '0102030405060708090a0b0c',
             encrypted_data: Buffer.from(body.text, 'utf8').toString('hex'),
             version: 'test'
           }
