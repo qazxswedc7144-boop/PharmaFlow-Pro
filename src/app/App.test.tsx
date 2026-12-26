@@ -245,6 +245,30 @@ describe('ModuleBackButton restore contract', () => {
   });
 
 
+  it('keeps the purchase invoice header to one supplier number field and one notes field', () => {
+    const rowStart = purchasesInvoiceSource.indexOf('grid-cols-[0.85fr_2.65fr]');
+    const rowEnd = purchasesInvoiceSource.indexOf('/* حقل مخفي لرفع الملفات */', rowStart);
+    const headerRow = purchasesInvoiceSource.slice(rowStart, rowEnd);
+    const numberPlaceholderIndex = headerRow.indexOf('placeholder="ادخل رقم الفاتورة"');
+    const numberInputStart = headerRow.lastIndexOf('<input', numberPlaceholderIndex);
+    const numberInputEnd = headerRow.indexOf('/>', numberPlaceholderIndex);
+    const numberInput = headerRow.slice(numberInputStart, numberInputEnd + 2);
+
+    expect(rowStart).toBeGreaterThanOrEqual(0);
+    expect(headerRow).not.toContain('grid-cols-[0.85fr_1.15fr_1.5fr]');
+    expect(headerRow.match(/type="text"/g)).toHaveLength(1);
+    expect(headerRow.match(/<textarea/g)).toHaveLength(1);
+    expect(numberInput).toContain('ref={invNumInputRef}');
+    expect(numberInput).toContain('inputMode="numeric"');
+    expect(numberInput).toContain('value={header.supplierInvoiceNumber}');
+    expect(numberInput).toContain('onChange={(e) => setHeader({ ...header, supplierInvoiceNumber: e.target.value })}');
+    expect(numberInput).toContain('placeholder="ادخل رقم الفاتورة"');
+    expect(numberInput).not.toContain('readOnly');
+    expect(headerRow).toContain('placeholder="ملاحظة"');
+    expect(headerRow).toContain('pl-10');
+    expect(headerRow).not.toContain('اتركه فارغاً للتوليد');
+  });
+
   it('routes dashboard cards to scoped archives and suppresses the duplicate app header', () => {
     expect(appSource).toContain("case 'sales-archive': return <InvoicesArchiveModule");
     expect(appSource).toContain('lockedScope="SALE"');
