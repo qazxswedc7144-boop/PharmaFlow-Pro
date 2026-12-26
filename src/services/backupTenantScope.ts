@@ -35,7 +35,9 @@ export function isTenantScopedBackupTable(tableName: string, rows?: any[]): bool
 }
 
 export function filterBackupRowsForTenant(tableName: string, rows: any[], scope: BackupTenantScope): any[] {
-  if (!isTenantScopedBackupTable(tableName, rows)) return rows;
+  // A store without an enforceable tenant classification is not safe to export
+  // through a tenant-scoped backup. Preserve only rows with a verified owner.
+  if (!isTenantScopedBackupTable(tableName, rows)) return [];
   return rows.filter(row => row && row.tenantId === scope.tenantId &&
     (!['syncQueue', 'sync_queue', 'outbox'].includes(tableName) || row.userId === scope.userId));
 }
