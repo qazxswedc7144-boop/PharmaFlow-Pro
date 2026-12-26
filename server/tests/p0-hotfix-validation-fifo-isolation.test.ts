@@ -7,6 +7,7 @@ import { WorkerClient } from '@/features/workers/worker.client';
 import { FIFOEngine } from '@/features/inventory/services/fifoEngine';
 import { IdempotencyRegistry } from '../../src/core/integrity/idempotencyRegistry';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+import { useAuthStore } from '@/store/authStore';
 const originalFetch = globalThis.fetch.bind(globalThis);
 
 function installAccountingPeriodsFetchFixture() {
@@ -92,6 +93,8 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
     };
 
     TokenProvider.setSession(userSession as any, 'mock-jwt-p0-audit', 'mock-refresh-p0-audit');
+    useAuthStore.getState().setServerPermissions(userSession.permissions);
+    useAuthStore.getState().setActiveBranches([branchId]);
     installAccountingPeriodsFetchFixture();
 
     // Reset database tables
