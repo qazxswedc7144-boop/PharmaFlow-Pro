@@ -15,7 +15,7 @@ const setTenant = (tenantId: string | null) => {
     token: `backup-test-token-${tenantId}`,
     tenantId,
     branchId: `branch-${tenantId}`,
-    user: { id: `user-${tenantId}`, tenantId, branchId: `branch-${tenantId}` }
+    user: { id: `user-${tenantId}`, tenantId, branchId: `branch-${tenantId}`, role: 'Admin', Role: 'Admin' }
   } as any) : ({ isAuthenticated: false, token: null, tenantId: null, user: null } as any));
 };
 const row = (id: string, tenantId: string, name = id) => ({ id, tenantId, name, StockQuantity: 10 });

@@ -73,6 +73,22 @@ export function validateBackupTenantManifest(snapshot: any, scope: BackupTenantS
 }
 
 export async function deleteTenantBackupRows(table: any, scope: BackupTenantScope): Promise<number> {
+  const tenantIndexes = table.schema?.indexes || [];
+  const hasTenantIndex = tenantIndexes.some((index: any) =>
+    index?.keyPath === 'tenantId' ||
+    (Array.isArray(index?.keyPath) && index.keyPath.includes('tenantId'))
+  );
+  if (hasTenantIndex) {
+    let collection = table.where('tenantId').equals(scope.tenantId);
+    if (['syncQueue', 'sync_queue', 'outbox'].includes(table.name)) {
+      collection = collection.filter((row: any) => row?.userId === scope.userId);
+    }
+    // Collection.delete() keeps the tenant predicate attached to the deletion
+    // and Dexie's deleting hook aborts the encompassing transaction on failure.
+    return await collection.delete();
+  }
+
+  // Legacy tenant-scoped stores without a tenantId index use a guarded key fallback.
   const rows = await table.toArray();
   const keys = rows.filter((row: any) => row?.tenantId === scope.tenantId &&
     (!['syncQueue', 'sync_queue', 'outbox'].includes(table.name) || row?.userId === scope.userId))
