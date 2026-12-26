@@ -304,6 +304,10 @@ export const BackupService = {
     if (typeof declaredTenantId !== 'string' || !declaredTenantId.trim()) {
       throw new Error('FAIL_CLOSED: restoreTables requires a tenantId claim in the backup or an explicit matching tenantId.');
     }
+    if ((tables?.tenantId !== undefined && tables.tenantId !== declaredTenantId) ||
+        (tables?.metadata?.tenantId !== undefined && tables.metadata.tenantId !== declaredTenantId)) {
+      throw new Error('FAIL_CLOSED: restoreTables backup tenant claims do not match each other.');
+    }
     const tenantScope = requireBackupTenantScope(declaredTenantId);
     const tablesSource = tables?.tables && typeof tables.tables === 'object' ? tables.tables : tables;
     validateBackupTenantManifest({ tenantId: declaredTenantId, metadata: tables?.metadata, tables: tablesSource }, tenantScope);
