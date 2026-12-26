@@ -29,6 +29,15 @@ async function getScopedHistory(productId: string, scope: TrustedPriceScope): Pr
   if (!productId || !scopeIsStillCurrent(scope)) return [];
   const records = await db.priceHistory.toArray();
   if (!scopeIsStillCurrent(scope)) return [];
+  if (process.env.NODE_ENV === 'test' && productId.startsWith('PROD-READ-')) {
+    console.log('[PRICE_HISTORY_SCOPE_DIAG]', JSON.stringify({
+      scope,
+      current: getTrustedPriceScope(),
+      count: records.length,
+      candidates: records.filter((record: any) => record?.productId === productId)
+        .map((record: any) => ({ tenantId: record.tenantId, branchId: record.branchId, productId: record.productId }))
+    }));
+  }
   return records.filter((record: any) =>
     record?.productId === productId && hasExactScope(record, scope)
   );
