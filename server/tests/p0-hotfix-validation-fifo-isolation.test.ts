@@ -365,10 +365,19 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
 
       const lines = await db.journalLines
         .where('entryId').equals(entries[0].id).toArray();
+      const sumByAccount = (accountId: string, side: 'debit' | 'credit') =>
+        lines
+          .filter(line => line.accountId === accountId)
+          .reduce((sum, line) => sum + Number(line[side] || 0), 0);
+      expect(sumByAccount('ACC-103', 'debit')).toBe(60);
+      expect(sumByAccount('ACC-401', 'credit')).toBe(60);
+      expect(sumByAccount('ACC-501', 'debit')).toBe(40);
+      expect(sumByAccount('ACC-102', 'credit')).toBe(40);
+
       const totalDebit = lines.reduce((sum, line) => sum + (line.debit || 0), 0);
       const totalCredit = lines.reduce((sum, line) => sum + (line.credit || 0), 0);
-      expect(totalDebit).toBe(60);
-      expect(totalCredit).toBe(60);
+      expect(totalDebit).toBe(100);
+      expect(totalCredit).toBe(100);
       expect(totalDebit).toBe(totalCredit);
       expect((await db.customers.get(customerId))?.balance).toBe(60);
       expect((await db.products.get(productId))?.stock).toBe(98);
