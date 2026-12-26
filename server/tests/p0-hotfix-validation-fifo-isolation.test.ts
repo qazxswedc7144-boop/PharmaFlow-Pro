@@ -7,7 +7,61 @@ import { WorkerClient } from '@/features/workers/worker.client';
 import { FIFOEngine } from '@/features/inventory/services/fifoEngine';
 import { IdempotencyRegistry } from '../../src/core/integrity/idempotencyRegistry';
 import { TokenProvider } from '@/services/auth/tokenProvider';
-import './phase-c-setup';
+const originalFetch = globalThis.fetch.bind(globalThis);
+
+function installAccountingPeriodsFetchFixture() {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const requestUrl = typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+    const pathname = requestUrl.startsWith('http')
+      ? new URL(requestUrl).pathname
+      : requestUrl.split('?')[0];
+
+    if (pathname === '/api/accounting/periods') {
+      const session = TokenProvider.getCurrentSession();
+      const headers = new Headers(init?.headers);
+      const tenantHeaderValues = (headers.get('X-Tenant-ID') || '')
+        .split(',').map(value => value.trim()).filter(Boolean);
+      const trustedTenantId = session.tenantId || '';
+      if (
+        !session.isAuthenticated ||
+        !session.token ||
+        !trustedTenantId ||
+        tenantHeaderValues.some(value => value !== trustedTenantId)
+      ) {
+        return new Response(JSON.stringify({ success: false, error: 'TENANT_CONTEXT_MISMATCH' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      const periodId = `p0-open-period-${trustedTenantId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+      return new Response(JSON.stringify({
+        success: true,
+        periods: [{
+          id: periodId,
+          clientId: periodId,
+          startDate: '2000-01-01T00:00:00.000Z',
+          endDate: '2100-12-31T23:59:59.999Z',
+          isLocked: false,
+          lockedBy: null,
+          lockedAt: null
+        }]
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (pathname.startsWith('/api/')) {
+      throw new Error(`Unexpected API request in P0 FIFO test fixture: ${pathname}`);
+    }
+    return originalFetch(input, init);
+  });
+}
+
 
 describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safety Suite', () => {
   const tenantId = 'TENANT-HOTFIX-P0-01';
@@ -38,6 +92,7 @@ describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safet
     };
 
     TokenProvider.setSession(userSession as any, 'mock-jwt-p0-audit', 'mock-refresh-p0-audit');
+    installAccountingPeriodsFetchFixture();
 
     // Reset database tables
     await db.invoices.clear();
