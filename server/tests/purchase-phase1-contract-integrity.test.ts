@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { db } from '@/core/db';
 import { UnifiedBusinessWorkflowOrchestrator } from '@/services/orchestration/UnifiedBusinessWorkflowOrchestrator';
@@ -15,6 +15,7 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
   const supplier2Id = 'SUP-PHASE1-02';
   const productId = 'PROD-PHASE1-01';
   const warehouseId = 'WH-MAIN';
+  const PURCHASE_TEST_PERMISSIONS = ['purchases.create', 'purchases.edit'];
 
   const setupUserSession = (tId: string = tenant1, bId: string = branchId) => {
     const userObj = {
@@ -23,15 +24,16 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
       Role: 'SuperAdmin',
       tenantId: tId,
       branchId: bId,
-      permissions: ['ALL']
+      permissions: PURCHASE_TEST_PERMISSIONS
     };
-    TokenProvider.setSession(userObj as any, 'mock-jwt', 'mock-refresh');
-    useAuthStore.setState({
-      user: userObj as any,
-      tenantId: tId,
-      branchId: bId,
-      isAuthenticated: true
-    });
+    TokenProvider.setSession(
+      userObj as any,
+      'mock-jwt',
+      'mock-refresh',
+      { tenantId: tId, branchId: bId, roles: ['SuperAdmin'] }
+    );
+    useAuthStore.getState().setServerPermissions(PURCHASE_TEST_PERMISSIONS, true);
+    useAuthStore.getState().setActiveBranches([bId], true);
   };
 
   beforeEach(async () => {
@@ -416,5 +418,9 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
         options: { isCash: false }
       })
     ).rejects.toThrow(/IDEMPOTENCY_PAYLOAD_MISMATCH/);
+  });
+
+  afterEach(() => {
+    useAuthStore.getState().logout();
   });
 });

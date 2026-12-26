@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import 'fake-indexeddb/auto';
 import { db } from '@/core/db';
 import { useAccountingStore } from '@/store/accountingStore';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+import { useAuthStore } from '@/store/authStore';
 import { IdempotencyRegistry } from '@/core/integrity/idempotencyRegistry';
 
 describe('PURCHASE PHASE 1 — Financial Total Enforcement', () => {
@@ -10,6 +11,7 @@ describe('PURCHASE PHASE 1 — Financial Total Enforcement', () => {
   const branchId = 'BRH-01';
   const supplierId = 'SUP-01';
   const productId = 'PROD-01';
+  const PURCHASE_TEST_PERMISSIONS = ['purchases.create', 'purchases.edit'];
 
   const setupUserSession = (tId: string = tenant1, bId: string = branchId) => {
     const userObj = {
@@ -18,9 +20,16 @@ describe('PURCHASE PHASE 1 — Financial Total Enforcement', () => {
       Role: 'SuperAdmin',
       tenantId: tId,
       branchId: bId,
-      permissions: ['ALL']
+      permissions: PURCHASE_TEST_PERMISSIONS
     };
-    TokenProvider.setSession(userObj as any, 'mock-jwt', 'mock-refresh');
+    TokenProvider.setSession(
+      userObj as any,
+      'mock-jwt',
+      'mock-refresh',
+      { tenantId: tId, branchId: bId, roles: ['SuperAdmin'] }
+    );
+    useAuthStore.getState().setServerPermissions(PURCHASE_TEST_PERMISSIONS, true);
+    useAuthStore.getState().setActiveBranches([bId], true);
   };
 
   beforeEach(async () => {
@@ -231,5 +240,9 @@ describe('PURCHASE PHASE 1 — Financial Total Enforcement', () => {
     
     const saved = await db.invoices.get(internalId);
     expect(saved?.finalTotal).toBe(950);
+  });
+
+  afterEach(() => {
+    useAuthStore.getState().logout();
   });
 });
