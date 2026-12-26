@@ -273,6 +273,12 @@ export function buildApp(options: BuildAppOptions = {}): express.Express {
     res.status(404).json({ error: "API endpoint not found" });
   });
 
+  // Handle application-level 404s before Express finalhandler, which adds its own
+  // Content-Security-Policy header and would otherwise replace Helmet's policy.
+  app.use((_req, res) => {
+    res.status(404).json({ error: "NOT_FOUND", message: "Route not found" });
+  });
+
   app.use(
     (
       err: Error & { statusCode?: number; status?: number; code?: string },
