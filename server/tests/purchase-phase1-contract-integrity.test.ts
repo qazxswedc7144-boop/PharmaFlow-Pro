@@ -271,7 +271,8 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
         supplierId,
         items: [{ productId, quantity: 4, unitPrice: 40 }],
         total: 160,
-        // invoiceNumber intentionally omitted to test preservation
+        // Keep the external supplier number explicit; invoiceNumber remains system-owned and omitted.
+        supplierInvoiceNumber: originalInvoiceNumber,
         transactionUuid: 'TX-EDIT-UPDATE'
       },
       options: { isEdit: true, isCash: false }
