@@ -115,7 +115,7 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
         supplierId,
         items: [{ productId, quantity: 10, unitPrice: 40 }],
         total: 400,
-        invoiceNumber: manualInvNumber,
+        supplierInvoiceNumber: manualInvNumber,
         transactionUuid: txUuid
       },
       options: { isCash: false }
@@ -125,8 +125,9 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
 
     const invoice = await db.invoices.get(result.refId);
     expect(invoice).toBeDefined();
-    expect(invoice?.invoiceNumber).toBe(manualInvNumber);
-    expect(invoice?.invoice_number).toBe(manualInvNumber);
+    expect(invoice?.invoiceNumber).toBe('PUR-1');
+    expect(invoice?.invoice_number).toBe('PUR-1');
+    expect(invoice?.supplierInvoiceNumber).toBe(manualInvNumber);
   });
 
   // 2. internal id مختلف عن invoiceNumber
@@ -140,7 +141,7 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
         supplierId,
         items: [{ productId, quantity: 5, unitPrice: 40 }],
         total: 200,
-        invoiceNumber: manualInvNumber,
+        supplierInvoiceNumber: manualInvNumber,
         transactionUuid: txUuid
       },
       options: { isCash: false }
@@ -151,44 +152,50 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
     // Internal DB ID must NOT equal the user-entered invoice number
     expect(invoice?.id).not.toBe(manualInvNumber);
     expect(invoice?.id).toBe(result.refId);
-    expect(invoice?.invoiceNumber).toBe(manualInvNumber);
+    expect(invoice?.invoiceNumber).toBe('PUR-1');
+    expect(invoice?.supplierInvoiceNumber).toBe(manualInvNumber);
   });
 
-  // 3. رفض invoiceNumber المكرر داخل نفس tenant
-  it('3. Rejects duplicate invoiceNumber within same tenant', async () => {
-    const duplicateNumber = 'INV-DUP-SAME-TENANT';
-
-    // First invoice succeeds
-    await useAccountingStore.getState().addInvoice({
+  // 3. تسلسل الأرقام الداخلية الفريدة داخل المؤسسة
+  it('3. Generates unique sequential internal invoiceNumbers within the same tenant', async () => {
+    const firstResult = (await useAccountingStore.getState().addInvoice({
       type: 'PURCHASE',
       payload: {
         supplierId,
         items: [{ productId, quantity: 2, unitPrice: 40 }],
         total: 80,
-        invoiceNumber: duplicateNumber,
-        transactionUuid: 'TX-DUP-001'
+        supplierInvoiceNumber: 'SUP-INV-SEQUENCE-001',
+        transactionUuid: 'TX-SEQUENCE-001'
       },
       options: { isCash: false }
-    });
+    })) as { success: boolean; refId: string };
 
-    // Second invoice with same number in same tenant must fail
-    await expect(
-      useAccountingStore.getState().addInvoice({
-        type: 'PURCHASE',
-        payload: {
-          supplierId,
-          items: [{ productId, quantity: 3, unitPrice: 40 }],
-          total: 120,
-          invoiceNumber: duplicateNumber,
-          transactionUuid: 'TX-DUP-002'
-        },
-        options: { isCash: false }
-      })
-    ).rejects.toThrow(/DUPLICATE_INVOICE_NUMBER/);
+    const secondResult = (await useAccountingStore.getState().addInvoice({
+      type: 'PURCHASE',
+      payload: {
+        supplierId,
+        items: [{ productId, quantity: 3, unitPrice: 40 }],
+        total: 120,
+        supplierInvoiceNumber: 'SUP-INV-SEQUENCE-002',
+        transactionUuid: 'TX-SEQUENCE-002'
+      },
+      options: { isCash: false }
+    })) as { success: boolean; refId: string };
+
+    expect(firstResult.success).toBe(true);
+    expect(secondResult.success).toBe(true);
+
+    const firstInvoice = await db.invoices.get(firstResult.refId);
+    const secondInvoice = await db.invoices.get(secondResult.refId);
+    expect(firstInvoice?.invoiceNumber).toBe('PUR-1');
+    expect(secondInvoice?.invoiceNumber).toBe('PUR-2');
+    expect(firstInvoice?.invoiceNumber).not.toBe(secondInvoice?.invoiceNumber);
+    expect(firstInvoice?.supplierInvoiceNumber).toBe('SUP-INV-SEQUENCE-001');
+    expect(secondInvoice?.supplierInvoiceNumber).toBe('SUP-INV-SEQUENCE-002');
   });
 
-  // 4. السماح بنفس invoiceNumber في tenant مختلف إذا كان ذلك متوافقاً مع قواعد المشروع الحالية
-  it('4. Allows same invoiceNumber in different tenant (Tenant-scoped uniqueness)', async () => {
+  // 4. رقم المورد الخارجي مستقل، بينما التسلسل الداخلي معزول حسب المؤسسة
+  it('4. Allows the same supplierInvoiceNumber across tenants with tenant-scoped internal numbering', async () => {
     const sharedNumber = 'INV-SHARED-ACROSS-TENANTS';
 
     // Save in Tenant 1
@@ -199,14 +206,14 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
         supplierId,
         items: [{ productId, quantity: 2, unitPrice: 40 }],
         total: 80,
-        invoiceNumber: sharedNumber,
+        supplierInvoiceNumber: sharedNumber,
         transactionUuid: 'TX-SHARED-T1'
       },
       options: { isCash: false }
-    })) as { success: boolean };
+    })) as { success: boolean; refId: string };
     expect(res1.success).toBe(true);
 
-    // Save in Tenant 2 with same user-facing invoiceNumber
+    // Save in Tenant 2 with the same external supplier invoice number
     setupUserSession(tenant2, 'BRH-PHASE1-02');
     const res2 = (await useAccountingStore.getState().addInvoice({
       type: 'PURCHASE',
@@ -214,13 +221,22 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
         supplierId: supplier2Id,
         items: [{ productId: 'PROD-PHASE1-T2', quantity: 2, unitPrice: 40 }],
         total: 80,
-        invoiceNumber: sharedNumber,
+        supplierInvoiceNumber: sharedNumber,
         warehouseId: 'WH-MAIN-T2',
         transactionUuid: 'TX-SHARED-T2'
       },
       options: { isCash: false, warehouseId: 'WH-MAIN-T2' }
-    })) as { success: boolean };
+    })) as { success: boolean; refId: string };
     expect(res2.success).toBe(true);
+
+    const tenant1Invoice = await db.invoices.get(res1.refId);
+    expect(tenant1Invoice?.invoiceNumber).toBe('PUR-1');
+    expect(tenant1Invoice?.supplierInvoiceNumber).toBe(sharedNumber);
+
+    setupUserSession(tenant2, 'BRH-PHASE1-02');
+    const tenant2Invoice = await db.invoices.get(res2.refId);
+    expect(tenant2Invoice?.invoiceNumber).toBe('PUR-1');
+    expect(tenant2Invoice?.supplierInvoiceNumber).toBe(sharedNumber);
   });
 
   // 5. edit يحافظ على invoiceNumber
@@ -235,15 +251,18 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
         supplierId,
         items: [{ productId, quantity: 2, unitPrice: 40 }],
         total: 80,
-        invoiceNumber: originalInvoiceNumber,
+        supplierInvoiceNumber: originalInvoiceNumber,
         transactionUuid: 'TX-EDIT-ORIG'
       },
       options: { isCash: false }
     })) as { success: boolean; refId: string };
 
     const internalId = createRes.refId;
+    const original = await db.invoices.get(internalId);
+    expect(original?.invoiceNumber).toBe('PUR-1');
+    expect(original?.supplierInvoiceNumber).toBe(originalInvoiceNumber);
 
-    // 2. Edit without re-specifying invoiceNumber
+    // 2. Edit without re-specifying either persisted invoice number
     const editRes = (await useAccountingStore.getState().addInvoice({
       type: 'PURCHASE',
       payload: {
@@ -261,8 +280,9 @@ describe('PURCHASE PHASE 1 — Contract, Identity & Financial Integrity', () => 
 
     const updated = await db.invoices.get(internalId);
     expect(updated?.id).toBe(internalId);
-    // Must retain original invoiceNumber, not fall back to internal id!
-    expect(updated?.invoiceNumber).toBe(originalInvoiceNumber);
+    // Preserve the system-generated internal number and the external supplier number.
+    expect(updated?.invoiceNumber).toBe('PUR-1');
+    expect(updated?.supplierInvoiceNumber).toBe(originalInvoiceNumber);
   });
 
   // 6 & 7. discount + fees + tax تصل حتى workflow والقيم المحفوظة تطابق العملية
