@@ -7,6 +7,7 @@ import { WorkerClient } from '@/features/workers/worker.client';
 import { FIFOEngine } from '@/features/inventory/services/fifoEngine';
 import { IdempotencyRegistry } from '../../src/core/integrity/idempotencyRegistry';
 import { TokenProvider } from '@/services/auth/tokenProvider';
+import './phase-c-setup';
 
 describe('P0 Hotfix: Validation Enforcement, FIFO Stock Integrity & Tenant Safety Suite', () => {
   const tenantId = 'TENANT-HOTFIX-P0-01';
