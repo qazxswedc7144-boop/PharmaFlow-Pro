@@ -44,10 +44,19 @@ export const PriceHistoryRepository = {
     tenantId?: string,
     branchId?: string
   ): Promise<void> => {
+    const session = getCurrentUserSession();
+    const sessionTenantId = typeof session?.tenantId === 'string' ? session.tenantId.trim() : '';
+    const sessionBranchId = typeof session?.branchId === 'string' ? session.branchId.trim() : '';
+    if (sessionTenantId && tenantId && tenantId !== sessionTenantId) {
+      throw new Error('TENANT_CONFLICT: Authenticated session tenant takes precedence over caller-supplied tenant.');
+    }
+    if (!sessionTenantId && tenantId) {
+      throw new Error('SECURITY_VIOLATION: Trusted tenant context required for price history writes.');
+    }
     const scope = getTrustedPriceScope();
     if (!scope || !productId) return;
-    if ((tenantId && tenantId !== scope.tenantId) || (branchId && branchId !== scope.branchId)) {
-      throw new Error('PRICE_HISTORY_SCOPE_CONFLICT: Caller scope does not match the authenticated tenant and branch.');
+    if (branchId && branchId !== scope.branchId) {
+      throw new Error('BRANCH_CONFLICT: Authenticated session branch takes precedence over caller-supplied branch.');
     }
 
     await db.priceHistory.add({
