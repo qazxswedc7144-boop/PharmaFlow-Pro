@@ -162,6 +162,7 @@ describe('PR-1A core ledger tenant/branch ownership', () => {
     await testDb.open();
     await expect(testDb.inventoryTransactions.get('legacy-ownerless')).rejects.toThrow(/FAIL_CLOSED/);
     await expect(testDb.inventoryTransactions.bulkGet(['legacy-ownerless'])).rejects.toThrow(/FAIL_CLOSED/);
+    await expect(testDb.inventoryTransactions.delete('legacy-ownerless')).rejects.toThrow(/FAIL_CLOSED/);
     await expect(
       testDb.transaction('r', testDb.inventoryTransactions, tx =>
         tx.table('inventoryTransactions').get('legacy-ownerless')

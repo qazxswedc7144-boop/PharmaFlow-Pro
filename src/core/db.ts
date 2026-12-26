@@ -350,6 +350,23 @@ function installTenantTablePrototypeGuards(TableProto: any) {
     };
   }
 
+  if (originalDelete && originalGet) {
+    TableProto.delete = function(this: any, key: any) {
+      if (!isTenantScoped(this)) return originalDelete.call(this, key);
+      const session = requireTenantForTable(this, 'Delete');
+      return originalGet.call(this, key).then((record: any) => {
+        assertTenantUnchanged(this, session.tenantId, 'Delete');
+        if (record && (!record.tenantId || record.tenantId !== session.tenantId)) {
+          throw new Error(`FAIL_CLOSED: Unauthorized data deletion attempt on '${this.name}'.`);
+        }
+        return originalDelete.call(this, key).then((result: any) => {
+          assertTenantUnchanged(this, session.tenantId, 'Delete');
+          return result;
+        });
+      });
+    };
+  }
+
   if (originalBulkGet) {
     TableProto.bulkGet = function(this: any, keys: any[]) {
       if (!isTenantScoped(this)) return originalBulkGet.call(this, keys);
