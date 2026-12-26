@@ -300,18 +300,24 @@ export const BackupService = {
   },
 
   async restoreTables(tables: any, tenantId?: string) {
-    const tenantScope = requireBackupTenantScope(tenantId);
-    validateBackupTenantRows(tables, tenantScope);
-    const tableNames = Object.keys(tables || {}).filter(name =>
-      Array.isArray(tables[name]) && db.tables.some((table: any) => table.name === name) &&
-      isTenantScopedBackupTable(name, tables[name])
+    const declaredTenantId = tables?.metadata?.tenantId ?? tables?.tenantId ?? tenantId;
+    if (typeof declaredTenantId !== 'string' || !declaredTenantId.trim()) {
+      throw new Error('FAIL_CLOSED: restoreTables requires a tenantId claim in the backup or an explicit matching tenantId.');
+    }
+    const tenantScope = requireBackupTenantScope(declaredTenantId);
+    const tablesSource = tables?.tables && typeof tables.tables === 'object' ? tables.tables : tables;
+    validateBackupTenantManifest({ tenantId: declaredTenantId, metadata: tables?.metadata, tables: tablesSource }, tenantScope);
+    validateBackupTenantRows(tablesSource, tenantScope);
+    const tableNames = Object.keys(tablesSource || {}).filter(name =>
+      Array.isArray(tablesSource[name]) && db.tables.some((table: any) => table.name === name) &&
+      isTenantScopedBackupTable(name, tablesSource[name])
     );
     const tableInstances = tableNames.map(name => db.table(name));
     if (!tableInstances.length) return;
     await db.transaction('rw', tableInstances, async () => {
       for (const tableName of tableNames) {
         assertBackupTenantScope(tenantScope);
-        const rows = tables[tableName];
+        const rows = tablesSource[tableName];
         if (rows.length) await db.table(tableName).bulkPut(rows);
       }
     });
