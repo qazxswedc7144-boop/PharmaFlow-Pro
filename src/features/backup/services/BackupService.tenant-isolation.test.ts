@@ -64,15 +64,19 @@ describe('P0-01 tenant-scoped backup and restore', () => {
   beforeEach(async () => {
     setTenant('tenant-a');
     await db.products.delete('backup-a-row').catch(() => {});
+    await db.systemBackups.delete('backup-meta-a').catch(() => {});
     setTenant('tenant-b');
     await db.products.delete('backup-b-row').catch(() => {});
+    await db.systemBackups.delete('backup-meta-b').catch(() => {});
     setTenant('tenant-a');
   });
   afterAll(async () => {
     setTenant('tenant-a');
     await db.products.delete('backup-a-row').catch(() => {});
+    await db.systemBackups.delete('backup-meta-a').catch(() => {});
     setTenant('tenant-b');
     await db.products.delete('backup-b-row').catch(() => {});
+    await db.systemBackups.delete('backup-meta-b').catch(() => {});
     vi.mocked(TokenProvider.getCurrentSession).mockReset();
   });
 
