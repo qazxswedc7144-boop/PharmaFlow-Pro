@@ -64,7 +64,7 @@ describe("application security response headers", () => {
     "/_ah/health",
     "/api/auth/__security_headers_probe",
     "/api/v1/auth/__security_headers_probe",
-    "/api/auth/__security_headers_404_probe",
+    "/__security_headers_404_probe",
   ])("applies security headers to %s", async path => {
     const baseUrl = await startServer("test");
     if (path.includes("health")) {
