@@ -302,7 +302,7 @@ function installTenantTablePrototypeGuards(TableProto: any) {
 
   const translateTenantMutationReadError = (error: any, table: any, operation: string) => {
     const directReadDenial = `FAIL_CLOSED: Unauthorized direct read on '${table?.name}'.`;
-    if (error instanceof Error && error.message === directReadDenial) {
+    if (error === directReadDenial || error?.message === directReadDenial) {
       return new Error(`FAIL_CLOSED: ${operation} on '${table.name}'.`);
     }
     return error;
