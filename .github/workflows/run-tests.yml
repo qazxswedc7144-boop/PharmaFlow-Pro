@@ -44,6 +44,7 @@ jobs:
           server/tests/fifo-tenant-boundary.test.ts
           server/tests/p0-02-tenant-autolink.test.ts
           server/tests/app-health-readiness.test.ts
+          server/tests/app-security-headers.test.ts
           server/tests/p0-02-test-database-safety.unit.test.ts
           server/tests/fifo-cost-chain.test.ts
           server/tests/manual-journal-tenant-isolation.test.ts
@@ -136,6 +137,7 @@ jobs:
           src/core/workflow/workflowContext.branch.test.ts
           src/features/inventory/utils/projectedAutocompleteStock.test.ts
           src/features/purchases/utils/lastPurchasePrice.test.ts
+          src/features/inventory/services/priceIntelligenceService.isolation.test.ts
           src/features/sales/utils/lastSalePrice.test.ts
           src/features/sales/components/ItemEntryModal.placeholders.test.tsx
           src/features/inventory/utils/inventoryLedger.test.ts

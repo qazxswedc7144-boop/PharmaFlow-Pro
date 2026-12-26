@@ -66,7 +66,7 @@ function extractPrimaryKey(table: any, record: any): any {
 const SYNC_OWNED_TABLES = new Set(['syncQueue', 'sync_queue', 'outbox']);
 
 const TENANT_SCOPED_TABLES = new Set([
-  'invoices', 'products', 'customers', 'suppliers', 'journalEntries', 'diagnosticLogs',
+  'invoices', 'products', 'customers', 'suppliers', 'journalEntries', 'diagnosticLogs', 'priceHistory', 'itemUsageLog',
   'accounts', 'journalLines', 'sales', 'purchases', 'drafts', 'draft_invoices',
   'syncQueue', 'sync_queue', 'outbox',
   'branchTransfers', 'branchInventory', 'inventoryCorrectionCases',

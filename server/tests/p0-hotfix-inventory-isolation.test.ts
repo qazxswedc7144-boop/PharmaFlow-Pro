@@ -437,6 +437,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       } as any);
 
       // Seed Price History for Product A (Tenant A)
+      TokenProvider.setSession({ tenantId: tenantA, branchId: 'BR-A' } as any, 'tok', 'ref');
       await db.priceHistory.put({
         id: 'PH-A-1',
         productId: productA,
@@ -449,6 +450,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
       } as any);
 
       // Seed Price History for Product B (Tenant B)
+      TokenProvider.setSession({ tenantId: tenantB, branchId: 'BR-B' } as any, 'tok', 'ref');
       await db.priceHistory.put({
         id: 'PH-B-1',
         productId: productB,
@@ -573,7 +575,8 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
         productId: productA,
         Price: 100,
         date: '2026-01-01',
-        tenantId: tenantA
+        tenantId: tenantA,
+        branchId: 'BR-A'
       } as any);
     });
 
@@ -639,7 +642,7 @@ describe('P0 Hotfix: Inventory Tenant/Branch Isolation Tests', () => {
 
     it('K. Security Fix #5: Legitimate internal workflow (sets session) => accepted', async () => {
       // Simulate internal script setting a session
-      TokenProvider.setSession({ tenantId: tenantA } as any, 'mock-tok', 'mock-ref');
+      TokenProvider.setSession({ tenantId: tenantA, branchId: 'BR-A' } as any, 'mock-tok', 'mock-ref');
       const history = await ProductRepository.getPriceHistory(productA);
       expect(history.length).toBeGreaterThan(0);
     });
