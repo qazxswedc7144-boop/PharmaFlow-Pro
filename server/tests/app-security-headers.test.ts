@@ -42,6 +42,7 @@ describe("application security response headers", () => {
     const response = await fetch(`${baseUrl}${path}`, {
       headers: secure ? { "x-forwarded-proto": "https" } : undefined,
     });
+    if (path.includes("404_probe")) expect(response.status).toBe(404);
     expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(response.headers.get("x-frame-options")).toBe("DENY");
@@ -63,7 +64,7 @@ describe("application security response headers", () => {
     "/_ah/health",
     "/api/auth/__security_headers_probe",
     "/api/v1/auth/__security_headers_probe",
-    "/api/__security_headers_404_probe",
+    "/api/auth/__security_headers_404_probe",
   ])("applies security headers to %s", async path => {
     const baseUrl = await startServer("test");
     if (path.includes("health")) {
