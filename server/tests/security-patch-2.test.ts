@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { getTenantScopedPrisma } from "../../../../server/database/tenantPrisma.js";
-import { tenantStorage } from "../../../../server/context/tenantContext.js";
-import { ReplicationPublisher } from "../../../../server/modules/replication/replication.publisher.js";
+import { getTenantScopedPrisma } from "../database/tenantPrisma.js";
+import { tenantStorage } from "../context/tenantContext.js";
+import { ReplicationPublisher } from "../modules/replication/replication.publisher.js";
 
 describe("Security Closure Patch 2 Regression Tests", () => {
   const originalNodeEnv = process.env.NODE_ENV;
