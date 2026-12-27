@@ -20,7 +20,7 @@ export const getNextBranchSalesInvoiceNumber = (records: SalesInvoiceRecord[], t
     if (readText(record.tenantId ?? record.tenant_id) !== tenantId ||
         readText(record.branchId ?? record.branch_id) !== branchId) return highest;
     for (const field of ['invoiceNumber', 'invoice_number']) {
-      const match = readText(record[field]).match(/^SAL-(\\d+)$/i);
+      const match = readText(record[field]).match(/^SAL-(\d+)$/i);
       if (match) {
         const sequence = Number(match[1]);
         if (Number.isSafeInteger(sequence) && sequence > highest) return sequence;

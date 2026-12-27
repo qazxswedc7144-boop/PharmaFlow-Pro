@@ -211,9 +211,7 @@ export const InvoiceRepository = {
       const scope = getTrustedInvoiceScope();
       return getNextBranchSalesInvoiceNumber(records as unknown as Record<string, unknown>[], scope.tenantId, scope.branchId);
     }
-    const numberFields = type === 'SALE'
-      ? ['SaleID', 'saleId', 'invoice_number', 'invoiceNumber', 'invoiceId']
-      : ['invoiceId', 'purchase_id', 'purchaseId', 'invoice_number', 'invoiceNumber'];
+    const numberFields = ['invoiceId', 'purchase_id', 'purchaseId', 'invoice_number', 'invoiceNumber'];
 
     const highestSequence = records.reduce((highest, record: any) => {
       for (const field of numberFields) {

@@ -349,7 +349,7 @@ describe("cash report PDF export and print safety", () => {
     vi.mocked(html2canvas).mockClear();
     await ExportService.createPDFFile("تقرير حركة الصندوق", ["التاريخ"], [["2026/12/20"]], "تقرير_حركة_الصندوق");
     const root = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
-    expect(root?.innerHTML).toContain('style="background:#E6F2F1 !important;background-color:#E6F2F1 !important;color:#0F3D3E !important;font-weight:700 !important;border:1px solid #B8D4D2;border-bottom:2.5px solid #1E4D4D !important;padding:10px 8px;text-align:right;opacity:1 !important;"');
+    expect(root?.innerHTML).toContain('style="background:#E6F2F1 !important;background-color:#E6F2F1 !important;color:#0F3D3E !important;font-weight:700 !important;border:1px solid #B8D4D2;border-bottom:2.5px solid #1E4D4D !important;padding:10px 8px;text-align:center;opacity:1 !important;"');
     const styleText = root?.children?.find((child: any) => typeof child.textContent === "string")?.textContent || "";
     expect(styleText).toContain("color: #0F3D3E !important");
     expect(styleText).toContain("background-color: #E6F2F1 !important");
