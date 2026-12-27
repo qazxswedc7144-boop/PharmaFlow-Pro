@@ -490,6 +490,10 @@ describe("cash report PDF export and print safety", () => {
 describe("scoped PDF rasterization styles", () => {
   it("keeps every render selector inside the off-screen PDF root", () => {
     const styles = buildScopedPdfRenderStyles();
+    const selectors = styles.split("}").map(rule => rule.split("{")[0]?.trim()).filter(Boolean);
+    expect(selectors.every(selector =>
+      selector.split(",").every(part => part.trim().startsWith(".pf-pdf-render-root"))
+    )).toBe(true);
     expect(styles).toContain(".pf-pdf-render-root .report-table thead th {");
     expect(styles).toContain(".pf-pdf-render-root .report-table tfoot tr.summary-row td {");
     expect(styles).not.toMatch(/(^|,)\s*(?:html|body|table|thead|tr|th|td)\b/m);
