@@ -121,7 +121,7 @@ describe("report print document", () => {
       { pharmacyName: "اسم الإعدادات" }
     )).toBe("اسم من البيانات");
     expect(await resolveReportPharmacyName({}, { pharmacyName: "  اسم الإعدادات  " })).toBe("اسم الإعدادات");
-    expect(await resolveReportPharmacyName({}, null)).toBe("PharmaFlow");
+    expect(await resolveReportPharmacyName({}, null)).toBe("PharmaFlow Pro");
 
     vi.mocked(db.getSetting).mockResolvedValueOnce({ pharmacyName: "اسم من قاعدة الإعدادات" } as any);
     expect(await resolveReportPharmacyName()).toBe("اسم من قاعدة الإعدادات");
@@ -154,7 +154,7 @@ describe("report print document", () => {
     expect(html).toContain('&lt;Trusted Pharmacy&gt;');
     expect(html).toContain('2026/12/17 10:15');
     expect(html).toContain('<tfoot><tr class="summary-row">');
-    expect(html).toContain('<td>Total</td><td>10</td>');
+    expect(html).toContain('<td colspan="1">Total</td><td class="amount-column"><bdi dir="ltr">10</bdi></td>');
   });
 
 });
