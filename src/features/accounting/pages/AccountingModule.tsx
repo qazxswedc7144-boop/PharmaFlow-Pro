@@ -102,7 +102,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   );
 
   return (
-    <div className="flex min-h-full w-full flex-col space-y-4 px-2 py-2 font-cairo sm:px-4 sm:py-4" dir="rtl">
+    <div className="flex min-h-full w-full flex-col space-y-1.5 px-2 py-1.5 font-cairo sm:px-4 sm:py-3" dir="rtl">
       <header className="relative z-20 w-full shrink-0 rounded-xl border border-[#1E4D4D] bg-[#1E4D4D] px-3 py-3 text-white shadow-sm sm:px-4">
         <div className="flex w-full items-center justify-between gap-2">
           {onNavigate ? <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" /> : <span className="h-10 w-10 shrink-0" />}
@@ -143,8 +143,8 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
       </header>
 
       <section className="shrink-0 overflow-visible rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="px-3 py-3 sm:px-4">
-          <input className="h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-4 text-right text-xs font-bold text-slate-800 outline-none placeholder:text-slate-400 focus:border-[#1E4D4D] focus:ring-2 focus:ring-[#1E4D4D]/10" placeholder="ابحث بالمرجع أو الحساب أو نوع القيد أو البيان..." value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
+        <div className="px-2.5 py-1.5">
+          <input className="h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-4 text-right text-xs font-bold text-slate-800 outline-none placeholder:text-[11px] placeholder:text-slate-400 focus:border-[#1E4D4D] focus:ring-2 focus:ring-[#1E4D4D]/10" placeholder="ابحث بالمرجع الحساب البيان..." value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
         </div>
       </section>
 
@@ -202,9 +202,28 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
             </List>
           </div></div> : <div className="flex min-h-[360px] flex-col items-center justify-center space-y-3 p-8 text-center"><div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-100 bg-slate-50 text-slate-500"><FileText size={30} /></div><h3 className="text-base font-black text-[#1E4D4D]">لا توجد قيود مطابقة</h3><p className="max-w-md text-xs font-semibold text-slate-400">عدّل البحث أو الفلاتر لعرض قيود دفتر الأستاذ.</p></div>}
         </div>
-        <footer className="z-10 flex shrink-0 flex-col justify-between gap-4 border-t border-slate-200/80 bg-slate-50 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:px-6">
-          <div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1E4D4D] text-emerald-200"><TrendingUp size={18} /></div><div><p className="text-[10px] font-black text-slate-400">إجمالي المدين / الدائن للقيود المطابقة</p><p className="text-sm font-black text-[#1E4D4D]" dir="ltr">{formatAmount(view.stats.totalDebit)} / {formatAmount(view.stats.totalCredit)} {currencyLabel}</p></div></div>
-          <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-600"><span>إجمالي القيود: <b className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[#1E4D4D]">{view.stats.entryCount}</b></span><span>الصفوف المعروضة: <b className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[#1E4D4D]">{filteredRows.length}</b></span><span>غير متوازن: <b className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[#1E4D4D]">{view.stats.unbalancedEntryCount}</b></span></div>
+        <footer className="z-10 flex shrink-0 flex-col gap-3 border-t border-slate-200/80 bg-slate-50 px-3 py-3 sm:px-6">
+          <div className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1E4D4D] text-emerald-200"><TrendingUp size={18} /></div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-black text-slate-600">إجمالي المدين / الدائن للقيود المطابقة</p>
+              <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]" dir="ltr">{formatAmount(view.stats.totalDebit)} / {formatAmount(view.stats.totalCredit)} {currencyLabel}</p>
+            </div>
+          </div>
+          <div className="grid w-full grid-cols-3 gap-2">
+            <div className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-center">
+              <p className="text-[10px] font-bold leading-relaxed text-slate-500">إجمالي القيود</p>
+              <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]">{view.stats.entryCount}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-center">
+              <p className="text-[10px] font-bold leading-relaxed text-slate-500">الصفوف المعروضة</p>
+              <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]">{filteredRows.length}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-center">
+              <p className="text-[10px] font-bold leading-relaxed text-slate-500">غير متوازن</p>
+              <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]">{view.stats.unbalancedEntryCount}</p>
+            </div>
+          </div>
         </footer>
       </section>
       <AnimatePresence>{selectedEntry && <Modal isOpen={!!selectedEntry} onClose={() => setSelectedEntry(null)} title="تفاصيل القيد المحاسبي" noPadding>
