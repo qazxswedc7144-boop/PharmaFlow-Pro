@@ -1,4 +1,4 @@
-import { extractCanonicalAccountCode, formatJournalReference, formatJournalSourceTypeLabel, resolveJournalAccountName } from './journalDisplay';
+import { extractCanonicalAccountCode, formatJournalReference, formatJournalSourceTypeLabel, normalizeJournalSourceType, resolveJournalAccountName } from './journalDisplay';
 
 export interface GeneralLedgerAccount {
   id?: string; code?: string; name?: string; type?: string; account_type?: string;
@@ -10,12 +10,12 @@ export interface GeneralLedgerLine {
 }
 export interface GeneralLedgerEntry {
   id: string; date: string; createdAt?: string; created_at?: string; timestamp?: string;
-  sourceId?: string; sourceType?: string; description?: string; lines: GeneralLedgerLine[];
+  sourceId?: string; sourceType?: string; description?: string; branchId?: string; status?: string; lines: GeneralLedgerLine[];
   [key: string]: unknown;
 }
 export interface GeneralLedgerFilters {
   accountId?: string; sourceType?: string; fromDate?: string; toDate?: string;
-  searchTerm?: string; selectedAccountId?: string;
+  searchTerm?: string; selectedAccountId?: string; branchId?: string; requireBranchScope?: boolean;
 }
 export interface GeneralLedgerRow {
   id: string; entryId: string; date: string; createdAt?: string; description: string;
@@ -25,6 +25,7 @@ export interface GeneralLedgerRow {
 }
 export interface GeneralLedgerStats {
   entryCount: number; totalDebit: number; totalCredit: number; difference: number;
+  rowTotalDebit: number; rowTotalCredit: number;
   isBalanced: boolean; unbalancedEntryCount: number;
 }
 export interface GeneralLedgerView { rows: GeneralLedgerRow[]; stats: GeneralLedgerStats; }
@@ -77,12 +78,32 @@ export function isJournalEntryBalanced(lines: GeneralLedgerLine[], tolerance = 0
   return Math.abs(debit - credit) < tolerance;
 }
 
+const emptyGeneralLedgerView = (): GeneralLedgerView => ({
+  rows: [],
+  stats: {
+    entryCount: 0, totalDebit: 0, totalCredit: 0, difference: 0,
+    rowTotalDebit: 0, rowTotalCredit: 0,
+    isBalanced: true, unbalancedEntryCount: 0
+  }
+});
+
 export function buildGeneralLedgerView(
   entries: GeneralLedgerEntry[], accounts: GeneralLedgerAccount[], filters: GeneralLedgerFilters = {}
 ): GeneralLedgerView {
+  const activeBranchId = typeof filters.branchId === 'string' ? filters.branchId.trim() : '';
+  if (filters.requireBranchScope && !activeBranchId) return emptyGeneralLedgerView();
+
+  // Missing status is accepted only for legacy rows; all explicit statuses must be Posted.
+  // Saved is intentionally excluded because no journal-posting path establishes it as posted.
+  const scopedEntries = entries.filter(entry => {
+    if (activeBranchId && String(entry.branchId || '').trim() !== activeBranchId) return false;
+    if (entry.status == null) return true;
+    return String(entry.status).trim().toUpperCase() === 'POSTED';
+  });
+
   const selected = filters.selectedAccountId || filters.accountId || '';
   const accountFilter = filters.accountId || '';
-  const sourceFilter = String(filters.sourceType || '').toUpperCase();
+  const sourceFilter = normalizeJournalSourceType(filters.sourceType);
   const search = normalizedText(filters.searchTerm);
   const balances = new Map<string, number>();
 
@@ -90,7 +111,7 @@ export function buildGeneralLedgerView(
   if (selected) {
     let balance = 0;
     const side = normalSide(selected, accounts);
-    [...entries].sort(oldestFirst).forEach(entry => entry.lines.forEach((line, index) => {
+    [...scopedEntries].sort(oldestFirst).forEach(entry => entry.lines.forEach((line, index) => {
       if (!sameAccount(line.accountId, selected, accounts)) return;
       const movement = numeric(line.debit) - numeric(line.credit);
       balance += side === 'DEBIT' ? movement : -movement;
@@ -100,11 +121,11 @@ export function buildGeneralLedgerView(
 
   const rows: GeneralLedgerRow[] = [];
   const matchedEntries: GeneralLedgerEntry[] = [];
-  [...entries].sort(newestFirst).forEach(entry => {
+  [...scopedEntries].sort(newestFirst).forEach(entry => {
     const dateKey = String(entry.date || '').slice(0, 10);
     if (filters.fromDate && dateKey < filters.fromDate) return;
     if (filters.toDate && dateKey > filters.toDate) return;
-    if (sourceFilter && String(entry.sourceType || '').toUpperCase() !== sourceFilter) return;
+    if (sourceFilter && normalizeJournalSourceType(entry.sourceType) !== sourceFilter) return;
     const matches = entry.lines.map((line, index) => ({ line, index })).filter(({ line }) => {
       if (accountFilter && !sameAccount(line.accountId, accountFilter, accounts)) return false;
       if (selected && !sameAccount(line.accountId, selected, accounts)) return false;
@@ -143,13 +164,15 @@ export function buildGeneralLedgerView(
     sum + entry.lines.reduce((lineSum, line) => lineSum + numeric(line.debit), 0), 0);
   const totalCredit = matchedEntries.reduce((sum, entry) =>
     sum + entry.lines.reduce((lineSum, line) => lineSum + numeric(line.credit), 0), 0);
+  const rowTotalDebit = rows.reduce((sum, row) => sum + row.debit, 0);
+  const rowTotalCredit = rows.reduce((sum, row) => sum + row.credit, 0);
   const unbalancedEntryCount = matchedEntries.filter(entry => !isJournalEntryBalanced(entry.lines)).length;
   const difference = totalDebit - totalCredit;
   return {
     rows,
     stats: {
       entryCount: matchedEntries.length, totalDebit, totalCredit, difference,
-      unbalancedEntryCount,
+      rowTotalDebit, rowTotalCredit, unbalancedEntryCount,
       isBalanced: unbalancedEntryCount === 0 && Math.abs(difference) < 0.01
     }
   };
