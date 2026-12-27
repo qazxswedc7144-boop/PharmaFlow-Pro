@@ -83,7 +83,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
       </div>
       <div className="min-w-0">
         <p className="break-words text-sm font-black text-[#1E4D4D]">{row.accountName}</p>
-        <p className="mt-1 break-all text-xs text-slate-500">كود الحساب: {row.accountId}</p>
+        <p className="mt-1 break-all text-xs text-slate-500">كود الحساب: {row.accountCode}</p>
       </div>
       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">{row.description || '—'}</p>
       <div className="flex flex-wrap items-center gap-2">
