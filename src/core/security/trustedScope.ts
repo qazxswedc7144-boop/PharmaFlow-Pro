@@ -13,7 +13,10 @@ export const FORBIDDEN_BRANCH_SCOPE_IDS = new Set([
   '*',
   'default',
   'branch_default',
-  'BR-MAIN'
+  'BR-MAIN',
+  'main',
+  'default-branch',
+  'BRH-DEFAULT'
 ]);
 
 export const normalizeScopeId = (value: unknown): string =>
@@ -100,7 +103,15 @@ export function resolveTrustedSessionScope(
     throw new Error('BRANCH_CONTEXT_MISMATCH: الفرع النشط غير مدرج ضمن الفروع المخولة للمستخدم.');
   }
 
-  const userId = normalizeScopeId(user?.id ?? user?.user_id);
+  const primaryUserId = normalizeScopeId(user?.id);
+  const legacyUserId = normalizeScopeId(user?.user_id);
+  if (primaryUserId && legacyUserId && primaryUserId !== legacyUserId) {
+    throw new Error('FAIL_CLOSED: TRUSTED_USER_CONTEXT_REQUIRED: تعارض معرف المستخدم.');
+  }
+  const userId = primaryUserId || legacyUserId;
+  if (requireAuth && !userId) {
+    throw new Error('FAIL_CLOSED: TRUSTED_USER_CONTEXT_REQUIRED: يتطلب الوصول هوية مستخدم موثوقة.');
+  }
 
   return {
     tenantId,

@@ -3,8 +3,52 @@ import { db, getCurrentUserSession } from '@/core/db';
 import { Account, AccountingEntry, CashFlow, Transaction } from '@/types';
 import { useAuthStore } from '@/store/authStore';
 import { generateTransactionUuid } from '@/utils/uuid';
+import { resolveTrustedSessionScope, type TrustedSessionScope } from '@/core/security/trustedScope';
 
 const MAX_ACCOUNTING_SLICE = 200;
+
+const sameTrustedScope = (left: TrustedSessionScope, right: TrustedSessionScope): boolean =>
+  left.tenantId === right.tenantId &&
+  left.branchId === right.branchId &&
+  left.userId === right.userId;
+
+/**
+ * Reads journal entries only for the authenticated tenant and active branch.
+ * Scope-resolution failures are expected during bootstrap/logout and fail closed;
+ * IndexedDB failures are deliberately allowed to propagate to the caller.
+ */
+async function readActiveBranchJournalEntries(): Promise<AccountingEntry[]> {
+  let initialScope: TrustedSessionScope;
+  try {
+    initialScope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+  } catch {
+    return [];
+  }
+
+  const entries = await db.journalEntries
+    .where('[tenantId+branchId]')
+    .equals([initialScope.tenantId, initialScope.branchId])
+    .toArray();
+
+  let currentScope: TrustedSessionScope;
+  try {
+    currentScope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+  } catch {
+    return [];
+  }
+
+  if (!sameTrustedScope(initialScope, currentScope)) return [];
+
+  return entries.filter((entry) => {
+    const record = entry as AccountingEntry & { tenantId?: unknown; branchId?: unknown };
+    return (
+      typeof record.tenantId === 'string' &&
+      record.tenantId.trim() === initialScope.tenantId &&
+      typeof record.branchId === 'string' &&
+      record.branchId.trim() === initialScope.branchId
+    );
+  });
+}
 
 export const AccountingRepository = {
   // --- دليل الحسابات ---
@@ -26,21 +70,25 @@ export const AccountingRepository = {
 
   // --- القيود اليومية ---
   getAllJournalEntries: async (): Promise<AccountingEntry[]> => {
-    return await db.journalEntries.toArray();
+    return await readActiveBranchJournalEntries();
   },
 
   getEntries: async (): Promise<AccountingEntry[]> => {
-    return await db.journalEntries.toArray();
+    return await readActiveBranchJournalEntries();
   },
 
   getRecentJournalEntries: async (): Promise<AccountingEntry[]> => {
-    return await db.journalEntries
-      .orderBy('date')
-      .reverse()
-      .limit(MAX_ACCOUNTING_SLICE)
-      .toArray();
+    const entries = await readActiveBranchJournalEntries();
+    return entries
+      .sort((left, right) => {
+        const leftDate = new Date((left as any).date || 0).getTime();
+        const rightDate = new Date((right as any).date || 0).getTime();
+        return rightDate - leftDate;
+      })
+      .slice(0, MAX_ACCOUNTING_SLICE);
   },
 
+  addEntry: async (entry: AccountingEntry, tx?: any, assertWriteContext?: () => void) => {
   addEntry: async (entry: AccountingEntry, tx?: any, assertWriteContext?: () => void) => {
     const totalDebit = entry.lines.reduce(
       (sum, l) => sum + (l.debit || 0),
