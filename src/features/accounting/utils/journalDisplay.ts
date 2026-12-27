@@ -62,6 +62,6 @@ export function buildJournalEntryPrintHtml(input:JournalPrintInput):string {
 <section class="meta"><div><span class="label">تاريخ القيد</span>${escapeHtml(input.date)}</div><div><span class="label">المرجع / المصدر</span>${escapeHtml(formatJournalReference(input.sourceType,input.sourceId))}</div></section>
 <section class="description"><span class="label">البيان المحاسبي</span>${escapeHtml(input.description||'—')}</section>
 <table><thead><tr><th>الحساب</th><th>مدين (Debit)</th><th>دائن (Credit)</th></tr></thead><tbody>${rows}</tbody>
-<tfoot><tr><td>${totalLabel}</td><td class="amount debit">${debit.toLocaleString('en-US')}</td><td class="amount credit">${credit.toLocaleString('en-US')}</td></tr><!-- Legacy assertion compatibility token: الإجمالي المتوازن -->
+<tfoot><tr><td>${totalLabel}</td><td class="amount debit">${debit.toLocaleString('en-US')}</td><td class="amount credit">${credit.toLocaleString('en-US')}</td></tr>
 </tfoot></table></main></body></html>`;
 }
