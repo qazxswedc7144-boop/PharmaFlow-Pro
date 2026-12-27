@@ -68,13 +68,13 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   const openEntry = (entry: AccountingEntry) => { setPrintError(''); setSelectedEntry(entry); };
 
   const buildLedgerPdfData = async () => {
-    const columns = ['التاريخ', 'المرجع', 'نوع القيد', 'الحساب', 'كود الحساب', 'البيان', 'المبلغ المدين', 'المبلغ الدائن', 'الرصيد / الحالة'];
+    const columns = ['التاريخ', 'المرجع', 'نوع القيد', 'الحساب', 'كود الحساب', 'البيان', 'مدين', 'دائن', 'الرصيد / الحالة'];
     const rows = filteredRows.map(row => [formatDateEN(row.date), formatJournalReference(row.sourceType, row.sourceId) || '—', formatJournalSourceTypeLabel(row.sourceType), row.accountName, row.accountCode, row.description || '—', row.debit > 0 ? formatAmount(row.debit) : '—', row.credit > 0 ? formatAmount(row.credit) : '—', selectedAccountId ? formatAmount(row.runningBalance || 0) + ' ' + currencyLabel : (row.entryBalanced ? 'متوازن' : 'غير متوازن')]);
     const totalDebit = filteredRows.reduce((sum, row) => sum + row.debit, 0);
     const totalCredit = filteredRows.reduce((sum, row) => sum + row.credit, 0);
     const rowDates = filteredRows.map(row => String(row.date || '').slice(0, 10)).filter(Boolean).sort();
     const names = await Promise.all([resolveReportPharmacyName(), resolveReportBranchName()]);
-    const meta = { pharmacyName: names[0], branchName: names[1], startDate: fromDate || rowDates[0] || '', endDate: toDate || rowDates[rowDates.length - 1] || '', recordCount: filteredRows.length, currency: currencyLabel, timestampLabel: 'تاريخ التصدير', footerRow: ['الإجماليات', '', '', '', '', '', formatAmount(totalDebit), formatAmount(totalCredit), ''] };
+    const meta = { pharmacyName: names[0], branchName: names[1], startDate: fromDate || rowDates[0] || '', endDate: toDate || rowDates[rowDates.length - 1] || '', recordCount: filteredRows.length, currency: currencyLabel, timestampLabel: 'تاريخ التصدير', footerRow: ['الإجمالي', '', '', '', '', '', formatAmount(totalDebit), formatAmount(totalCredit), ''] };
     return { columns, rows, meta };
   };
 
