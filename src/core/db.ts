@@ -1856,9 +1856,12 @@ export class PharmaFlowDB extends Dexie {
       taxAmount?: number;
       taxMode?: 'NONE' | 'EXCLUSIVE' | 'INCLUSIVE';
       revenueAmount?: number;
-    }
+    },
+    invoiceNumber?: string
   ) {
-    const invNum = this.generateId('INV');
+    const invNum = typeof invoiceNumber === 'string' && invoiceNumber.trim()
+      ? invoiceNumber.trim()
+      : this.generateId('INV');
     const nowIso = new Date().toISOString();
     const docDate = date || nowIso;
     const saleId = id || this.generateId('SALE');

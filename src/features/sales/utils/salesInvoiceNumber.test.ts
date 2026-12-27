@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest';
+import { getNextBranchSalesInvoiceNumber, normalizeLegacySalesInvoiceNumber, normalizeSalesTechnicalId, resolveArchiveInvoiceDisplayNumber } from './salesInvoiceNumber';
+describe('sales invoice numbering and display identity', () => {
+  it('allocates short SAL numbers only from the exact active tenant and branch', () => {
+    const records = [
+      { tenantId: 'tenant-a', branchId: 'branch-a', invoiceNumber: 'SAL-1' },
+      { tenantId: 'tenant-a', branchId: 'branch-a', invoice_number: 'SAL-4' },
+      { tenantId: 'tenant-a', branchId: 'branch-b', invoiceNumber: 'SAL-90' },
+      { tenantId: 'tenant-b', branchId: 'branch-a', invoiceNumber: 'SAL-70' }
+    ];
+    expect(getNextBranchSalesInvoiceNumber(records, 'tenant-a', 'branch-a')).toBe('SAL-5');
+    expect(getNextBranchSalesInvoiceNumber([], 'tenant-a', 'branch-a')).toBe('SAL-1');
+  });
+  it('normalizes repeated legacy SALE prefixes without mutating the original value', () => {
+    const legacy = 'SALE-SALE-SALE-abc123';
+    expect(normalizeLegacySalesInvoiceNumber(legacy)).toBe('SALE-abc123');
+    expect(legacy).toBe('SALE-SALE-SALE-abc123');
+  });
+  it('keeps a deterministic technical ID distinct from the short invoice number', () => {
+    const id = normalizeSalesTechnicalId('SALE-abc123');
+    expect(id).toBe('SALE-abc123');
+    expect(id).not.toBe('SAL-1');
+    expect(id).not.toMatch(/^SALE-SALE-/);
+  });
+  it('prefers readable sale and supplier invoice numbers over internal IDs', () => {
+    expect(resolveArchiveInvoiceDisplayNumber({ id: 'SALE-tech', SaleID: 'SALE-tech', invoiceNumber: 'SAL-1' }, 'SALE')).toBe('SAL-1');
+    expect(resolveArchiveInvoiceDisplayNumber({ id: 'SALE-SALE-legacy' }, 'SALE')).toBe('SALE-legacy');
+    expect(resolveArchiveInvoiceDisplayNumber({ id: 'PUR-internal', invoiceNumber: 'PUR-7', supplierInvoiceNumber: 'SUP-55' }, 'PURCHASE')).toBe('SUP-55');
+    expect(resolveArchiveInvoiceDisplayNumber({ id: 'PUR-internal', invoiceNumber: 'PUR-8' }, 'PURCHASE')).toBe('PUR-8');
+  });
+});
