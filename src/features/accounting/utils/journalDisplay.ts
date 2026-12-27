@@ -23,16 +23,44 @@ export function resolveJournalAccountName(accountId: unknown, accounts: JournalD
   const name=match?.name || match?.account_name || match?.accountName || fallbackName;
   return name && name.trim() && name.trim()!=='حساب محلي' ? name.trim() : 'حساب غير معروف';
 }
-export function formatJournalSourceTypeLabel(sourceType?: unknown): string {
+export function normalizeJournalSourceType(sourceType?: unknown): string {
   const type = String(sourceType ?? '').trim().toUpperCase();
-  const labels: Record<string, string> = {
-    SALE:'مبيعات', PURCHASE:'مشتريات', RETURN_SALE:'مرتجع مبيعات', SALES_RETURN:'مرتجع مبيعات',
-    RETURN_PURCHASE:'مرتجع مشتريات', PURCHASE_RETURN:'مرتجع مشتريات', PAYMENT:'سند صرف',
-    VOUCHER_PAYMENT:'سند صرف', RECEIPT:'سند قبض', VOUCHER_RECEIPT:'سند قبض', MANUAL:'قيد يدوي',
-    MANUAL_JOURNAL:'قيد يدوي', ADJUSTMENT:'تسوية مخزون', INVENTORY_ADJUSTMENT:'تسوية مخزون',
-    REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي', AUTO_REVERSAL:'قيد عكسي', RETURN:'مرتجع مبيعات'
+  if (!type) return '';
+  const aliases: Record<string, string> = {
+    RETURN: 'SALES_RETURN',
+    RETURN_SALE: 'SALES_RETURN',
+    SALES_RETURN: 'SALES_RETURN',
+    RETURN_PURCHASE: 'PURCHASE_RETURN',
+    PURCHASE_RETURN: 'PURCHASE_RETURN',
+    PAYMENT: 'VOUCHER_PAYMENT',
+    VOUCHER_PAYMENT: 'VOUCHER_PAYMENT',
+    RECEIPT: 'VOUCHER_RECEIPT',
+    VOUCHER_RECEIPT: 'VOUCHER_RECEIPT',
+    VOUCHER: 'VOUCHER',
+    MANUAL: 'MANUAL',
+    MANUAL_JOURNAL: 'MANUAL',
+    JOURNAL_WORKFLOW: 'MANUAL',
+    ADJUSTMENT: 'ADJUSTMENT',
+    INVENTORY_ADJUSTMENT: 'ADJUSTMENT',
+    REVERSAL: 'REVERSAL',
+    CANCELLATION: 'REVERSAL',
+    AUTO_REVERSAL: 'REVERSAL'
   };
-  return labels[type] || (type ? String(sourceType) : 'قيد يدوي');
+  return aliases[type] || type;
+}
+
+export function formatJournalSourceTypeLabel(sourceType?: unknown): string {
+  const rawType = String(sourceType ?? '').trim().toUpperCase();
+  const type = normalizeJournalSourceType(rawType);
+  const labels: Record<string, string> = {
+    SALE:'مبيعات', PURCHASE:'مشتريات', SALES_RETURN:'مرتجع مبيعات',
+    PURCHASE_RETURN:'مرتجع مشتريات', PAYMENT:'سند صرف', VOUCHER_PAYMENT:'سند صرف',
+    RECEIPT:'سند قبض', VOUCHER_RECEIPT:'سند قبض', VOUCHER:'سند مالي',
+    MANUAL:'قيد يدوي', MANUAL_JOURNAL:'قيد يدوي', JOURNAL_WORKFLOW:'قيد يدوي',
+    ADJUSTMENT:'تسوية مخزون', INVENTORY_ADJUSTMENT:'تسوية مخزون',
+    REVERSAL:'قيد عكسي', CANCELLATION:'قيد عكسي', AUTO_REVERSAL:'قيد عكسي'
+  };
+  return labels[type] || labels[rawType] || (rawType ? String(sourceType) : 'قيد يدوي');
 }
 export function formatJournalReference(sourceType?:string,sourceId?:string):string {
   const type=String(sourceType||'').trim().toUpperCase();
