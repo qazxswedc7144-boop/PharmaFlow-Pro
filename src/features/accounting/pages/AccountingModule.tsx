@@ -1,7 +1,7 @@
 import React, { useDeferredValue, useMemo, useState } from 'react';
 import { useAccounting, useUI } from '@/contexts/AppContext';
 import { AccountingEntry } from '@/types';
-import { Modal } from '@/components/shared/SharedUI';
+import { Button, Modal } from '@/components/shared/SharedUI';
 import { FileText, Filter, TrendingUp, CheckCircle2, AlertTriangle, MoreVertical, Download, Share2, BookOpen } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
