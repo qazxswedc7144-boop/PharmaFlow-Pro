@@ -29,6 +29,8 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   const [sourceType, setSourceType] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [draftFilters, setDraftFilters] = useState({ accountId: '', sourceType: '', fromDate: '', toDate: '' });
+  const [dateRangeError, setDateRangeError] = useState('');
   const [printError, setPrintError] = useState('');
   const accountList = accounts as unknown as GeneralLedgerAccount[];
   const entries = journalEntries as unknown as GeneralLedgerEntry[];
@@ -37,11 +39,51 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   }), [entries, accountList, selectedAccountId, sourceType, fromDate, toDate, deferredSearch]);
   const filteredRows = view.rows;
   const activeFilterCount = [selectedAccountId, sourceType, fromDate, toDate].filter(Boolean).length;
-  const sourceTypes = useMemo(() => [...new Set(entries.map(entry => String(entry.sourceType || '').toUpperCase()).filter(Boolean))].sort(), [entries]);
+  const standardSourceTypes = ['SALE', 'PURCHASE', 'SALES_RETURN', 'PURCHASE_RETURN', 'VOUCHER_RECEIPT', 'VOUCHER_PAYMENT', 'MANUAL', 'ADJUSTMENT'];
+  const sourceTypes = useMemo(() => [...new Set([
+    ...standardSourceTypes,
+    ...entries.map(entry => String(entry.sourceType || '').toUpperCase()).filter(Boolean)
+  ])].sort(), [entries]);
   const selectedEntryBalance = useMemo(() => selectedEntry
     ? buildGeneralLedgerView([selectedEntry as unknown as GeneralLedgerEntry], accountList).stats
     : null, [selectedEntry, accountList]);
   const currencyLabel = currency || 'YER';
+
+  const openFilters = () => {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const hasPreviousDateFilter = Boolean(fromDate || toDate);
+    setDraftFilters({
+      accountId: selectedAccountId,
+      sourceType,
+      fromDate: fromDate || (!hasPreviousDateFilter ? today : ''),
+      toDate: toDate || (!hasPreviousDateFilter ? today : '')
+    });
+    setDateRangeError('');
+    setShowFilters(true);
+  };
+
+  const applyFilters = () => {
+    if (draftFilters.fromDate && draftFilters.toDate && draftFilters.fromDate > draftFilters.toDate) {
+      setDateRangeError('تاريخ «من تاريخ» يجب ألا يكون بعد تاريخ «إلى تاريخ».');
+      return;
+    }
+    setSelectedAccountId(draftFilters.accountId);
+    setSourceType(draftFilters.sourceType);
+    setFromDate(draftFilters.fromDate);
+    setToDate(draftFilters.toDate);
+    setDateRangeError('');
+    setShowFilters(false);
+  };
+
+  const resetFilters = () => {
+    setSelectedAccountId('');
+    setSourceType('');
+    setFromDate('');
+    setToDate('');
+    setDateRangeError('');
+    setShowFilters(false);
+  };
 
   const handlePrintSelectedEntry = () => {
     if (!selectedEntry) return;
@@ -122,7 +164,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
             {isMoreMenuOpen && <>
               <button type="button" aria-label="إغلاق القائمة" className="fixed inset-0 z-40 cursor-default" onClick={() => setIsMoreMenuOpen(false)} />
               <div role="menu" aria-label="خيارات دفتر الأستاذ" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-xl border border-slate-100 bg-white py-1 text-slate-700 shadow-xl">
-                <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); setShowFilters(true); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50">
+                <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); openFilters(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50">
                   <Filter size={16} /> <span>تصفية القيود</span>
                   {activeFilterCount > 0 && <span className="mr-auto rounded-full bg-[#1E4D4D] px-2 py-0.5 text-[10px] text-white">{activeFilterCount}</span>}
                 </button>
@@ -154,36 +196,39 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
 
       <AnimatePresence>
         {showFilters && <Modal isOpen={showFilters} onClose={() => setShowFilters(false)} title="تصفية القيود" maxWidth="sm:max-w-lg">
-          <div className="space-y-4 font-cairo" dir="rtl">
-            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">الحساب
-              <select value={selectedAccountId} onChange={event => setSelectedAccountId(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-right text-sm text-slate-800">
+          <div className="space-y-2.5 font-cairo" dir="rtl">
+            <label className="flex flex-col gap-1.5 text-xs font-bold text-slate-600">الحساب
+              <select value={draftFilters.accountId} onChange={event => setDraftFilters(current => ({ ...current, accountId: event.target.value }))} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-right text-sm text-slate-800">
                 <option value="">جميع الحسابات</option>
                 {accountList.map(account => { const id = extractCanonicalAccountCode(account.code || account.id); return id ? <option key={id} value={id}>{account.name || id} — {id}</option> : null; })}
               </select>
             </label>
-            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">نوع القيد
-              <select value={sourceType} onChange={event => setSourceType(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-right text-sm text-slate-800">
+            <label className="flex flex-col gap-1.5 text-xs font-bold text-slate-600">نوع القيد
+              <select value={draftFilters.sourceType} onChange={event => setDraftFilters(current => ({ ...current, sourceType: event.target.value }))} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-right text-sm text-slate-800">
                 <option value="">جميع الأنواع</option>
                 {sourceTypes.map(type => <option key={type} value={type}>{formatJournalSourceTypeLabel(type)}</option>)}
               </select>
             </label>
-            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">من تاريخ
-              <span className="relative flex h-11 items-center justify-between rounded-xl border border-slate-200 bg-white px-3">
-                <span dir="ltr" className="tabular-nums text-sm font-semibold text-slate-700">{fromDate ? fromDate.replace(/-/g, '/') : 'اختر التاريخ'}</span>
-                <Calendar size={17} className="shrink-0 text-slate-400" />
-                <input type="date" dir="ltr" value={fromDate} onChange={event => setFromDate(event.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="من تاريخ" />
-              </span>
-            </label>
-            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">إلى تاريخ
-              <span className="relative flex h-11 items-center justify-between rounded-xl border border-slate-200 bg-white px-3">
-                <span dir="ltr" className="tabular-nums text-sm font-semibold text-slate-700">{toDate ? toDate.replace(/-/g, '/') : 'اختر التاريخ'}</span>
-                <Calendar size={17} className="shrink-0 text-slate-400" />
-                <input type="date" dir="ltr" value={toDate} onChange={event => setToDate(event.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="إلى تاريخ" />
-              </span>
-            </label>
-            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-between">
-              <button type="button" onClick={() => { setSelectedAccountId(''); setSourceType(''); setFromDate(''); setToDate(''); }} className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-700 hover:bg-slate-100">إعادة ضبط الفلاتر</button>
-              <button type="button" onClick={() => setShowFilters(false)} className="h-11 rounded-xl bg-[#1E4D4D] px-6 text-xs font-black text-white hover:bg-[#163f3f]">تطبيق</button>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-slate-600">من تاريخ
+                <span className="relative flex h-10 items-center justify-between rounded-xl border border-slate-200 bg-white px-2.5">
+                  <span dir="ltr" className="tabular-nums text-xs font-semibold text-slate-700">{draftFilters.fromDate ? draftFilters.fromDate.replace(/-/g, '/') : 'اختر التاريخ'}</span>
+                  <Calendar size={16} className="shrink-0 text-slate-400" />
+                  <input type="date" dir="ltr" value={draftFilters.fromDate} onChange={event => { setDraftFilters(current => ({ ...current, fromDate: event.target.value })); setDateRangeError(''); }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="من تاريخ" />
+                </span>
+              </label>
+              <label className="flex min-w-0 flex-col gap-1.5 text-xs font-bold text-slate-600">إلى تاريخ
+                <span className="relative flex h-10 items-center justify-between rounded-xl border border-slate-200 bg-white px-2.5">
+                  <span dir="ltr" className="tabular-nums text-xs font-semibold text-slate-700">{draftFilters.toDate ? draftFilters.toDate.replace(/-/g, '/') : 'اختر التاريخ'}</span>
+                  <Calendar size={16} className="shrink-0 text-slate-400" />
+                  <input type="date" dir="ltr" value={draftFilters.toDate} onChange={event => { setDraftFilters(current => ({ ...current, toDate: event.target.value })); setDateRangeError(''); }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="إلى تاريخ" />
+                </span>
+              </label>
+            </div>
+            {dateRangeError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">{dateRangeError}</p>}
+            <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2.5">
+              <button type="button" onClick={resetFilters} className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100">إعادة الضبط</button>
+              <button type="button" onClick={applyFilters} className="h-10 rounded-xl bg-[#1E4D4D] px-3 text-xs font-black text-white hover:bg-[#163f3f]">تطبيق</button>
             </div>
           </div>
         </Modal>}
