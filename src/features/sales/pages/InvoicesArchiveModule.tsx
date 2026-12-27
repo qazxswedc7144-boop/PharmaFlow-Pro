@@ -587,7 +587,6 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     const partnerHeader = lockedScope === 'SALE' ? 'العميل' : 'المورد';
     const columns = [partnerHeader, 'رقم الفاتورة', 'نوع المستند', 'المبلغ', 'التاريخ', 'حالة الدفع', 'طريقة الدفع'];
     const records = filteredInvoices.map(inv => {
-      const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
       const displayNumber = resolveArchiveInvoiceDisplayNumber(inv, inv.entityType);
       const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
       const total = getInvoiceTotal(inv);

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { getNextBranchSalesInvoiceNumber, normalizeLegacySalesInvoiceNumber, normalizeSalesTechnicalId, resolveArchiveInvoiceDisplayNumber } from './salesInvoiceNumber';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 describe('sales invoice numbering and display identity', () => {
   it('allocates short SAL numbers only from the exact active tenant and branch', () => {
     const records = [
@@ -29,3 +32,12 @@ describe('sales invoice numbering and display identity', () => {
     expect(resolveArchiveInvoiceDisplayNumber({ id: 'PUR-internal', invoiceNumber: 'PUR-8' }, 'PURCHASE')).toBe('PUR-8');
   });
 });
+
+  it('wires the readable number through the sale form, workflow, and persisted projection', () => {
+    const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
+    expect(read('src/features/sales/hooks/useSales.ts')).toContain('invoiceNumber: header.invoice_number');
+    expect(read('src/services/orchestration/UnifiedBusinessWorkflowOrchestrator.ts')).toContain('normalizeSalesTechnicalId(transactionUuid)');
+    expect(read('src/features/sales/workflows/SalesWorkflow.ts')).toContain('input.invoiceNumber');
+    expect(read('src/core/db.ts')).toContain('invoiceNumber?: string');
+    expect(read('src/database/repositories/invoice.repository.ts')).toContain('getNextBranchSalesInvoiceNumber');
+  });

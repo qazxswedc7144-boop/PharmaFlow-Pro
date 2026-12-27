@@ -54,7 +54,7 @@ export async function resolveReportPharmacyName(
   const sessionName = [(currentUser as any)?.pharmacyName, (currentUser as any)?.organizationName,
     (currentUser as any)?.tenantName, (currentUser as any)?.companyName]
     .find(value => typeof value === 'string' && value.trim());
-  return typeof sessionName === 'string' ? sessionName.trim() : "PharmaFlow Pro Pro";
+  return typeof sessionName === 'string' ? sessionName.trim() : "PharmaFlow Pro";
 }
 
 
