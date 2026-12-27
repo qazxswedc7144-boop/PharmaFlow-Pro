@@ -195,8 +195,8 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
       </section>
 
       <AnimatePresence>
-        {showFilters && <Modal isOpen={showFilters} onClose={() => setShowFilters(false)} title="تصفية القيود" maxWidth="sm:max-w-lg">
-          <div className="space-y-2.5 font-cairo" dir="rtl">
+        {showFilters && <Modal isOpen={showFilters} onClose={() => setShowFilters(false)} title="تصفية القيود" maxWidth="sm:max-w-lg" noPadding positionClass="items-center">
+          <div className="space-y-2.5 px-4 pt-1.5 pb-3 font-cairo" dir="rtl">
             <label className="flex flex-col gap-1.5 text-xs font-bold text-slate-600">الحساب
               <select value={draftFilters.accountId} onChange={event => setDraftFilters(current => ({ ...current, accountId: event.target.value }))} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-right text-sm text-slate-800">
                 <option value="">جميع الحسابات</option>
