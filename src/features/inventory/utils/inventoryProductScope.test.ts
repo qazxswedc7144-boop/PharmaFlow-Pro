@@ -90,7 +90,7 @@ describe('digital warehouse active-branch catalog scope', () => {
       tenantId,
       branch2,
       new Set(branch2Stock.keys()),
-      totals
+      activityTotals
     );
     expect(visibleWithBranchStock.map(product => product.id)).toEqual(['shared-product']);
     expect(branch2Stock.get('shared-product')).toBe(8);
