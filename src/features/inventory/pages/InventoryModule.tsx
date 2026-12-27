@@ -182,7 +182,6 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [filterBy] = useState<'all' | 'low' | 'out' | 'expired'>('all');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
-  const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, branchScopedProducts), [categories, branchScopedProducts]);
 
   useEffect(() => {
     let active = true;
@@ -248,6 +247,8 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
       scopeIsLoaded ? flowTotals : new Map<string, ProductFlowTotal>()
     );
   }, [products, activeTenantId, activeBranchId, activeScopeKey, flowScopeKey, stockByProduct, flowTotals]);
+
+  const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, branchScopedProducts), [categories, branchScopedProducts]);
 
   const getProductStock = useCallback((product: Product): number => {
     if (!activeScopeKey || flowScopeKey !== activeScopeKey) return 0;
