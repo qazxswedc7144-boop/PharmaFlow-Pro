@@ -16,7 +16,7 @@ vi.mock("@/core/db", () => ({
 }));
 
 import { db } from "@/core/db";
-import { ExportService, buildReportPrintHtml, resolveReportPharmacyName } from "./exportService";
+import { ExportService, buildReportPrintHtml, buildScopedPdfRenderStyles, resolveReportPharmacyName } from "./exportService";
 import html2canvas from "html2canvas";
 import { formatDateEN, formatDateTimeEN } from "@/utils/dateFormat";
 const countPdfPagesFromBytes = (bytes: Uint8Array): number => {
@@ -486,4 +486,14 @@ describe("cash report PDF export and print safety", () => {
     expect(db.getSetting).toHaveBeenCalledTimes(1);
   });
 
+});
+describe("scoped PDF rasterization styles", () => {
+  it("keeps every render selector inside the off-screen PDF root", () => {
+    const styles = buildScopedPdfRenderStyles();
+    expect(styles).toContain(".pf-pdf-render-root .report-table thead th {");
+    expect(styles).toContain(".pf-pdf-render-root .report-table tfoot tr.summary-row td {");
+    expect(styles).not.toMatch(/(^|,)\s*(?:html|body|table|thead|tr|th|td)\b/m);
+    expect(styles).not.toContain("@media screen");
+    expect(styles).not.toContain("html, body");
+  });
 });
