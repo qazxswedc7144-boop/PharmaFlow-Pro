@@ -37,6 +37,7 @@ describe('sales invoice numbering and display identity', () => {
     const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
     expect(read('src/features/sales/hooks/useSales.ts')).toContain('invoiceNumber: header.invoice_number');
     expect(read('src/services/orchestration/UnifiedBusinessWorkflowOrchestrator.ts')).toContain('normalizeSalesTechnicalId(transactionUuid)');
+    expect(read('src/services/orchestration/UnifiedBusinessWorkflowOrchestrator.ts')).toContain("await InvoiceRepository.generateInvoiceNumber('SALE')");
     expect(read('src/features/sales/workflows/SalesWorkflow.ts')).toContain('input.invoiceNumber');
     expect(read('src/core/db.ts')).toContain('invoiceNumber?: string');
     expect(read('src/database/repositories/invoice.repository.ts')).toContain('getNextBranchSalesInvoiceNumber');
