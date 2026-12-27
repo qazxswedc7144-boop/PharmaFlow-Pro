@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '@/core/db';
+import { db, dbInstance } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { AccountingRepository } from './AccountingRepository';
@@ -24,7 +24,7 @@ const addEntryInScope = async (record: any, scope: Scope) => {
 };
 
 const putLegacyRowsWithoutScope = async () => {
-  const nativeDb = (db as any).backendDB();
+  const nativeDb = dbInstance.backendDB();
   await new Promise<void>((resolve, reject) => {
     const transaction = nativeDb.transaction('journalEntries', 'readwrite');
     const store = transaction.objectStore('journalEntries');
