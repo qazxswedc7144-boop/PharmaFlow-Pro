@@ -90,7 +90,7 @@ describe('UsersTab mobile UX', () => {
     expect(componentSource).toContain('id="user-branch-select"');
     expect(componentSource).toContain('++ إضافة فرع جديد');
     expect(componentSource).toContain('/api/organization/branches');
-    expect(componentSource).toContain('/api/organization/users/${editingUser.id}/manage');
+    expect(componentSource).toContain('/api/organization/users/${userId}/manage');
     expect(componentSource).toContain('/api/organization/users/${editingUser.id}/password');
     expect(ADD_NEW_BRANCH_OPTION).toBe('__ADD_NEW_BRANCH__');
   });
