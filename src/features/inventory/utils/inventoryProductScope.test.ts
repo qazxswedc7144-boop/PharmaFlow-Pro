@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeProductFlowTotals } from './inventoryLedger';
+import { computeDigitalWarehouseColumnTotals, computeProductFlowTotals } from './inventoryLedger';
 import { filterProductsForActiveBranch } from './inventoryProductScope';
 import { deduplicateTenantAutocompleteProducts } from './productNameDedup';
 
@@ -67,18 +67,22 @@ describe('digital warehouse active-branch catalog scope', () => {
       { id: 'purchase-return-2', type: 'PURCHASE_RETURN', tenantId, branchId: branch2, status: 'POSTED', items: [{ productId: 'shared-product', qty: 1 }] },
       { id: 'purchase-1', type: 'PURCHASE', tenantId, branchId: branch1, status: 'POSTED', items: [{ productId: 'product-1', qty: 99 }] }
     ];
-    const totals = computeProductFlowTotals(invoices, [], tenantId, branch2);
+    const activityTotals = computeProductFlowTotals(invoices, [
+      { id: 'branch-2-adjustment', type: 'ADJUSTMENT', tenantId, branchId: branch2, productId: 'shared-product', QuantityChange: 3 }
+    ], tenantId, branch2);
+    const columnTotals = computeDigitalWarehouseColumnTotals(invoices, tenantId, branch2);
     const visible = filterProductsForActiveBranch(
       catalog,
       tenantId,
       branch2,
       new Set<string>(),
-      totals
+      activityTotals
     );
 
     expect(visible.map(product => product.id)).toEqual(['shared-product']);
-    expect(totals.get('shared-product')).toEqual({ totalIn: 12, totalOut: 4 });
-    expect(totals.has('product-1')).toBe(false);
+    expect(columnTotals.get('shared-product')).toEqual({ totalIn: 12, totalOut: 4 });
+    expect(columnTotals.has('product-1')).toBe(false);
+    expect(activityTotals.get('shared-product')).toEqual({ totalIn: 15, totalOut: 4 });
 
     const branch2Stock = new Map([['shared-product', 8]]);
     const visibleWithBranchStock = filterProductsForActiveBranch(
