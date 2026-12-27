@@ -18,6 +18,7 @@ vi.mock("@/core/db", () => ({
 import { db } from "@/core/db";
 import { ExportService, buildReportPrintHtml, resolveReportPharmacyName } from "./exportService";
 import html2canvas from "html2canvas";
+import { jsPDF } from "jspdf";
 import { formatDateEN, formatDateTimeEN } from "@/utils/dateFormat";
 const countPdfPagesFromBytes = (bytes: Uint8Array): number => {
   const source = new TextDecoder("latin1").decode(bytes);
@@ -347,6 +348,7 @@ describe("cash report PDF export and print safety", () => {
     stubPdfDomEnvironment();
     vi.mocked(db.getSetting).mockResolvedValueOnce({ pharmacyName: "صيدلية الاختبار" } as any);
     vi.mocked(html2canvas).mockClear();
+    const pageNumberSpy = vi.spyOn(jsPDF.prototype, 'text');
     const file = await ExportService.createPDFFile(
       "أرشيف المبيعات",
       ["العميل", "رقم الفاتورة", "المبلغ"],
@@ -370,8 +372,9 @@ describe("cash report PDF export and print safety", () => {
     expect(styleText).toContain("border-bottom: 2.5px solid #1E4D4D !important");
     expect(styleText).toContain("vertical-align: middle");
     expect(styleText).toContain("margin-top: auto");
-    const pdfText = new TextDecoder("latin1").decode(new Uint8Array(await file.arrayBuffer()));
-    expect(pdfText).toContain("Page 1 of 1");
+    expect(file.type).toBe("application/pdf");
+    expect(pageNumberSpy.mock.calls.some(([value]) => value === "Page 1 of 1")).toBe(true);
+    pageNumberSpy.mockRestore();
   });
 
   it("downloads a valid Arabic-named PDF through an anchor without invoking print", async () => {
