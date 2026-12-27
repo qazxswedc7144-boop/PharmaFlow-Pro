@@ -163,6 +163,9 @@ jobs:
           server/tests/payment-idempotency-tenant-isolation.test.ts
           server/tests/financial-transaction-sales-price-policy.test.ts
           src/features/sales/utils/archiveDateFilters.test.ts
+          src/features/sales/utils/salesInvoiceNumber.test.ts
+          src/features/sales/pages/InvoicesArchiveModule.invoice-number.test.ts
+          src/services/data/exportService.archive-pdf.test.ts
           src/features/inventory/utils/localSyncQueueForensics.test.ts
           src/features/sales/components/itemEntryModalLifecycle.test.ts
           src/features/accounting/utils/partnerSearch.dedup.test.ts
