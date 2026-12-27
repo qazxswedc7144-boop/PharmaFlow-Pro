@@ -60,16 +60,24 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     await db.journalEntries.bulkPut([
       journal('A-1', 'tenant-A', 'branch-A', today, 10, 0, 'SUP-1'),
       journal('B-1', 'tenant-A', 'branch-B', today, 30, 0, 'SUP-1'),
-      journal('T-1', 'tenant-B', 'branch-A', today, 50, 0, 'SUP-1')
+      journal('T-1', 'tenant-B', 'branch-A', today, 50, 0, 'SUP-1'),
+      journal('A-CASH', 'tenant-A', 'branch-A', today, 55, 0, undefined, 'ACC-101'),
+      journal('B-CASH', 'tenant-A', 'branch-B', today, 77, 0, undefined, 'ACC-101')
     ]);
-    const worker = vi.spyOn(WorkerClient, 'runTrialBalance').mockResolvedValue([{ id: 'A-1' }] as any);
+    const worker = vi.spyOn(WorkerClient, 'runTrialBalance').mockImplementation(async (_accounts: any[], entries: any[]) =>
+      entries.map((entry: any) => ({ id: entry.id })) as any
+    );
 
     const integrity = await accountingService.runIntegrityCheck();
     expect(integrity.points[0].subledgerBalance).toBe(1);
 
     const trialBalance = await ReportEngine.getTrialBalance();
-    expect(worker).toHaveBeenCalledWith(expect.any(Array), [expect.objectContaining({ id: 'A-1' })], undefined, undefined);
-    expect(trialBalance).toEqual([{ id: 'A-1' }]);
+    expect(worker).toHaveBeenCalledWith(expect.any(Array), expect.arrayContaining([expect.objectContaining({ id: 'A-1' })]), undefined, undefined);
+    expect(trialBalance.map((row: any) => row.id)).toEqual(expect.arrayContaining(['A-1', 'A-CASH']));
+    const cashA = await ReportEngine.getCashFlow();
+    expect(cashA.otherInflows).toBe(55);
+    const movementsA = await ReportEngine.getAccountMovement();
+    expect(movementsA.some((movement: any) => movement.id === 'A-1-EXP-1')).toBe(true);
     const chartA = await accountingService.getChartAnalyticsAsync(1);
     expect(chartA.expense).toEqual([10]);
 
@@ -81,8 +89,12 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     expect(branchBIntegrity.points[0].subledgerBalance).toBe(1);
     expect((await SupplierRepository.getLedger('SUP-1')).map((entry: any) => entry.id)).toEqual(['B-1']);
     const branchBTrial = await ReportEngine.getTrialBalance();
-    expect(worker).toHaveBeenLastCalledWith(expect.any(Array), [expect.objectContaining({ id: 'B-1' })], undefined, undefined);
-    expect(branchBTrial).toEqual([{ id: 'A-1' }]);
+    expect(worker).toHaveBeenLastCalledWith(expect.any(Array), expect.arrayContaining([expect.objectContaining({ id: 'B-1' })]), undefined, undefined);
+    expect(branchBTrial.map((row: any) => row.id)).toEqual(expect.arrayContaining(['B-1', 'B-CASH']));
+    const cashB = await ReportEngine.getCashFlow();
+    expect(cashB.otherInflows).toBe(77);
+    const movementsB = await ReportEngine.getAccountMovement();
+    expect(movementsB.some((movement: any) => movement.id === 'B-1-EXP-1')).toBe(true);
     const chartB = await accountingService.getChartAnalyticsAsync(1);
     expect(chartB.expense).toEqual([30]);
   });
