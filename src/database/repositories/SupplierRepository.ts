@@ -90,8 +90,28 @@ export const SupplierRepository = {
     const table = isCustomer ? db.customers : db.suppliers;
     const partnerId = partner.id || partner.Supplier_ID || partner.Customer_ID;
     if (partnerId) {
-      const partnerPayload = { ...partner, id: partnerId, Supplier_ID: partnerId, Customer_ID: partnerId };
+      const scope = getTrustedPartnerScope();
       const existing = await SupplierRepository.getById(partnerId, isCustomer ? 'C' : 'S');
+      if (existing && existing.tenantId !== scope.tenantId) {
+        throw new Error('FAIL_CLOSED: partner update is outside the active tenant.');
+      }
+      if (existing && isCustomer && existing.branchId && existing.branchId !== scope.branchId) {
+        throw new Error('FAIL_CLOSED: customer update is outside the active branch.');
+      }
+      const partnerPayload: any = {
+        ...partner,
+        id: partnerId,
+        Supplier_ID: partnerId,
+        Customer_ID: partnerId,
+        tenantId: scope.tenantId
+      };
+      if (isCustomer) {
+        if (existing?.branchId) partnerPayload.branchId = existing.branchId;
+        else if (!existing && scope.branchId) partnerPayload.branchId = scope.branchId;
+        else delete partnerPayload.branchId;
+      } else {
+        delete partnerPayload.branchId;
+      }
       const masterFields = ['name', 'Supplier_Name', 'Customer_Name', 'phone', 'Phone', 'email', 'Email', 'address', 'Address', 'taxNumber', 'Tax_Number', 'isActive', 'Is_Active'];
       const masterDataChanged = !existing || masterFields.some((field) =>
         (partner as any)[field] !== undefined && (partner as any)[field] !== (existing as any)[field]

@@ -12,13 +12,13 @@ describe('SupplierRepository.save duplicate protection', () => {
       user: { id: 'USER-PARTNER-DEDUP', tenantId, branchId, role: 'admin' } as any,
       tenantId, branchId, token: 'test-access-token', isAuthenticated: true, roles: ['admin'], permissions: []
     } as any);
-    await db.suppliers.where('tenantId').equals(tenantId).delete();
-    await db.customers.where('tenantId').equals(tenantId).delete();
+    await db.suppliers.bulkDelete((await db.suppliers.toArray()).filter((row: any) => row.tenantId === tenantId).map((row: any) => row.id));
+    await db.customers.bulkDelete((await db.customers.toArray()).filter((row: any) => row.tenantId === tenantId).map((row: any) => row.id));
   });
 
   afterEach(async () => {
-    await db.suppliers.where('tenantId').equals(tenantId).delete();
-    await db.customers.where('tenantId').equals(tenantId).delete();
+    await db.suppliers.bulkDelete((await db.suppliers.toArray()).filter((row: any) => row.tenantId === tenantId).map((row: any) => row.id));
+    await db.customers.bulkDelete((await db.customers.toArray()).filter((row: any) => row.tenantId === tenantId).map((row: any) => row.id));
   });
 
   it('reuses one supplier id without changing its balance', async () => {
