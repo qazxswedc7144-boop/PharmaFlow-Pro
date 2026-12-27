@@ -31,6 +31,11 @@ const journal = (id: string, tenantId: string, branchId: string, date: string, d
   lines: [{ accountId, debit, credit, description: id }]
 }) as any;
 
+const addEntryInScope = async (record: any, scope: Scope) => {
+  activate(scope);
+  await db.journalEntries.put(record);
+};
+
 describe('Phase 2 active-branch journal reads and dashboard cache', () => {
   beforeEach(async () => {
     TokenProvider.clearSession();
@@ -57,27 +62,27 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
 
   it('isolates accounting integrity, local reports, and supplier ledgers by tenant and active branch', async () => {
     const today = new Date().toISOString().slice(0, 10);
-    await db.journalEntries.bulkPut([
-      journal('A-1', 'tenant-A', 'branch-A', today, 10, 0, 'SUP-1'),
-      journal('B-1', 'tenant-A', 'branch-B', today, 30, 0, 'SUP-1'),
-      journal('T-1', 'tenant-B', 'branch-A', today, 50, 0, 'SUP-1'),
-      journal('A-CASH', 'tenant-A', 'branch-A', today, 55, 0, undefined, 'ACC-101'),
-      journal('B-CASH', 'tenant-A', 'branch-B', today, 77, 0, undefined, 'ACC-101')
-    ]);
+    await addEntryInScope(journal('A-1', 'tenant-A', 'branch-A', today, 10, 0, 'SUP-1'), { tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
+    await addEntryInScope(journal('B-1', 'tenant-A', 'branch-B', today, 30, 0, 'SUP-1'), { tenantId: 'tenant-A', branchId: 'branch-B', userId: 'user-B' });
+    await addEntryInScope(journal('T-1', 'tenant-B', 'branch-A', today, 50, 0, 'SUP-1'), { tenantId: 'tenant-B', branchId: 'branch-A', userId: 'user-T' });
+    await addEntryInScope(journal('A-CASH', 'tenant-A', 'branch-A', today, 55, 0, undefined, 'ACC-101'), { tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
+    await addEntryInScope(journal('B-CASH', 'tenant-A', 'branch-B', today, 77, 0, undefined, 'ACC-101'), { tenantId: 'tenant-A', branchId: 'branch-B', userId: 'user-B' });
+    activate({ tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
     const worker = vi.spyOn(WorkerClient, 'runTrialBalance').mockImplementation(async (_accounts: any[], entries: any[]) =>
       entries.map((entry: any) => ({ id: entry.id })) as any
     );
 
+    expect((await AccountingRepository.getEntries()).map((entry: any) => entry.id).sort()).toEqual(['A-1', 'A-CASH']);
     const integrity = await accountingService.runIntegrityCheck();
-    expect(integrity.points[0].subledgerBalance).toBe(1);
+    expect(integrity.points[0].subledgerBalance).toBe(2);
 
     const trialBalance = await ReportEngine.getTrialBalance();
     expect(worker).toHaveBeenCalledWith(expect.any(Array), expect.arrayContaining([expect.objectContaining({ id: 'A-1' })]), undefined, undefined);
-    expect(trialBalance.map((row: any) => row.id)).toEqual(expect.arrayContaining(['A-1', 'A-CASH']));
+    expect(trialBalance.map((row: any) => row.id).sort()).toEqual(['A-1', 'A-CASH']);
     const cashA = await ReportEngine.getCashFlow();
     expect(cashA.otherInflows).toBe(55);
     const movementsA = await ReportEngine.getAccountMovement();
-    expect(movementsA.some((movement: any) => movement.id === 'A-1-EXP-1')).toBe(true);
+    expect(movementsA.map((movement: any) => movement.id)).toEqual(['A-1-EXP-1']);
     const chartA = await accountingService.getChartAnalyticsAsync(1);
     expect(chartA.expense).toEqual([10]);
 
@@ -85,28 +90,28 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     expect(ledger.map((entry: any) => entry.id)).toEqual(['A-1']);
 
     activate({ tenantId: 'tenant-A', branchId: 'branch-B', userId: 'user-B' });
+    expect((await AccountingRepository.getEntries()).map((entry: any) => entry.id).sort()).toEqual(['B-1', 'B-CASH']);
     const branchBIntegrity = await accountingService.runIntegrityCheck();
-    expect(branchBIntegrity.points[0].subledgerBalance).toBe(1);
+    expect(branchBIntegrity.points[0].subledgerBalance).toBe(2);
     expect((await SupplierRepository.getLedger('SUP-1')).map((entry: any) => entry.id)).toEqual(['B-1']);
     const branchBTrial = await ReportEngine.getTrialBalance();
     expect(worker).toHaveBeenLastCalledWith(expect.any(Array), expect.arrayContaining([expect.objectContaining({ id: 'B-1' })]), undefined, undefined);
-    expect(branchBTrial.map((row: any) => row.id)).toEqual(expect.arrayContaining(['B-1', 'B-CASH']));
+    expect(branchBTrial.map((row: any) => row.id).sort()).toEqual(['B-1', 'B-CASH']);
     const cashB = await ReportEngine.getCashFlow();
     expect(cashB.otherInflows).toBe(77);
     const movementsB = await ReportEngine.getAccountMovement();
-    expect(movementsB.some((movement: any) => movement.id === 'B-1-EXP-1')).toBe(true);
+    expect(movementsB.map((movement: any) => movement.id)).toEqual(['B-1-EXP-1']);
     const chartB = await accountingService.getChartAnalyticsAsync(1);
     expect(chartB.expense).toEqual([30]);
   });
 
   it('passes the active Dexie transaction to the repository and includes both calendar-year boundaries', async () => {
-    await db.journalEntries.bulkPut([
-      journal('A-START', 'tenant-A', 'branch-A', '2026-01-01', 0, 100, undefined, 'REV-1'),
-      journal('A-END', 'tenant-A', 'branch-A', '2026-12-31T23:59:59.999Z', 20, 0, undefined, 'EXP-1'),
-      journal('A-OLD', 'tenant-A', 'branch-A', '2025-12-31', 0, 999, undefined, 'REV-1'),
-      journal('A-NEXT', 'tenant-A', 'branch-A', '2027-01-01', 999, 0, undefined, 'EXP-1'),
-      journal('B-END', 'tenant-A', 'branch-B', '2026-12-31', 0, 700, undefined, 'REV-1')
-    ]);
+    await addEntryInScope(journal('A-START', 'tenant-A', 'branch-A', '2026-01-01', 0, 100, undefined, 'REV-1'), { tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
+    await addEntryInScope(journal('A-END', 'tenant-A', 'branch-A', '2026-12-31T23:59:59.999Z', 20, 0, undefined, 'EXP-1'), { tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
+    await addEntryInScope(journal('A-OLD', 'tenant-A', 'branch-A', '2025-12-31', 0, 999, undefined, 'REV-1'), { tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
+    await addEntryInScope(journal('A-NEXT', 'tenant-A', 'branch-A', '2027-01-01', 999, 0, undefined, 'EXP-1'), { tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
+    await addEntryInScope(journal('B-END', 'tenant-A', 'branch-B', '2026-12-31', 0, 700, undefined, 'REV-1'), { tenantId: 'tenant-A', branchId: 'branch-B', userId: 'user-B' });
+    activate({ tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
     vi.spyOn(AccountingEngine, 'getCoreAccount')
       .mockImplementation(async (key: string) => (key === 'SALES_REVENUE' ? 'REV-1' : 'EXP-1') as any);
     const readSpy = vi.spyOn(AccountingRepository, 'getEntries');
@@ -121,10 +126,10 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
   });
 
   it('uses different dashboard cache entries after branch switching and fails closed without scope', async () => {
-    await db.journalEntries.bulkPut([
-      journal('A-EXP', 'tenant-A', 'branch-A', new Date().toISOString().slice(0, 10), 11, 0),
-      journal('B-EXP', 'tenant-A', 'branch-B', new Date().toISOString().slice(0, 10), 27, 0)
-    ]);
+    const today = new Date().toISOString().slice(0, 10);
+    await addEntryInScope(journal('A-EXP', 'tenant-A', 'branch-A', today, 11, 0), { tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
+    await addEntryInScope(journal('B-EXP', 'tenant-A', 'branch-B', today, 27, 0), { tenantId: 'tenant-A', branchId: 'branch-B', userId: 'user-B' });
+    activate({ tenantId: 'tenant-A', branchId: 'branch-A', userId: 'user-A' });
     const branchA = await DashboardAggregationService.getLiveFinancials();
     expect(branchA.expenses).toBe(11);
     const fullA = await DashboardAggregationService.getFullDashboardMetrics();
