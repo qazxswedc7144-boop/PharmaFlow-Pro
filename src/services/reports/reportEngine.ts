@@ -93,7 +93,7 @@ export class ReportEngine {
    * Generates Profit & Loss Statement (قائمة الأرباح والخسائر).
    */
   static async getProfitLoss(start?: string, end?: string) {
-    const cacheKey = `profit-loss-${start || 'all'}-${end || 'all'}`;
+    const cacheKey = `profit-loss-${getTrustedReportCacheScope()}-${start || 'all'}-${end || 'all'}`;
     const cached = reportCache.get<Record<string, unknown>>(cacheKey);
     if (cached) {
       console.log(`[ReportEngine] Returning cached Profit & Loss for key ${cacheKey}`);

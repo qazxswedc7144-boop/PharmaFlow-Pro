@@ -101,7 +101,8 @@ export function buildAgingReportCacheKey(type: 'CUSTOMER' | 'SUPPLIER', scope: R
 export const accountingService = {
   
   getFinancialMetricsAsync: async (): Promise<FinancialMetrics> => {
-    const cacheKey = 'financial_metrics_v4_async';
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+    const cacheKey = `financial_metrics_v4_async_${scope.tenantId}:${scope.branchId}`;
     const cached = reportCache.get<FinancialMetrics>(cacheKey);
     if (cached) return cached;
 
