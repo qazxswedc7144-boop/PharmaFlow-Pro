@@ -82,7 +82,7 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     const cashA = await ReportEngine.getCashFlow();
     expect(cashA.otherInflows).toBe(55);
     const movementsA = await ReportEngine.getAccountMovement();
-    expect(movementsA.map((movement: any) => movement.id)).toEqual(['A-1-EXP-1']);
+    expect(movementsA.map((movement: any) => movement.id).sort()).toEqual(['A-1-EXP-1', 'A-CASH-ACC-101']);
     const chartA = await accountingService.getChartAnalyticsAsync(1);
     expect(chartA.expense).toEqual([10]);
 
@@ -100,7 +100,7 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     const cashB = await ReportEngine.getCashFlow();
     expect(cashB.otherInflows).toBe(77);
     const movementsB = await ReportEngine.getAccountMovement();
-    expect(movementsB.map((movement: any) => movement.id)).toEqual(['B-1-EXP-1']);
+    expect(movementsB.map((movement: any) => movement.id).sort()).toEqual(['B-1-EXP-1', 'B-CASH-ACC-101']);
     const chartB = await accountingService.getChartAnalyticsAsync(1);
     expect(chartB.expense).toEqual([30]);
   });
