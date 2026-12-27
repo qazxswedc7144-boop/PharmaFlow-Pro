@@ -4,6 +4,7 @@ import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { InvoiceRepository, isSalesReturnRecord } from './invoice.repository';
 import { createScopedArchiveLoader } from '@/features/sales/pages/InvoicesArchiveModule';
+import { deriveBranchInvoiceTag } from '@/features/sales/utils/salesInvoiceNumber';
 
 const tenantId = 'invoice-repository-p2-tenant';
 const branchId = 'invoice-repository-p2-branch';
@@ -82,7 +83,7 @@ describe('InvoiceRepository P2 safeguards', () => {
       id: ids.purchaseUnifiedNumber, type: 'PURCHASE', invoice_number: 'PUR-3042', tenantId, branchId
     } as any);
 
-    await expect(InvoiceRepository.generateInvoiceNumber('SALE')).resolves.toBe('SAL-1301');
+    await expect(InvoiceRepository.generateInvoiceNumber('SALE')).resolves.toBe(`SAL-${deriveBranchInvoiceTag(branchId)}-1301`);
     await expect(InvoiceRepository.generateInvoiceNumber('PURCHASE')).resolves.toBe('PUR-3043');
   });
 
