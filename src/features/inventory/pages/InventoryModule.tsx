@@ -1,6 +1,6 @@
 import { formatDateEN } from '@/utils/dateFormat';
 import { ProductLedgerPage } from '../components/ProductLedgerPage';
-import { computeProductFlowTotals } from '../utils/inventoryLedger';
+import { computeProductFlowTotals, computeDigitalWarehouseColumnTotals } from '../utils/inventoryLedger';
 import type { ProductFlowTotal } from '../utils/inventoryLedger';
 import { filterProductsForActiveBranch } from '../utils/inventoryProductScope';
 import { TokenProvider } from '@/services/auth/tokenProvider';
@@ -48,6 +48,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const [isLoading, setIsLoading] = useState(true);
   const [selectedLedgerProduct, setSelectedLedgerProduct] = useState<Product | null>(null);
   const [flowTotals, setFlowTotals] = useState<Map<string, ProductFlowTotal>>(new Map());
+  const [digitalWarehouseTotals, setDigitalWarehouseTotals] = useState<Map<string, ProductFlowTotal>>(new Map());
   const [stockByProduct, setStockByProduct] = useState<Map<string, number>>(new Map());
   const [flowTotalsError, setFlowTotalsError] = useState('');
   const [flowTotalsLoading, setFlowTotalsLoading] = useState(true);
@@ -197,6 +198,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
           db.branchInventory.toArray()
         ]);
         const totals = computeProductFlowTotals(invoices as any[], transactions as any[], activeTenantId, activeBranchId);
+        const columnTotals = computeDigitalWarehouseColumnTotals(invoices as any[], activeTenantId, activeBranchId);
         const branchStock = new Map<string, number>();
         const branchInventoryProductIds = new Set<string>();
         for (const stock of branchInventories as any[]) {
@@ -219,12 +221,14 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
         }
         if (active) {
           setFlowTotals(totals);
+          setDigitalWarehouseTotals(columnTotals);
           setStockByProduct(branchStock);
           setFlowScopeKey(`${activeTenantId}::${activeBranchId}`);
         }
       } catch (error) {
         if (active) {
           setFlowTotals(new Map());
+          setDigitalWarehouseTotals(new Map());
           setStockByProduct(new Map());
           setFlowScopeKey(activeTenantId && activeBranchId ? `${activeTenantId}::${activeBranchId}` : '');
           setFlowTotalsError(error instanceof Error ? error.message : 'تعذر تحميل إجماليات الحركات');
@@ -595,7 +599,7 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
                 {({ index, style }) => {
                   const prod = filteredProducts[index];
                   if (!prod) return null;
-                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={flowTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={getProductStock(prod)} /></div>;
+                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={digitalWarehouseTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={getProductStock(prod)} /></div>;
                 }}
               </List>
             </div>
