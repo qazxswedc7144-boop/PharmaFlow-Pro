@@ -1,7 +1,8 @@
 import { formatDateEN } from '@/utils/dateFormat';
 import { ProductLedgerPage } from '../components/ProductLedgerPage';
-import { computeProductFlowTotals } from '../utils/inventoryLedger';
+import { computeProductFlowTotals, computeDigitalWarehouseColumnTotals } from '../utils/inventoryLedger';
 import type { ProductFlowTotal } from '../utils/inventoryLedger';
+import { filterProductsForActiveBranch } from '../utils/inventoryProductScope';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { formatInventoryMovementTypeLabel } from '@features/inventory/utils/formatInventoryMovementTypeLabel';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
@@ -35,6 +36,10 @@ import {
 
 const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { products, categories } = useInventory();
+  const activeSession = TokenProvider.getCurrentSession();
+  const activeTenantId = activeSession.tenantId || activeSession.user?.tenantId || activeSession.user?.tenant_id || '';
+  const activeBranchId = activeSession.branchId || activeSession.user?.branchId || activeSession.user?.branch_id || '';
+  const activeScopeKey = activeTenantId && activeBranchId ? `${activeTenantId}::${activeBranchId}` : '';
   const can = useUiPermissionCheck();
   const { suppliers } = useAccounting();
   const { refreshGlobal, addToast, currency } = useUI();
@@ -43,9 +48,11 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const [isLoading, setIsLoading] = useState(true);
   const [selectedLedgerProduct, setSelectedLedgerProduct] = useState<Product | null>(null);
   const [flowTotals, setFlowTotals] = useState<Map<string, ProductFlowTotal>>(new Map());
+  const [digitalWarehouseTotals, setDigitalWarehouseTotals] = useState<Map<string, ProductFlowTotal>>(new Map());
   const [stockByProduct, setStockByProduct] = useState<Map<string, number>>(new Map());
   const [flowTotalsError, setFlowTotalsError] = useState('');
   const [flowTotalsLoading, setFlowTotalsLoading] = useState(true);
+  const [flowScopeKey, setFlowScopeKey] = useState('');
 
   // Optimize loading state - use products.length as dependency to avoid flickering on reference changes
   useEffect(() => {
@@ -176,7 +183,6 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [filterBy] = useState<'all' | 'low' | 'out' | 'expired'>('all');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
-  const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, products), [categories, products]);
 
   useEffect(() => {
     let active = true;
@@ -184,28 +190,47 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
       setFlowTotalsLoading(true);
       setFlowTotalsError('');
       try {
-        const session = TokenProvider.getCurrentSession();
-        const tenantId = session.tenantId || session.user?.tenantId || session.user?.tenant_id;
-        const branchId = session.branchId || session.user?.branchId || session.user?.branch_id;
-        if (!session.isAuthenticated || !tenantId || !branchId) throw new Error('تعذر التحقق من نطاق المؤسسة والفرع');
-        const [invoices, transactions, warehouseStocks] = await Promise.all([
+        if (!activeSession.isAuthenticated || !activeTenantId || !activeBranchId) throw new Error('تعذر التحقق من نطاق المؤسسة والفرع');
+        const [invoices, transactions, warehouseStocks, branchInventories] = await Promise.all([
           db.invoices.toArray(),
           db.inventoryTransactions.toArray(),
-          db.warehouseStock.toArray()
+          db.warehouseStock.toArray(),
+          db.branchInventory.toArray()
         ]);
-        const totals = computeProductFlowTotals(invoices as any[], transactions as any[], tenantId, branchId);
+        const totals = computeProductFlowTotals(invoices as any[], transactions as any[], activeTenantId, activeBranchId);
+        const columnTotals = computeDigitalWarehouseColumnTotals(invoices as any[], activeTenantId, activeBranchId);
         const branchStock = new Map<string, number>();
-        for (const stock of warehouseStocks as any[]) {
-          if ((stock.tenantId || stock.tenant_id) !== tenantId || (stock.branchId || stock.branch_id) !== branchId) continue;
+        const branchInventoryProductIds = new Set<string>();
+        for (const stock of branchInventories as any[]) {
+          if ((stock.branchId || stock.branch_id) !== activeBranchId) continue;
+          const rowTenantId = stock.tenantId || stock.tenant_id;
+          if (rowTenantId && rowTenantId !== activeTenantId) continue;
           const productId = String(stock.productId || stock.product_id || '');
           if (!productId) continue;
-          branchStock.set(productId, (branchStock.get(productId) || 0) + Number(stock.quantity ?? stock.Quantity ?? stock.stock ?? 0));
+          branchInventoryProductIds.add(productId);
+          const quantity = Number(stock.stockQuantity ?? stock.stock_quantity ?? stock.quantity ?? 0);
+          branchStock.set(productId, Number.isFinite(quantity) ? quantity : 0);
         }
-        if (active) { setFlowTotals(totals); setStockByProduct(branchStock); }
+        for (const stock of warehouseStocks as any[]) {
+          if ((stock.tenantId || stock.tenant_id) !== activeTenantId || (stock.branchId || stock.branch_id) !== activeBranchId) continue;
+          const productId = String(stock.productId || stock.product_id || '');
+          if (!productId || branchInventoryProductIds.has(productId)) continue;
+          const quantity = Number(stock.quantity ?? stock.Quantity ?? stock.stock ?? 0);
+          if (!Number.isFinite(quantity)) continue;
+          branchStock.set(productId, (branchStock.get(productId) || 0) + quantity);
+        }
+        if (active) {
+          setFlowTotals(totals);
+          setDigitalWarehouseTotals(columnTotals);
+          setStockByProduct(branchStock);
+          setFlowScopeKey(`${activeTenantId}::${activeBranchId}`);
+        }
       } catch (error) {
         if (active) {
           setFlowTotals(new Map());
+          setDigitalWarehouseTotals(new Map());
           setStockByProduct(new Map());
+          setFlowScopeKey(activeTenantId && activeBranchId ? `${activeTenantId}::${activeBranchId}` : '');
           setFlowTotalsError(error instanceof Error ? error.message : 'تعذر تحميل إجماليات الحركات');
         }
       } finally {
@@ -214,22 +239,36 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
     };
     void loadFlowTotals();
     return () => { active = false; };
-  }, [products]);
+  }, [products, activeSession.isAuthenticated, activeTenantId, activeBranchId]);
+
+  const branchScopedProducts = useMemo(() => {
+    const scopeIsLoaded = Boolean(activeScopeKey) && flowScopeKey === activeScopeKey;
+    return filterProductsForActiveBranch(
+      products,
+      activeTenantId,
+      activeBranchId,
+      scopeIsLoaded ? new Set(stockByProduct.keys()) : new Set<string>(),
+      scopeIsLoaded ? flowTotals : new Map<string, ProductFlowTotal>()
+    );
+  }, [products, activeTenantId, activeBranchId, activeScopeKey, flowScopeKey, stockByProduct, flowTotals]);
+
+  const categoryOptions = useMemo(() => buildInventoryCategoryOptions(categories, branchScopedProducts), [categories, branchScopedProducts]);
+
   const getProductStock = useCallback((product: Product): number => {
-    if (!flowTotalsLoading && !flowTotalsError) return Number(stockByProduct.get(product.id) ?? 0);
-    return Number(product.stock ?? product.StockQuantity ?? product.stock_qty ?? 0);
-  }, [stockByProduct, flowTotalsLoading, flowTotalsError]);
+    if (!activeScopeKey || flowScopeKey !== activeScopeKey) return 0;
+    return Number(stockByProduct.get(product.id) ?? 0);
+  }, [stockByProduct, flowScopeKey, activeScopeKey]);
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'expiring'>('all');
   const [isAutoReorderOpen, setIsAutoReorderOpen] = useState(false);
 
   const lowStockProducts = useMemo(() => {
-    return products.filter(p => {
+    return branchScopedProducts.filter(p => {
       const currentStock = getProductStock(p);
       const minLevel = p.MinLevel ?? p.minStockLevel ?? p.minStock ?? 5;
       return currentStock <= minLevel;
     });
-  }, [products, getProductStock]);
+  }, [branchScopedProducts, getProductStock]);
 
   const handleAutoReorderClick = useCallback(() => {
     if (lowStockProducts.length === 0) {
@@ -270,7 +309,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   }, [search]);
 
   const categoryFilteredProducts = useMemo(() => {
-    const categorizedProducts = InventoryService.filterProducts(products, {
+    const categorizedProducts = InventoryService.filterProducts(branchScopedProducts, {
       search: '',
       categoryId: selectedCategoryId,
       filterBy,
@@ -292,7 +331,7 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
         String(value ?? '').toLowerCase().includes(normalizedSearch)
       )
     );
-  }, [products, categories, debouncedSearch, sortAsc, filterBy, selectedCategoryId]);
+  }, [branchScopedProducts, categories, debouncedSearch, sortAsc, filterBy, selectedCategoryId]);
 
   const isExpiringSoon = useCallback((product: Product) => {
     const rawExpiry = (product as any).expiryDate || (product as any).ExpiryDate || (product as any).expiry_date || (product as any).expirationDate || '';
@@ -454,8 +493,15 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
           <div className="grid grid-cols-3 gap-2 sm:gap-3 flex-1 w-full lg:w-auto min-w-0">
             {can('inventory.product.create') && (
             <button onClick={() => { 
+              const session = TokenProvider.getCurrentSession();
+              const tenantId = session.tenantId || session.user?.tenantId || session.user?.tenant_id;
+              const branchId = session.branchId || session.user?.branchId || session.user?.branch_id;
+              if (!session.isAuthenticated || !tenantId || !branchId) {
+                addToast('تعذر التحقق من المؤسسة والفرع النشط؛ لم يتم إنشاء الصنف.', 'error');
+                return;
+              }
               const newId = db.generateId('PROD');
-              setEditingProduct({ id: newId, name: '', Name: '', DefaultUnit: 'حبة', LastPurchasePrice: 0, TaxDefault: 15, price: 0, CostPrice: 0, stock: 0, StockQuantity: 0, ExpiryDate: '', MinLevel: 5, categoryName: 'أدوية' } as any); 
+              setEditingProduct({ id: newId, tenantId, branchId, name: '', Name: '', DefaultUnit: 'حبة', LastPurchasePrice: 0, TaxDefault: 15, price: 0, CostPrice: 0, stock: 0, StockQuantity: 0, ExpiryDate: '', MinLevel: 5, categoryName: 'أدوية' } as any); 
               setActiveTab('details'); 
             }} className="min-w-0 h-11 sm:h-12 bg-[#1E4D4D] text-white rounded-2xl sm:rounded-[32px] flex items-center justify-center gap-1 sm:gap-2 text-[10px] sm:text-[11px] font-black shadow-xl shadow-emerald-900/20 hover:scale-[1.02] active:scale-95 transition-all px-2 sm:px-4">
               <Plus size={19} /><span className="truncate">إضافة</span>
@@ -553,7 +599,7 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
                 {({ index, style }) => {
                   const prod = filteredProducts[index];
                   if (!prod) return null;
-                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={flowTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={getProductStock(prod)} /></div>;
+                  return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={digitalWarehouseTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={getProductStock(prod)} /></div>;
                 }}
               </List>
             </div>
