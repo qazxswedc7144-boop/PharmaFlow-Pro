@@ -2,7 +2,7 @@ import React, { useDeferredValue, useMemo, useState } from 'react';
 import { useAccounting, useUI } from '@/contexts/AppContext';
 import { AccountingEntry } from '@/types';
 import { Button, Modal } from '@/components/shared/SharedUI';
-import { FileText, Filter, TrendingUp, CheckCircle2, AlertTriangle, MoreVertical, Download, Share2, BookOpen } from 'lucide-react';
+import { FileText, Filter, TrendingUp, CheckCircle2, AlertTriangle, MoreVertical, Share2, BookOpen, Calendar } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import {
@@ -64,7 +64,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   };
   const openEntry = (entry: AccountingEntry) => { setPrintError(''); setSelectedEntry(entry); };
 
-  const buildLedgerPdf = async () => {
+  const buildLedgerPdfData = async () => {
     const columns = ['التاريخ', 'المرجع', 'نوع القيد', 'الحساب', 'كود الحساب', 'البيان', 'المبلغ المدين', 'المبلغ الدائن', 'الرصيد / الحالة'];
     const rows = filteredRows.map(row => [formatDateEN(row.date), formatJournalReference(row.sourceType, row.sourceId) || '—', formatJournalSourceTypeLabel(row.sourceType), row.accountName, row.accountCode, row.description || '—', row.debit > 0 ? formatAmount(row.debit) : '—', row.credit > 0 ? formatAmount(row.credit) : '—', selectedAccountId ? formatAmount(row.runningBalance || 0) + ' ' + currencyLabel : (row.entryBalanced ? 'متوازن' : 'غير متوازن')]);
     const totalDebit = filteredRows.reduce((sum, row) => sum + row.debit, 0);
@@ -72,24 +72,21 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
     const rowDates = filteredRows.map(row => String(row.date || '').slice(0, 10)).filter(Boolean).sort();
     const names = await Promise.all([resolveReportPharmacyName(), resolveReportBranchName()]);
     const meta = { pharmacyName: names[0], branchName: names[1], startDate: fromDate || rowDates[0] || '', endDate: toDate || rowDates[rowDates.length - 1] || '', recordCount: filteredRows.length, currency: currencyLabel, timestampLabel: 'تاريخ التصدير', footerRow: ['الإجماليات', '', '', '', '', '', formatAmount(totalDebit), formatAmount(totalCredit), ''] };
-    return ExportService.createPDFFile('دفتر الأستاذ العام', columns, rows, 'general-ledger.pdf', meta);
+    return { columns, rows, meta };
   };
 
   const handleExportLedgerPdf = async () => {
     try {
-      const file = await buildLedgerPdf();
-      const url = URL.createObjectURL(file);
-      const link = document.createElement('a');
-      link.href = url; link.download = file.name || 'general-ledger.pdf'; link.style.display = 'none';
-      document.body.appendChild(link); link.click(); link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-      addToast('تم تجهيز ملف دفتر الأستاذ بصيغة PDF', 'success');
+      const { columns, rows, meta } = await buildLedgerPdfData();
+      await ExportService.exportToPDFFile('دفتر الأستاذ العام', columns, rows, 'general-ledger.pdf', meta);
+      addToast('تم فتح تقرير دفتر الأستاذ بصيغة PDF', 'success');
     } catch (error) { addToast(error instanceof Error ? 'تعذر تصدير PDF: ' + error.message : 'تعذر تصدير PDF', 'error'); }
   };
 
   const handleShareLedgerPdf = async () => {
     try {
-      const file = await buildLedgerPdf();
+      const { columns, rows, meta } = await buildLedgerPdfData();
+      const file = await ExportService.createPDFFile('دفتر الأستاذ العام', columns, rows, 'general-ledger.pdf', meta);
       const result = await ExportService.sharePDFFile(file, 'دفتر الأستاذ العام');
       if (result.status === 'shared') addToast('تمت مشاركة دفتر الأستاذ بصيغة PDF', 'success');
       else if (result.status === 'downloaded') addToast('تعذرت المشاركة؛ تم تنزيل ملف PDF', 'info');
@@ -106,42 +103,87 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
 
   return (
     <div className="flex min-h-full w-full flex-col space-y-4 px-2 py-2 font-cairo sm:px-4 sm:py-4" dir="rtl">
-      <header className="relative z-20 w-full shrink-0 rounded-xl border border-[#1E4D4D] bg-[#1E4D4D] px-3 py-2.5 text-white shadow-sm sm:px-4">
-        <div className="flex w-full items-center justify-between gap-2 sm:gap-3">
-          {onNavigate && <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />}
-          <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 text-center">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/10 text-white shadow-md shadow-black/10 sm:h-11 sm:w-11"><BookOpen size={20} /></div>
-            <div className="flex w-full min-w-0 flex-col items-center text-center"><h2 className="w-full break-words text-center text-lg font-black leading-snug tracking-tight text-white sm:text-xl">دفتر الأستاذ العام</h2><p className="w-full text-center text-[9px] font-bold uppercase tracking-wider text-white/65 sm:text-[10px]">General Ledger</p></div>
+      <header className="relative z-20 w-full shrink-0 rounded-xl border border-[#1E4D4D] bg-[#1E4D4D] px-3 py-3 text-white shadow-sm sm:px-4">
+        <div className="flex w-full items-center justify-between gap-2">
+          {onNavigate ? <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" /> : <span className="h-10 w-10 shrink-0" />}
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap">
+            <BookOpen size={21} className="shrink-0 text-white" />
+            <h2 className="whitespace-nowrap text-center text-base font-black leading-none tracking-tight text-white sm:text-xl">دفتر الأستاذ العام</h2>
           </div>
-          <div className="flex shrink-0 items-center"><BalanceStatus balanced={view.stats.isBalanced} difference={view.stats.difference} /></div>
+          <div className="relative shrink-0">
+            <button type="button" aria-label="المزيد من الخيارات" aria-expanded={isMoreMenuOpen} aria-haspopup="menu" onClick={() => setIsMoreMenuOpen(current => !current)} className="relative flex h-10 w-10 items-center justify-center rounded-xl text-white transition-colors hover:bg-white/10">
+              <MoreVertical size={21} className="text-white" />
+              {activeFilterCount > 0 && <span className="absolute -left-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1 text-[10px] font-black text-[#1E4D4D]">{activeFilterCount}</span>}
+            </button>
+            {isMoreMenuOpen && <>
+              <button type="button" aria-label="إغلاق القائمة" className="fixed inset-0 z-40 cursor-default" onClick={() => setIsMoreMenuOpen(false)} />
+              <div role="menu" aria-label="خيارات دفتر الأستاذ" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-xl border border-slate-100 bg-white py-1 text-slate-700 shadow-xl">
+                <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); setShowFilters(true); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50">
+                  <Filter size={16} /> <span>تصفية القيود</span>
+                  {activeFilterCount > 0 && <span className="mr-auto rounded-full bg-[#1E4D4D] px-2 py-0.5 text-[10px] text-white">{activeFilterCount}</span>}
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handleShareLedgerPdf(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Share2 size={16} /> مشاركة</button>
+                <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handleExportLedgerPdf(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50">
+                  <svg viewBox="0 0 40 40" className="h-6 w-6 shrink-0" direction="ltr" aria-hidden="true" focusable="false">
+                    <circle cx="20" cy="20" r="18.2" fill="#FFFFFF" stroke="#DC2626" strokeWidth="1.6" />
+                    <path d="M13.5 9.5h8.5l4.5 4.5v16.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" fill="#DC2626" />
+                    <path d="M22 9.5v4.5h4.5z" fill="#FCA5A5" />
+                    <rect x="11.5" y="19.5" width="17" height="7.5" rx="1.5" fill="#FFFFFF" />
+                    <text x="20" y="25.2" textAnchor="middle" fill="#DC2626" fontSize="6.2" fontWeight="900" fontFamily="sans-serif">PDF</text>
+                  </svg>
+                  <span>تصدير</span>
+                </button>
+              </div>
+            </>}
+          </div>
+        </div>
+        <div className="mt-2 flex justify-center">
+          <BalanceStatus balanced={view.stats.isBalanced} difference={view.stats.difference} />
         </div>
       </header>
 
       <section className="shrink-0 overflow-visible rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:px-4">
-          <input className="h-11 w-full min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-4 text-right text-xs font-bold text-slate-800 outline-none placeholder:text-slate-400 focus:border-[#1E4D4D] focus:ring-2 focus:ring-[#1E4D4D]/10" placeholder="ابحث بالمرجع أو الحساب أو نوع القيد أو البيان..." value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
-          <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
-            <button type="button" onClick={() => void handleExportLedgerPdf()} className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-[#1E4D4D] bg-[#1E4D4D] px-4 text-xs font-black text-white shadow-sm transition-colors hover:bg-[#163f3f] sm:flex-none"><Download size={16} /> تصدير PDF</button>
-            <div className="relative shrink-0">
-              <button type="button" aria-label="المزيد من الخيارات" aria-expanded={isMoreMenuOpen} aria-haspopup="menu" onClick={() => setIsMoreMenuOpen(current => !current)} className="relative flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"><MoreVertical size={19} />{activeFilterCount > 0 && <span className="absolute -left-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-black text-white">{activeFilterCount}</span>}</button>
-              {isMoreMenuOpen && <>
-                <button type="button" aria-label="إغلاق القائمة" className="fixed inset-0 z-40 cursor-default" onClick={() => setIsMoreMenuOpen(false)} />
-                <div role="menu" aria-label="خيارات دفتر الأستاذ" className="absolute left-0 top-full z-50 mt-2 w-52 overflow-hidden rounded-xl border border-slate-100 bg-white py-1 shadow-xl">
-                  <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); setShowFilters(value => !value); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Filter size={15} /> تصفية القيود {activeFilterCount > 0 && <span className="mr-auto rounded-full bg-[#1E4D4D] px-2 py-0.5 text-[10px] text-white">{activeFilterCount}</span>}</button>
-                  <button type="button" role="menuitem" onClick={() => { setIsMoreMenuOpen(false); void handleShareLedgerPdf(); }} className="flex w-full items-center gap-3 px-3 py-3 text-right text-xs font-bold text-slate-700 hover:bg-slate-50"><Share2 size={15} /> مشاركة PDF</button>
-                </div>
-              </>}
+        <div className="px-3 py-3 sm:px-4">
+          <input className="h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-4 text-right text-xs font-bold text-slate-800 outline-none placeholder:text-slate-400 focus:border-[#1E4D4D] focus:ring-2 focus:ring-[#1E4D4D]/10" placeholder="ابحث بالمرجع أو الحساب أو نوع القيد أو البيان..." value={searchTerm} onChange={event => setSearchTerm(event.target.value)} />
+        </div>
+      </section>
+
+      <AnimatePresence>
+        {showFilters && <Modal isOpen={showFilters} onClose={() => setShowFilters(false)} title="تصفية القيود" maxWidth="sm:max-w-lg">
+          <div className="space-y-4 font-cairo" dir="rtl">
+            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">الحساب
+              <select value={selectedAccountId} onChange={event => setSelectedAccountId(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-right text-sm text-slate-800">
+                <option value="">جميع الحسابات</option>
+                {accountList.map(account => { const id = extractCanonicalAccountCode(account.code || account.id); return id ? <option key={id} value={id}>{account.name || id} — {id}</option> : null; })}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">نوع القيد
+              <select value={sourceType} onChange={event => setSourceType(event.target.value)} className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-right text-sm text-slate-800">
+                <option value="">جميع الأنواع</option>
+                {sourceTypes.map(type => <option key={type} value={type}>{formatJournalSourceTypeLabel(type)}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">من تاريخ
+              <span className="relative flex h-11 items-center justify-between rounded-xl border border-slate-200 bg-white px-3">
+                <span dir="ltr" className="tabular-nums text-sm font-semibold text-slate-700">{fromDate ? fromDate.replace(/-/g, '/') : 'اختر التاريخ'}</span>
+                <Calendar size={17} className="shrink-0 text-slate-400" />
+                <input type="date" dir="ltr" value={fromDate} onChange={event => setFromDate(event.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="من تاريخ" />
+              </span>
+            </label>
+            <label className="flex flex-col gap-2 text-xs font-bold text-slate-600">إلى تاريخ
+              <span className="relative flex h-11 items-center justify-between rounded-xl border border-slate-200 bg-white px-3">
+                <span dir="ltr" className="tabular-nums text-sm font-semibold text-slate-700">{toDate ? toDate.replace(/-/g, '/') : 'اختر التاريخ'}</span>
+                <Calendar size={17} className="shrink-0 text-slate-400" />
+                <input type="date" dir="ltr" value={toDate} onChange={event => setToDate(event.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label="إلى تاريخ" />
+              </span>
+            </label>
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-between">
+              <button type="button" onClick={() => { setSelectedAccountId(''); setSourceType(''); setFromDate(''); setToDate(''); }} className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-700 hover:bg-slate-100">إعادة ضبط الفلاتر</button>
+              <button type="button" onClick={() => setShowFilters(false)} className="h-11 rounded-xl bg-[#1E4D4D] px-6 text-xs font-black text-white hover:bg-[#163f3f]">تطبيق</button>
             </div>
           </div>
-        </div>
-        {showFilters && <div className="grid grid-cols-1 gap-3 border-t border-slate-100 bg-white px-3 py-4 sm:grid-cols-2 md:grid-cols-4 md:px-4">
-          <label className="flex flex-col gap-1 text-xs font-bold text-slate-600">الحساب<select value={selectedAccountId} onChange={event => setSelectedAccountId(event.target.value)} className="h-10 rounded-lg border border-slate-200 bg-white px-2 text-right"><option value="">جميع الحسابات</option>{accountList.map(account => { const id = extractCanonicalAccountCode(account.code || account.id); return id ? <option key={id} value={id}>{account.name || id} — {id}</option> : null; })}</select></label>
-          <label className="flex flex-col gap-1 text-xs font-bold text-slate-600">نوع القيد<select value={sourceType} onChange={event => setSourceType(event.target.value)} className="h-10 rounded-lg border border-slate-200 bg-white px-2 text-right"><option value="">جميع الأنواع</option>{sourceTypes.map(type => <option key={type} value={type}>{formatJournalSourceTypeLabel(type)}</option>)}</select></label>
-          <label className="flex flex-col gap-1 text-xs font-bold text-slate-600">من تاريخ<input type="date" dir="ltr" value={fromDate} onChange={event => setFromDate(event.target.value)} className="h-10 rounded-lg border border-slate-200 bg-white px-2" /></label>
-          <label className="flex flex-col gap-1 text-xs font-bold text-slate-600">إلى تاريخ<input type="date" dir="ltr" value={toDate} onChange={event => setToDate(event.target.value)} className="h-10 rounded-lg border border-slate-200 bg-white px-2" /></label>
-          <div className="flex items-end sm:col-span-2 md:col-span-4"><button type="button" onClick={() => { setSelectedAccountId(''); setSourceType(''); setFromDate(''); setToDate(''); setSearchTerm(''); }} className="h-10 rounded-lg border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-700">إعادة ضبط الفلاتر</button></div>
-        </div>}
-      </section>
+        </Modal>}
+      </AnimatePresence>
       <section className="flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className="min-h-0 flex-1 overflow-hidden">
           {filteredRows.length ? <div className="h-full overflow-x-auto"><div className="min-w-[1080px]">
