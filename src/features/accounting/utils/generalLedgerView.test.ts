@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildGeneralLedgerView, getGeneralLedgerNormalBalance, isJournalEntryBalanced } from './generalLedgerView';
-import { buildJournalEntryPrintHtml } from './journalDisplay';
+import { buildJournalEntryPrintHtml, resolveJournalAccountName } from './journalDisplay';
 
 const accounts = [
   { id: 'cash', code: 'cash', name: 'الصندوق', type: 'ASSET' },
@@ -39,6 +39,20 @@ describe('general ledger view calculations', () => {
       entry('p1', '2026-02-01', [{ accountId: 'payable', debit: 0, credit: 50 }])
     ], accounts, { selectedAccountId: 'payable' });
     expect(view.rows.map(row => row.runningBalance)).toEqual([40, 50]);
+  });
+
+  it('resolves tenant-scoped account names and rejects local fallback labels', () => {
+    const scopedAccounts = [
+      { id: 'cash', code: 'cash', name: 'صندوق المؤسسة أ', tenantId: 'tenant-a' },
+      { id: 'cash', code: 'cash', name: 'صندوق المؤسسة ب', tenantId: 'tenant-b' }
+    ];
+    expect(resolveJournalAccountName('tenant-a::cash', scopedAccounts, 'حساب محلي')).toBe('صندوق المؤسسة أ');
+    expect(resolveJournalAccountName('tenant-c::cash', scopedAccounts, 'حساب محلي')).toBe('حساب غير معروف');
+    const view = buildGeneralLedgerView([
+      entry('tenant-row', '2026-01-01', [{ accountId: 'tenant-a::cash', accountName: 'حساب محلي', debit: 10, credit: 0 }])
+    ], scopedAccounts);
+    expect(view.rows[0]?.accountName).toBe('صندوق المؤسسة أ');
+    expect(view.rows[0]?.accountName).not.toBe('حساب محلي');
   });
 
   it('defaults to debit normal balance when account type is unavailable', () => {
@@ -117,5 +131,6 @@ describe('general ledger print balance label', () => {
   });
   it('labels balanced totals accurately', () => expect(html(100, 100)).toContain('الإجمالي المتوازن'));
   it('labels unbalanced totals accurately', () => expect(html(100, 90)).toContain('الإجمالي (غير متوازن)'));
+  it('does not include the balanced label anywhere in unbalanced HTML', () => expect(html(100, 90)).not.toContain('الإجمالي المتوازن'));
   it('applies the one-cent balance tolerance', () => expect(html(100, 99.995)).toContain('الإجمالي المتوازن'));
 });
