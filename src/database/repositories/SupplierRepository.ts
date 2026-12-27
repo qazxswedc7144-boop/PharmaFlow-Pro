@@ -2,6 +2,45 @@
 import { db } from '@/core/db';
 import { Supplier } from '@/types';
 import { generateEntityUuid } from '@/utils/uuid';
+import { TokenProvider } from '@/services/auth/tokenProvider';
+import { deduplicatePartnersByName, findPartnerByNormalizedName, matchesPartnerSearch, normalizePartnerSearchValue } from '@/features/accounting/utils/partnerSearch';
+
+
+const partnerSaveLocks = new Map<string, Promise<void>>();
+
+async function withPartnerSaveLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = partnerSaveLocks.get(key) || Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const queued = previous.then(() => gate);
+  partnerSaveLocks.set(key, queued);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (partnerSaveLocks.get(key) === queued) partnerSaveLocks.delete(key);
+  }
+}
+
+function getTrustedPartnerScope() {
+  const session = TokenProvider.getCurrentSession();
+  const user = session.user as any;
+  const tenantId = String(session.tenantId || '').trim();
+  const userTenantId = String(user?.tenantId || user?.tenant_id || '').trim();
+  const branchId = typeof session.branchId === 'string' ? session.branchId.trim() : '';
+  if (!session.isAuthenticated || !session.token || !tenantId || !user || userTenantId !== tenantId) {
+    throw new Error('FAIL_CLOSED: trusted tenant session required for partner lookup/save.');
+  }
+  return { tenantId, branchId: branchId || null };
+}
+
+function newestFirst<T extends object>(records: T[]): T[] {
+  return records.sort((a, b) => {
+    const date = (record: T) => { const value = record as Record<string, any>; return Date.parse(String(value.Updated_At ?? value.updatedAt ?? value.Created_At ?? value.createdAt ?? '')) || 0; };
+    return date(b) - date(a);
+  });
+}
 
 export const SupplierRepository = {
   getAll: async (): Promise<Supplier[]> => {
@@ -13,25 +52,23 @@ export const SupplierRepository = {
   },
 
   searchSuppliers: async (term: string): Promise<any[]> => {
-    return await db.suppliers
-      .filter((c: any) => 
-        (c.Supplier_Name.toLowerCase().includes(term.toLowerCase()) || 
-         c.Supplier_ID.toLowerCase().includes(term.toLowerCase())) &&
-        c.Is_Active !== false
-      )
-      .limit(10)
-      .toArray();
+    const { tenantId } = getTrustedPartnerScope();
+    const records = await db.suppliers.toArray();
+    const scoped = newestFirst(records.filter((record: any) =>
+      record?.tenantId === tenantId && matchesPartnerSearch(record, term)
+    ));
+    return deduplicatePartnersByName(scoped).slice(0, 10);
   },
 
   searchCustomers: async (term: string): Promise<any[]> => {
-    return await db.customers
-      .filter((c: any) => 
-        (c.Supplier_Name.toLowerCase().includes(term.toLowerCase()) || 
-         c.Supplier_ID.toLowerCase().includes(term.toLowerCase())) &&
-        c.Is_Active !== false
-      )
-      .limit(10)
-      .toArray();
+    const { tenantId, branchId } = getTrustedPartnerScope();
+    const records = await db.customers.toArray();
+    const scoped = newestFirst(records.filter((record: any) =>
+      record?.tenantId === tenantId &&
+      (!record.branchId || (branchId !== null && record.branchId === branchId)) &&
+      matchesPartnerSearch(record, term)
+    ));
+    return deduplicatePartnersByName(scoped).slice(0, 10);
   },
 
   getCustomers: async (): Promise<any[]> => {
@@ -50,20 +87,77 @@ export const SupplierRepository = {
       partner.id?.startsWith('C-') || partner.Supplier_ID?.startsWith('C-') ||
       Boolean(partner.Customer_ID && !partner.Supplier_ID)
     ));
-    const partnerId = partner.id || partner.Supplier_ID || partner.Customer_ID || generateEntityUuid();
-    const partnerPayload = { ...partner, id: partnerId, Supplier_ID: partnerId, Customer_ID: partnerId };
-    const existing = await SupplierRepository.getById(partnerId, isCustomer ? 'C' : 'S');
-    const masterFields = ['name', 'Supplier_Name', 'Customer_Name', 'phone', 'Phone', 'email', 'Email', 'address', 'Address', 'taxNumber', 'Tax_Number', 'isActive', 'Is_Active'];
-    const masterDataChanged = !existing || masterFields.some((field) =>
-      (partner as any)[field] !== undefined && (partner as any)[field] !== (existing as any)[field]
-    );
-    if (existing && !masterDataChanged) {
-      const table = isCustomer ? db.customers : db.suppliers;
-      await table.put({ ...existing, ...partnerPayload });
-      return partnerId;
+    const table = isCustomer ? db.customers : db.suppliers;
+    const partnerId = partner.id || partner.Supplier_ID || partner.Customer_ID;
+    if (partnerId) {
+      const scope = getTrustedPartnerScope();
+      const existing = await SupplierRepository.getById(partnerId, isCustomer ? 'C' : 'S');
+      if (existing && existing.tenantId !== scope.tenantId) {
+        throw new Error('FAIL_CLOSED: partner update is outside the active tenant.');
+      }
+      if (existing && isCustomer && existing.branchId && existing.branchId !== scope.branchId) {
+        throw new Error('FAIL_CLOSED: customer update is outside the active branch.');
+      }
+      const partnerPayload: any = {
+        ...partner,
+        id: partnerId,
+        Supplier_ID: partnerId,
+        Customer_ID: partnerId,
+        tenantId: scope.tenantId
+      };
+      if (isCustomer) {
+        if (existing?.branchId) partnerPayload.branchId = existing.branchId;
+        else if (!existing && scope.branchId) partnerPayload.branchId = scope.branchId;
+        else delete partnerPayload.branchId;
+      } else {
+        delete partnerPayload.branchId;
+      }
+      const masterFields = ['name', 'Supplier_Name', 'Customer_Name', 'phone', 'Phone', 'email', 'Email', 'address', 'Address', 'taxNumber', 'Tax_Number', 'isActive', 'Is_Active'];
+      const masterDataChanged = !existing || masterFields.some((field) =>
+        (partner as any)[field] !== undefined && (partner as any)[field] !== (existing as any)[field]
+      );
+      if (existing && !masterDataChanged) {
+        await table.put({ ...existing, ...partnerPayload });
+        return partnerId;
+      }
+      if (isCustomer) return String(await db.saveCustomer(partnerPayload as any));
+      return String(await db.saveSupplier(partnerPayload as any));
     }
-    if (isCustomer) return String(await db.saveCustomer(partnerPayload as any));
-    return String(await db.saveSupplier(partnerPayload as any));
+
+    const scope = getTrustedPartnerScope();
+    const normalizedName = String(partner.Supplier_Name || partner.Customer_Name || partner.name || '').trim();
+    if (!normalizedName) throw new Error('PARTNER_NAME_REQUIRED');
+    const lockKey = [scope.tenantId, isCustomer ? 'C' : 'S', normalizePartnerSearchValue(normalizedName)].join(':');
+
+    return withPartnerSaveLock(lockKey, async () => {
+      const records = await table.toArray();
+      const inScope = records.filter((record: any) =>
+        record?.tenantId === scope.tenantId &&
+        (!isCustomer || !record.branchId || (scope.branchId !== null && record.branchId === scope.branchId))
+      );
+      const result = findPartnerByNormalizedName(inScope, normalizedName);
+      if (result.status === 'ambiguous') {
+        throw new Error('PARTNER_NAME_AMBIGUOUS: matching records have conflicting phone or tax identifiers.');
+      }
+      if (result.status === 'matched') return String((result.partner as any).id || (result.partner as any).Supplier_ID || (result.partner as any).Customer_ID);
+
+      const newId = generateEntityUuid();
+      const payload: any = {
+        ...partner,
+        id: newId,
+        Supplier_ID: newId,
+        Customer_ID: newId,
+        tenantId: scope.tenantId,
+        ...(isCustomer && scope.branchId ? { branchId: scope.branchId } : {})
+      };
+      // Never inherit caller-provided tenant/branch scope. Suppliers are tenant-wide;
+      // customers are bound to the trusted active branch when one is present.
+      if (!isCustomer) delete payload.branchId;
+      if (isCustomer && !scope.branchId) delete payload.branchId;
+      if (isCustomer) await db.saveCustomer(payload);
+      else await db.saveSupplier(payload);
+      return newId;
+    });
   },
 
   delete: async (id: string, type?: 'S' | 'C'): Promise<void> => {
