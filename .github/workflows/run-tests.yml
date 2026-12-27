@@ -171,6 +171,7 @@ jobs:
           src/features/accounting/utils/partnerSearch.dedup.test.ts
           src/features/accounting/utils/generalLedgerView.test.ts
           src/database/repositories/AccountingRepository.branch-scope.test.ts
+          src/features/accounting/services/journalReads.phase2.branch-scope.test.ts
           src/database/repositories/SupplierRepository.save-dedup.test.ts
           src/features/sales/hooks/useSales.partner-blur.test.ts
           src/features/purchases/hooks/usePurchases.supplier-blur.test.ts

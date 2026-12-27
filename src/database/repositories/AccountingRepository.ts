@@ -17,7 +17,7 @@ const sameTrustedScope = (left: TrustedSessionScope, right: TrustedSessionScope)
  * Scope-resolution failures are expected during bootstrap/logout and fail closed;
  * IndexedDB failures are deliberately allowed to propagate to the caller.
  */
-async function readActiveBranchJournalEntries(): Promise<AccountingEntry[]> {
+async function readActiveBranchJournalEntries(tx?: any): Promise<AccountingEntry[]> {
   let initialScope: TrustedSessionScope;
   try {
     initialScope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
@@ -25,7 +25,11 @@ async function readActiveBranchJournalEntries(): Promise<AccountingEntry[]> {
     return [];
   }
 
-  const entries = await db.journalEntries
+  if (tx !== undefined && (!tx || typeof tx.table !== 'function')) {
+    throw new Error('ACCOUNTING_READ_REJECTED: INVALID_ACTIVE_TRANSACTION');
+  }
+  const journalEntriesTable = tx ? tx.table('journalEntries') : db.journalEntries;
+  const entries = await journalEntriesTable
     .where('[tenantId+branchId]')
     .equals([initialScope.tenantId, initialScope.branchId])
     .toArray();
@@ -73,8 +77,8 @@ export const AccountingRepository = {
     return await readActiveBranchJournalEntries();
   },
 
-  getEntries: async (): Promise<AccountingEntry[]> => {
-    return await readActiveBranchJournalEntries();
+  getEntries: async (tx?: any): Promise<AccountingEntry[]> => {
+    return await readActiveBranchJournalEntries(tx);
   },
 
   getRecentJournalEntries: async (): Promise<AccountingEntry[]> => {

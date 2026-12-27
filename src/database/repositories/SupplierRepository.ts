@@ -1,5 +1,6 @@
 
 import { db } from '@/core/db';
+import { AccountingRepository } from '@/database/repositories/AccountingRepository';
 import { Supplier } from '@/types';
 import { generateEntityUuid } from '@/utils/uuid';
 import { TokenProvider } from '@/services/auth/tokenProvider';
@@ -182,9 +183,7 @@ export const SupplierRepository = {
   },
 
   getLedger: async (partnerId: string, start?: string, end?: string): Promise<any[]> => {
-    let query = db.journalEntries.where('partnerId').equals(partnerId);
-    
-    let entries = await query.toArray();
+    let entries = (await AccountingRepository.getEntries()).filter((entry: any) => entry.partnerId === partnerId);
 
     if (start) {
       entries = entries.filter((e: any) => e.date >= start);
