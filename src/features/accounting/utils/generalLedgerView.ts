@@ -1,4 +1,4 @@
-import { extractCanonicalAccountCode, formatJournalReference, formatJournalSourceTypeLabel } from './journalDisplay';
+import { extractCanonicalAccountCode, formatJournalReference, formatJournalSourceTypeLabel, resolveJournalAccountName } from './journalDisplay';
 
 export interface GeneralLedgerAccount {
   id?: string; code?: string; name?: string; type?: string; account_type?: string;
@@ -130,7 +130,7 @@ export function buildGeneralLedgerView(
         description: String(line.description || entry.description || ''),
         accountId: key(line.accountId),
         accountCode: String(account?.code || key(line.accountId)),
-        accountName: String(account?.name || line.accountName || 'حساب غير معروف'),
+        accountName: resolveJournalAccountName(line.accountId, accounts, line.accountName),
         debit: numeric(line.debit), credit: numeric(line.credit),
         runningBalance: selected ? (balances.get(`${entry.id}::${index}`) ?? 0) : null,
         sourceId: entry.sourceId, sourceType: entry.sourceType,
