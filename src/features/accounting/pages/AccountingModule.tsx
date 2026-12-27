@@ -37,7 +37,10 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   }), [entries, accountList, selectedAccountId, sourceType, fromDate, toDate, deferredSearch]);
   const filteredRows = view.rows;
   const activeFilterCount = [selectedAccountId, sourceType, fromDate, toDate].filter(Boolean).length;
-  const sourceTypes = [...new Set(entries.map(entry => String(entry.sourceType || '').toUpperCase()).filter(Boolean))].sort();
+  const sourceTypes = useMemo(() => [...new Set(entries.map(entry => String(entry.sourceType || '').toUpperCase()).filter(Boolean))].sort(), [entries]);
+  const selectedEntryBalance = useMemo(() => selectedEntry
+    ? buildGeneralLedgerView([selectedEntry as unknown as GeneralLedgerEntry], accountList).stats
+    : null, [selectedEntry, accountList]);
   const currencyLabel = currency || 'YER';
 
   const handlePrintSelectedEntry = () => {
@@ -93,9 +96,10 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
     } catch (error) { addToast(error instanceof Error ? 'تعذرت مشاركة PDF: ' + error.message : 'تعذرت مشاركة PDF', 'error'); }
   };
 
-  const BalanceStatus = ({ balanced, difference }: { balanced: boolean; difference: number }) => (
+  const BalanceStatus = ({ balanced, difference, tone = 'dark' }: { balanced: boolean; difference: number; tone?: 'dark' | 'light' }) => (
     <div className={`inline-flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${balanced
-      ? 'border-white/20 bg-white/10 text-white' : 'border-amber-200 bg-amber-100 text-amber-950'}`}>
+      ? (tone === 'dark' ? 'border-white/20 bg-white/10 text-white' : 'border-emerald-200 bg-emerald-50 text-[#1E4D4D]')
+      : 'border-amber-200 bg-amber-100 text-amber-950'}`}>
       {balanced ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
       <span>{balanced ? 'النظام المحاسبي متوازن' : `يوجد عدم توازن — الفرق ${formatAmount(Math.abs(difference))} ${currencyLabel}`}</span>
     </div>
@@ -138,7 +142,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
           </div>
         </div>
         <div className="mt-2 flex justify-center">
-          <BalanceStatus balanced={view.stats.isBalanced} difference={view.stats.difference} />
+          <BalanceStatus balanced={view.stats.isBalanced} difference={view.stats.difference} tone="dark" />
         </div>
       </header>
 
@@ -190,7 +194,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
             <div className="grid h-12 grid-cols-[minmax(135px,0.9fr)_minmax(190px,1.1fr)_minmax(220px,1.3fr)_minmax(145px,0.9fr)_minmax(145px,0.9fr)_minmax(155px,0.9fr)] items-center gap-3 border-b border-[#1E4D4D] bg-[#1E4D4D] px-4 text-center text-[11px] font-black text-white">
               <div className="!bg-[#1E4D4D] !text-white !py-1.5 text-[11px] font-black">التاريخ / المرجع / النوع</div><div className="!bg-[#1E4D4D] !text-white !py-1.5 text-center text-[11px] font-black">الحساب وكوده</div><div className="!bg-[#1E4D4D] !text-white !py-1.5 text-[11px] font-black">البيان</div><div className="!bg-[#1E4D4D] !text-white !py-1.5 text-[11px] font-black">مدين</div><div className="!bg-[#1E4D4D] !text-white !py-1.5 text-[11px] font-black">دائن</div><div className="!bg-[#1E4D4D] !text-white !py-1.5 text-[11px] font-black">{selectedAccountId ? 'الرصيد التراكمي' : 'حالة القيد'}</div>
             </div>
-            <List direction="rtl" height={560} itemCount={filteredRows.length} itemSize={116} width="100%">
+            <List direction="rtl" height={Math.min(560, Math.max(filteredRows.length * 116, 160))} itemCount={filteredRows.length} itemSize={116} width="100%">
               {({ index, style }) => { const row = filteredRows[index]!; return <button key={row.id} type="button" style={style} onClick={() => openEntry(row.entry as unknown as AccountingEntry)} className="grid w-full grid-cols-[minmax(135px,0.9fr)_minmax(190px,1.1fr)_minmax(220px,1.3fr)_minmax(145px,0.9fr)_minmax(145px,0.9fr)_minmax(155px,0.9fr)] items-center gap-3 border-b border-slate-100 bg-white px-4 py-2 text-right transition-colors hover:bg-slate-50/70">
                 <div className="flex min-w-0 flex-col items-center gap-1 text-center text-xs"><span className="font-bold text-slate-700">{formatDateEN(row.date)}</span><span dir="ltr" className="max-w-full break-all text-center font-bold text-slate-600">{formatJournalReference(row.sourceType, row.sourceId) || '—'}</span><span className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] text-slate-700">{formatJournalSourceTypeLabel(row.sourceType)}</span></div>
                 <div className="min-w-0 text-center"><p className="break-words text-center text-sm font-black text-[#1E4D4D]">{row.accountName}</p><p dir="ltr" className="mt-1 break-all text-center text-xs text-slate-500">{row.accountCode}</p></div>
@@ -205,22 +209,22 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
         <footer className="z-10 flex shrink-0 flex-col gap-3 border-t border-slate-200/80 bg-slate-50 px-3 py-3 sm:px-6">
           <div className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1E4D4D] text-emerald-200"><TrendingUp size={18} /></div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-black text-slate-600">إجمالي المدين / الدائن للقيود المطابقة</p>
-              <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]" dir="ltr">{formatAmount(view.stats.totalDebit)} / {formatAmount(view.stats.totalCredit)} {currencyLabel}</p>
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+              <p className="whitespace-nowrap text-xs font-black text-slate-600">المدين / الدائن</p>
+              <p className="whitespace-nowrap text-xs font-black tabular-nums text-[#1E4D4D] sm:text-sm" dir="ltr">{formatAmount(view.stats.totalDebit)} / {formatAmount(view.stats.totalCredit)} {currencyLabel}</p>
             </div>
           </div>
           <div className="grid w-full grid-cols-3 gap-2">
             <div className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-center">
-              <p className="text-[10px] font-bold leading-relaxed text-slate-500">إجمالي القيود</p>
+              <p className="whitespace-nowrap text-[11px] font-bold leading-relaxed text-slate-500">إجمالي القيود</p>
               <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]">{view.stats.entryCount}</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-center">
-              <p className="text-[10px] font-bold leading-relaxed text-slate-500">الصفوف المعروضة</p>
+              <p className="whitespace-nowrap text-[11px] font-bold leading-relaxed text-slate-500">الصفوف</p>
               <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]">{filteredRows.length}</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white px-2 py-2 text-center">
-              <p className="text-[10px] font-bold leading-relaxed text-slate-500">غير متوازن</p>
+              <p className="whitespace-nowrap text-[11px] font-bold leading-relaxed text-slate-500">غير متوازن</p>
               <p className="mt-1 text-sm font-black tabular-nums text-[#1E4D4D]">{view.stats.unbalancedEntryCount}</p>
             </div>
           </div>
@@ -234,7 +238,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
               <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4"><p className="text-[11px] font-black text-slate-400">المرجع / نوع المصدر</p><p className="text-sm font-black text-[#1E4D4D]">{formatJournalReference(selectedEntry.sourceType, selectedEntry.sourceId)}</p><p className="text-xs text-slate-500">{formatJournalSourceTypeLabel(selectedEntry.sourceType)}</p></div>
             </div>
             <div className="rounded-2xl border border-slate-100 bg-white p-4"><p className="mb-2 text-[11px] font-black text-slate-400">البيان المحاسبي</p><p className="break-words text-sm font-bold text-[#1E4D4D]">{selectedEntry.description || '—'}</p></div>
-            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-xs font-black text-slate-500">تفاصيل الحسابات (Double Entry)</h4><BalanceStatus balanced={buildGeneralLedgerView([selectedEntry as unknown as GeneralLedgerEntry], accountList).stats.isBalanced} difference={buildGeneralLedgerView([selectedEntry as unknown as GeneralLedgerEntry], accountList).stats.difference} /></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-xs font-black text-slate-500">تفاصيل الحسابات (Double Entry)</h4><BalanceStatus balanced={!!selectedEntryBalance?.isBalanced} difference={selectedEntryBalance?.difference ?? 0} tone="light" /></div>
             <div className="overflow-x-auto rounded-2xl border border-slate-200"><table className="w-full min-w-[480px] text-right text-xs">
               <thead className="bg-slate-50 text-slate-600"><tr><th className="p-3">الحساب</th><th className="p-3 text-center">مدين</th><th className="p-3 text-center">دائن</th></tr></thead>
               <tbody className="divide-y divide-slate-100">{selectedEntry.lines.map((line, index) => <tr key={line.id || index}><td className="p-3"><b className="block break-words text-[#1E4D4D]">{resolveJournalAccountName(line.accountId, accountList, line.accountName)}</b><span className="break-all text-slate-500">كود: {extractCanonicalAccountCode(line.accountId)}</span></td><td className="p-3 text-center tabular-nums text-slate-800" dir="ltr">{line.debit > 0 ? formatAmount(line.debit) : '—'}</td><td className="p-3 text-center tabular-nums text-slate-800" dir="ltr">{line.credit > 0 ? formatAmount(line.credit) : '—'}</td></tr>)}</tbody>
