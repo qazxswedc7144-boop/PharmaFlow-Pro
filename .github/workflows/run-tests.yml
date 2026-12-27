@@ -141,6 +141,7 @@ jobs:
           src/features/sales/utils/lastSalePrice.test.ts
           src/features/sales/components/ItemEntryModal.placeholders.test.tsx
           src/features/inventory/utils/inventoryLedger.test.ts
+          src/features/inventory/utils/inventoryProductScope.test.ts
           src/features/inventory/utils/purchaseReturnVisibilityAndFlow.test.ts
           src/features/purchases/utils/failedPurchaseDraft.test.ts
           src/features/purchases/utils/cleanupFailedPurchaseOperation.test.ts
