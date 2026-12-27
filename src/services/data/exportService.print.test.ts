@@ -347,13 +347,31 @@ describe("cash report PDF export and print safety", () => {
     stubPdfDomEnvironment();
     vi.mocked(db.getSetting).mockResolvedValueOnce({ pharmacyName: "صيدلية الاختبار" } as any);
     vi.mocked(html2canvas).mockClear();
-    await ExportService.createPDFFile("تقرير حركة الصندوق", ["التاريخ"], [["2026/12/20"]], "تقرير_حركة_الصندوق");
+    const file = await ExportService.createPDFFile(
+      "أرشيف المبيعات",
+      ["العميل", "رقم الفاتورة", "المبلغ"],
+      [["عميل الاختبار", "SAL-1", "100 YER"]],
+      "sales-archive",
+      { branchName: "فرع PDF", footerRow: ["الإجمالي حسب العملة", "", "100 YER"] }
+    );
     const root = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
     expect(root?.innerHTML).toContain('style="background:#E6F2F1 !important;background-color:#E6F2F1 !important;color:#0F3D3E !important;font-weight:700 !important;border:1px solid #B8D4D2;border-bottom:2.5px solid #1E4D4D !important;padding:10px 8px;text-align:center;opacity:1 !important;"');
+    expect(root?.innerHTML).toContain('class="name-column"');
+    expect(root?.innerHTML).toContain('class="compact-column"');
+    expect(root?.innerHTML).toContain('<td colspan="2">الإجمالي حسب العملة</td>');
+    expect(root?.innerHTML).toContain('<bdi dir="ltr">100 YER</bdi>');
+    expect(root?.innerHTML).toContain("صيدلية الاختبار");
+    expect(root?.innerHTML).toContain("فرع PDF");
+    expect(root?.style?.cssText).toContain("min-height:1273px");
+    expect(root?.style?.cssText).toContain("display:flex");
     const styleText = root?.children?.find((child: any) => typeof child.textContent === "string")?.textContent || "";
     expect(styleText).toContain("color: #0F3D3E !important");
     expect(styleText).toContain("background-color: #E6F2F1 !important");
     expect(styleText).toContain("border-bottom: 2.5px solid #1E4D4D !important");
+    expect(styleText).toContain("vertical-align: middle");
+    expect(styleText).toContain("margin-top: auto");
+    const pdfText = new TextDecoder("latin1").decode(new Uint8Array(await file.arrayBuffer()));
+    expect(pdfText).toContain("Page 1 of 1");
   });
 
   it("downloads a valid Arabic-named PDF through an anchor without invoking print", async () => {
