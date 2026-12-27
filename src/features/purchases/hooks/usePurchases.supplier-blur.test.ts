@@ -29,7 +29,19 @@ describe('usePurchases supplier blur Phase 2 regressions', () => {
     expect(blur).toContain('suppliers.filter');
     expect(blur).not.toContain('db.suppliers.toArray');
     expect(blur).toContain('window.confirm');
-    expect(blur).toContain('[supplierSearchTerm, suppliers, suppliersLoaded, selectSupplier]');
+    expect(blur).toContain('findPartnerByNormalizedName');
+    expect(blur).toContain("exactMatch.status === 'ambiguous'");
+    expect(blur).toContain('trustedSession.tenantId');
+  });
+
+  it('routes supplier creation through the repository and preserves invoice data on failure', () => {
+    const start = purchaseHookSource.indexOf('const confirmAddSupplier = useCallback');
+    const end = purchaseHookSource.indexOf('const cancelAddSupplier =', start);
+    const block = purchaseHookSource.slice(start, end);
+    expect(block).toContain("SupplierRepository.save(newSup, 'S')");
+    expect(block).toContain('supplier_id: savedId');
+    expect(block).not.toContain('setItems([])');
+    expect(block).not.toContain('resetInvoiceState');
   });
 
   it('marks an empty supplier list loaded only after a successful repository response', async () => {

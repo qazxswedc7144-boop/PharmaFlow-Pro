@@ -10,6 +10,7 @@ import { authService } from '@features/auth/services/authService';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
+import { findPartnerByNormalizedName } from '@/features/accounting/utils/partnerSearch';
 import { auditLogService } from '@/services/audit/auditLog';
 import { InvoiceWorkflowEngine } from '@features/sales/services/InvoiceWorkflowEngine';
 import { predictionService } from '@features/ai/services/predictionService';
@@ -415,17 +416,23 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
     setTimeout(() => {
       setShowSupplierDropdown(false);
       if (!supplierSearchTerm || !suppliersLoaded) return;
-      const activeSuppliers = suppliers.filter(s => {
-        const isActive: unknown = (s as any).Is_Active;
-        return isActive === true ||
-          isActive === 1 ||
-          String(isActive) === "true" ||
-          isActive === undefined;
-      });
-      const exactMatch = activeSuppliers.find(
-        s => s.Supplier_Name === supplierSearchTerm || s.name === supplierSearchTerm
-      );
-      if (!exactMatch) {
+      const trustedSession = TokenProvider.getCurrentSession();
+      const tenantId = String(trustedSession.tenantId || '').trim();
+      if (!trustedSession.isAuthenticated || !tenantId) {
+        addToast('تعذر التحقق من المؤسسة الحالية؛ لم يتم اختيار أو إنشاء مورد.', 'error');
+        return;
+      }
+      const tenantSuppliers = suppliers.filter(s => (s as any).tenantId === tenantId);
+      const exactMatch = findPartnerByNormalizedName(tenantSuppliers as any[], supplierSearchTerm);
+      if (exactMatch.status === 'ambiguous') {
+        addToast('يوجد أكثر من مورد بالاسم نفسه مع بيانات تعريفية مختلفة. راجع السجلات قبل الاختيار.', 'error');
+        return;
+      }
+      if (exactMatch.status === 'none') {
+        const activeSuppliers = suppliers.filter(s => {
+          const isActive: unknown = (s as any).Is_Active ?? (s as any).isActive;
+          return isActive !== false && isActive !== 0 && isActive !== 'false' && !(s as any).deletedAt;
+        });
         const similarSupplier = activeSuppliers.find(s => {
           const sName = (s.Supplier_Name || s.name || '').toLowerCase();
           const tName = supplierSearchTerm.toLowerCase();
@@ -438,11 +445,36 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
         setNewSupplierName(supplierSearchTerm);
         setIsAddSupplierModalOpen(true);
       } else {
-        selectSupplier(exactMatch);
+        selectSupplier(exactMatch.partner as Supplier);
       }
     }, 200);
-  }, [supplierSearchTerm, suppliers, suppliersLoaded, selectSupplier]);
-  const confirmAddSupplier = useCallback(async () => { try { const newId = generateEntityUuid(); const newSup: Supplier = { id: newId, Supplier_ID: newId, Supplier_Name: newSupplierName, Phone: '', Address: '', balance: 0, openingBalance: 0, Is_Active: true, Created_At: new Date().toISOString() }; await db.saveSupplier(newSup); await refreshGlobal(); setHeader(prev => ({ ...prev, supplier_id: newId })); setSupplierSearchTerm(newSupplierName); setIsAddSupplierModalOpen(false); addToast(`تم إضافة المورد ${newSupplierName} بنجاح`, "success"); } catch (error) { console.error("Failed to add supplier", error); addToast("فشل في إضافة المورد", "error"); } }, [newSupplierName, refreshGlobal, addToast]);
+  }, [supplierSearchTerm, suppliers, suppliersLoaded, selectSupplier, addToast]);
+  const confirmAddSupplier = useCallback(async () => {
+    try {
+      const newSup = {
+        id: '',
+        Supplier_ID: '',
+        Supplier_Name: newSupplierName,
+        Phone: '',
+        Address: '',
+        balance: 0,
+        openingBalance: 0,
+        Is_Active: true,
+        Created_At: new Date().toISOString()
+      } as Supplier;
+      const savedId = await SupplierRepository.save(newSup, 'S');
+      await refreshGlobal();
+      setHeader(prev => ({ ...prev, supplier_id: savedId }));
+      setSupplierSearchTerm(newSupplierName);
+      setIsAddSupplierModalOpen(false);
+      addToast(`تم ربط المورد ${newSupplierName} بنجاح`, "success");
+    } catch (error) {
+      console.error("Failed to add supplier", error);
+      addToast(error instanceof Error && error.message.includes('PARTNER_NAME_AMBIGUOUS')
+        ? 'اسم المورد ملتبس؛ لم يتم إنشاء سجل جديد أو تغيير بيانات الفاتورة.'
+        : "فشل في إضافة المورد؛ بقيت بيانات الفاتورة كما هي.", "error");
+    }
+  }, [newSupplierName, refreshGlobal, addToast]);
   const cancelAddSupplier = useCallback(() => { setIsAddSupplierModalOpen(false); setSupplierSearchTerm(''); setHeader(prev => ({ ...prev, supplier_id: '' })); }, []);
   const safeNavigate = useCallback((path: string) => { try { onNavigate?.(path); } catch (error) { console.error("Navigation failed, falling back to window.location", error); window.location.hash = path; } }, [onNavigate]);
   const importAbortControllerRef = useRef<AbortController | null>(null);

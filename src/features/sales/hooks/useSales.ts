@@ -10,6 +10,7 @@ import { useSalesStore } from '@/store/useSalesStore';
 import { authService } from '@features/auth/services/authService';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
+import { findPartnerByNormalizedName } from '@/features/accounting/utils/partnerSearch';
 import { priceIntelligenceService } from '@features/inventory/services/priceIntelligenceService';
 import { InvoiceWorkflowEngine } from '@features/sales/services/InvoiceWorkflowEngine';
 import { ExportService } from '@/services/data/exportService';
@@ -296,41 +297,60 @@ export const useSales = (onNavigate?: (view: string, params?: Record<string, unk
   const handleCustomerBlur = useCallback(() => {
     setTimeout(() => {
       setShowCustomerDropdown(false);
-      if (customerSearchTerm && !customers.find(c => c.Supplier_Name === customerSearchTerm)) {
-        setNewCustomerName(customerSearchTerm);
-        setIsAddCustomerModalOpen(true);
+      if (!customerSearchTerm) return;
+      const trustedSession = TokenProvider.getCurrentSession();
+      const tenantId = String(trustedSession.tenantId || '').trim();
+      if (!trustedSession.isAuthenticated || !tenantId) {
+        addToast('تعذر التحقق من المؤسسة والفرع الحاليين؛ لم يتم اختيار أو إنشاء عميل.', 'error');
+        return;
       }
+      const branchId = typeof trustedSession.branchId === 'string' ? trustedSession.branchId.trim() : '';
+      const scopedCustomers = customers.filter(c =>
+        (c as any).tenantId === tenantId &&
+        (!(c as any).branchId || (Boolean(branchId) && (c as any).branchId === branchId))
+      );
+      const exactMatch = findPartnerByNormalizedName(scopedCustomers as any[], customerSearchTerm);
+      if (exactMatch.status === 'ambiguous') {
+        addToast('يوجد أكثر من عميل بالاسم نفسه مع بيانات تعريفية مختلفة. راجع السجلات قبل الاختيار.', 'error');
+        return;
+      }
+      if (exactMatch.status === 'matched') {
+        selectCustomer(exactMatch.partner as Supplier);
+        return;
+      }
+      setNewCustomerName(customerSearchTerm);
+      setIsAddCustomerModalOpen(true);
     }, 200);
-  }, [customerSearchTerm, customers]);
+  }, [customerSearchTerm, customers, selectCustomer, addToast]);
 
   const confirmAddCustomer = useCallback(async () => {
     try {
-      const newId = generateEntityUuid();
-      const newCus: Supplier = {
-        id: newId,
-        Supplier_ID: newId,
+      const newCus = {
+        id: '',
+        Supplier_ID: '',
+        Customer_ID: '',
         Supplier_Name: newCustomerName,
+        Customer_Name: newCustomerName,
         Phone: '',
         Address: '',
         balance: 0,
         openingBalance: 0,
         Is_Active: true,
         Created_At: new Date().toISOString()
-      };
-      
-      await db.saveCustomer(newCus);
+      } as Supplier;
+      const savedId = await SupplierRepository.save(newCus, 'C');
       await refreshGlobal();
-      
-      setHeader(prev => ({ ...prev, customer_id: newId }));
+      setHeader(prev => ({ ...prev, customer_id: savedId }));
       setCustomerSearchTerm(newCustomerName);
       setIsAddCustomerModalOpen(false);
-      addToast(`تم إضافة العميل ${newCustomerName} بنجاح`, "success");
+      addToast(`تم ربط العميل ${newCustomerName} بنجاح`, "success");
     } catch (error) {
       console.error("Failed to add customer", error);
-      addToast("فشل في إضافة العميل", "error");
+      addToast(error instanceof Error && error.message.includes('PARTNER_NAME_AMBIGUOUS')
+        ? 'اسم العميل ملتبس؛ لم يتم إنشاء سجل جديد أو تغيير بيانات الفاتورة.'
+        : "فشل في إضافة العميل؛ بقيت بيانات الفاتورة كما هي.", "error");
     }
   }, [newCustomerName, refreshGlobal, addToast]);
-
   const cancelAddCustomer = useCallback(() => {
     setIsAddCustomerModalOpen(false);
     setCustomerSearchTerm('');

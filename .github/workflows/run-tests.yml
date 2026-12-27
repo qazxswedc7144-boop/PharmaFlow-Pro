@@ -165,6 +165,9 @@ jobs:
           src/features/sales/utils/archiveDateFilters.test.ts
           src/features/inventory/utils/localSyncQueueForensics.test.ts
           src/features/sales/components/itemEntryModalLifecycle.test.ts
+          src/features/accounting/utils/partnerSearch.dedup.test.ts
+          src/database/repositories/SupplierRepository.save-dedup.test.ts
+          src/features/sales/hooks/useSales.partner-blur.test.ts
           src/features/purchases/hooks/usePurchases.supplier-blur.test.ts
           src/features/purchases/utils/purchasePaymentMethod.test.ts
           src/features/sales/utils/archiveAdminAccess.test.ts
