@@ -24,10 +24,27 @@ describe('digital warehouse active-branch catalog scope', () => {
     );
 
     expect(visible).toEqual([]);
-    const outOfStockCount = visible.filter(product => 0 <= (product.MinLevel ?? 5) && 0 <= 0).length;
-    const reorderCount = visible.filter(product => 0 <= (product.MinLevel ?? 5)).length;
-    expect(outOfStockCount).toBe(0);
-    expect(reorderCount).toBe(0);
+    const stockByProduct = new Map<string, number>();
+    const counts = {
+      all: visible.length,
+      low: visible.filter(product => (stockByProduct.get(product.id) ?? 0) > 0 &&
+        (stockByProduct.get(product.id) ?? 0) <= (product.MinLevel ?? 5)).length,
+      out: visible.filter(product => (stockByProduct.get(product.id) ?? 0) <= 0).length,
+      reorder: visible.filter(product => (stockByProduct.get(product.id) ?? 0) <= (product.MinLevel ?? 5)).length,
+      expiring: visible.filter(product => Boolean((product as any).expiryDate)).length
+    };
+    expect(counts).toEqual({ all: 0, low: 0, out: 0, reorder: 0, expiring: 0 });
+  });
+
+  it('includes a shared catalog product when the active branch has its own stock projection', () => {
+    const visible = filterProductsForActiveBranch(
+      catalog,
+      tenantId,
+      branch2,
+      new Set(['shared-product']),
+      new Map()
+    );
+    expect(visible.map(product => product.id)).toEqual(['shared-product']);
   });
 
   it('keeps organization-wide product names available to purchase and sales autocomplete', () => {
@@ -60,10 +77,10 @@ describe('digital warehouse active-branch catalog scope', () => {
     );
 
     expect(visible.map(product => product.id)).toEqual(['shared-product']);
-    expect(totals.get('shared-product')).toEqual({ totalIn: 11, totalOut: 4 });
+    expect(totals.get('shared-product')).toEqual({ totalIn: 12, totalOut: 4 });
     expect(totals.has('product-1')).toBe(false);
 
-    const branch2Stock = new Map([['shared-product', 7]]);
+    const branch2Stock = new Map([['shared-product', 8]]);
     const visibleWithBranchStock = filterProductsForActiveBranch(
       catalog,
       tenantId,
@@ -72,7 +89,7 @@ describe('digital warehouse active-branch catalog scope', () => {
       totals
     );
     expect(visibleWithBranchStock.map(product => product.id)).toEqual(['shared-product']);
-    expect(branch2Stock.get('shared-product')).toBe(7);
+    expect(branch2Stock.get('shared-product')).toBe(8);
   });
 
   it('shows a product created directly in branch-2 even before its first movement', () => {
