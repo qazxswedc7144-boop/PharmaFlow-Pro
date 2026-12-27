@@ -45,13 +45,14 @@ export const getNextBranchSalesInvoiceNumber = (
 ): string => {
   const normalizedTenantId = readText(tenantId);
   if (!normalizedTenantId) throw new Error('TENANT_ID_REQUIRED_FOR_INVOICE_NUMBER');
-  const tag = deriveBranchInvoiceTag(branchId);
-  const taggedPattern = new RegExp(`^SAL-${tag}-(\\d+)$`, 'i');
-  const legacyPattern = /^SAL-(\\d+)$/i;
+  const normalizedBranchId = readText(branchId);
+  const tag = deriveBranchInvoiceTag(normalizedBranchId);
+  const taggedPattern = new RegExp(`^SAL-${tag}-([0-9]+)$`, 'i');
+  const legacyPattern = /^SAL-([0-9]+)$/i;
 
   const highestSequence = records.reduce((highest, record) => {
     if (readText(record.tenantId ?? record.tenant_id) !== normalizedTenantId ||
-        readText(record.branchId ?? record.branch_id) !== readText(branchId)) return highest;
+        readText(record.branchId ?? record.branch_id) !== normalizedBranchId) return highest;
 
     for (const field of ['invoiceNumber', 'invoice_number']) {
       const value = readText(record[field]);
