@@ -56,10 +56,11 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
   });
 
   it('isolates accounting integrity, local reports, and supplier ledgers by tenant and active branch', async () => {
+    const today = new Date().toISOString().slice(0, 10);
     await db.journalEntries.bulkPut([
-      journal('A-1', 'tenant-A', 'branch-A', '2026-12-01', 10, 0, 'SUP-1'),
-      journal('B-1', 'tenant-A', 'branch-B', '2026-12-02', 30, 0, 'SUP-1'),
-      journal('T-1', 'tenant-B', 'branch-A', '2026-12-03', 50, 0, 'SUP-1')
+      journal('A-1', 'tenant-A', 'branch-A', today, 10, 0, 'SUP-1'),
+      journal('B-1', 'tenant-A', 'branch-B', today, 30, 0, 'SUP-1'),
+      journal('T-1', 'tenant-B', 'branch-A', today, 50, 0, 'SUP-1')
     ]);
     const worker = vi.spyOn(WorkerClient, 'runTrialBalance').mockResolvedValue([{ id: 'A-1' }] as any);
 
