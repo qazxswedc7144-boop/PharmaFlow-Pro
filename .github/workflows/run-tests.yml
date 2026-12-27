@@ -224,6 +224,16 @@ jobs:
           src/features/auth/utils/authContextRequestGuard.test.ts
           src/features/catalog/utils/productApplicationPermission.test.ts
           src/store/authStore.test.ts
+          server/tests/security-patch-2.test.ts
+          src/features/sales/utils/belowCostSalePolicy.test.ts
+          src/features/sales/services/salesDraftRecovery.service.test.ts
+          src/features/saas/pages/saasLifecycle.test.ts
+          src/features/settings/components/tabs/subscriptionUpgrade.lifecycle.test.ts
+          src/features/settings/components/tabs/UsersTab.mobile.test.tsx
+          src/features/settings/components/tabs/SafeMovementReportUI.test.tsx
+          src/features/settings/components/navigation/SettingsGroupCard.test.tsx
+          src/utils/autocomplete.test.ts
+          src/utils/dateFormat.test.ts
         env:
           NODE_ENV: test
 
