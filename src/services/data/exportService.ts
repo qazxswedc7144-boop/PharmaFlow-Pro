@@ -422,7 +422,8 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
         '<table class="report-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + footer + '</table>' +
         '<footer class="report-footer">' + sanitizeHTML(reportFooterText) + '</footer>'; 
       const style = document.createElement("style");
-      style.textContent = buildScopedPdfRenderStyles();      root.appendChild(style);
+      style.textContent = buildScopedPdfRenderStyles();
+      root.appendChild(style);
       document.body.appendChild(root);
       try {
         if (document.fonts?.ready) await document.fonts.ready;
