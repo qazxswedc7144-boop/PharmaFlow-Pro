@@ -16,7 +16,7 @@ vi.mock("@/core/db", () => ({
 }));
 
 import { db } from "@/core/db";
-import { ExportService, buildReportPrintHtml, resolveReportPharmacyName } from "./exportService";
+import { ExportService, buildReportPrintHtml, buildScopedPdfRenderStyles, resolveReportPharmacyName } from "./exportService";
 import html2canvas from "html2canvas";
 import { formatDateEN, formatDateTimeEN } from "@/utils/dateFormat";
 const countPdfPagesFromBytes = (bytes: Uint8Array): number => {
@@ -355,7 +355,7 @@ describe("cash report PDF export and print safety", () => {
       { branchName: "فرع PDF", footerRow: ["الإجمالي حسب العملة", "", "100 YER"] }
     );
     const root = vi.mocked(html2canvas).mock.calls[0]?.[0] as any;
-    expect(root?.innerHTML).toContain('style="background:#E6F2F1 !important;background-color:#E6F2F1 !important;color:#0F3D3E !important;font-weight:700 !important;border:1px solid #B8D4D2;border-bottom:2.5px solid #1E4D4D !important;padding:10px 8px;text-align:center;opacity:1 !important;"');
+    expect(root?.innerHTML).toContain('style="background:#E6F2F1 !important;background-color:#E6F2F1 !important;color:#0F3D3E !important;font-weight:700 !important;border:1px solid #B8D4D2;border-bottom:2.5px solid #1E4D4D !important;padding:5px 6px;line-height:1.25;white-space:nowrap;text-align:center;opacity:1 !important;"');
     expect(root?.innerHTML).toContain('class="name-column"');
     expect(root?.innerHTML).toContain('class="compact-column"');
     expect(root?.innerHTML).toContain('<td colspan="2">الإجمالي حسب العملة</td>');
@@ -486,4 +486,18 @@ describe("cash report PDF export and print safety", () => {
     expect(db.getSetting).toHaveBeenCalledTimes(1);
   });
 
+});
+describe("scoped PDF rasterization styles", () => {
+  it("keeps every render selector inside the off-screen PDF root", () => {
+    const styles = buildScopedPdfRenderStyles();
+    const selectors = styles.split("}").map(rule => rule.split("{")[0]?.trim()).filter((selector): selector is string => Boolean(selector));
+    expect(selectors.every(selector =>
+      selector.split(",").every(part => part.trim().startsWith(".pf-pdf-render-root"))
+    )).toBe(true);
+    expect(styles).toContain(".pf-pdf-render-root .report-table thead th {");
+    expect(styles).toContain(".pf-pdf-render-root .report-table tfoot tr.summary-row td {");
+    expect(styles).not.toMatch(/(^|,)\s*(?:html|body|table|thead|tr|th|td)\b/m);
+    expect(styles).not.toContain("@media screen");
+    expect(styles).not.toContain("html, body");
+  });
 });

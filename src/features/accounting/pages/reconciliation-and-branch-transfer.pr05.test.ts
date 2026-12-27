@@ -255,7 +255,7 @@ describe('PR-15 journal display and printable voucher', () => {
     expect(html).toContain('الحساب');
     expect(html).toContain('مدين');
     expect(html).toContain('دائن');
-    expect(html).toContain('الإجمالي المتوازن');
+    expect(html).toContain('الإجمالي (غير متوازن)');
     expect(html).not.toContain('TENANT::ACC-102');
     expect(html).not.toContain('SALE-SALE-001');
   });
