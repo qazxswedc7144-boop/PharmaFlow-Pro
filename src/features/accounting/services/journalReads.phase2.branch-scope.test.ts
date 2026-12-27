@@ -49,6 +49,7 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     TokenProvider.clearSession();
+    DashboardAggregationService.dispose();
     DashboardAggregationService.clearCache();
     reportCache.purge();
     db.close();
@@ -68,6 +69,8 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     const trialBalance = await ReportEngine.getTrialBalance();
     expect(worker).toHaveBeenCalledWith(expect.any(Array), [expect.objectContaining({ id: 'A-1' })], undefined, undefined);
     expect(trialBalance).toEqual([{ id: 'A-1' }]);
+    const chartA = await accountingService.getChartAnalyticsAsync(1);
+    expect(chartA.expense).toEqual([10]);
 
     const ledger = await SupplierRepository.getLedger('SUP-1');
     expect(ledger.map((entry: any) => entry.id)).toEqual(['A-1']);
@@ -76,6 +79,11 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     const branchBIntegrity = await accountingService.runIntegrityCheck();
     expect(branchBIntegrity.points[0].subledgerBalance).toBe(1);
     expect((await SupplierRepository.getLedger('SUP-1')).map((entry: any) => entry.id)).toEqual(['B-1']);
+    const branchBTrial = await ReportEngine.getTrialBalance();
+    expect(worker).toHaveBeenLastCalledWith(expect.any(Array), [expect.objectContaining({ id: 'B-1' })], undefined, undefined);
+    expect(branchBTrial).toEqual([{ id: 'A-1' }]);
+    const chartB = await accountingService.getChartAnalyticsAsync(1);
+    expect(chartB.expense).toEqual([30]);
   });
 
   it('passes the active Dexie transaction to the repository and includes both calendar-year boundaries', async () => {
@@ -106,10 +114,14 @@ describe('Phase 2 active-branch journal reads and dashboard cache', () => {
     ]);
     const branchA = await DashboardAggregationService.getLiveFinancials();
     expect(branchA.expenses).toBe(11);
+    const fullA = await DashboardAggregationService.getFullDashboardMetrics();
+    expect(fullA.expenses).toBe(11);
 
     activate({ tenantId: 'tenant-A', branchId: 'branch-B', userId: 'user-B' });
     const branchB = await DashboardAggregationService.getLiveFinancials();
     expect(branchB.expenses).toBe(27);
+    const fullB = await DashboardAggregationService.getFullDashboardMetrics();
+    expect(fullB.expenses).toBe(27);
 
     TokenProvider.clearSession();
     useAuthStore.setState({ user: null, tenantId: null, branchId: null, isAuthenticated: false } as any);

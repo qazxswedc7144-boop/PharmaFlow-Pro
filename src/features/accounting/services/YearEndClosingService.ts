@@ -29,6 +29,14 @@ export class YearEndClosingService {
       const entries = (await AccountingRepository.getEntries(tx)).filter((entry) =>
         typeof entry.date === 'string' && entry.date >= startDate && entry.date < nextYearStart
       );
+      const verifiedScope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+      if (
+        verifiedScope.tenantId !== scope.tenantId ||
+        verifiedScope.branchId !== scope.branchId ||
+        verifiedScope.userId !== scope.userId
+      ) {
+        throw new Error('YEAR_END_CLOSE_REJECTED: TRUSTED_SCOPE_CHANGED_DURING_TRANSACTION');
+      }
       const revenueAcc = await AccountingEngine.getCoreAccount('SALES_REVENUE');
       const expenseAcc = await AccountingEngine.getCoreAccount('EXPENSE');
       const retainedEarningsAcc = 'ACC-RETAINED-EARNINGS';

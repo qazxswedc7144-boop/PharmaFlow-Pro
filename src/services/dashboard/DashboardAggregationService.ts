@@ -40,6 +40,13 @@ export class DashboardAggregationService {
     this.cache = {};
   }
 
+  static dispose() {
+    this.unsubscribeListeners.forEach(unsubscribe => unsubscribe());
+    this.unsubscribeListeners = [];
+    this.initialized = false;
+    this.clearCache();
+  }
+
   private static getCached<T>(key: string): T | null {
     const entry = this.cache[key];
     if (entry && entry.expiry > Date.now()) {
