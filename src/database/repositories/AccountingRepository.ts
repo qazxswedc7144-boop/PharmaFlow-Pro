@@ -89,7 +89,6 @@ export const AccountingRepository = {
   },
 
   addEntry: async (entry: AccountingEntry, tx?: any, assertWriteContext?: () => void) => {
-  addEntry: async (entry: AccountingEntry, tx?: any, assertWriteContext?: () => void) => {
     const totalDebit = entry.lines.reduce(
       (sum, l) => sum + (l.debit || 0),
       0
