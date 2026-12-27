@@ -145,6 +145,20 @@ export function computeProductFlowTotals(
   return totals;
 }
 
+/**
+ * Digital warehouse display columns are invoice-based by contract:
+ * inbound = posted purchases; outbound = net sales + purchase returns.
+ * Other branch movements still establish product visibility, but do not alter
+ * these two invoice-flow columns.
+ */
+export function computeDigitalWarehouseColumnTotals(
+  invoices: AnyRecord[],
+  activeTenantId: string,
+  activeBranchId: string
+): Map<string, ProductFlowTotal> {
+  return computeProductFlowTotals(invoices, [], activeTenantId, activeBranchId);
+}
+
 const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const cleanText = (value: unknown) => String(value ?? '').replace(uuidPattern, '').replace(/\s+/g, ' ').trim();
 const shortDocument = (value: unknown) => {
