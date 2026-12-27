@@ -14,7 +14,7 @@ describe('partner name deduplication', () => {
     }));
     const result = deduplicatePartnersByName(rows);
     expect(result).toHaveLength(1);
-    expect(result[0].id).toBe('11');
+    expect(result[0]?.id).toBe('11');
   });
 
   it('excludes deleted and inactive partner records', () => {

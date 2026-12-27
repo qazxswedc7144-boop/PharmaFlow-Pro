@@ -25,7 +25,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { TenantSalesPolicyService, type CachedTenantSalesPolicy } from '@features/sales/services/tenantSalesPolicy.service';
 import { LocalSalesPricingService, type LocalSalesPricingResult } from '@features/sales/services/localSalesPricing.service';
 import { getSalesDraftOperationKey, restoreSalesDraftItems } from '@features/sales/services/salesDraftRecovery.service';
-import { generateEntityUuid, generateTransactionUuid } from '@/utils/uuid';
+import { generateTransactionUuid } from '@/utils/uuid';
 import { normalizeRole } from '@/utils/permissions';
 import { shouldRunAutocompleteSearch } from '@/utils/autocomplete';
 

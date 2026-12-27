@@ -95,7 +95,7 @@ export function deduplicatePartnersByName<T extends object>(partners: T[]): T[] 
   }
   return [...groups.values(), ...unnamed].flatMap(group =>
     group.length > 1 && hasPartnerIdentityConflict(group as PartnerRecord[]) ? group : group.slice(0, 1)
-  ).sort((a, b) => partnerTimestamp(b) - partnerTimestamp(a));
+  ).sort((a, b) => partnerTimestamp(b as unknown as PartnerRecord) - partnerTimestamp(a as unknown as PartnerRecord));
 }
 
 export type PartnerNameMatch<T> =
@@ -112,10 +112,10 @@ export function findPartnerByNormalizedName<T extends object>(
   const matches = partners.filter(partner =>
     !partnerIsInactive(partner as PartnerRecord) &&
     normalizePartnerSearchValue(resolvePartnerDisplayName(partner as PartnerRecord)) === target
-  ).sort((a, b) => partnerTimestamp(b) - partnerTimestamp(a));
+  ).sort((a, b) => partnerTimestamp(b as unknown as PartnerRecord) - partnerTimestamp(a as unknown as PartnerRecord));
   if (matches.length === 0) return { status: 'none', partner: null, matches: [] };
   if (matches.length > 1 && hasPartnerIdentityConflict(matches as PartnerRecord[])) {
     return { status: 'ambiguous', partner: null, matches };
   }
-  return { status: 'matched', partner: matches[0], matches };
+  return { status: 'matched', partner: matches[0]!, matches };
 }

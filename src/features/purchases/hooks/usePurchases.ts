@@ -23,7 +23,7 @@ import { ReportEngine } from '@/services/reports/reportEngine';
 import { SmartImportOrchestrator } from '../services/smartImport/smartImportOrchestrator';
 import { ImportAnalysisResult, ExtractedImportRow } from '../services/smartImport/types';
 import { normalizeToISODate } from '@/utils/expiryUtils';
-import { generateEntityUuid, generateTransactionUuid } from '@/utils/uuid';
+import { generateTransactionUuid } from '@/utils/uuid';
 import { collectPendingProductsForInvoice, mergePendingProductSuggestions } from '../utils/pendingProducts';
 import { buildFailedPurchaseDraft } from '../utils/failedPurchaseDraft';
 import { getPurchaseFailureDisposition } from '../utils/purchaseFailureDisposition';

@@ -27,7 +27,7 @@ describe('SupplierRepository.save duplicate protection', () => {
       Phone: '777', balance: 1250, tenantId
     } as any);
     const id = await SupplierRepository.save({
-      id: '', Supplier_ID: '', Supplier_Name: 'مَورِد   النور',
+      id: '', Supplier_ID: '', Supplier_Name: 'مورد   النور',
       Phone: '', balance: 0, Is_Active: true
     } as any, 'S');
     expect(id).toBe('SUP-EXISTING');

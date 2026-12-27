@@ -139,7 +139,7 @@ export const SupplierRepository = {
       if (result.status === 'ambiguous') {
         throw new Error('PARTNER_NAME_AMBIGUOUS: matching records have conflicting phone or tax identifiers.');
       }
-      if (result.status === 'matched') return String(result.partner.id || result.partner.Supplier_ID || result.partner.Customer_ID);
+      if (result.status === 'matched') return String((result.partner as any).id || (result.partner as any).Supplier_ID || (result.partner as any).Customer_ID);
 
       const newId = generateEntityUuid();
       const payload: any = {
