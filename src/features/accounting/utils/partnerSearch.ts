@@ -80,7 +80,7 @@ function hasPartnerIdentityConflict(partners: PartnerRecord[]): boolean {
 export function deduplicatePartnersByName<T extends object>(partners: T[]): T[] {
   const ordered = [...partners]
     .filter(partner => !partnerIsInactive(partner as PartnerRecord))
-    .sort((a, b) => partnerTimestamp(b) - partnerTimestamp(a));
+    .sort((a, b) => partnerTimestamp(b as PartnerRecord) - partnerTimestamp(a as PartnerRecord));
   const groups = new Map<string, T[]>();
   const unnamed: T[][] = [];
   for (const partner of ordered) {

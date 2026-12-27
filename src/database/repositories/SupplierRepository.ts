@@ -127,8 +127,7 @@ export const SupplierRepository = {
     const scope = getTrustedPartnerScope();
     const normalizedName = String(partner.Supplier_Name || partner.Customer_Name || partner.name || '').trim();
     if (!normalizedName) throw new Error('PARTNER_NAME_REQUIRED');
-    const lockKey = [scope.tenantId, isCustomer ? 'C' : 'S', normalizePartnerSearchValue(normalizedName),
-      isCustomer ? (scope.branchId || 'legacy-only') : 'tenant'].join(':');
+    const lockKey = [scope.tenantId, isCustomer ? 'C' : 'S', normalizePartnerSearchValue(normalizedName)].join(':');
 
     return withPartnerSaveLock(lockKey, async () => {
       const records = await table.toArray();
