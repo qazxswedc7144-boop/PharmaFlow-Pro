@@ -129,6 +129,41 @@ function buildReportIdentityMarkup(meta: ReportPdfMeta, configured: ReportPrintI
 function reportDocumentStyles(): string {
   return ['@page { margin: 10mm; }','* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }','html, body { direction: rtl; text-align: right; font-family: Tahoma, Arial, sans-serif; color: #17212b; background: #fff; margin: 0; padding: 0; }','body { font-size: 11px; }','.pharmacy-header { text-align: center; border-bottom: 2px solid #1e4d4d; padding-bottom: 8px; margin-bottom: 12px; }','.pharmacy-header h1 { margin: 0 0 4px; font-size: 18px; }','.pharmacy-header p { margin: 2px 0; }','.report-title { margin: 10px 0 12px; text-align: center; font-size: 16px; }','.print-meta { display: flex; justify-content: flex-start; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 18px; font-size: 11px; direction: rtl; text-align: right; }','table { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }','thead { display: table-header-group; }','tr { break-inside: avoid; page-break-inside: avoid; }','.empty-row td { text-align: center; padding: 18px 8px; color: #64748b; }','th, td { border: 1px solid #cbd5e1; padding: 9px 8px; line-height: 1.45; text-align: right; vertical-align: middle; overflow-wrap: anywhere; }','.report-table th { text-align: center; }','.report-table thead th { white-space: nowrap; padding: 5px 6px; line-height: 1.25; }','.report-table tfoot tr.summary-row td { padding: 5px 6px; line-height: 1.25; }','.report-table td.name-column, .report-table td.compact-column { text-align: center; }','.report-table td.amount-column { direction: ltr; unicode-bidi: isolate; text-align: center; }','th { background: #E6F2F1 !important; background-color: #E6F2F1 !important; color: #0F3D3E !important; font-weight: 700 !important; border: 1px solid #B8D4D2; border-bottom: 2.5px solid #1E4D4D !important; opacity: 1 !important; }','tr.even { background: #f8fafc; }','tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }','tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }','.report-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; color: #64748b; font-size: 9px; }','@media print { html, body { width: 100% !important; max-width: 100% !important; overflow: visible !important; } table { width: 100% !important; } th, td { overflow-wrap: anywhere; word-break: normal; } body { overflow: visible !important; } }','@media print and (max-width: 148mm) { body { font-size: 9px; } .pharmacy-header h1 { font-size: 15px; } .report-title { font-size: 13px; } th, td { padding: 3px 2px; font-size: 8px; } }','@media screen { body { padding: 14px; } }','@media (max-width: 600px) { body { font-size: 10px; } th, td { padding: 4px 3px; } }'].join('\n');
 }
+/**
+ * CSS for the off-screen rasterization root only. Unlike reportDocumentStyles(),
+ * this stylesheet is injected into the live document and must never affect its
+ * surrounding application UI.
+ */
+export function buildScopedPdfRenderStyles(scope = '.pf-pdf-render-root'): string {
+  const root = scope.trim();
+  if (!root) throw new Error("PDF_RENDER_SCOPE_REQUIRED");
+
+  return [
+    `${root}, ${root} * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
+    `${root} { direction: rtl; text-align: right; font-family: Tahoma, Arial, sans-serif; color: #17212b; background: #fff; margin: 0; padding: 0; font-size: 11px; }`,
+    `${root} .pharmacy-header { text-align: center; border-bottom: 2px solid #1e4d4d; padding-bottom: 8px; margin-bottom: 12px; }`,
+    `${root} .pharmacy-header h1 { margin: 0 0 4px; font-size: 18px; }`,
+    `${root} .pharmacy-header p { margin: 2px 0; }`,
+    `${root} .report-title { margin: 10px 0 12px; text-align: center; font-size: 16px; }`,
+    `${root} .print-meta { display: flex; justify-content: flex-start; align-items: center; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 18px; font-size: 11px; direction: rtl; text-align: right; }`,
+    `${root} table { width: 100%; max-width: 100%; border-collapse: collapse; table-layout: fixed; }`,
+    `${root} thead { display: table-header-group; }`,
+    `${root} tr { break-inside: avoid; page-break-inside: avoid; }`,
+    `${root} .empty-row td { text-align: center; padding: 18px 8px; color: #64748b; }`,
+    `${root} th, ${root} td { border: 1px solid #cbd5e1; padding: 9px 7px; line-height: 1.45; text-align: right; vertical-align: middle; overflow-wrap: anywhere; }`,
+    `${root} .report-table th { text-align: center; }`,
+    `${root} .report-table thead th { white-space: nowrap; padding: 5px 6px; line-height: 1.25; }`,
+    `${root} .report-table tfoot tr.summary-row td { padding: 5px 6px; line-height: 1.25; }`,
+    `${root} .report-table td.name-column, ${root} .report-table td.compact-column { text-align: center; }`,
+    `${root} .report-table td.amount-column { direction: ltr; unicode-bidi: isolate; text-align: center; }`,
+    `${root} th { background: #E6F2F1 !important; background-color: #E6F2F1 !important; color: #0F3D3E !important; font-weight: 700 !important; border: 1px solid #B8D4D2; border-bottom: 2.5px solid #1E4D4D !important; opacity: 1 !important; }`,
+    `${root} tr.even, ${root} tbody tr:nth-child(even) { background: #f8fafc; }`,
+    `${root} tfoot .summary-row { background: #edf5f5; color: #1E4D4D; font-weight: 700; }`,
+    `${root} tfoot td { background: #edf5f5; color: #1E4D4D; font-weight: 700; border-top: 2px solid #1E4D4D; }`,
+    `${root} .report-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid #cbd5e1; text-align: center; color: #64748b; font-size: 9px; }`
+  ].join('\n');
+}
+
 /** Build the complete, escaped RTL HTML document used by the report print iframe. */
 export async function buildReportPrintHtml(
   title: string,
@@ -367,6 +402,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
 
     const renderChunk = async (chunk: any[][], isFinalChunk = false): Promise<void> => {
       const root = document.createElement("section");
+      root.className = "pf-pdf-render-root";
       root.setAttribute("dir", "rtl");
       root.lang = "ar";
       root.style.cssText = "position:fixed;left:-10000px;top:0;width:900px;max-width:900px;min-height:1273px;display:flex;flex-direction:column;background:#fff;color:#17212b;padding:34px;box-sizing:border-box;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;";
@@ -386,8 +422,7 @@ ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml
         '<table class="report-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px">' + head + body + footer + '</table>' +
         '<footer class="report-footer">' + sanitizeHTML(reportFooterText) + '</footer>'; 
       const style = document.createElement("style");
-      style.textContent = reportDocumentStyles() + '\nth,td{padding:9px 7px;line-height:1.45}.report-table thead th{padding:5px 6px;line-height:1.25;white-space:nowrap}.report-table tfoot tr.summary-row td{padding:5px 6px;line-height:1.25}tbody tr:nth-child(even){background:#f8fafc}';
-      root.appendChild(style);
+      style.textContent = buildScopedPdfRenderStyles();      root.appendChild(style);
       document.body.appendChild(root);
       try {
         if (document.fonts?.ready) await document.fonts.ready;
