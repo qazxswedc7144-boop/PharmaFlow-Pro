@@ -15,6 +15,7 @@ import { BackupService } from '@/services/backupService';
 import { SubscriptionEntitlementService } from '@/services/saas/subscriptionEntitlementService';
 import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { generateTransactionUuid } from '@/utils/uuid';
+import { normalizeSalesTechnicalId } from '@/features/sales/utils/salesInvoiceNumber';
 import { AuditService } from '@/services/system/AuditService';
 import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 import { LockService } from '@features/locking/lock.service';
@@ -353,8 +354,11 @@ export class UnifiedBusinessWorkflowOrchestrator {
   ): Promise<{ success: boolean; refId: string }> {
     const transactionUuid = payload.transactionUuid || generateTransactionUuid('SALE');
     payload.transactionUuid = transactionUuid;
+    if (typeof payload.invoiceNumber !== 'string' || !payload.invoiceNumber.trim()) {
+      payload.invoiceNumber = await InvoiceRepository.generateInvoiceNumber('SALE');
+    }
     if (!payload.id) {
-      payload.id = `SALE-${transactionUuid}`;
+      payload.id = normalizeSalesTechnicalId(transactionUuid);
     }
 
     const result = await WorkflowOrchestrator.execute(

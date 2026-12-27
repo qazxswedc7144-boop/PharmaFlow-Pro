@@ -472,7 +472,8 @@ export class SalesWorkflow implements BusinessWorkflow<SalesWorkflowInput, Sales
         taxAmount: input.taxAmount,
         taxMode: input.taxMode,
         revenueAmount: input.revenueAmount
-      } : undefined
+      } : undefined,
+      input.invoiceNumber
     );
 
     if ((globalThis as any).__FAIL_AT_STAGE__ === 'AFTER_SALES_DOC') {

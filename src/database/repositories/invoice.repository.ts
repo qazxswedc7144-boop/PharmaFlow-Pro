@@ -2,6 +2,7 @@
 import { db, getCurrentUserSession } from '@/core/db';
 import { Sale, Purchase } from '@/types';
 import { writeDiagnosticLog } from '@/services/system/diagnosticLogger';
+import { getNextBranchSalesInvoiceNumber } from '@/features/sales/utils/salesInvoiceNumber';
 import {
   FORBIDDEN_BRANCH_SCOPE_IDS,
   FORBIDDEN_TENANT_SCOPE_IDS,
@@ -200,15 +201,17 @@ export const InvoiceRepository = {
   },
 
   generateInvoiceNumber: async (type: 'SALE' | 'PURCHASE' = 'SALE'): Promise<string> => {
-    const prefix = type === 'SALE' ? 'INV' : 'PUR';
+    const prefix = type === 'SALE' ? 'SAL' : 'PUR';
     const [legacyRecords, unifiedRecords] = await Promise.all([
       db[type === 'SALE' ? 'sales' : 'purchases'].toArray(),
       db.invoices.where('type').equals(type).toArray()
     ]);
     const records = [...legacyRecords, ...unifiedRecords];
-    const numberFields = type === 'SALE'
-      ? ['SaleID', 'saleId', 'invoice_number', 'invoiceNumber', 'invoiceId']
-      : ['invoiceId', 'purchase_id', 'purchaseId', 'invoice_number', 'invoiceNumber'];
+    if (type === 'SALE') {
+      const scope = getTrustedInvoiceScope();
+      return getNextBranchSalesInvoiceNumber(records as unknown as Record<string, unknown>[], scope.tenantId, scope.branchId);
+    }
+    const numberFields = ['invoiceId', 'purchase_id', 'purchaseId', 'invoice_number', 'invoiceNumber'];
 
     const highestSequence = records.reduce((highest, record: any) => {
       for (const field of numberFields) {

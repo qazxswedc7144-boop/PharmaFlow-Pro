@@ -4,6 +4,7 @@ import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { InvoiceRepository, isSalesReturnRecord } from './invoice.repository';
 import { createScopedArchiveLoader } from '@/features/sales/pages/InvoicesArchiveModule';
+import { deriveBranchInvoiceTag } from '@/features/sales/utils/salesInvoiceNumber';
 
 const tenantId = 'invoice-repository-p2-tenant';
 const branchId = 'invoice-repository-p2-branch';
@@ -67,22 +68,22 @@ describe('InvoiceRepository P2 safeguards', () => {
 
   it('generates the next invoice number from the maximum existing suffix, not createdAt order', async () => {
     await db.sales.put({
-      id: ids.saleNumberOld, SaleID: 'INV-1100', createdAt: '2025-01-01T00:00:00.000Z', tenantId, branchId
+      id: ids.saleNumberOld, SaleID: ids.saleNumberOld, invoiceNumber: 'SAL-1100', createdAt: '2025-01-01T00:00:00.000Z', tenantId, branchId
     } as any);
     await db.sales.put({
-      id: ids.saleNumberRecent, SaleID: 'INV-1009', createdAt: '2026-11-11T00:00:00.000Z', tenantId, branchId
+      id: ids.saleNumberRecent, SaleID: ids.saleNumberRecent, invoiceNumber: 'SAL-1009', createdAt: '2026-11-11T00:00:00.000Z', tenantId, branchId
     } as any);
     await db.purchases.put({
       id: ids.purchaseNumber, invoiceId: 'PUR-2042', createdAt: '2025-01-01T00:00:00.000Z', tenantId, branchId
     } as any);
     await db.invoices.put({
-      id: ids.saleUnifiedNumber, type: 'SALE', invoice_number: 'INV-1300', tenantId, branchId
+      id: ids.saleUnifiedNumber, type: 'SALE', invoice_number: 'SAL-1300', tenantId, branchId
     } as any);
     await db.invoices.put({
       id: ids.purchaseUnifiedNumber, type: 'PURCHASE', invoice_number: 'PUR-3042', tenantId, branchId
     } as any);
 
-    await expect(InvoiceRepository.generateInvoiceNumber('SALE')).resolves.toBe('INV-1301');
+    await expect(InvoiceRepository.generateInvoiceNumber('SALE')).resolves.toBe(`SAL-${deriveBranchInvoiceTag(branchId)}-1301`);
     await expect(InvoiceRepository.generateInvoiceNumber('PURCHASE')).resolves.toBe('PUR-3043');
   });
 

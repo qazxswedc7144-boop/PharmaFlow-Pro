@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import { db } from '@/core/db';
 import { resolveArchivePartnerName } from '@/features/sales/utils/archivePartnerDisplay';
+import { resolveArchiveInvoiceDisplayNumber } from '@/features/sales/utils/salesInvoiceNumber';
 import { AdjustmentRepository } from '@/database/repositories/AdjustmentRepository';
 import { SupplierRepository } from '@/database/repositories/SupplierRepository';
 import { useUI } from '@/contexts/AppContext';
@@ -38,6 +39,10 @@ export interface ArchiveInvoice {
   id: string;
   entityType: 'SALE' | 'PURCHASE';
   SaleID?: string;
+  invoiceNumber?: string;
+  invoice_number?: string;
+  supplierInvoiceNumber?: string;
+  supplier_invoice_number?: string;
   invoiceId?: string;
   purchase_id?: string;
   date?: string;
@@ -509,6 +514,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       const term = searchTerm.toLowerCase();
       list = list.filter(inv => {
         const invId = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+        const displayNumber = resolveArchiveInvoiceDisplayNumber(inv, inv.entityType);
         const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
         const amount = String(getInvoiceTotal(inv));
         const formattedAmount = getInvoiceTotal(inv).toLocaleString();
@@ -526,9 +532,9 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
         const rawPaymentMethod = String(inv.paymentMethod || inv.payment_method || inv.paymentType || inv.payment_type || inv.paymentStatus || inv.payment_status || '');
         const paymentMethodTerms = /cash|نقد/i.test(rawPaymentMethod) ? 'نقدي نقداً نقدا cash' : /credit|آجل|اجل/i.test(rawPaymentMethod) ? 'آجل credit' : rawPaymentMethod;
         const paymentStatusTerms = isUnpaid ? 'غير مسدد غير مسددة unpaid' : 'مسدد مسددة paid';
-        const searchableText = [invId, partner, amount, formattedAmount, itemNames, documentTerms, returnTerms, paymentMethodTerms, paymentStatusTerms].join(' ').toLocaleLowerCase();
+        const searchableText = [displayNumber, invId, partner, amount, formattedAmount, itemNames, documentTerms, returnTerms, paymentMethodTerms, paymentStatusTerms].join(' ').toLocaleLowerCase();
         if (lockedScope) return searchableText.includes(term);
-        return String(invId).toLowerCase().includes(term) || partner.toLowerCase().includes(term) || amount.includes(term) || formattedAmount.includes(term) || itemNames.toLowerCase().includes(term);
+        return String(displayNumber).toLowerCase().includes(term) || String(invId).toLowerCase().includes(term) || partner.toLowerCase().includes(term) || amount.includes(term) || formattedAmount.includes(term) || itemNames.toLowerCase().includes(term);
       });
     }
 
@@ -581,7 +587,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
     const partnerHeader = lockedScope === 'SALE' ? 'العميل' : 'المورد';
     const columns = [partnerHeader, 'رقم الفاتورة', 'نوع المستند', 'المبلغ', 'التاريخ', 'حالة الدفع', 'طريقة الدفع'];
     const records = filteredInvoices.map(inv => {
-      const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+      const displayNumber = resolveArchiveInvoiceDisplayNumber(inv, inv.entityType);
       const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
       const total = getInvoiceTotal(inv);
       const paid = Number(inv.paidAmount || 0);
@@ -593,7 +599,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
       const paymentMethod = /cash|نقد/i.test(rawMethod) ? 'نقدي' : /credit|آجل|اجل/i.test(rawMethod) ? 'آجل' : (rawMethod || '—');
       return {
         [partnerHeader]: String(partner || ''),
-        'رقم الفاتورة': String(id),
+        'رقم الفاتورة': displayNumber,
         'نوع المستند': (inv.entityType === 'SALE' ? 'مبيعات' : 'مشتريات') + (isReturnInvoice(inv) ? ' - مرتجع' : ''),
         'المبلغ': total,
         'التاريخ': formatArchiveDate(inv.date || inv.Date),
@@ -997,6 +1003,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               const inv = filteredInvoices[index];
               if (!inv) return null;
               const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+              const displayNumber = resolveArchiveInvoiceDisplayNumber(inv, inv.entityType);
               const total = finalTotals[id] || 0;
               const paid = inv.paidAmount || 0;
               const isFinancialLocked = inv.payment_status && inv.payment_status !== 'Unpaid';
@@ -1014,7 +1021,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                         </span>
                         <div>
                           <div className="flex items-center gap-1">
-                            <span className="font-black text-[#1E4D4D] text-sm">{id}</span>
+                            <span className="font-black text-[#1E4D4D] text-sm max-w-[150px] truncate whitespace-nowrap" title={displayNumber}>{displayNumber}</span>
                             {(isFinancialLocked || isPeriodLocked) && (
                               <Lock size={10} className={isPeriodLocked ? "text-amber-500" : "text-red-400"} />
                             )}
@@ -1093,6 +1100,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
               const inv = filteredInvoices[index];
               if (!inv) return null;
               const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+              const displayNumber = resolveArchiveInvoiceDisplayNumber(inv, inv.entityType);
               const total = finalTotals[id] || 0;
               const paid = inv.paidAmount || 0;
               const isFinancialLocked = inv.payment_status && inv.payment_status !== 'Unpaid';
@@ -1109,7 +1117,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                 >
                   <div className="w-2/12">
                     <div className="flex items-center gap-2">
-                      <span className="font-black text-[#1E4D4D]">{id}</span>
+                      <span className="font-black text-[#1E4D4D] max-w-full truncate whitespace-nowrap" title={displayNumber}>{displayNumber}</span>
                       {(isFinancialLocked || isPeriodLocked) && (
                         <Lock size={12} className={isPeriodLocked ? "text-amber-500" : "text-red-400"} />
                       )}
@@ -1240,6 +1248,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                   const inv = filteredInvoices[index];
                   if (!inv) return null;
                   const id = inv.entityType === 'SALE' ? (inv.SaleID || inv.id) : (inv.invoiceId || inv.purchase_id || inv.id);
+                  const displayNumber = resolveArchiveInvoiceDisplayNumber(inv, inv.entityType);
                   const partner = resolveArchivePartnerName(inv, archiveSuppliers, archiveCustomers);
                   const total = getInvoiceTotal(inv);
                   const isReturn = isReturnInvoice(inv);
@@ -1248,7 +1257,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                     <div key={id} style={style} onClick={() => handleOpenInvoice(inv)} dir="rtl" className="flex h-full flex-col border-b border-slate-50 px-3 text-[9px] hover:bg-slate-50 cursor-pointer">
                       <div className="flex min-h-0 flex-1 items-center gap-2">
                         <div className="min-w-0 flex-[1.35] truncate font-black text-slate-700">{String(partner || '')}</div>
-                        <div className="min-w-0 flex-1 truncate font-black text-[#1E4D4D]"><span>{id}</span>{isReturn && <span className="mr-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[8px] font-black text-amber-700">مرتجع</span>}{isPeriodLocked && <Lock size={10} className="mr-1 inline text-amber-500" />}</div>
+                        <div className="min-w-0 flex-1 truncate font-black text-[#1E4D4D]"><span title={displayNumber}>{displayNumber}</span>{isReturn && <span className="mr-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[8px] font-black text-amber-700">مرتجع</span>}{isPeriodLocked && <Lock size={10} className="mr-1 inline text-amber-500" />}</div>
                         <div className="min-w-0 flex-1 text-center font-black tabular-nums text-[#1E4D4D]">{total.toLocaleString('ar')}</div>
                         <div className="min-w-0 flex-1 text-left text-slate-500">{formatArchiveDate(inv.date || inv.Date)}</div>
                       </div>
