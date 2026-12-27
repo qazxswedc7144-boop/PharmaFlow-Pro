@@ -354,6 +354,9 @@ export class UnifiedBusinessWorkflowOrchestrator {
   ): Promise<{ success: boolean; refId: string }> {
     const transactionUuid = payload.transactionUuid || generateTransactionUuid('SALE');
     payload.transactionUuid = transactionUuid;
+    if (typeof payload.invoiceNumber !== 'string' || !payload.invoiceNumber.trim()) {
+      payload.invoiceNumber = await InvoiceRepository.generateInvoiceNumber('SALE');
+    }
     if (!payload.id) {
       payload.id = normalizeSalesTechnicalId(transactionUuid);
     }
