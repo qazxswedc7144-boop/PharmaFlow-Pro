@@ -429,7 +429,7 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
         return;
       }
       if (exactMatch.status === 'none') {
-        const activeSuppliers = suppliers.filter(s => {
+        const activeSuppliers = tenantSuppliers.filter(s => {
           const isActive: unknown = (s as any).Is_Active ?? (s as any).isActive;
           return isActive !== false && isActive !== 0 && isActive !== 'false' && !(s as any).deletedAt;
         });

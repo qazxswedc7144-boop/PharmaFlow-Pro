@@ -50,8 +50,9 @@ export function matchesPartnerSearch(partner: PartnerRecord, query: string | nul
 
 function partnerIsInactive(partner: PartnerRecord): boolean {
   if (!partner) return true;
-  const active = partner.Is_Active ?? partner.isActive;
-  return active === false || active === 0 || active === 'false' || Boolean(partner.deletedAt);
+  const legacyActive = partner.Is_Active;
+  return legacyActive === false || legacyActive === 0 || legacyActive === 'false' ||
+    partner.isActive === false || Boolean(partner.deletedAt);
 }
 
 function partnerTimestamp(partner: PartnerRecord): number {
@@ -76,14 +77,14 @@ function hasPartnerIdentityConflict(partners: PartnerRecord[]): boolean {
 }
 
 /** Remove inactive records and collapse only records whose identity metadata agrees. */
-export function deduplicatePartnersByName<T extends Record<string, unknown>>(partners: T[]): T[] {
+export function deduplicatePartnersByName<T extends object>(partners: T[]): T[] {
   const ordered = [...partners]
-    .filter(partner => !partnerIsInactive(partner))
+    .filter(partner => !partnerIsInactive(partner as PartnerRecord))
     .sort((a, b) => partnerTimestamp(b) - partnerTimestamp(a));
   const groups = new Map<string, T[]>();
   const unnamed: T[][] = [];
   for (const partner of ordered) {
-    const key = normalizePartnerSearchValue(resolvePartnerDisplayName(partner));
+    const key = normalizePartnerSearchValue(resolvePartnerDisplayName(partner as PartnerRecord));
     if (!key) {
       unnamed.push([partner]);
       continue;
@@ -93,7 +94,7 @@ export function deduplicatePartnersByName<T extends Record<string, unknown>>(par
     groups.set(key, group);
   }
   return [...groups.values(), ...unnamed].flatMap(group =>
-    group.length > 1 && hasPartnerIdentityConflict(group) ? group : group.slice(0, 1)
+    group.length > 1 && hasPartnerIdentityConflict(group as PartnerRecord[]) ? group : group.slice(0, 1)
   ).sort((a, b) => partnerTimestamp(b) - partnerTimestamp(a));
 }
 
@@ -103,17 +104,17 @@ export type PartnerNameMatch<T> =
   | { status: 'ambiguous'; partner: null; matches: T[] };
 
 /** Exact normalized-name resolution. Conflicting phone/tax identities are never silently merged. */
-export function findPartnerByNormalizedName<T extends Record<string, unknown>>(
+export function findPartnerByNormalizedName<T extends object>(
   partners: T[], rawName: string
 ): PartnerNameMatch<T> {
   const target = normalizePartnerSearchValue(String(rawName ?? '').trim());
   if (!target) return { status: 'none', partner: null, matches: [] };
   const matches = partners.filter(partner =>
-    !partnerIsInactive(partner) &&
-    normalizePartnerSearchValue(resolvePartnerDisplayName(partner)) === target
+    !partnerIsInactive(partner as PartnerRecord) &&
+    normalizePartnerSearchValue(resolvePartnerDisplayName(partner as PartnerRecord)) === target
   ).sort((a, b) => partnerTimestamp(b) - partnerTimestamp(a));
   if (matches.length === 0) return { status: 'none', partner: null, matches: [] };
-  if (matches.length > 1 && hasPartnerIdentityConflict(matches)) {
+  if (matches.length > 1 && hasPartnerIdentityConflict(matches as PartnerRecord[])) {
     return { status: 'ambiguous', partner: null, matches };
   }
   return { status: 'matched', partner: matches[0], matches };

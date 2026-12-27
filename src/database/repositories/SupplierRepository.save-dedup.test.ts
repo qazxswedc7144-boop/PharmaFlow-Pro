@@ -31,7 +31,7 @@ describe('SupplierRepository.save duplicate protection', () => {
       Phone: '', balance: 0, Is_Active: true
     } as any, 'S');
     expect(id).toBe('SUP-EXISTING');
-    expect(await db.suppliers.count()).toBe(1);
+    expect((await db.suppliers.toArray()).filter((row: any) => row.tenantId === tenantId)).toHaveLength(1);
     expect((await db.suppliers.get('SUP-EXISTING') as any).balance).toBe(1250);
   });
 
@@ -42,7 +42,7 @@ describe('SupplierRepository.save duplicate protection', () => {
       SupplierRepository.save(payload, 'S')
     ]);
     expect(first).toBe(second);
-    expect(await db.suppliers.where('tenantId').equals(tenantId).count()).toBe(1);
+    expect((await db.suppliers.toArray()).filter((row: any) => row.tenantId === tenantId)).toHaveLength(1);
   });
 
   it('rejects conflicting phone or tax identities instead of silently merging', async () => {
@@ -53,6 +53,6 @@ describe('SupplierRepository.save duplicate protection', () => {
     await expect(SupplierRepository.save({
       id: '', Supplier_ID: '', Supplier_Name: 'مؤسسة الهدى', balance: 0
     } as any, 'S')).rejects.toThrow('PARTNER_NAME_AMBIGUOUS');
-    expect(await db.suppliers.where('tenantId').equals(tenantId).count()).toBe(2);
+    expect((await db.suppliers.toArray()).filter((row: any) => row.tenantId === tenantId)).toHaveLength(2);
   });
 });

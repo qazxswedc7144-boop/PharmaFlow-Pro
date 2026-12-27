@@ -35,9 +35,9 @@ function getTrustedPartnerScope() {
   return { tenantId, branchId: branchId || null };
 }
 
-function newestFirst<T extends Record<string, any>>(records: T[]): T[] {
+function newestFirst<T extends object>(records: T[]): T[] {
   return records.sort((a, b) => {
-    const date = (record: T) => Date.parse(String(record.Updated_At ?? record.updatedAt ?? record.Created_At ?? record.createdAt ?? '')) || 0;
+    const date = (record: T) => { const value = record as Record<string, any>; return Date.parse(String(value.Updated_At ?? value.updatedAt ?? value.Created_At ?? value.createdAt ?? '')) || 0; };
     return date(b) - date(a);
   });
 }
