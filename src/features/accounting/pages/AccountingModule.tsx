@@ -1,5 +1,6 @@
 import React, { useDeferredValue, useMemo, useState } from 'react';
 import { useAccounting, useUI } from '@/contexts/AppContext';
+import { useAuthStore } from '@/store/authStore';
 import { AccountingEntry } from '@/types';
 import { Button, Modal } from '@/components/shared/SharedUI';
 import { FileText, Filter, TrendingUp, CheckCircle2, AlertTriangle, MoreVertical, Share2, BookOpen, Calendar } from 'lucide-react';
@@ -7,7 +8,7 @@ import { AnimatePresence } from 'motion/react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import {
   buildJournalEntryPrintHtml, extractCanonicalAccountCode, formatJournalReference,
-  formatJournalSourceTypeLabel, resolveJournalAccountName
+  formatJournalSourceTypeLabel, normalizeJournalSourceType, resolveJournalAccountName
 } from '../utils/journalDisplay';
 import { buildGeneralLedgerView, GeneralLedgerAccount, GeneralLedgerEntry } from '../utils/generalLedgerView';
 import { formatDateEN } from '@/utils/dateFormat';
@@ -16,10 +17,13 @@ import { FixedSizeList as List } from 'react-window';
 
 interface AccountingModuleProps { onNavigate?: (view: string) => void; }
 const formatAmount = (value: number) => Number(value || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const STANDARD_SOURCE_TYPES = ['SALE', 'PURCHASE', 'SALES_RETURN', 'PURCHASE_RETURN', 'VOUCHER_RECEIPT', 'VOUCHER_PAYMENT', 'VOUCHER', 'MANUAL', 'ADJUSTMENT'];
 
 const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   const { journalEntries, accounts } = useAccounting();
   const { currency, addToast } = useUI();
+  const activeBranchId = useAuthStore((state) => state.branchId);
+  const branchScope = typeof activeBranchId === 'string' ? activeBranchId.trim() : '';
   const [searchTerm, setSearchTerm] = useState('');
   const deferredSearch = useDeferredValue(searchTerm);
   const [selectedEntry, setSelectedEntry] = useState<AccountingEntry | null>(null);
@@ -35,18 +39,29 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   const accountList = accounts as unknown as GeneralLedgerAccount[];
   const entries = journalEntries as unknown as GeneralLedgerEntry[];
   const view = useMemo(() => buildGeneralLedgerView(entries, accountList, {
+    requireBranchScope: true, branchId: branchScope,
     selectedAccountId, accountId: selectedAccountId, sourceType, fromDate, toDate, searchTerm: deferredSearch
-  }), [entries, accountList, selectedAccountId, sourceType, fromDate, toDate, deferredSearch]);
+  }), [entries, accountList, branchScope, selectedAccountId, sourceType, fromDate, toDate, deferredSearch]);
   const filteredRows = view.rows;
   const activeFilterCount = [selectedAccountId, sourceType, fromDate, toDate].filter(Boolean).length;
-  const standardSourceTypes = ['SALE', 'PURCHASE', 'SALES_RETURN', 'PURCHASE_RETURN', 'VOUCHER_RECEIPT', 'VOUCHER_PAYMENT', 'MANUAL', 'ADJUSTMENT'];
+  const branchEntries = branchScope
+    ? entries.filter(entry =>
+        String(entry.branchId || '').trim() === branchScope &&
+        (entry.status == null || String(entry.status).trim().toUpperCase() === 'POSTED'))
+    : [];
   const sourceTypes = useMemo(() => [...new Set([
-    ...standardSourceTypes,
-    ...entries.map(entry => String(entry.sourceType || '').toUpperCase()).filter(Boolean)
-  ])].sort(), [entries]);
-  const selectedEntryBalance = useMemo(() => selectedEntry
-    ? buildGeneralLedgerView([selectedEntry as unknown as GeneralLedgerEntry], accountList).stats
-    : null, [selectedEntry, accountList]);
+    ...STANDARD_SOURCE_TYPES,
+    ...branchEntries.map(entry => String(entry.sourceType || ''))
+  ].map(normalizeJournalSourceType).filter(Boolean))].sort(), [entries, branchScope]);
+  const selectedEntryInScope = selectedEntry && branchScope &&
+    String((selectedEntry as any).branchId || '').trim() === branchScope
+    ? selectedEntry
+    : null;
+  const selectedEntryBalance = useMemo(() => selectedEntryInScope
+    ? buildGeneralLedgerView([selectedEntryInScope as unknown as GeneralLedgerEntry], accountList, {
+        requireBranchScope: true, branchId: branchScope
+      }).stats
+    : null, [selectedEntryInScope, accountList, branchScope]);
   const currencyLabel = currency || 'YER';
 
   const openFilters = () => {
@@ -86,7 +101,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   };
 
   const handlePrintSelectedEntry = () => {
-    if (!selectedEntry) return;
+    if (!selectedEntryInScope) return;
     setPrintError('');
     try {
       const printWindow = window.open('', '_blank', 'width=900,height=700');
@@ -96,9 +111,9 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
       }
       printWindow.document.open();
       printWindow.document.write(buildJournalEntryPrintHtml({
-        date: formatDateEN(selectedEntry.date), sourceType: selectedEntry.sourceType,
-        sourceId: selectedEntry.sourceId, description: selectedEntry.description,
-        lines: selectedEntry.lines, accounts: accountList
+        date: formatDateEN(selectedEntryInScope.date), sourceType: selectedEntryInScope.sourceType,
+        sourceId: selectedEntryInScope.sourceId, description: selectedEntryInScope.description,
+        lines: selectedEntryInScope.lines, accounts: accountList
       }));
       printWindow.document.close();
       printWindow.focus();
@@ -112,8 +127,8 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
   const buildLedgerPdfData = async () => {
     const columns = ['التاريخ', 'المرجع', 'نوع القيد', 'الحساب', 'كود الحساب', 'البيان', 'مدين', 'دائن', 'الرصيد / الحالة'];
     const rows = filteredRows.map(row => [formatDateEN(row.date), formatJournalReference(row.sourceType, row.sourceId) || '—', formatJournalSourceTypeLabel(row.sourceType), row.accountName, row.accountCode, row.description || '—', row.debit > 0 ? formatAmount(row.debit) : '—', row.credit > 0 ? formatAmount(row.credit) : '—', selectedAccountId ? formatAmount(row.runningBalance || 0) + ' ' + currencyLabel : (row.entryBalanced ? 'متوازن' : 'غير متوازن')]);
-    const totalDebit = filteredRows.reduce((sum, row) => sum + row.debit, 0);
-    const totalCredit = filteredRows.reduce((sum, row) => sum + row.credit, 0);
+    const totalDebit = view.stats.rowTotalDebit;
+    const totalCredit = view.stats.rowTotalCredit;
     const rowDates = filteredRows.map(row => String(row.date || '').slice(0, 10)).filter(Boolean).sort();
     const names = await Promise.all([resolveReportPharmacyName(), resolveReportBranchName()]);
     const meta = { pharmacyName: names[0], branchName: names[1], startDate: fromDate || rowDates[0] || '', endDate: toDate || rowDates[rowDates.length - 1] || '', recordCount: filteredRows.length, currency: currencyLabel, timestampLabel: 'تاريخ التصدير', footerRow: ['الإجمالي', '', '', '', '', '', formatAmount(totalDebit), formatAmount(totalCredit), ''] };
@@ -256,7 +271,7 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1E4D4D] text-emerald-200"><TrendingUp size={18} /></div>
             <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
               <p className="whitespace-nowrap text-xs font-black text-slate-600">دائن / مدين</p>
-              <p className="whitespace-nowrap text-xs font-black tabular-nums text-[#1E4D4D] sm:text-sm" dir="ltr">{formatAmount(view.stats.totalCredit)} / {formatAmount(view.stats.totalDebit)} {currencyLabel}</p>
+              <p className="whitespace-nowrap text-xs font-black tabular-nums text-[#1E4D4D] sm:text-sm" dir="ltr">{formatAmount(view.stats.rowTotalCredit)} / {formatAmount(view.stats.rowTotalDebit)} {currencyLabel}</p>
             </div>
           </div>
           <div className="grid w-full grid-cols-3 gap-2">
@@ -275,19 +290,19 @@ const AccountingModule: React.FC<AccountingModuleProps> = ({ onNavigate }) => {
           </div>
         </footer>
       </section>
-      <AnimatePresence>{selectedEntry && <Modal isOpen={!!selectedEntry} onClose={() => setSelectedEntry(null)} title="تفاصيل القيد المحاسبي" noPadding>
+      <AnimatePresence>{selectedEntryInScope && <Modal isOpen={!!selectedEntryInScope} onClose={() => setSelectedEntry(null)} title="تفاصيل القيد المحاسبي" noPadding>
         <div className="flex h-[80vh] flex-col font-sans" dir="rtl">
           <div className="space-y-5 overflow-y-auto p-4 sm:p-7">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4"><p className="text-[11px] font-black text-slate-400">تاريخ القيد</p><p className="text-sm font-black text-[#1E4D4D]">{formatDateEN(selectedEntry.date)}</p></div>
-              <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4"><p className="text-[11px] font-black text-slate-400">المرجع / نوع المصدر</p><p className="text-sm font-black text-[#1E4D4D]">{formatJournalReference(selectedEntry.sourceType, selectedEntry.sourceId)}</p><p className="text-xs text-slate-500">{formatJournalSourceTypeLabel(selectedEntry.sourceType)}</p></div>
+              <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4"><p className="text-[11px] font-black text-slate-400">تاريخ القيد</p><p className="text-sm font-black text-[#1E4D4D]">{formatDateEN(selectedEntryInScope.date)}</p></div>
+              <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4"><p className="text-[11px] font-black text-slate-400">المرجع / نوع المصدر</p><p className="text-sm font-black text-[#1E4D4D]">{formatJournalReference(selectedEntryInScope.sourceType, selectedEntryInScope.sourceId)}</p><p className="text-xs text-slate-500">{formatJournalSourceTypeLabel(selectedEntryInScope.sourceType)}</p></div>
             </div>
-            <div className="rounded-2xl border border-slate-100 bg-white p-4"><p className="mb-2 text-[11px] font-black text-slate-400">البيان المحاسبي</p><p className="break-words text-sm font-bold text-[#1E4D4D]">{selectedEntry.description || '—'}</p></div>
+            <div className="rounded-2xl border border-slate-100 bg-white p-4"><p className="mb-2 text-[11px] font-black text-slate-400">البيان المحاسبي</p><p className="break-words text-sm font-bold text-[#1E4D4D]">{selectedEntryInScope.description || '—'}</p></div>
             <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-xs font-black text-slate-500">تفاصيل الحسابات (Double Entry)</h4><BalanceStatus balanced={!!selectedEntryBalance?.isBalanced} difference={selectedEntryBalance?.difference ?? 0} tone="light" /></div>
             <div className="overflow-x-auto rounded-2xl border border-slate-200"><table className="w-full min-w-[480px] text-right text-xs">
               <thead className="bg-slate-50 text-slate-600"><tr><th className="p-3">الحساب</th><th className="p-3 text-center">مدين</th><th className="p-3 text-center">دائن</th></tr></thead>
-              <tbody className="divide-y divide-slate-100">{selectedEntry.lines.map((line, index) => <tr key={line.id || index}><td className="p-3"><b className="block break-words text-[#1E4D4D]">{resolveJournalAccountName(line.accountId, accountList, line.accountName)}</b><span className="break-all text-slate-500">كود: {extractCanonicalAccountCode(line.accountId)}</span></td><td className="p-3 text-center tabular-nums text-slate-800" dir="ltr">{line.debit > 0 ? formatAmount(line.debit) : '—'}</td><td className="p-3 text-center tabular-nums text-slate-800" dir="ltr">{line.credit > 0 ? formatAmount(line.credit) : '—'}</td></tr>)}</tbody>
-              <tfoot className="border-t border-slate-200 bg-slate-50 font-black"><tr><td className="p-3">الإجمالي</td><td className="p-3 text-center" dir="ltr">{formatAmount(selectedEntry.lines.reduce((sum, line) => sum + Number(line.debit || 0), 0))}</td><td className="p-3 text-center" dir="ltr">{formatAmount(selectedEntry.lines.reduce((sum, line) => sum + Number(line.credit || 0), 0))}</td></tr></tfoot>
+              <tbody className="divide-y divide-slate-100">{selectedEntryInScope.lines.map((line, index) => <tr key={line.id || index}><td className="p-3"><b className="block break-words text-[#1E4D4D]">{resolveJournalAccountName(line.accountId, accountList, line.accountName)}</b><span className="break-all text-slate-500">كود: {extractCanonicalAccountCode(line.accountId)}</span></td><td className="p-3 text-center tabular-nums text-slate-800" dir="ltr">{line.debit > 0 ? formatAmount(line.debit) : '—'}</td><td className="p-3 text-center tabular-nums text-slate-800" dir="ltr">{line.credit > 0 ? formatAmount(line.credit) : '—'}</td></tr>)}</tbody>
+              <tfoot className="border-t border-slate-200 bg-slate-50 font-black"><tr><td className="p-3">الإجمالي</td><td className="p-3 text-center" dir="ltr">{formatAmount(selectedEntryInScope.lines.reduce((sum, line) => sum + Number(line.debit || 0), 0))}</td><td className="p-3 text-center" dir="ltr">{formatAmount(selectedEntryInScope.lines.reduce((sum, line) => sum + Number(line.credit || 0), 0))}</td></tr></tfoot>
             </table></div>
             {printError && <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-900">{printError}</p>}
           </div>
