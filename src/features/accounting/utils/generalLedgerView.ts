@@ -19,7 +19,7 @@ export interface GeneralLedgerFilters {
 }
 export interface GeneralLedgerRow {
   id: string; entryId: string; date: string; createdAt?: string; description: string;
-  accountId: string; accountName: string; debit: number; credit: number;
+  accountId: string; accountCode: string; accountName: string; debit: number; credit: number;
   runningBalance: number | null; sourceId?: string; sourceType?: string;
   entryBalanced: boolean; entry: GeneralLedgerEntry; line: GeneralLedgerLine;
 }
@@ -109,11 +109,13 @@ export function buildGeneralLedgerView(
       if (accountFilter && !sameAccount(line.accountId, accountFilter, accounts)) return false;
       if (selected && !sameAccount(line.accountId, selected, accounts)) return false;
       if (!search) return true;
+      const matchedAccount = accountFor(line.accountId, accounts);
       const searchable = [
         entry.id, entry.date, entry.sourceId, entry.sourceType,
         formatJournalSourceTypeLabel(entry.sourceType),
         formatJournalReference(entry.sourceType, entry.sourceId),
-        entry.description, line.description, line.accountName, line.accountId
+        entry.description, line.description, line.accountName, matchedAccount?.name,
+        matchedAccount?.code, line.accountId
       ].map(normalizedText).join(' ');
       return searchable.includes(search);
     });
@@ -127,6 +129,7 @@ export function buildGeneralLedgerView(
         createdAt: entry.createdAt || entry.created_at || entry.timestamp,
         description: String(line.description || entry.description || ''),
         accountId: key(line.accountId),
+        accountCode: String(account?.code || key(line.accountId)),
         accountName: String(account?.name || line.accountName || 'حساب غير معروف'),
         debit: numeric(line.debit), credit: numeric(line.credit),
         runningBalance: selected ? (balances.get(`${entry.id}::${index}`) ?? 0) : null,
