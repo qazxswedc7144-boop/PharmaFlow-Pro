@@ -37,7 +37,7 @@ export function getPurchaseSaveFailureMessage(error: unknown): string | null {
   if (/PURCHASE_SYNC_DURABILITY_FAILED/i.test(raw)) {
     return 'تعذر التحقق من حفظ سجلي المزامنة مع الفاتورة. تم إلغاء معاملة الحفظ للحفاظ على اتساق البيانات؛ أعد المحاولة بعد استقرار المزامنة.';
   }
-  if (/PURCHASE_SYNC_ENQUEUE_FAILED|PURCHASE_SYNC_STORES_UNAVAILABLE|PURCHASE_SYNC_TRANSACTION_REQUIRED|SYNC_TRANSACTION_SCOPE_MISSING|TRANSACTION_SCOPE_[A-Z0-9_]+/i.test(raw)) {
+  if (/PURCHASE_SYNC_[A-Z0-9_]+|SYNC_TRANSACTION_SCOPE_MISSING|TRANSACTION_SCOPE_[A-Z0-9_]+/i.test(raw)) {
     return 'تعذر إنشاء عملية مزامنة آمنة داخل معاملة الفاتورة. لم تُعتمد العملية محلياً؛ احتفظ ببيانات الفاتورة وأعد المحاولة بعد معالجة سياق المعاملة.';
   }
   if (/DUPLICATE_INVOICE_NUMBER/i.test(raw)) {
