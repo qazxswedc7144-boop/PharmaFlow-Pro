@@ -1,16 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
-  id: 0,
-  transfers: new Map<string, any>(),
-  items: [] as any[],
-  transferMutations: [] as any[],
-  stockMutations: [] as any[],
-  updates: [] as any[]
+  id: 0, transfers: new Map<string, any>(), items: [] as any[],
+  transferMutations: [] as any[], stockMutations: [] as any[], updates: [] as any[],
+  branches: new Map<string, any>(),
+  session: { tenantId: 'tenant-1', branchId: 'branch-source',
+    user: { id: 'user-1', tenantId: 'tenant-1', branchId: 'branch-source', role: 'USER' },
+    roles: [] as string[], permissions: [] as string[] }
 }));
 
 vi.mock('@/core/db', () => ({
   db: {
+    branches: {
+      get: vi.fn(async (id: string) => state.branches.get(id)),
+      where: vi.fn(() => ({ equals: vi.fn((code: string) => ({ first: vi.fn(async () => Array.from(state.branches.values()).find((b: any) => b.code === code)) })) }))
+    },
     generateId: vi.fn((prefix: string) => `${prefix}-${++state.id}`),
     branchTransfers: {
       put: vi.fn(async (record: any) => { state.transfers.set(record.id, record); return record.id; }),
@@ -33,7 +37,7 @@ vi.mock('@/core/db', () => ({
 }));
 
 vi.mock('@/services/auth/tokenProvider', () => ({
-  TokenProvider: { getCurrentSession: () => ({ tenantId: 'tenant-1', branchId: 'branch-source' }) }
+  TokenProvider: { getCurrentSession: () => state.session }
 }));
 vi.mock('@/services/transactions/TransactionService', () => ({
   TransactionService: { runSafe: vi.fn(async (_id: string, callback: () => Promise<any>) => callback()), ensureIdempotency: vi.fn(), registerCompletedUuid: vi.fn() }
@@ -116,6 +120,10 @@ describe('Inventory transfer lifecycle hardening', () => {
     state.transferMutations.splice(0);
     state.stockMutations.splice(0);
     state.updates.splice(0);
+    state.branches.clear();
+    state.branches.set('branch-source', { id: 'branch-source', code: 'branch-source', tenantId: 'tenant-1' });
+    state.branches.set('branch-target', { id: 'branch-target', code: 'branch-target', tenantId: 'tenant-1' });
+    state.session = { tenantId: 'tenant-1', branchId: 'branch-source', user: { id: 'user-1', tenantId: 'tenant-1', branchId: 'branch-source', role: 'USER' }, roles: [], permissions: [] };
     vi.clearAllMocks();
   });
 
@@ -157,6 +165,7 @@ describe('Inventory transfer lifecycle hardening', () => {
     expect(state.transferMutations).toHaveLength(2);
     expect(state.transferMutations[0].transactionUuid).not.toBe(state.transferMutations[1].transactionUuid);
     expect(state.transferMutations[0].transactionUuid).toContain(state.items[0].id);
+    expect(state.transferMutations[0].targetBranchId).toBe('branch-target');
     expect(state.transferMutations[1].transactionUuid).toContain(state.items[1].id);
   });
 
@@ -179,6 +188,8 @@ describe('Inventory transfer lifecycle hardening', () => {
     ]);
     await statusUpdate('APPROVED');
     await statusUpdate('IN_TRANSIT');
+    state.session.branchId = 'branch-target';
+    state.session.user.branchId = 'branch-target';
     await statusUpdate('RECEIVED');
 
     expect(state.transfers.get('TRF-TEST').status).toBe('RECEIVED');
@@ -214,8 +225,9 @@ describe('Inventory transfer lifecycle hardening', () => {
     await seedTransfer('IN_TRANSIT');
     await statusUpdate('RECEIVED', { 'item-1': 6 });
     expect(state.items[0].receivedQty).toBe(6);
-    expect(state.stockMutations).toHaveLength(1);
-    expect(state.stockMutations[0].delta).toBe(6);
+    expect(state.stockMutations).toHaveLength(2);
+    expect(state.stockMutations[0]).toMatchObject({ branchId: 'branch-target', delta: 6, transactionUuid: 'TRF-TEST-item-1-IN' });
+    expect(state.stockMutations[1]).toMatchObject({ branchId: 'branch-source', delta: 4, transactionUuid: 'TRF-TEST-item-1-SHORTAGE-RETURN' });
   });
 
   it('records zero receipt without executing a zero-quantity inventory mutation', async () => {
@@ -223,7 +235,17 @@ describe('Inventory transfer lifecycle hardening', () => {
     await statusUpdate('RECEIVED', { 'item-1': 0 });
     expect(state.items[0].receivedQty).toBe(0);
     expect(db.branchTransferItems.update).toHaveBeenCalledWith('item-1', { receivedQty: 0 });
+    expect(state.stockMutations).toHaveLength(1);
+    expect(state.stockMutations[0]).toMatchObject({ branchId: 'branch-source', delta: 10, transactionUuid: 'TRF-TEST-item-1-SHORTAGE-RETURN' });
+  });
+
+  it('rejects a user outside both branches before any inventory mutation', async () => {
+    await seedTransfer('DRAFT');
+    state.session.branchId = 'branch-outsider';
+    state.session.user.branchId = 'branch-outsider';
+    await expect(statusUpdate('IN_TRANSIT')).rejects.toThrow(/^BRANCH_AUTHORIZATION_DENIED/);
     expect(unifiedInventoryMutationEngine.executeMutation).not.toHaveBeenCalled();
+    expect(state.transfers.get('TRF-TEST').status).toBe('DRAFT');
   });
 
   it('rejects a missing or forbidden target branch before entering the lifecycle', async () => {
