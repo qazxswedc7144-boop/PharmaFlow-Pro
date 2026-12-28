@@ -16,8 +16,8 @@ export function buildReportCacheKey(
   const rawTenantId = normalizeScopeId(scope.tenantId);
   const tenantId = isForbiddenTenantId(rawTenantId) ? 'no-tenant' : rawTenantId;
   const rawBranchId = normalizeScopeId(scope.branchId);
-  const branchId = !isForbiddenBranchId(rawBranchId)
-    ? rawBranchId
+  const branchId = rawBranchId
+    ? (isForbiddenBranchId(rawBranchId) ? 'no-branch' : rawBranchId)
     : (scope.canViewCrossBranch === true ? 'all' : 'no-branch');
 
   return `${tenantId}_${branchId}_${key}`;
