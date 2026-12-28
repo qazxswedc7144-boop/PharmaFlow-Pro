@@ -1015,7 +1015,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
             items: purchaseItems.map((item: any) => ({
               productId: item.productId || item.product_id,
               qty: Number(item.quantity ?? item.qty),
-              unitPrice: Number(item.unitPrice ?? item.price ?? item.unitCost ?? item.cost ?? 0),
+              unitPrice: Number(item.unitPrice ?? item.price ?? 0),
               discount: Number(item.discount ?? item.discount_val ?? 0),
               ...(item.originalItemId ? { originalItemId: item.originalItemId } : {}),
               ...(item.inventoryLayerId ? { inventoryLayerId: item.inventoryLayerId } : {}),
