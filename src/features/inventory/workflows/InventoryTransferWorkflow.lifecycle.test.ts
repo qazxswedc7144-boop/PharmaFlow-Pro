@@ -249,7 +249,7 @@ describe('Inventory transfer lifecycle hardening', () => {
     await seedTransfer('DRAFT');
     state.session.branchId = 'branch-outsider';
     state.session.user.branchId = 'branch-outsider';
-    await expect(statusUpdate('IN_TRANSIT')).rejects.toThrow(/^BRANCH_AUTHORIZATION_DENIED/);
+    await expect(statusUpdate('APPROVED')).rejects.toThrow(/^BRANCH_AUTHORIZATION_DENIED/);
     expect(unifiedInventoryMutationEngine.executeMutation).not.toHaveBeenCalled();
     expect(state.transfers.get('TRF-TEST').status).toBe('DRAFT');
   });
