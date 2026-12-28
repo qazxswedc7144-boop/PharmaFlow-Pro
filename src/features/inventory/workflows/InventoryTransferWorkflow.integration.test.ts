@@ -109,6 +109,23 @@ describe('Inventory transfer real Dexie integration',()=>{
     expect(ledger.some((row:any)=>row.branchId===TARGET&&row.QuantityChange===10)).toBe(true);
   });
 
+  it('allows SUPER_ADMIN outside both branches to complete the transfer shipment ledger',async()=>{
+    setSession('branch-transfer-outsider',['SUPER_ADMIN']);
+    const id=await createTransfer();
+    await updateStatus(id,'APPROVED');
+    await updateStatus(id,'IN_TRANSIT');
+
+    expect(await db.branchTransfers.get(id)).toMatchObject({status:'IN_TRANSIT'});
+    expect(await warehouseQty(SOURCE_WH)).toBe(0);
+    expect(await warehouseQty(TARGET_WH)).toBe(0);
+    const ledger=await db.inventoryTransactions.where('source_doc_id').equals(id).toArray();
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0]).toMatchObject({
+      tenantId:TENANT,branchId:SOURCE,SourceDocumentType:'TRANSFER',
+      SourceDocumentID:id,TransactionType:'TRANSFER_OUT',QuantityChange:-10
+    });
+  });
+
   it('rejects a cross-tenant target branch and rolls back autoExecute writes',async()=>{
     await expect(createTransfer(true,FOREIGN)).rejects.toThrow(/CROSS_TENANT_VIOLATION/);
     expect(await warehouseQty(SOURCE_WH)).toBe(10);
