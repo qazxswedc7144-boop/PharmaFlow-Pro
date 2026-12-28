@@ -93,7 +93,7 @@ const transferItem = (id: string, transferId: string, qty = 10) => ({
   batchNumber: 'BATCH-1', expiryDate: '2027-05-01', createdAt: '2026-12-28T00:00:00.000Z'
 });
 const transferRecord = (status: string, overrides: Record<string, unknown> = {}) => ({
-  id: 'TRF-TEST', sourceBranchId: 'branch-source', targetBranchId: 'branch-target',
+  id: 'TRF-TEST', tenantId: 'tenant-1', sourceBranchId: 'branch-source', targetBranchId: 'branch-target',
   sourceWarehouseId: 'WH-SOURCE', targetWarehouseId: 'WH-TARGET', status,
   createdAt: '2026-12-28T00:00:00.000Z', updatedAt: '2026-12-28T00:00:00.000Z',
   ...overrides
