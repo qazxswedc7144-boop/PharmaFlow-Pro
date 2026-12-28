@@ -1,4 +1,4 @@
-import { db } from '@/core/db';
+import { db, bindTransferLedgerCapability } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { InvoiceItem, InvoiceStatus, Receipt, Payment, TransferStatus, JournalLine } from '@/types';
 import { TransactionService } from '@/services/transactions/TransactionService';
@@ -678,6 +678,21 @@ export class UnifiedBusinessWorkflowOrchestrator {
             if (!authorized) {
               throw new Error('BRANCH_AUTHORIZATION_DENIED: User is not authorized for this transfer transition from the active branch.');
             }
+          }
+
+          // Grant only the ledger rows belonging to this transfer and these
+          // two verified branches, scoped to the current Dexie transaction.
+          if (
+            newStatus === 'IN_TRANSIT' ||
+            newStatus === 'RECEIVED' ||
+            (newStatus === 'CANCELLED' && currentStatus === 'IN_TRANSIT')
+          ) {
+            await bindTransferLedgerCapability({
+              transferId,
+              tenantId: trustedTenantId,
+              sourceBranchId,
+              targetBranchId
+            });
           }
 
           const rawItems = await db.branchTransferItems.where("transferId").equals(transferId).toArray();
