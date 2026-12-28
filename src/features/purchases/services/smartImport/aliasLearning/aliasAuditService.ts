@@ -11,6 +11,14 @@ import { auditLogService } from '@/services/audit/auditLog';
 export class AliasAuditService {
   private static inMemoryLogs: AliasAuditLog[] = [];
 
+  private static requireTenantId(tenantId: string): string {
+    const safeTenant = tenantId?.trim();
+    if (!safeTenant || safeTenant === '*' || safeTenant.toLowerCase() === 'default-tenant') {
+      throw new Error('SMART_IMPORT_TENANT_SCOPE_REQUIRED: alias audit requires an explicit tenant id.');
+    }
+    return safeTenant;
+  }
+
   /**
    * Clears in-memory audit logs (for testing)
    */
@@ -39,14 +47,19 @@ export class AliasAuditService {
     sourceImportId?: string;
     details?: string;
   }): Promise<AliasAuditLog> {
+    const tenantId = this.requireTenantId(entry.tenantId);
+    const userId = entry.userId?.trim();
+    if (!userId || userId === 'SYSTEM') {
+      throw new Error('SMART_IMPORT_USER_SCOPE_REQUIRED: alias audit requires the authenticated user id.');
+    }
     const id = `AUD-ALS-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
 
     const record: AliasAuditLog = {
       id,
-      tenantId: entry.tenantId || 'default-tenant',
+      tenantId,
       branchId: entry.branchId,
-      userId: entry.userId || 'SYSTEM',
+      userId,
       timestamp: now,
       action: entry.action,
       aliasType: entry.aliasType,
@@ -100,7 +113,7 @@ export class AliasAuditService {
       action?: AliasAuditAction;
     }
   ): Promise<AliasAuditLog[]> {
-    const safeTenant = tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(tenantId);
     let logs = this.inMemoryLogs.filter(l => l.tenantId === safeTenant);
 
     try {
