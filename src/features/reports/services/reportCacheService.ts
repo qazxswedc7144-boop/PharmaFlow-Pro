@@ -16,9 +16,10 @@ export function buildReportCacheKey(
   const rawTenantId = normalizeScopeId(scope.tenantId);
   const tenantId = isForbiddenTenantId(rawTenantId) ? 'no-tenant' : rawTenantId;
   const rawBranchId = normalizeScopeId(scope.branchId);
+  const hasTrustedTenant = !isForbiddenTenantId(rawTenantId);
   const branchId = rawBranchId
     ? (isForbiddenBranchId(rawBranchId) ? 'no-branch' : rawBranchId)
-    : (scope.canViewCrossBranch === true ? 'all' : 'no-branch');
+    : (hasTrustedTenant && scope.canViewCrossBranch === true ? 'all' : 'no-branch');
 
   return `${tenantId}_${branchId}_${key}`;
 }
@@ -106,7 +107,7 @@ type AuthCacheIdentity = Pick<
   'tenantId' | 'branchId' | 'isAuthenticated' | 'permissionsLoaded' | 'permissions'
 >;
 
-let authSubscription: (() => void) | null = null;
+let authUnsubscribe: (() => void) | null = null;
 
 function authIdentityChanged(next: AuthCacheIdentity, previous: AuthCacheIdentity): boolean {
   return next.tenantId !== previous.tenantId ||
@@ -118,13 +119,14 @@ function authIdentityChanged(next: AuthCacheIdentity, previous: AuthCacheIdentit
 
 /** Install one auth listener; returned cleanup permits controlled teardown in tests/runtime. */
 export function subscribeReportCacheToAuthChanges(): () => void {
-  if (authSubscription) return authSubscription;
-  authSubscription = useAuthStore.subscribe((next, previous) => {
-    if (authIdentityChanged(next, previous)) reportCache.purge();
-  });
+  if (!authUnsubscribe) {
+    authUnsubscribe = useAuthStore.subscribe((next, previous) => {
+      if (authIdentityChanged(next, previous)) reportCache.purge();
+    });
+  }
   return () => {
-    authSubscription?.();
-    authSubscription = null;
+    authUnsubscribe?.();
+    authUnsubscribe = null;
   };
 }
 
