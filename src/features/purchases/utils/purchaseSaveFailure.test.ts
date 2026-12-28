@@ -99,6 +99,17 @@ describe('purchase save failure recovery regression', () => {
       .toBe('تعذر ترحيل القيد بسبب عدم اتزان المدين والدائن.');
   });
 
+  it('explains transactional sync failures without hiding the rollback outcome', () => {
+    expect(getPurchaseSaveFailureMessage(new Error('SYNC_TRANSACTION_SCOPE_MISSING: outbox is not in transaction')))
+      .toContain('معاملة الفاتورة');
+    expect(getPurchaseSaveFailureMessage(new Error('PURCHASE_SYNC_ENQUEUE_FAILED: durable mutation missing')))
+      .toContain('لم تُعتمد العملية محلياً');
+    expect(getPurchaseSaveFailureMessage(new Error('PURCHASE_SYNC_DURABILITY_FAILED')))
+      .toContain('تم إلغاء معاملة الحفظ');
+    expect(getPurchaseSaveFailureMessage(new Error('TRANSACTION_SCOPE_BRANCH_MISMATCH')))
+      .toContain('مزامنة آمنة');
+  });
+
   it('T-03 leaves non-duplicate failures to the existing error handler', () => {
     expect(getPurchaseSaveFailureMessage(new Error('SIMULATED_PURCHASE_DOC_FAILURE'))).toBeNull();
   });
