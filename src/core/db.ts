@@ -2374,8 +2374,8 @@ export class PharmaFlowDB extends Dexie {
       branchId: effectiveBranchId,
       branch_id: effectiveBranchId,
       createdAt: originalCreatedAt || nowIso,
-      isSynced: (typeof navigator !== 'undefined' && navigator.onLine),
-      syncStatus: (typeof navigator !== 'undefined' && navigator.onLine) ? 'SYNCED' : 'PENDING',
+      isSynced: false,
+      syncStatus: 'PENDING',
       updatedAt: nowIso
     };
 

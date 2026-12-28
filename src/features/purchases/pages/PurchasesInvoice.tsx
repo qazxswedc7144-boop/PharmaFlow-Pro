@@ -338,8 +338,9 @@ const existingItemIndex = items.findIndex(i =>
   }, []);
 
   const handleDeleteItem = React.useCallback((idx: number) => {
+    if (isLocked) return;
     setItems(prev => prev.filter((_, i) => i !== idx));
-  }, [setItems]);
+  }, [isLocked, setItems]);
 
   return (
     <div className="flex flex-col h-[100dvh] h-dvh min-h-dvh max-h-dvh bg-white font-cairo w-full relative overflow-hidden select-none" dir="rtl">
@@ -389,7 +390,9 @@ const existingItemIndex = items.findIndex(i =>
 
             {/* Return Button */}
             <button 
-              onClick={() => setHeader({...header, isReturn: !header.isReturn})}
+              type="button"
+              disabled={isLocked}
+              onClick={() => !isLocked && setHeader({...header, isReturn: !header.isReturn})}
               className={`flex items-center gap-1 px-2 py-1 rounded-lg border transition-all text-[10px] font-black select-none shrink-0 active:scale-95 ${
                 header.isReturn 
                   ? 'bg-red-50 border-red-200 text-red-700 shadow-sm' 
@@ -404,7 +407,9 @@ const existingItemIndex = items.findIndex(i =>
           {/* Right side: Payment Toggle (Cash/Credit) */}
           <div className="flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 w-[110px] shrink-0">
             <button 
-              onClick={() => setHeader({...header, payment_method: 'Cash'})}
+              type="button"
+              disabled={isLocked}
+              onClick={() => !isLocked && setHeader({...header, payment_method: 'Cash'})}
               className={`flex-1 py-1 rounded-md text-[9px] font-black transition-all relative z-10 ${header.payment_method === 'Cash' ? 'text-white' : 'text-slate-400'}`}
             >
               {header.payment_method === 'Cash' && (
@@ -413,7 +418,9 @@ const existingItemIndex = items.findIndex(i =>
               نقداً
             </button>
             <button 
-              onClick={() => setHeader({...header, payment_method: 'Credit'})}
+              type="button"
+              disabled={isLocked}
+              onClick={() => !isLocked && setHeader({...header, payment_method: 'Credit'})}
               className={`flex-1 py-1 rounded-md text-[9px] font-black transition-all relative z-10 ${header.payment_method === 'Credit' ? 'text-white' : 'text-slate-400'}`}
             >
               {header.payment_method === 'Credit' && (
@@ -430,6 +437,7 @@ const existingItemIndex = items.findIndex(i =>
             {/* Supplier Name Field - Flex expansion */}
             <div className="flex-1 min-w-0 relative bg-white">
               <input 
+                disabled={isLocked}
                 value={supplierSearchTerm}
                 onChange={(e) => handleSupplierSearch(e.target.value)}
                 onKeyDown={handleSupplierKeyDown}
@@ -477,7 +485,8 @@ const existingItemIndex = items.findIndex(i =>
 <div className="w-[125px] shrink-0 relative h-10 bg-white">
   <input 
     type="date"
-    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+    disabled={isLocked}
+    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 disabled:cursor-not-allowed"
     value={header.date}
     onChange={(e) => setHeader({...header, date: e.target.value})}
   />
@@ -492,6 +501,7 @@ const existingItemIndex = items.findIndex(i =>
               <input
                 type="text"
                 inputMode="numeric"
+                disabled={isLocked}
                 ref={invNumInputRef}
                 name="supplierInvoiceNumber"
                 value={header.supplierInvoiceNumber}
@@ -701,7 +711,8 @@ const existingItemIndex = items.findIndex(i =>
         <div className="flex gap-2">
           <button 
             type="button"
-            onClick={() => setIsAdjustmentsOpen(true)}
+            disabled={isLocked}
+            onClick={() => !isLocked && setIsAdjustmentsOpen(true)}
             className="flex-1 h-11 bg-slate-100 text-[#1E4D4D] rounded-xl font-black text-[9px] flex items-center justify-center gap-2 hover:bg-slate-200 active:scale-95 transition-all"
           >
             <div className="flex items-center -space-x-1 rtl:space-x-reverse text-emerald-600">
@@ -713,7 +724,7 @@ const existingItemIndex = items.findIndex(i =>
           {(can('purchases.invoice.create') || can('purchases.invoice.update')) && (
           <button 
             type="button"
-            disabled={isSaving || items.length === 0 || isProcessingAI}
+            disabled={isSaving || items.length === 0 || isProcessingAI || isLocked}
             onClick={() => handlePost()}
             className="flex-[2] h-11 bg-[#1E4D4D] text-white rounded-xl font-black text-[11px] flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20 disabled:opacity-50 active:scale-95 transition-all"
           >
@@ -800,6 +811,7 @@ const existingItemIndex = items.findIndex(i =>
               <Percent className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-300" size={14} />
               <input 
                 type="number"
+                disabled={isLocked}
                 value={adjData.discountPercent}
                 onChange={(e) => setAdjData({...adjData, discountPercent: Number(e.target.value)})}
                 className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl pr-9 pl-3 text-[12px] font-bold text-[#1E4D4D] focus:bg-white text-right outline-none transition-all"
@@ -812,6 +824,7 @@ const existingItemIndex = items.findIndex(i =>
               <label className="text-[11px] font-black text-slate-500 uppercase tracking-widest block text-right">رسوم أخرى</label>
               <input 
                 type="number"
+                disabled={isLocked}
                 value={adjData.otherFees}
                 onChange={(e) => setAdjData({...adjData, otherFees: Number(e.target.value)})}
                 className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-4 text-[12px] font-bold text-[#1E4D4D] focus:bg-white text-center outline-none transition-all"
@@ -821,6 +834,7 @@ const existingItemIndex = items.findIndex(i =>
               <label className="text-[11px] font-black text-slate-500 uppercase tracking-widest block text-right">الضريبة</label>
               <input 
                 type="number"
+                disabled={isLocked}
                 value={adjData.tax}
                 onChange={(e) => setAdjData({...adjData, tax: Number(e.target.value)})}
                 className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-4 text-[12px] font-bold text-[#1E4D4D] focus:bg-white text-center outline-none transition-all"

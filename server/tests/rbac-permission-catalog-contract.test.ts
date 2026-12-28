@@ -29,6 +29,7 @@ describe("unified RBAC permission catalog contract", () => {
       "partners.partner.update",
       "partners.partner.delete",
       "users.branch.assign",
+      "purchases.invoice.update",
       "purchases.return.create",
       "inventory.return.cost.override"
     ]) {
@@ -114,6 +115,14 @@ describe("unified RBAC permission catalog contract", () => {
   it("does not retain the rejected broad users.manage permission", () => {
     expect(resolveCanonicalPermission("user.manage")).toBe("user.manage");
     expect(can("admin", "users.manage")).toBe(false);
+  });
+
+  it("maps PURCHASE:UPDATE sync operations strictly to purchases.invoice.update", async () => {
+    const { SyncProcessorService } = await import("../modules/sync/sync-processor.service.js");
+    const permMap = (SyncProcessorService as any).PERMISSION_BY_ENTITY_OPERATION as Record<string, string>;
+    expect(permMap["PURCHASE:UPDATE"]).toBe("purchases.invoice.update");
+    expect(resolveCanonicalPermission("purchases.edit")).toBe("purchases.invoice.update");
+    expect(tenantKeys).toContain("purchases.invoice.update");
   });
 
   it("maps the legacy partner navigation alias to directory read access only", () => {

@@ -61,6 +61,7 @@ export class SyncProcessorService {
       "SALES_RETURN:CREATE": "sales.refund",
       "PURCHASE_RETURN:CREATE": "purchases.return.create",
       "PURCHASE:CREATE": "purchases.invoice.create",
+      "PURCHASE:UPDATE": "purchases.invoice.update",
       "PRODUCT:CREATE": "inventory.product.create",
       "PRODUCT:UPDATE": "inventory.product.update",
       "PRODUCT:DELETE": "inventory.product.delete",
@@ -334,7 +335,8 @@ export class SyncProcessorService {
       try {
         const fullResult = await prisma.$transaction(async (tx) => {
           const isReturnMutation = entity.toUpperCase() === "SALES_RETURN" || entity.toUpperCase() === "PURCHASE_RETURN";
-          if (isReturnMutation) {
+          const requiresLockedIdempotency = isReturnMutation || (entity.toUpperCase() === "PURCHASE" && operation.toUpperCase() === "UPDATE");
+          if (requiresLockedIdempotency) {
             const lockKey = `${tenantId}:${envelope.deviceId}:${idempotencyKey}`;
             await tx.$queryRaw`SELECT length(pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text) AS lock_acquired`;
             const lockedCheck = await SyncIdempotencyService.check(
@@ -362,7 +364,7 @@ export class SyncProcessorService {
           const result: PerMutationResult = { ...mutationResult, id: mutationId, mutationId };
 
           if (result.status === "SUCCESS") {
-            if (isReturnMutation) {
+            if (requiresLockedIdempotency) {
               await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx, true);
             } else {
               await SyncIdempotencyService.record(tenantId, envelope.deviceId, idempotencyKey, payload, result, tx);
@@ -540,6 +542,36 @@ export class SyncProcessorService {
     }
 
     if (upperEntity === "PURCHASE") {
+      if (operation === "UPDATE") {
+        try {
+          const { PurchaseUpdateService } = await import("./purchase-update.service.js");
+          return await PurchaseUpdateService.execute({
+            mutation,
+            tenantId,
+            branchId,
+            userId: params.userId,
+            userRole,
+            deviceId: params.deviceId,
+            version,
+            tx
+          });
+        } catch (err: any) {
+          const errorCode = this.extractDomainErrorCode(err) || err?.message || "PURCHASE_UPDATE_FAILED";
+          throw new SyncMutationRollbackError({
+            id: mutationId,
+            mutationId,
+            status:
+              errorCode === "PURCHASE_VERSION_CONFLICT"
+                ? "CONFLICT"
+                : errorCode === "PERMISSION_DENIED"
+                  ? "UNAUTHORIZED"
+                  : "REJECTED",
+            success: false,
+            errorCode,
+            message: err?.message || "Purchase update failed."
+          });
+        }
+      }
       return this.handlePurchaseCreate({
         mutation,
         tenantId,
