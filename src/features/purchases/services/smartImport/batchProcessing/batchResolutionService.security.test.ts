@@ -98,6 +98,43 @@ describe('BatchResolutionService authorization and transaction boundaries', () =
     expect(supplierPut).not.toHaveBeenCalled();
     expect(productPut).not.toHaveBeenCalled();
   });
+  it('rolls back a created supplier when product creation fails inside the same transaction', async () => {
+    const supplierName = `Smart Import Rollback ${Date.now()}`;
+    const failProductCreate = () => {
+      throw new Error('INJECTED_PRODUCT_WRITE_FAILURE');
+    };
+    db.products.hook('creating').subscribe(failProductCreate);
+    try {
+      await expect(BatchResolutionService.applyBatch(batch({
+        supplierDecision: {
+          action: SupplierResolutionAction.CREATE_NEW,
+          importedSupplierName: supplierName,
+          newSupplierData: { name: supplierName }
+        },
+        productDecisions: [{
+          sourceRowId: 1,
+          action: ProductResolutionAction.CREATE_NEW,
+          importedProductName: 'Rollback Product',
+          newProductData: { name: 'Rollback Product' },
+          quantity: 1,
+          unitPrice: 10,
+          suggestedProducts: [],
+          validationIssues: []
+        }]
+      }), context({
+        masterData: {
+          suppliers: [{ id: 'existing-supplier', tenantId: 'tenant-a', Is_Active: true }],
+          products: [{ id: 'existing-product', tenantId: 'tenant-a', Is_Active: true }]
+        }
+      }))).rejects.toThrow('INJECTED_PRODUCT_WRITE_FAILURE');
+    } finally {
+      db.products.hook('creating').unsubscribe(failProductCreate);
+    }
+
+    const suppliersAfterRollback = await db.suppliers.toArray();
+    expect(suppliersAfterRollback.some(supplier => supplier.Supplier_Name === supplierName)).toBe(false);
+  });
+
   it('rejects tenant mismatch before transaction', async () => {
     const transaction = vi.spyOn(db, 'safeTransaction');
     await expect(BatchResolutionService.applyBatch(batch(), context({ tenantId: 'tenant-b' })))
