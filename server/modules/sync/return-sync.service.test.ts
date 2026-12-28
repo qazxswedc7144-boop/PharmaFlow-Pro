@@ -38,6 +38,30 @@ describe("ReturnSyncService contract normalization", () => {
     });
   });
 
+  it("preserves the purchase return financial breakdown for server total validation", () => {
+    const result = ReturnSyncService.normalizePurchaseReturn({
+      returnId: "return-purchase-adjusted",
+      supplierId: "supplier-1",
+      subtotalAmount: 100,
+      discountPercent: 10,
+      discountAmount: 10,
+      taxRatePercent: 5,
+      taxAmount: 5,
+      otherFees: 2,
+      totalAmount: 97,
+      items: [{ productId: "product-1", qty: 2, unitPrice: 50 }]
+    });
+    expect(result).toMatchObject({
+      subtotalAmount: 100,
+      discountPercent: 10,
+      discountAmount: 10,
+      taxRatePercent: 5,
+      taxAmount: 5,
+      otherFees: 2,
+      totalAmount: 97
+    });
+  });
+
   it("rejects a missing or non-positive unitCost instead of deriving inventory valuation from unitPrice", () => {
     expect(() => ReturnSyncService.normalizeSalesReturn({
       returnId: "return-sale-invalid",
