@@ -11,7 +11,7 @@ vi.mock('@/services/audit/auditLog', () => ({ auditLogService: { log: vi.fn(asyn
 vi.mock('@/services/system/ProjectionEventBus', () => ({ ProjectionEventBus: { publish: vi.fn(async () => undefined) } }));
 vi.mock('@/services/integrity/FaultService', () => ({ FaultService: { logTransactionFault: vi.fn() } }));
 
-import { db } from '@/core/db';
+import { db, bindTransferLedgerCapability } from '@/core/db';
 import { useAuthStore } from '@/store/authStore';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
 import { InventoryTransferWorkflow } from './InventoryTransferWorkflow';
@@ -172,6 +172,46 @@ describe('Inventory transfer real Dexie integration',()=>{
     expect((await db.branchTransferItems.get(item.id))?.receivedQty).toBe(0);
     expect(await warehouseQty(SOURCE_WH)).toBe(0); expect(await warehouseQty(TARGET_WH)).toBe(0);
     expect(await db.inventoryTransactions.where('source_doc_id').equals(id).count()).toBe(1);
+  });
+
+  it('limits transfer ledger capability to one transfer, its two branches, and add/create only',async()=>{
+    const id=await createTransfer();
+    const makeLedgerRow=(rowId:string,branchId:string,documentId=id)=>({
+      id:rowId,TransactionID:rowId,tenantId:TENANT,tenant_id:TENANT,
+      branchId,branch_id:branchId,SourceDocumentType:'TRANSFER',
+      sourceDocType:'TRANSFER',source_doc_type:'TRANSFER',
+      SourceDocumentID:documentId,sourceDocId:documentId,source_doc_id:documentId,
+      TransactionType:'TRANSFER_IN',transactionType:'TRANSFER_IN',
+      QuantityChange:1,quantityChange:1,idempotencyKey:rowId
+    });
+
+    await db.transaction('rw',[db.branches,db.branchTransfers,db.inventoryTransactions],async()=>{
+      await bindTransferLedgerCapability({
+        transferId:id,tenantId:TENANT,sourceBranchId:SOURCE,targetBranchId:TARGET
+      });
+      await expect(db.inventoryTransactions.add(
+        makeLedgerRow('ITX-THIRD-BRANCH','branch-transfer-outsider')
+      )).rejects.toThrow(/FAIL_CLOSED/);
+      await expect(db.inventoryTransactions.add(
+        makeLedgerRow('ITX-OTHER-DOCUMENT',SOURCE,id+'-NOT-THE-TRANSFER')
+      )).rejects.toThrow(/FAIL_CLOSED/);
+    });
+
+    // The same transfer identity cannot reuse a capability after its
+    // originating Dexie transaction has completed.
+    setSession(TARGET,[]);
+    await expect(db.inventoryTransactions.add(
+      makeLedgerRow('ITX-AFTER-TRANSACTION',SOURCE)
+    )).rejects.toThrow(/FAIL_CLOSED/);
+
+    // The capability is table- and operation-specific; it never grants
+    // creation rights on other core ledgers or update/delete rights.
+    await expect(db.settlements.add({
+      id:'SETTLEMENT-TRANSFER-CAPABILITY',tenantId:TENANT,branchId:SOURCE
+    })).rejects.toThrow(/FAIL_CLOSED/);
+    await expect(db.financialTransactions.add({
+      id:'FINANCIAL-TRANSFER-CAPABILITY',tenantId:TENANT,branchId:SOURCE
+    })).rejects.toThrow(/FAIL_CLOSED/);
   });
 
   it('denies a branch user outside the transfer branches before mutation',async()=>{
