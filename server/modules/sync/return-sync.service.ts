@@ -45,7 +45,7 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean, ignoreClie
     const productId = String(item.productId ?? item.product_id ?? "").trim();
     const qty = Number(item.qty ?? item.quantity);
     const unitPrice = Number(item.unitPrice ?? item.unit_price ?? item.price);
-    const discount = Number(item.discount ?? item.discount_val ?? 0);
+    const discount = ignoreClientCost ? Number(item.discount ?? item.discount_val ?? 0) : 0;
     // Purchase-return valuation is always resolved from the server-owned FIFO layer.
     const unitCost = ignoreClientCost ? Number.NaN : Number(item.unitCost ?? item.unit_cost ?? item.cost);
     const rawExpiry = item.expiryDate ?? item.expiry_date ?? null;
@@ -63,7 +63,7 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean, ignoreClie
     if (!Number.isFinite(unitPrice) || unitPrice < 0) {
       throw new Error("RETURN_UNIT_PRICE_INVALID");
     }
-    if (!Number.isFinite(discount) || discount < 0 || discount > qty * unitPrice) {
+    if (ignoreClientCost && (!Number.isFinite(discount) || discount < 0 || discount > qty * unitPrice)) {
       throw new Error("RETURN_ITEM_DISCOUNT_INVALID");
     }
     // Inventory valuation must never be inferred from the commercial return price.
