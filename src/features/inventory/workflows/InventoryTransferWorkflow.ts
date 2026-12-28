@@ -103,24 +103,26 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
 
     await db.branchTransfers.put(transferRecord);
 
-    const transferItems = input.items.map((item) => ({
-      id: db.generateId('TRFI'),
-      transferId,
-      productId: item.productId,
-      qty: item.qty,
-      receivedQty: shouldAutoExecute ? item.qty : 0,
-      batchNumber: item.batchNumber ?? '',
-      expiryDate: item.expiryDate ?? '',
-      createdAt: now
+    const transferItemPairs = input.items.map((item) => ({
+      inputItem: item,
+      transferItem: {
+        id: db.generateId('TRFI'),
+        transferId,
+        productId: item.productId,
+        qty: item.qty,
+        receivedQty: shouldAutoExecute ? item.qty : 0,
+        batchNumber: item.batchNumber ?? '',
+        expiryDate: item.expiryDate ?? '',
+        createdAt: now
+      }
     }));
+    const transferItems = transferItemPairs.map(({ transferItem }) => transferItem);
 
     await db.branchTransferItems.bulkAdd(transferItems);
 
     // If autoExecute is requested, execute atomic physical transfer immediately via Unified Engine
     if (shouldAutoExecute) {
-      for (let index = 0; index < input.items.length; index += 1) {
-        const item = input.items[index];
-        const transferItem = transferItems[index];
+      for (const { inputItem: item, transferItem } of transferItemPairs) {
         const tenantId = ctx.tenantId;
         const forbiddenTenants = ['TEN-DEV-001', 'tenant_default', 'default', 'default-tenant'];
         if (!tenantId || forbiddenTenants.includes(tenantId)) {
