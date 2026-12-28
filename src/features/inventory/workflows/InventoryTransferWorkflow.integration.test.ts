@@ -22,10 +22,10 @@ const PRODUCT='product-transfer-it', SOURCE='branch-transfer-source', TARGET='br
 const SOURCE_WH='WH-branch-transfer-source', TARGET_WH='WH-branch-transfer-target', DATE='2026-12-28T12:00:00.000Z';
 const workflow=new InventoryTransferWorkflow();
 
-function setSession(branchId=SOURCE, roles:string[]=['ADMIN']) {
+function setSession(branchId=SOURCE, roles:string[]=['ADMIN'], permissions:string[] = []) {
   useAuthStore.setState({
     user:{id:USER,user_id:USER,tenantId:TENANT,tenant_id:TENANT,branchId,branch_id:branchId,role:roles[0]||'USER',email:'transfer-it@example.test'} as any,
-    token:'transfer-it-token',refreshToken:null,tenantId:TENANT,branchId,roles,permissions:[],isAuthenticated:true
+    token:'transfer-it-token',refreshToken:null,tenantId:TENANT,branchId,roles,permissions,isAuthenticated:true
   } as any);
 }
 
@@ -185,6 +185,14 @@ describe('Inventory transfer real Dexie integration',()=>{
       QuantityChange:1,quantityChange:1,idempotencyKey:rowId
     });
 
+    setSession('branch-transfer-outsider',['USER'],['*']);
+    await db.transaction('rw',[db.branches,db.branchTransfers,db.inventoryTransactions],async()=>{
+      await expect(bindTransferLedgerCapability({
+        transferId:id,tenantId:TENANT,sourceBranchId:SOURCE,targetBranchId:TARGET
+      })).rejects.toThrow(/FAIL_CLOSED/);
+    });
+
+    setSession(SOURCE,['ADMIN']);
     await db.transaction('rw',[db.branches,db.branchTransfers,db.inventoryTransactions],async()=>{
       await bindTransferLedgerCapability({
         transferId:id,tenantId:TENANT,sourceBranchId:SOURCE,targetBranchId:TARGET
