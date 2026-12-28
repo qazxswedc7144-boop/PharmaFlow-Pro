@@ -30,6 +30,75 @@ function fail(code: string, message = code): never {
   throw error;
 }
 
+export async function resolveUnlinkedPurchaseReturnLayer(
+  tx: any,
+  params: {
+    tenantId: string;
+    branchId: string;
+    productId: string;
+    inventoryLayerId?: string;
+    batchNumber?: string;
+    expiryDate?: string | Date | null;
+  }
+): Promise<any> {
+  const { tenantId, branchId, productId } = params;
+  const inventoryLayerId = String(params.inventoryLayerId || "").trim();
+  const batchNumber = String(params.batchNumber || "").trim();
+  if (!inventoryLayerId && !batchNumber) {
+    fail("UNLINKED_PURCHASE_RETURN_LAYER_REQUIRED");
+  }
+
+  const expiryDate = params.expiryDate ? new Date(params.expiryDate) : null;
+  if (expiryDate && !Number.isFinite(expiryDate.getTime())) fail("RETURN_EXPIRY_INVALID");
+  const candidates = await tx.inventoryLayer.findMany({
+    where: {
+      tenantId,
+      branchId,
+      productId,
+      quantityRemaining: { gt: 0 },
+      ...(inventoryLayerId ? { id: inventoryLayerId } : { batchNumber }),
+      ...(expiryDate ? { expiryDate } : {})
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }]
+  });
+  if (!candidates.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
+
+  const qualified: any[] = [];
+  for (const layer of candidates) {
+    if (
+      Number(layer.quantityRemaining) <= 0 ||
+      layer.sourceReferenceType !== "INVOICE" ||
+      !String(layer.sourceReferenceId || "").trim() ||
+      !String(layer.sourceLineId || "").trim()
+    ) {
+      fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
+    }
+    const sourcePurchase = await tx.invoice.findFirst({
+      where: {
+        id: layer.sourceReferenceId,
+        tenantId,
+        branchId,
+        type: "PURCHASE",
+        status: "CONFIRMED",
+        documentStatus: "POSTED"
+      },
+      include: { items: true }
+    });
+    if (!sourcePurchase || !sourcePurchase.items?.some((line: any) =>
+      line.id === layer.sourceLineId && line.productId === productId
+    )) {
+      fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
+    }
+    qualified.push(layer);
+  }
+
+  if (!inventoryLayerId && qualified.length > 1) {
+    fail("PURCHASE_RETURN_BATCH_LAYER_AMBIGUOUS");
+  }
+  if (qualified.length !== 1) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
+  return qualified[0];
+}
+
 function decimal(value: unknown, code: string): Prisma.Decimal {
   try {
     const result = new Prisma.Decimal(String(value));
@@ -320,26 +389,16 @@ export class ReturnPostingService {
         );
         if (candidates.length !== 1) fail("ORIGINAL_PURCHASE_LINE_AMBIGUOUS_OR_NOT_FOUND");
         originalItemId = candidates[0].id;
-      } else if (!item.inventoryLayerId) {
-        fail("UNLINKED_PURCHASE_RETURN_LAYER_REQUIRED");
       } else {
-        const selectedLayer = await tx.inventoryLayer.findFirst({
-          where: { id: item.inventoryLayerId, tenantId, branchId, productId: item.productId }
+        const selectedLayer = await resolveUnlinkedPurchaseReturnLayer(tx, {
+          tenantId,
+          branchId,
+          productId: item.productId,
+          inventoryLayerId: item.inventoryLayerId,
+          batchNumber: item.batchNumber,
+          expiryDate: item.expiryDate
         });
-        if (!selectedLayer || selectedLayer.sourceReferenceType !== "INVOICE") {
-          fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
-        }
-        const sourcePurchase = await tx.invoice.findFirst({
-          where: {
-            id: selectedLayer.sourceReferenceId, tenantId, branchId,
-            type: "PURCHASE", status: "CONFIRMED", documentStatus: "POSTED"
-          },
-          include: { items: true }
-        });
-        if (!sourcePurchase || !selectedLayer.sourceLineId ||
-            !sourcePurchase.items.some((line: any) => line.id === selectedLayer.sourceLineId && line.productId === item.productId)) {
-          fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
-        }
+        item.inventoryLayerId = selectedLayer.id;
       }
 
       const branchInventoryBefore = await tx.branchInventory.findUnique({
@@ -366,6 +425,9 @@ export class ReturnPostingService {
            AND l."productId" = ${item.productId}
            AND l."quantityRemaining" > 0
            AND (${item.inventoryLayerId || null}::text IS NULL OR l.id = ${item.inventoryLayerId || null})
+           AND (${item.batchNumber || null}::text IS NULL OR l."batchNumber" = ${item.batchNumber || null})
+           AND (${item.expiryDate ? new Date(item.expiryDate) : null}::timestamp IS NULL OR
+                l."expiryDate" = ${item.expiryDate ? new Date(item.expiryDate) : null})
            AND (${originalPurchaseId || null}::text IS NULL OR
                 (l."sourceReferenceId" = ${originalPurchaseId} AND l."sourceReferenceType" = 'INVOICE'
                  AND l."sourceLineId" = ${originalItemId}))
