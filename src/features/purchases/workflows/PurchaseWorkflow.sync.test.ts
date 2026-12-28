@@ -23,6 +23,7 @@ import { FinancialTransactionRepository } from '@/database/repositories/Financia
 import { AccountingEngine } from '@features/accounting/services/AccountingEngine';
 import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 import { purchaseWorkflow } from './PurchaseWorkflow';
+import { purchaseReturnWorkflow } from '@features/returns/workflows/PurchaseReturnWorkflow';
 import { UnifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { useAuthStore } from '@/store/authStore';
@@ -397,6 +398,11 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     expect(await db.cashFlow.get('CF-PURCHASE-PUR-LOCAL-001')).toBeUndefined();
   });
 
+  it('declares durable sync ownership and stores on the PurchaseReturnWorkflow wrapper', () => {
+    expect(purchaseReturnWorkflow.syncHandledInDomainTransaction).toBe(true);
+    expect(purchaseReturnWorkflow.tables).toEqual(expect.arrayContaining(['syncQueue', 'outbox']));
+  });
+
   it('declares domain-transaction ownership and both durable sync stores', () => {
     expect((purchaseWorkflow as any).syncHandledInDomainTransaction).toBe(true);
     expect(purchaseWorkflow.tables).toEqual(
@@ -513,7 +519,7 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
   });
 
-  it('does not enqueue purchase returns through the PURCHASE create contract', async () => {
+  it('enqueues purchase returns as a separate PURCHASE_RETURN/CREATE mutation in the same Dexie transaction', async () => {
     const engine = DistributedSyncEngine.getInstance();
     const enqueue = vi.spyOn(engine, 'enqueueWithinTransaction');
     const ctx = context('PURCHASE-IDEM-RETURN-001');
@@ -521,15 +527,77 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     await TransactionBoundary.executeAtomic(
       purchaseWorkflow.tables!,
       tx => purchaseWorkflow.executeDomainSteps(
-        postedPurchaseInput({ isReturn: true }) as any,
+        postedPurchaseInput({ isReturn: true, originalPurchaseId: 'PURCHASE-ORIGINAL-001' }) as any,
         ctx as any,
         tx
       )
     );
 
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith(
+      'CREATE',
+      expect.objectContaining({
+        id: 'PUR-LOCAL-001',
+        returnId: 'PUR-LOCAL-001',
+        originalPurchaseId: 'PURCHASE-ORIGINAL-001',
+        totalAmount: 100
+      }),
+      'PURCHASE_RETURN',
+      ctx.idempotencyKey,
+      { tenantId: ctx.tenantId, branchId: ctx.branchId }
+    );
+    const queueRow = await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    const outboxRow = await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    expect(queueRow).toMatchObject({ entityType: 'PURCHASE_RETURN', operationType: 'CREATE', payload: expect.objectContaining({ originalPurchaseId: 'PURCHASE-ORIGINAL-001' }) });
+    expect(outboxRow).toMatchObject({ entityType: 'PURCHASE_RETURN', operation: 'CREATE' });
+    expect(queueRow.payload.items[0]).not.toHaveProperty('unitCost');
+    expect(queueRow.payload).not.toHaveProperty('taxRatePercent');
+  });
+
+  it('rolls back a posted purchase return when the durable sync pair is missing', async () => {
+    const engine = DistributedSyncEngine.getInstance();
+    const ctx = context('PURCHASE-IDEM-RETURN-ROLLBACK-001');
+    vi.spyOn(engine, 'enqueueWithinTransaction').mockResolvedValue({
+      mutationId: 'MUTATION-WITHOUT-RETURN-ROWS',
+      idempotencyKey: ctx.idempotencyKey
+    });
+
+    await expect(
+      TransactionBoundary.executeAtomic(
+        purchaseWorkflow.tables!,
+        tx => purchaseWorkflow.executeDomainSteps(
+          postedPurchaseInput({ isReturn: true }) as any,
+          ctx as any,
+          tx
+        )
+      )
+    ).rejects.toThrow('PURCHASE_SYNC_DURABILITY_FAILED');
+
     expect(await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
     expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
+    expect(await db.invoices.get('PUR-LOCAL-001')).toBeUndefined();
+    expect(await db.purchases.get('PUR-LOCAL-001')).toBeUndefined();
+  });
+
+  it('reuses one durable PURCHASE_RETURN mutation for an exact idempotency replay', async () => {
+    const engine = DistributedSyncEngine.getInstance();
+    const ctx = context('PURCHASE-IDEM-RETURN-REPLAY-001');
+    let firstMutationId = '';
+    let replayMutationId = '';
+    await TransactionBoundary.executeAtomic(purchaseWorkflow.tables!, async () => {
+      const payload = { id: 'PUR-RETURN-IDEMPOTENT-001', returnId: 'PUR-RETURN-IDEMPOTENT-001' };
+      const first = await engine.enqueueWithinTransaction('CREATE', payload, 'PURCHASE_RETURN', ctx.idempotencyKey, {
+        tenantId: ctx.tenantId, branchId: ctx.branchId
+      });
+      const replay = await engine.enqueueWithinTransaction('CREATE', payload, 'PURCHASE_RETURN', ctx.idempotencyKey, {
+        tenantId: ctx.tenantId, branchId: ctx.branchId
+      });
+      firstMutationId = first.mutationId;
+      replayMutationId = replay.mutationId;
+    });
+    expect(replayMutationId).toBe(firstMutationId);
+    expect(await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(1);
+    expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(1);
   });
   it('T-01 rolls back purchase and leaves no sync/outbox records when local invoice persistence fails', async () => {
     (InvoiceRepository.savePurchase as any).mockRejectedValueOnce(

@@ -20,7 +20,10 @@ async function createProduct(ctx: any, suffix: string) {
   });
 }
 
-async function createPurchaseReceipt(ctx: any, productId: string, quantity: number, unitCost: number, unitPrice = unitCost) {
+async function createPurchaseReceipt(
+  ctx: any, productId: string, quantity: number, unitCost: number,
+  unitPrice = unitCost, requestedBatchNumber?: string
+) {
   const supplier = await ctx.prisma.supplier.create({
     data: { tenantId: ctx.tenantId, name: `Return Supplier ${randomUUID()}`, balance: quantity * unitPrice }
   });
@@ -43,7 +46,7 @@ async function createPurchaseReceipt(ctx: any, productId: string, quantity: numb
       qty: quantity, price: unitPrice, cost: unitCost, total: quantity * unitPrice
     }
   });
-  const batchNumber = `RET-BATCH-${randomUUID().slice(0, 8)}`;
+  const batchNumber = requestedBatchNumber || `RET-BATCH-${randomUUID().slice(0, 8)}`;
   await ctx.prisma.$transaction((tx: any) => FifoService.addStock(
     tx, productId, batchNumber, quantity, unitCost,
     new Date("2099-12-31T00:00:00.000Z"), invoiceId, "INVOICE",
@@ -234,22 +237,38 @@ definePostgresHttpSuite(
       expect(cogsLine).toBeUndefined();
 
       const unlinkedReturnId = randomUUID();
-      const unlinked = await pushReturn(ctx, {
-        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "PURCHASE_RETURN",
-        returnId: unlinkedReturnId,
+      const unlinkedIdempotencyKey = randomUUID();
+      const unlinkedOptions = {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "PURCHASE_RETURN" as const,
+        returnId: unlinkedReturnId, idempotencyKey: unlinkedIdempotencyKey,
         payload: {
           returnId: unlinkedReturnId, supplierId: receipt.supplier.id,
           invoiceNumber: `RET-PUR-UNLINKED-${raw.suffix}`, totalAmount: 6, paymentStatus: "UNPAID",
-          items: [{ productId: product.id, inventoryLayerId: receipt.layer.id, qty: 1, unitPrice: 6 }]
+          items: [{
+            productId: product.id, batchNumber: receipt.layer.batchNumber,
+            expiryDate: receipt.layer.expiryDate?.toISOString(),
+            qty: 1, unitPrice: 6, unitCost: 999
+          }]
         }
-      });
-      expect(unlinked.result?.status).toBe("SUCCESS");
+      };
+      const [unlinked, unlinkedReplay] = await Promise.all([
+        pushReturn(ctx, unlinkedOptions), pushReturn(ctx, unlinkedOptions)
+      ]);
+      expect([unlinked.result?.status, unlinkedReplay.result?.status].sort()).toEqual(["DUPLICATE", "SUCCESS"]);
       const unlinkedJournal = await ctx.prisma.journalEntry.findFirst({
         where: { tenantId: ctx.tenantId, sourceId: unlinkedReturnId },
         include: { lines: { include: { account: true } } }
       });
       const unlinkedVariance = unlinkedJournal?.lines.find((line: any) => line.account.code === "509901");
       expect(Number(unlinkedVariance?.credit)).toBeCloseTo(2, 4);
+      const [unlinkedReturnItems, unlinkedFifoConsumptions] = await Promise.all([
+        ctx.prisma.invoiceItem.findMany({ where: { invoiceId: unlinkedReturnId, tenantId: ctx.tenantId } }),
+        ctx.prisma.fifoConsumption.findMany({ where: { referenceId: unlinkedReturnId, referenceType: "RETURN_PURCHASE", tenantId: ctx.tenantId } })
+      ]);
+      expect(unlinkedReturnItems).toHaveLength(1);
+      expect(Number(unlinkedReturnItems[0].cost)).toBeCloseTo(4, 4);
+      expect(unlinkedFifoConsumptions).toHaveLength(1);
+      expect(Number(unlinkedFifoConsumptions[0].unitCost)).toBeCloseTo(4, 4);
       expect(await ctx.prisma.supplier.findUnique({ where: { id: receipt.supplier.id } }).then((row: any) => Number(row.balance))).toBe(1);
       expect(await ctx.prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantId } }).then((row: any) => row.stockQuantity)).toBe(0);
 
@@ -266,6 +285,136 @@ definePostgresHttpSuite(
       expect(exhaustedLayer.result?.status).toBe("REJECTED");
       expect(exhaustedLayer.result?.errorCode).toBe("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
       expect(await ctx.prisma.invoice.findFirst({ where: { id: exhaustedLayerReturnId, tenantId: ctx.tenantId } })).toBeNull();
+    });
+
+    it("distributes a purchase return line discount across FIFO layers with exact rounding and preserves the schema tax-rate default", async () => {
+      const raw = getContext();
+      const ctx = testContext(raw);
+      const product = await createProduct(ctx, `purchase-discount-layers-${raw.suffix}`);
+      const receipt = await createPurchaseReceipt(ctx, product.id, 1, 4, 10);
+      const secondBatchNumber = `RET-DISCOUNT-LAYER-${raw.suffix}`;
+      const expiryDate = new Date("2099-12-31T00:00:00.000Z");
+
+      // A single source invoice line is deliberately represented by two immutable FIFO layers.
+      await ctx.prisma.$transaction((tx: any) => FifoService.addStock(
+        tx, product.id, secondBatchNumber, 2, 4, expiryDate,
+        receipt.invoiceId, "INVOICE", "Second FIFO layer for the same purchase source line",
+        ctx.tenantId, ctx.branchId, receipt.itemId
+      ));
+      await ctx.prisma.invoiceItem.update({
+        where: { id: receipt.itemId },
+        data: { qty: 3, total: 30 }
+      });
+      await ctx.prisma.invoice.update({
+        where: { id: receipt.invoiceId },
+        data: { subtotalAmount: 30, totalAmount: 30 }
+      });
+      await ctx.prisma.supplier.update({
+        where: { id: receipt.supplier.id },
+        data: { balance: { increment: 20 } }
+      });
+
+      const deviceId = await registerDevice(ctx, ctx.userId, ctx.branchId, `purchase-discount-layers-${raw.suffix}`);
+      const returnId = randomUUID();
+      const response = await pushReturn(ctx, {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "PURCHASE_RETURN",
+        returnId,
+        payload: {
+          returnId, originalPurchaseId: receipt.invoiceId, supplierId: receipt.supplier.id,
+          invoiceNumber: `RET-PUR-DISCOUNT-LAYERS-${raw.suffix}`,
+          subtotalAmount: 29, totalAmount: 29, paymentStatus: "UNPAID",
+          items: [{
+            productId: product.id, originalItemId: receipt.itemId,
+            qty: 3, unitPrice: 10, discount: 1
+          }]
+        }
+      });
+      expect(response.result?.status, `Unexpected purchase return rejection: ${JSON.stringify(response.result)}`).toBe("SUCCESS");
+
+      const [postedReturn, returnedItems, returnedItemTotal, sourceLayers, consumptions] = await Promise.all([
+        ctx.prisma.invoice.findFirst({ where: { id: returnId, tenantId: ctx.tenantId } }),
+        ctx.prisma.invoiceItem.findMany({
+          where: { invoiceId: returnId, tenantId: ctx.tenantId },
+          orderBy: [{ total: "asc" }, { id: "asc" }]
+        }),
+        ctx.prisma.invoiceItem.aggregate({
+          where: { invoiceId: returnId, tenantId: ctx.tenantId },
+          _sum: { total: true }
+        }),
+        ctx.prisma.inventoryLayer.findMany({
+          where: {
+            tenantId: ctx.tenantId, branchId: ctx.branchId,
+            sourceReferenceId: receipt.invoiceId, sourceLineId: receipt.itemId
+          }
+        }),
+        ctx.prisma.fifoConsumption.findMany({
+          where: { tenantId: ctx.tenantId, referenceId: returnId, referenceType: "RETURN_PURCHASE" }
+        })
+      ]);
+
+      expect(sourceLayers).toHaveLength(2);
+      expect(sourceLayers.every((layer: any) => layer.sourceLineId === receipt.itemId)).toBe(true);
+      expect(consumptions).toHaveLength(2);
+      expect(returnedItems).toHaveLength(2);
+      expect(Number(returnedItems[0].total)).toBeCloseTo(9.6667, 4);
+      expect(Number(returnedItems[1].total)).toBeCloseTo(19.3333, 4);
+      expect(Number(returnedItemTotal._sum.total)).toBeCloseTo(Number(postedReturn?.subtotalAmount), 4);
+      expect(Number(postedReturn?.subtotalAmount)).toBeCloseTo(29, 4);
+      // taxRatePercent was omitted from the mutation; PostgreSQL applies the schema's existing 0 default.
+      expect(Number(postedReturn?.taxRatePercent)).toBe(0);
+    });
+
+    it("rejects ambiguous unlinked purchase batch layers and missing layer identifiers atomically", async () => {
+      const raw = getContext();
+      const ctx = testContext(raw);
+      const product = await createProduct(ctx, `purchase-batch-ambiguity-${raw.suffix}`);
+      const batchNumber = `RET-BATCH-AMBIG-${raw.suffix}`;
+      const firstReceipt = await createPurchaseReceipt(ctx, product.id, 1, 4, 6, batchNumber);
+      const secondReceipt = await createPurchaseReceipt(ctx, product.id, 1, 4, 6, batchNumber);
+      const deviceId = await registerDevice(ctx, ctx.userId, ctx.branchId, `purchase-batch-ambiguity-${raw.suffix}`);
+
+      const ambiguousReturnId = randomUUID();
+      const ambiguous = await pushReturn(ctx, {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "PURCHASE_RETURN",
+        returnId: ambiguousReturnId,
+        payload: {
+          returnId: ambiguousReturnId, supplierId: firstReceipt.supplier.id,
+          invoiceNumber: `RET-PUR-AMBIG-${raw.suffix}`, totalAmount: 6, paymentStatus: "UNPAID",
+          items: [{
+            productId: product.id, batchNumber,
+            expiryDate: firstReceipt.layer.expiryDate?.toISOString(),
+            qty: 1, unitPrice: 6
+          }]
+        }
+      });
+      expect(ambiguous.result).toMatchObject({
+        status: "REJECTED", errorCode: "PURCHASE_RETURN_BATCH_LAYER_AMBIGUOUS"
+      });
+      expect(await ctx.prisma.invoice.findFirst({ where: { id: ambiguousReturnId, tenantId: ctx.tenantId } })).toBeNull();
+      const remainingAfterAmbiguity = await ctx.prisma.inventoryLayer.aggregate({
+        where: { tenantId: ctx.tenantId, branchId: ctx.branchId, productId: product.id },
+        _sum: { quantityRemaining: true }
+      });
+      expect(remainingAfterAmbiguity._sum.quantityRemaining).toBe(2);
+
+      const missingIdentifierReturnId = randomUUID();
+      const missingIdentifier = await pushReturn(ctx, {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "PURCHASE_RETURN",
+        returnId: missingIdentifierReturnId,
+        payload: {
+          returnId: missingIdentifierReturnId, supplierId: firstReceipt.supplier.id,
+          invoiceNumber: `RET-PUR-NO-LAYER-${raw.suffix}`, totalAmount: 6, paymentStatus: "UNPAID",
+          items: [{ productId: product.id, qty: 1, unitPrice: 6 }]
+        }
+      });
+      expect(missingIdentifier.result).toMatchObject({
+        status: "REJECTED", errorCode: "UNLINKED_PURCHASE_RETURN_LAYER_REQUIRED"
+      });
+      expect(await ctx.prisma.invoice.findFirst({ where: { id: missingIdentifierReturnId, tenantId: ctx.tenantId } })).toBeNull();
+      expect(await ctx.prisma.fifoConsumption.count({
+        where: { tenantId: ctx.tenantId, referenceType: "RETURN_PURCHASE", referenceId: { in: [ambiguousReturnId, missingIdentifierReturnId] } }
+      })).toBe(0);
+      expect(secondReceipt.layer.batchNumber).toBe(firstReceipt.layer.batchNumber);
     });
 
     it("fails closed for unlinked sales cost override until the independent permission is explicitly granted and audited", async () => {

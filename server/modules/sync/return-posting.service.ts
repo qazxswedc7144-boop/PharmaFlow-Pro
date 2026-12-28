@@ -30,6 +30,78 @@ function fail(code: string, message = code): never {
   throw error;
 }
 
+export async function resolveUnlinkedPurchaseReturnLayer(
+  tx: any,
+  params: {
+    tenantId: string;
+    branchId: string;
+    productId: string;
+    inventoryLayerId?: string;
+    batchNumber?: string;
+    expiryDate?: string | Date | null;
+  }
+): Promise<any> {
+  const { tenantId, branchId, productId } = params;
+  const inventoryLayerId = String(params.inventoryLayerId || "").trim();
+  const batchNumber = String(params.batchNumber || "").trim();
+  if (!inventoryLayerId && !batchNumber) {
+    fail("UNLINKED_PURCHASE_RETURN_LAYER_REQUIRED");
+  }
+
+  const expiryDate = params.expiryDate ? new Date(params.expiryDate) : null;
+  if (expiryDate && !Number.isFinite(expiryDate.getTime())) fail("RETURN_EXPIRY_INVALID");
+  const candidates = await tx.inventoryLayer.findMany({
+    where: {
+      tenantId,
+      branchId,
+      productId,
+      quantityRemaining: { gt: 0 },
+      ...(inventoryLayerId ? { id: inventoryLayerId } : {}),
+      ...(batchNumber ? { batchNumber } : {}),
+      ...(expiryDate ? { expiryDate } : {})
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }]
+  });
+  if (!candidates.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
+
+  const qualified: any[] = [];
+  for (const layer of candidates) {
+    if (Number(layer.quantityRemaining) <= 0) {
+      fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
+    }
+    if (
+      layer.sourceReferenceType !== "INVOICE" ||
+      !String(layer.sourceReferenceId || "").trim() ||
+      !String(layer.sourceLineId || "").trim()
+    ) {
+      fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
+    }
+    const sourcePurchase = await tx.invoice.findFirst({
+      where: {
+        id: layer.sourceReferenceId,
+        tenantId,
+        branchId,
+        type: "PURCHASE",
+        status: "CONFIRMED",
+        documentStatus: "POSTED"
+      },
+      include: { items: true }
+    });
+    if (!sourcePurchase || !sourcePurchase.items?.some((line: any) =>
+      line.id === layer.sourceLineId && line.productId === productId
+    )) {
+      fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
+    }
+    qualified.push(layer);
+  }
+
+  if (!inventoryLayerId && qualified.length > 1) {
+    fail("PURCHASE_RETURN_BATCH_LAYER_AMBIGUOUS");
+  }
+  if (qualified.length !== 1) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
+  return qualified[0];
+}
+
 function decimal(value: unknown, code: string): Prisma.Decimal {
   try {
     const result = new Prisma.Decimal(String(value));
@@ -320,26 +392,16 @@ export class ReturnPostingService {
         );
         if (candidates.length !== 1) fail("ORIGINAL_PURCHASE_LINE_AMBIGUOUS_OR_NOT_FOUND");
         originalItemId = candidates[0].id;
-      } else if (!item.inventoryLayerId) {
-        fail("UNLINKED_PURCHASE_RETURN_LAYER_REQUIRED");
       } else {
-        const selectedLayer = await tx.inventoryLayer.findFirst({
-          where: { id: item.inventoryLayerId, tenantId, branchId, productId: item.productId }
+        const selectedLayer = await resolveUnlinkedPurchaseReturnLayer(tx, {
+          tenantId,
+          branchId,
+          productId: item.productId,
+          inventoryLayerId: item.inventoryLayerId,
+          batchNumber: item.batchNumber,
+          expiryDate: item.expiryDate
         });
-        if (!selectedLayer || selectedLayer.sourceReferenceType !== "INVOICE") {
-          fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
-        }
-        const sourcePurchase = await tx.invoice.findFirst({
-          where: {
-            id: selectedLayer.sourceReferenceId, tenantId, branchId,
-            type: "PURCHASE", status: "CONFIRMED", documentStatus: "POSTED"
-          },
-          include: { items: true }
-        });
-        if (!sourcePurchase || !selectedLayer.sourceLineId ||
-            !sourcePurchase.items.some((line: any) => line.id === selectedLayer.sourceLineId && line.productId === item.productId)) {
-          fail("PURCHASE_RETURN_FIFO_PROVENANCE_INVALID");
-        }
+        item.inventoryLayerId = selectedLayer.id;
       }
 
       const branchInventoryBefore = await tx.branchInventory.findUnique({
@@ -366,6 +428,9 @@ export class ReturnPostingService {
            AND l."productId" = ${item.productId}
            AND l."quantityRemaining" > 0
            AND (${item.inventoryLayerId || null}::text IS NULL OR l.id = ${item.inventoryLayerId || null})
+           AND (${item.batchNumber || null}::text IS NULL OR l."batchNumber" = ${item.batchNumber || null})
+           AND (${item.expiryDate ? new Date(item.expiryDate) : null}::timestamp IS NULL OR
+                l."expiryDate" = ${item.expiryDate ? new Date(item.expiryDate) : null})
            AND (${originalPurchaseId || null}::text IS NULL OR
                 (l."sourceReferenceId" = ${originalPurchaseId} AND l."sourceReferenceType" = 'INVOICE'
                  AND l."sourceLineId" = ${originalItemId}))
@@ -374,6 +439,9 @@ export class ReturnPostingService {
       ) as any[];
       if (!layers.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
       let remaining = item.qty;
+      const lineDiscount = decimal(item.discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID")
+        .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+      let remainingDiscount = lineDiscount;
       if (Number(product.stockQuantity) < item.qty) fail("INSUFFICIENT_STOCK");
       const touchedBatchIds = new Set<string>();
       const batchTaken = new Map<string, number>();
@@ -383,6 +451,13 @@ export class ReturnPostingService {
         if (remaining <= 0) break;
         const quantity = Math.min(Number(layer.quantityRemaining), remaining);
         if (quantity <= 0) continue;
+        const isFinalLayerAllocation = quantity === remaining;
+        const proportionalDiscount = lineDiscount.mul(quantity).div(item.qty)
+          .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+        const allocatedDiscount = isFinalLayerAllocation || proportionalDiscount.greaterThan(remainingDiscount)
+          ? remainingDiscount
+          : proportionalDiscount;
+        remainingDiscount = remainingDiscount.minus(allocatedDiscount);
         const unitCost = new Prisma.Decimal(String(layer.unitCost));
         if (!unitCost.isFinite() || unitCost.lte(0)) fail("FIFO_INVALID_LAYER_COST");
         const currentBatchStock = batchCurrentStock.get(layer.batchId) ?? Number(layer.batchStock);
@@ -415,11 +490,13 @@ export class ReturnPostingService {
         totalCost = totalCost.plus(cost);
         rows.push({
           ...item, invoiceItemId, qty: quantity, unitCost, totalCost: cost,
+          discount: allocatedDiscount,
           note: `RETURN_PURCHASE_SOURCE:${layer.id}`, sourceLayerId: layer.id
         });
         remaining -= quantity;
       }
       if (remaining > 0) fail("PURCHASE_RETURN_EXCEEDS_SPECIFIC_FIFO_LAYERS");
+      if (!remainingDiscount.isZero()) fail("RETURN_ITEM_DISCOUNT_ALLOCATION_MISMATCH");
 
       for (const batchId of touchedBatchIds) {
         const remainingBatchLayers = await tx.inventoryLayer.findMany({
@@ -527,8 +604,24 @@ export class ReturnPostingService {
     }
 
     const items = normalized.items;
-    const expectedTotal = items.reduce((sum, item) => sum.plus(decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty)), ZERO);
-    if (expectedTotal.minus(normalized.totalAmount).abs().greaterThan(TOLERANCE)) fail("RETURN_TOTAL_MISMATCH");
+    const itemSubtotal = items.reduce((sum, item) => {
+      const lineAmount = decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty);
+      const lineDiscount = isSales ? ZERO : decimal((item as any).discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID")
+        .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+      if (lineDiscount.gt(lineAmount)) fail("RETURN_ITEM_DISCOUNT_INVALID");
+      return sum.plus(lineAmount.minus(lineDiscount));
+    }, ZERO);
+    const subtotalAmount = isSales
+      ? itemSubtotal
+      : decimal((normalized as any).subtotalAmount ?? itemSubtotal, "RETURN_SUBTOTAL_INVALID");
+    const discountAmount = isSales ? ZERO : decimal((normalized as any).discountAmount ?? 0, "RETURN_DISCOUNT_INVALID");
+    const taxAmount = isSales ? ZERO : decimal((normalized as any).taxAmount ?? 0, "RETURN_TAX_INVALID");
+    const otherFees = isSales ? ZERO : decimal((normalized as any).otherFees ?? 0, "RETURN_FEES_INVALID");
+    if (subtotalAmount.minus(itemSubtotal).abs().greaterThan(TOLERANCE) ||
+        discountAmount.gt(subtotalAmount) ||
+        subtotalAmount.minus(discountAmount).plus(taxAmount).plus(otherFees).minus(normalized.totalAmount).abs().greaterThan(TOLERANCE)) {
+      fail("RETURN_TOTAL_MISMATCH");
+    }
 
     const allocation = isSales
       ? await this.allocateSalesReturn({ tx, tenantId, branchId, returnId, userId, userRole, originalSaleId: originalId, items, payload: data })
@@ -544,7 +637,16 @@ export class ReturnPostingService {
       data: {
         id: returnId, clientRefId: returnId, invoiceNumber, date, type: invoiceType,
         partnerId, partnerType: isSales ? "CUSTOMER" : "SUPPLIER",
-        subtotalAmount: settlementAmount, totalAmount: settlementAmount,
+        subtotalAmount,
+        discountPercent: isSales ? ZERO : decimal((normalized as any).discountPercent ?? 0, "RETURN_DISCOUNT_PERCENT_INVALID"),
+        discountAmount,
+        // When the client has no authoritative rate, omit it and let the
+        // existing Prisma schema default apply instead of fabricating 0%.
+        ...(!isSales && (normalized as any).taxRatePercent !== undefined
+          ? { taxRatePercent: decimal((normalized as any).taxRatePercent, "RETURN_TAX_RATE_INVALID") }
+          : {}),
+        taxAmount,
+        totalAmount: settlementAmount,
         status: "CONFIRMED", paymentStatus: isCash ? "PAID" : "UNPAID",
         paidAmount: isCash ? settlementAmount : ZERO,
         documentStatus: "POSTED", isSynced: true, tenantId, branchId
@@ -555,7 +657,9 @@ export class ReturnPostingService {
       data: valuationRows.map((row: any) => ({
         id: row.invoiceItemId, invoiceId: returnId, tenantId, productId: row.productId,
         qty: row.qty, price: row.unitPrice, cost: row.unitCost,
-        total: row.unitPrice * row.qty, note: row.note || null
+        total: new Prisma.Decimal(String(row.unitPrice)).mul(row.qty).minus(
+          isSales ? ZERO : decimal((row as any).discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID")
+        ), note: row.note || null
       }))
     });
 

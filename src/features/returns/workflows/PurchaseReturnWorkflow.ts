@@ -29,14 +29,12 @@ export class PurchaseReturnWorkflow implements BusinessWorkflow<PurchaseReturnIn
     buildPayload: (result) => result as Record<string, unknown>
   };
   public requiredPermissions = ['purchases.return', 'purchases.edit'];
-  public tables = [
-    'invoices', 'invoiceItems', 'purchases', 'products', 'inventoryTransactions',
-    'inventory_layers', 'fifo_consumption_log', 'warehouseStock',
-    'branches', 'branchInventory', 'medicineBatches',
-    'suppliers', 'journalEntries', 'journalLines', 'accounts',
-    'financialTransactions', 'auditLogs', 'idempotencyKeys',
-    'projectionEvents', 'settings', 'exchangeRates'
-  ];
+  // The delegated PurchaseWorkflow writes PURCHASE_RETURN/CREATE and both durable
+  // sync records inside this workflow's Dexie transaction.
+  public syncHandledInDomainTransaction = true;
+  // Reuse the complete table boundary of the delegated purchase workflow.
+  // This keeps stock, ledger, cash-flow, idempotency, syncQueue and outbox writes atomic.
+  public tables = [...purchaseWorkflow.tables];
 
   public async validateInput(input: PurchaseReturnInput): Promise<void> {
     if (!input.items || input.items.length === 0) {

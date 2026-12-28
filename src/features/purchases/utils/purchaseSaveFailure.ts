@@ -34,6 +34,12 @@ export function getPurchaseSaveFailureMessage(error: unknown): string | null {
     if (/[\u0600-\u06FF]/.test(errorMessage)) return errorMessage;
     return `تعذر تنفيذ حركة المخزون بسبب نقص الكمية. تفاصيل الخطأ: ${errorMessage || 'سبب نقص المخزون غير متاح'}`;
   }
+  if (/PURCHASE_SYNC_DURABILITY_FAILED/i.test(raw)) {
+    return 'تعذر التحقق من حفظ سجلي المزامنة مع الفاتورة. تم إلغاء معاملة الحفظ للحفاظ على اتساق البيانات؛ أعد المحاولة بعد استقرار المزامنة.';
+  }
+  if (/PURCHASE_SYNC_[A-Z0-9_]+|SYNC_TRANSACTION_SCOPE_MISSING|TRANSACTION_SCOPE_[A-Z0-9_]+/i.test(raw)) {
+    return 'تعذر إنشاء عملية مزامنة آمنة داخل معاملة الفاتورة. لم تُعتمد العملية محلياً؛ احتفظ ببيانات الفاتورة وأعد المحاولة بعد معالجة سياق المعاملة.';
+  }
   if (/DUPLICATE_INVOICE_NUMBER/i.test(raw)) {
     return 'رقم فاتورة المشتريات مستخدم مسبقاً في هذه المؤسسة. تحقق من رقم الفاتورة قبل إعادة الحفظ.';
   }

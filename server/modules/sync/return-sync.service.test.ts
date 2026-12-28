@@ -21,7 +21,7 @@ describe("ReturnSyncService contract normalization", () => {
     expect(result.items[0].unitPrice).not.toBe(result.items[0].unitCost);
   });
 
-  it("accepts a purchase return without originalPurchaseId and preserves its valuation cost independently", () => {
+  it("ignores client unitCost for purchase returns and leaves FIFO valuation server-owned", () => {
     const result = ReturnSyncService.normalizePurchaseReturn({
       returnId: "return-purchase-1",
       supplierId: "supplier-1",
@@ -33,23 +33,49 @@ describe("ReturnSyncService contract normalization", () => {
     expect(result.items[0]).toMatchObject({
       productId: "product-1",
       qty: 2,
-      unitPrice: 9,
-      unitCost: 4
+      unitPrice: 9
     });
+    expect(result.items[0].unitCost).toBeUndefined();
   });
 
-  it("rejects a missing or non-positive unitCost instead of deriving inventory valuation from unitPrice", () => {
+  it("preserves the purchase return financial breakdown for server total validation", () => {
+    const result = ReturnSyncService.normalizePurchaseReturn({
+      returnId: "return-purchase-adjusted",
+      supplierId: "supplier-1",
+      subtotalAmount: 98,
+      discountPercent: 10,
+      discountAmount: 9.8,
+      taxRatePercent: 5,
+      taxAmount: 5,
+      otherFees: 2,
+      totalAmount: 95.2,
+      items: [{ productId: "product-1", qty: 2, unitPrice: 50, discount: 2 }]
+    });
+    expect(result).toMatchObject({
+      subtotalAmount: 98,
+      discountPercent: 10,
+      discountAmount: 9.8,
+      taxRatePercent: 5,
+      taxAmount: 5,
+      otherFees: 2,
+      totalAmount: 95.2
+    });
+    expect(result.items[0].discount).toBe(2);
+  });
+
+  it("requires a client cost only for sales returns and ignores it for purchase-return valuation", () => {
     expect(() => ReturnSyncService.normalizeSalesReturn({
       returnId: "return-sale-invalid",
       totalAmount: 10,
       items: [{ productId: "product-1", qty: 1, unitPrice: 10 }]
     })).toThrow("RETURN_COST_BASIS_REQUIRED");
 
-    expect(() => ReturnSyncService.normalizePurchaseReturn({
+    const purchaseReturn = ReturnSyncService.normalizePurchaseReturn({
       returnId: "return-purchase-invalid",
       totalAmount: 10,
       items: [{ productId: "product-1", qty: 1, unitPrice: 10, unitCost: 0 }]
-    })).toThrow("RETURN_COST_BASIS_REQUIRED");
+    });
+    expect(purchaseReturn.items[0].unitCost).toBeUndefined();
   });
 
   it("rejects fractional and non-positive return quantities", () => {
