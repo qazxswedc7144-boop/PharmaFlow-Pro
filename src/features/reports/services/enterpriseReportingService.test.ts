@@ -2,7 +2,7 @@ import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 const m=vi.hoisted(()=>({
  get:vi.fn(),post:vi.fn(),request:vi.fn(),trial:vi.fn(),excel:vi.fn(),pdf:vi.fn(),csv:vi.fn(),createPdf:vi.fn(),sharePdf:vi.fn(),
  products:vi.fn(),sales:vi.fn(),aging:vi.fn(),
- session:{tenantId:'TENANT-A',branchId:'branch-a' as string|null,roles:[] as string[],permissions:[] as string[],user:{id:'user-1',role:'ACCOUNTANT'}}
+ session:{tenantId:'TENANT-A',branchId:'branch-a' as string|null,roles:[] as string[],permissions:[] as string[],user:{id:'user-1',role:'ACCOUNTANT'},isAuthenticated:true}
 }));
 vi.mock('@/services/reports/reportEngine',()=>({ReportEngine:{getTrialBalance:m.trial,getProfitLoss:vi.fn(),getBalanceSheet:vi.fn(),getCashFlow:vi.fn(),getAccountMovement:vi.fn()}}));
 vi.mock('@/services/data/exportService',()=>({ExportService:{exportToExcel:m.excel,exportToCSV:m.csv,exportToPDFFile:m.pdf,createPDFFile:m.createPdf,sharePDFFile:m.sharePdf}}));
@@ -26,7 +26,7 @@ describe('EnterpriseReportingService API contract and fail-closed behavior',()=>
  beforeEach(()=>{
   vi.clearAllMocks();
   vi.stubGlobal('navigator',{onLine:true});
-  m.session={tenantId:'TENANT-A',branchId:'branch-a',roles:[],permissions:[],user:{id:'user-1',role:'ACCOUNTANT'}};
+  m.session={tenantId:'TENANT-A',branchId:'branch-a',roles:[],permissions:[],user:{id:'user-1',role:'ACCOUNTANT'},isAuthenticated:true};
   m.trial.mockResolvedValue({accounts:[]});
   m.get.mockResolvedValue({success:true,data:{accounts:[]}});
   m.post.mockResolvedValue({success:true});
