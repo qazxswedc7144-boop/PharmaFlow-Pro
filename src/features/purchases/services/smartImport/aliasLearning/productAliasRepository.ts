@@ -27,18 +27,26 @@ export class ProductAliasRepository {
   private static catalogRefStore: Map<string, SupplierProductReference> = new Map();
   private static rejectionStore: Map<string, RejectedCandidate> = new Map();
 
+  private static requireTenantId(tenantId: string): string {
+    const safeTenant = tenantId?.trim();
+    if (!safeTenant || safeTenant === '*' || safeTenant.toLowerCase() === 'default-tenant') {
+      throw new Error('SMART_IMPORT_TENANT_SCOPE_REQUIRED: product alias operations require a tenant id.');
+    }
+    return safeTenant;
+  }
+
   private static buildProductAliasKey(tenantId: string, supplierId: string | undefined, aliasNormalized: string): string {
     const scope = supplierId || 'GLOBAL';
-    return `${tenantId || 'default-tenant'}::${scope}::${aliasNormalized}`;
+    return `${this.requireTenantId(tenantId)}::${scope}::${aliasNormalized}`;
   }
 
   private static buildCatalogKey(tenantId: string, supplierId: string, code: string): string {
-    return `${tenantId || 'default-tenant'}::${supplierId}::${code.trim().toUpperCase()}`;
+    return `${this.requireTenantId(tenantId)}::${supplierId}::${code.trim().toUpperCase()}`;
   }
 
   private static buildRejectionKey(tenantId: string, supplierId: string | undefined, aliasNormalized: string, productId: string): string {
     const scope = supplierId || 'GLOBAL';
-    return `${tenantId || 'default-tenant'}::${scope}::${aliasNormalized}::${productId}`;
+    return `${this.requireTenantId(tenantId)}::${scope}::${aliasNormalized}::${productId}`;
   }
 
   /**
@@ -60,7 +68,7 @@ export class ProductAliasRepository {
     rawNames: string[] = [],
     supplierCodes: string[] = []
   ): Promise<ProductAliasBatchResult> {
-    const safeTenant = tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(tenantId);
     const supplierSpecificAliases = new Map<string, ProductAlias>();
     const globalAliases = new Map<string, ProductAlias>();
     const catalogReferences = new Map<string, SupplierProductReference>();
@@ -175,7 +183,7 @@ export class ProductAliasRepository {
     source?: AliasSource;
     userId?: string;
   }): Promise<{ alias: ProductAlias; isConflict: boolean; previousProductId?: string }> {
-    const safeTenant = input.tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(input.tenantId);
     const rawTrimmed = input.aliasRaw.trim();
     const aliasNormalized = AliasNormalization.normalize(rawTrimmed);
 
@@ -260,7 +268,7 @@ export class ProductAliasRepository {
     barcode?: string;
     lastPurchasePrice?: number;
   }): Promise<SupplierProductReference> {
-    const safeTenant = input.tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(input.tenantId);
     const code = input.supplierProductCode.trim().toUpperCase();
     if (!code) {
       throw new Error('[ProductAliasRepository] Supplier product code cannot be empty');
@@ -323,7 +331,7 @@ export class ProductAliasRepository {
     reason?: string;
     userId?: string;
   }): Promise<RejectedCandidate> {
-    const safeTenant = input.tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(input.tenantId);
     const norm = AliasNormalization.normalize(input.rawName);
     const key = this.buildRejectionKey(safeTenant, input.supplierId, norm, input.rejectedProductId);
     const now = new Date().toISOString();
@@ -392,7 +400,7 @@ export class ProductAliasRepository {
       if (db.productAliases && typeof db.productAliases.where === 'function') {
         const found = await db.productAliases
           .where('[tenantId+supplierId+aliasNormalized]')
-          .equals([tenantId || 'default-tenant', supplierId || 'GLOBAL', norm])
+          .equals([this.requireTenantId(tenantId), supplierId || 'GLOBAL', norm])
           .first();
         if (found) {
           this.productAliasStore.set(key, found);
@@ -418,7 +426,7 @@ export class ProductAliasRepository {
       if (db.aliasRejections && typeof db.aliasRejections.where === 'function') {
         const found = await db.aliasRejections
           .where('[tenantId+aliasNormalized+rejectedProductId]')
-          .equals([tenantId || 'default-tenant', norm, productId])
+          .equals([this.requireTenantId(tenantId), norm, productId])
           .first();
         if (found) {
           this.rejectionStore.set(key, found);
