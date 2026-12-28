@@ -1,5 +1,4 @@
-import { db, getCurrentUserSession } from '@/core/db';
-import { logger } from '@/services/loggerService';
+import { db } from '@/core/db';
 
 export interface StockReconciliationItem {
   productId: string;
