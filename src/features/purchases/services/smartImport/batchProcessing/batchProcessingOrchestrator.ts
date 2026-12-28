@@ -78,7 +78,7 @@ export class BatchProcessingOrchestrator {
 
     try {
       if (db.getSetting) {
-        learnedAliases = (await db.getSetting('smart_import_aliases', {})) || {};
+        learnedAliases = (await db.getSetting(`smart_import_aliases:${tenantId}`, {})) || {};
       }
     } catch {
       learnedAliases = {};
