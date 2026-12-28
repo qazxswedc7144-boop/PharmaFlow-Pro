@@ -215,6 +215,8 @@ describe('Inventory transfer lifecycle hardening', () => {
 
   it.each([-2, 15, Number.NaN])('rejects invalid received quantity %s before any inventory or item update', async (quantity) => {
     await seedTransfer('IN_TRANSIT');
+    state.session.branchId = 'branch-target';
+    state.session.user.branchId = 'branch-target';
     await expect(statusUpdate('RECEIVED', { 'item-1': quantity })).rejects.toThrow(/^INVALID_RECEIVED_QUANTITY/);
     expect(unifiedInventoryMutationEngine.executeMutation).not.toHaveBeenCalled();
     expect(db.branchTransferItems.update).not.toHaveBeenCalled();
@@ -223,6 +225,8 @@ describe('Inventory transfer lifecycle hardening', () => {
 
   it('accepts partial receipt using the exact positive delta', async () => {
     await seedTransfer('IN_TRANSIT');
+    state.session.branchId = 'branch-target';
+    state.session.user.branchId = 'branch-target';
     await statusUpdate('RECEIVED', { 'item-1': 6 });
     expect(state.items[0].receivedQty).toBe(6);
     expect(state.stockMutations).toHaveLength(2);
@@ -232,6 +236,8 @@ describe('Inventory transfer lifecycle hardening', () => {
 
   it('records zero receipt without executing a zero-quantity inventory mutation', async () => {
     await seedTransfer('IN_TRANSIT');
+    state.session.branchId = 'branch-target';
+    state.session.user.branchId = 'branch-target';
     await statusUpdate('RECEIVED', { 'item-1': 0 });
     expect(state.items[0].receivedQty).toBe(0);
     expect(db.branchTransferItems.update).toHaveBeenCalledWith('item-1', { receivedQty: 0 });
