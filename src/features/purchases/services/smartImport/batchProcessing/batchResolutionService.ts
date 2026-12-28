@@ -14,6 +14,7 @@ import { BatchSessionService } from './batchSessionService';
 import { InvoiceItem, Product, Supplier } from '@/types';
 import { normalizeToISODate } from '@/utils/expiryUtils';
 import { AliasLearningService, AliasLearningSummary } from '../aliasLearning';
+import { auditLogService } from '@/services/audit/auditLog';
 import { normalizeScopeId, resolveTrustedSessionScope } from '@/core/security/trustedScope';
 import { useAuthStore } from '@/store/authStore';
 
