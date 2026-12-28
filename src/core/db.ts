@@ -422,6 +422,40 @@ function isAuthorizedTransferLedgerEntry(
     session.tenantId !== capability.tenantId
   ) return false;
 
+  const authSession = identity.authSession as any;
+  const branchCandidates = [
+    authSession?.branchId,
+    identity.user?.branchId,
+    identity.user?.branch_id,
+    session.branchId
+  ].filter((value) => typeof value === 'string' && value.trim())
+    .map((value: string) => value.trim());
+  if (
+    Array.from(new Set(branchCandidates)).length > 1 ||
+    (branchCandidates[0] || '') !== capability.sessionBranchId
+  ) return false;
+  const roles = [
+    ...(Array.isArray(authSession?.roles) ? authSession.roles : []),
+    ...(Array.isArray(identity.user?.roles) ? identity.user.roles : []),
+    identity.user?.role,
+    identity.user?.Role
+  ];
+  const hasAdministrativeRole = roles.some((value: unknown) => {
+    if (typeof value !== 'string') return false;
+    const role = normalizeRole(value);
+    return role === 'admin' || role === 'owner' || role === 'platform_owner';
+  });
+  const permissions = [
+    ...(Array.isArray(authSession?.permissions) ? authSession.permissions : []),
+    ...(Array.isArray(identity.user?.permissions) ? identity.user.permissions : [])
+  ];
+  if (
+    !hasAdministrativeRole &&
+    !permissions.includes('inventory.transfer.all_branches') &&
+    capability.sessionBranchId !== capability.sourceBranchId &&
+    capability.sessionBranchId !== capability.targetBranchId
+  ) return false;
+
   const tenantId = String(item?.tenantId || '').trim();
   const tenantAlias = item?.tenant_id === undefined ? tenantId : String(item.tenant_id).trim();
   const branchId = String(item?.branchId || '').trim();
