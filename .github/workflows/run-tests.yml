@@ -1,4 +1,5 @@
 name: Run Tests
+# Keep smart-import fail-closed regression suites executable on their isolated remediation branch.
 
 on:
   push:
