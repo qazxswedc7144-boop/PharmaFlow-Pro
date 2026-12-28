@@ -48,7 +48,7 @@ export class BatchResolutionService {
     context: BatchApplyContext
   ): Promise<CanonicalResolutionResult> {
     const startTime = Date.now();
-    const { tenantId, branchId, userId } = assertTrustedBatchContext(session, context);
+    const { tenantId, userId } = assertTrustedBatchContext(session, context);
     assertSmartImportPermission('purchases.invoice.create');
     if (session.supplierDecision?.action === SupplierResolutionAction.CREATE_NEW) assertSmartImportPermission('partners.supplier.create');
     if (session.productDecisions.some(product => !product.isSkipped && product.action === ProductResolutionAction.CREATE_NEW)) {
