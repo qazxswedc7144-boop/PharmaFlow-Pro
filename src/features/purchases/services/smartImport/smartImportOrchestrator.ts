@@ -21,6 +21,12 @@ import {
   CanonicalImportDocument
 } from './types';
 import { authService } from '@features/auth/services/authService';
+import {
+  isForbiddenBranchId,
+  isForbiddenTenantId,
+  normalizeScopeId,
+  resolveTrustedSessionScope
+} from '@/core/security/trustedScope';
 import { auditLogService } from '@/services/audit/auditLog';
 import { Product, InvoiceItem } from '@/types';
 import { normalizeToISODate } from '@/utils/expiryUtils';
@@ -37,6 +43,68 @@ export interface SmartImportAnalysisOptions {
   abortSignal?: AbortSignal;
   learnedAliases?: Record<string, string>;
   chunkSize?: number;
+}
+
+const LEGACY_FORBIDDEN_SMART_IMPORT_TENANTS = new Set(['DEFAULT_TENANT']);
+const LEGACY_FORBIDDEN_SMART_IMPORT_BRANCHES = new Set(['WH-MAIN']);
+
+function isDisallowedSmartImportTenant(tenantId: string): boolean {
+  const normalized = normalizeScopeId(tenantId);
+  return isForbiddenTenantId(normalized) || LEGACY_FORBIDDEN_SMART_IMPORT_TENANTS.has(normalized.toUpperCase());
+}
+
+function isDisallowedSmartImportBranch(branchId: string): boolean {
+  const normalized = normalizeScopeId(branchId);
+  return isForbiddenBranchId(normalized) || LEGACY_FORBIDDEN_SMART_IMPORT_BRANCHES.has(normalized.toUpperCase());
+}
+
+function resolveSmartImportScope(options: { tenantId?: string; branchId?: string }): {
+  tenantId: string;
+  branchId: string;
+  userId: string;
+} {
+  const trustedScope = resolveTrustedSessionScope({
+    requireAuth: true,
+    requireBranch: true
+  });
+
+  if (isDisallowedSmartImportTenant(trustedScope.tenantId)) {
+    throw new Error('FAIL_CLOSED: TRUSTED_TENANT_CONTEXT_REQUIRED: يتطلب الاستيراد الذكي سياق مؤسسة موثوقاً.');
+  }
+  if (isDisallowedSmartImportBranch(trustedScope.branchId)) {
+    throw new Error('FAIL_CLOSED: TRUSTED_BRANCH_CONTEXT_REQUIRED: يتطلب الاستيراد الذكي سياق فرع موثوقاً.');
+  }
+
+  if (options.tenantId !== undefined) {
+    const requestedTenantId = normalizeScopeId(options.tenantId);
+    if (isDisallowedSmartImportTenant(requestedTenantId)) {
+      throw new Error('FAIL_CLOSED: TRUSTED_TENANT_CONTEXT_REQUIRED: معرف المؤسسة المرسل للاستيراد الذكي غير صالح.');
+    }
+    if (requestedTenantId !== trustedScope.tenantId) {
+      throw new Error(`CROSS_TENANT_VIOLATION: معرف المؤسسة المرسل [${requestedTenantId}] لا يطابق الجلسة الموثقة.`);
+    }
+  }
+
+  if (options.branchId !== undefined) {
+    const requestedBranchId = normalizeScopeId(options.branchId);
+    if (isDisallowedSmartImportBranch(requestedBranchId)) {
+      throw new Error('FAIL_CLOSED: TRUSTED_BRANCH_CONTEXT_REQUIRED: معرف الفرع المرسل للاستيراد الذكي غير صالح.');
+    }
+    if (requestedBranchId !== trustedScope.branchId) {
+      throw new Error(
+        `BRANCH_CONTEXT_MISMATCH: معرف الفرع المرسل [${requestedBranchId}] لا يطابق فرع الجلسة الموثقة [${trustedScope.branchId}].`
+      );
+    }
+  }
+
+  const user = authService.getCurrentUser();
+  const userId = normalizeScopeId(user?.User_Email) || trustedScope.userId;
+
+  return {
+    tenantId: trustedScope.tenantId,
+    branchId: trustedScope.branchId,
+    userId
+  };
 }
 
 export class SmartImportOrchestrator {
@@ -71,10 +139,7 @@ export class SmartImportOrchestrator {
       throw err;
     }
 
-    const user = authService.getCurrentUser();
-    const tenantId = options.tenantId || (user as any)?.tenantId || 'DEFAULT_TENANT';
-    const branchId = options.branchId || (user as any)?.branchId || 'WH-MAIN';
-    const userId = user?.User_Email || user?.id || 'SYSTEM_USER';
+    const { tenantId, branchId, userId } = resolveSmartImportScope(options);
 
     // 1. Source Detection & Early Limits Enforcement
     onProgress?.('DETECTING_SOURCE', 10, 'جاري فحص مصدر وصيغة المستند ومطابقة الحدود...');
@@ -302,10 +367,7 @@ export class SmartImportOrchestrator {
       signal?: AbortSignal;
     } = {}
   ): Promise<CanonicalImportDocument> {
-    const user = authService.getCurrentUser();
-    const tenantId = options.tenantId || (user as any)?.tenantId || 'DEFAULT_TENANT';
-    const branchId = options.branchId || (user as any)?.branchId || 'WH-MAIN';
-    const userId = user?.User_Email || user?.id || 'SYSTEM_USER';
+    const { tenantId, branchId, userId } = resolveSmartImportScope(options);
 
     const validation = SourceDetector.validateFile(file);
     if (!validation.isValid) {
