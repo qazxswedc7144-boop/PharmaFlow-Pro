@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('@/core/db', () => ({
+  bindTransferLedgerCapability: vi.fn(async () => undefined),
   db: {
     branches: {
       get: vi.fn(async (id: string) => state.branches.get(id)),
