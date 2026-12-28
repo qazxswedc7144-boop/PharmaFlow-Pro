@@ -100,7 +100,7 @@ describe('BatchResolutionService authorization and transaction boundaries', () =
     const failProductCreate = () => {
       throw new Error('INJECTED_PRODUCT_WRITE_FAILURE');
     };
-    db.products.hook('creating').subscribe(failProductCreate);
+    dbInstance.products.hook('creating').subscribe(failProductCreate);
     try {
       await expect(BatchResolutionService.applyBatch(batch({
         supplierDecision: {
@@ -125,7 +125,7 @@ describe('BatchResolutionService authorization and transaction boundaries', () =
         }
       }))).rejects.toThrow('INJECTED_PRODUCT_WRITE_FAILURE');
     } finally {
-      db.products.hook('creating').unsubscribe(failProductCreate);
+      dbInstance.products.hook('creating').unsubscribe(failProductCreate);
     }
 
     const suppliersAfterRollback = await db.suppliers.toArray();
