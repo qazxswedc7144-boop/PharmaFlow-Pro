@@ -590,8 +590,18 @@ export class ReturnPostingService {
     }
 
     const items = normalized.items;
-    const expectedTotal = items.reduce((sum, item) => sum.plus(decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty)), ZERO);
-    if (expectedTotal.minus(normalized.totalAmount).abs().greaterThan(TOLERANCE)) fail("RETURN_TOTAL_MISMATCH");
+    const itemSubtotal = items.reduce((sum, item) => sum.plus(decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty)), ZERO);
+    const subtotalAmount = isSales
+      ? itemSubtotal
+      : decimal((normalized as any).subtotalAmount ?? itemSubtotal, "RETURN_SUBTOTAL_INVALID");
+    const discountAmount = isSales ? ZERO : decimal((normalized as any).discountAmount ?? 0, "RETURN_DISCOUNT_INVALID");
+    const taxAmount = isSales ? ZERO : decimal((normalized as any).taxAmount ?? 0, "RETURN_TAX_INVALID");
+    const otherFees = isSales ? ZERO : decimal((normalized as any).otherFees ?? 0, "RETURN_FEES_INVALID");
+    if (subtotalAmount.minus(itemSubtotal).abs().greaterThan(TOLERANCE) ||
+        discountAmount.gt(subtotalAmount) ||
+        subtotalAmount.minus(discountAmount).plus(taxAmount).plus(otherFees).minus(normalized.totalAmount).abs().greaterThan(TOLERANCE)) {
+      fail("RETURN_TOTAL_MISMATCH");
+    }
 
     const allocation = isSales
       ? await this.allocateSalesReturn({ tx, tenantId, branchId, returnId, userId, userRole, originalSaleId: originalId, items, payload: data })
@@ -607,7 +617,12 @@ export class ReturnPostingService {
       data: {
         id: returnId, clientRefId: returnId, invoiceNumber, date, type: invoiceType,
         partnerId, partnerType: isSales ? "CUSTOMER" : "SUPPLIER",
-        subtotalAmount: settlementAmount, totalAmount: settlementAmount,
+        subtotalAmount,
+        discountPercent: isSales ? ZERO : decimal((normalized as any).discountPercent ?? 0, "RETURN_DISCOUNT_PERCENT_INVALID"),
+        discountAmount,
+        taxRatePercent: isSales ? ZERO : decimal((normalized as any).taxRatePercent ?? 0, "RETURN_TAX_RATE_INVALID"),
+        taxAmount,
+        totalAmount: settlementAmount,
         status: "CONFIRMED", paymentStatus: isCash ? "PAID" : "UNPAID",
         paidAmount: isCash ? settlementAmount : ZERO,
         documentStatus: "POSTED", isSynced: true, tenantId, branchId
