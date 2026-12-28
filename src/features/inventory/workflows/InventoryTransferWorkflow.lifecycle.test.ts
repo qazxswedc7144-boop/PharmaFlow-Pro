@@ -4,7 +4,7 @@ const state = vi.hoisted(() => ({
   id: 0, transfers: new Map<string, any>(), items: [] as any[],
   transferMutations: [] as any[], stockMutations: [] as any[], updates: [] as any[],
   branches: new Map<string, any>(),
-  session: { tenantId: 'tenant-1', branchId: 'branch-source',
+  session: { tenantId: 'tenant-1', branchId: 'branch-source', token: 'test-session-token', isAuthenticated: true,
     user: { id: 'user-1', tenantId: 'tenant-1', branchId: 'branch-source', role: 'USER' },
     roles: [] as string[], permissions: [] as string[] }
 }));
@@ -123,7 +123,7 @@ describe('Inventory transfer lifecycle hardening', () => {
     state.branches.clear();
     state.branches.set('branch-source', { id: 'branch-source', code: 'branch-source', tenantId: 'tenant-1' });
     state.branches.set('branch-target', { id: 'branch-target', code: 'branch-target', tenantId: 'tenant-1' });
-    state.session = { tenantId: 'tenant-1', branchId: 'branch-source', user: { id: 'user-1', tenantId: 'tenant-1', branchId: 'branch-source', role: 'USER' }, roles: [], permissions: [] };
+    state.session = { tenantId: 'tenant-1', branchId: 'branch-source', token: 'test-session-token', isAuthenticated: true, user: { id: 'user-1', tenantId: 'tenant-1', branchId: 'branch-source', role: 'USER' }, roles: [], permissions: [] };
     vi.clearAllMocks();
   });
 
