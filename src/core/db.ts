@@ -134,6 +134,28 @@ type SelfCredentialUpgradeCapability = {
 // Capabilities are bound to one Dexie transaction and one exact update.
 const selfCredentialUpgradeCapabilities = new WeakMap<Transaction, SelfCredentialUpgradeCapability>();
 
+const TRANSFER_MULTI_BRANCH_ADMIN_ROLES = new Set(['admin', 'owner', 'super_admin', 'platform_owner']);
+
+/** Canonical role check shared by transfer capability binding and consumption. */
+export function isTransferMultiBranchAdminRole(value: unknown): boolean {
+  return typeof value === 'string' && TRANSFER_MULTI_BRANCH_ADMIN_ROLES.has(normalizeRole(value));
+}
+
+export type TransferLedgerCapability = {
+  transferId: string;
+  tenantId: string;
+  sourceBranchId: string;
+  targetBranchId: string;
+  userId: string;
+  token: string;
+  sessionBranchId: string;
+};
+
+// A transfer capability is valid only for the exact Dexie transaction object
+// in which its trusted transfer, tenant, and branch bindings were verified.
+const transferLedgerCapabilities = new WeakMap<Transaction, TransferLedgerCapability>();
+const transferLedgerAddPayloads = new WeakMap<Transaction, WeakSet<object>>();
+
 function resolveTenantSessionIdentity(): TenantSessionIdentity | null {
   try {
     const authSession = TokenProvider.getCurrentSession();
@@ -245,6 +267,245 @@ function consumeSelfCredentialUpgradeCapability(
 }
 
 /**
+ * Bind the narrowly-scoped transfer ledger capability to the currently active
+ * read-write Dexie transaction. The transfer row and both branch owners are
+ * re-read from that transaction before the capability can be installed.
+ */
+export async function bindTransferLedgerCapability(input: {
+  transferId: string;
+  tenantId: string;
+  sourceBranchId: string;
+  targetBranchId: string;
+}): Promise<void> {
+  const transferId = String(input.transferId || '').trim();
+  const tenantId = String(input.tenantId || '').trim();
+  const sourceBranchId = String(input.sourceBranchId || '').trim();
+  const targetBranchId = String(input.targetBranchId || '').trim();
+  const transaction = (Dexie as any).currentTransaction as Transaction | undefined;
+
+  if (
+    !transaction ||
+    transaction.active === false ||
+    !['readwrite', 'rw'].includes(String(transaction.mode || '').toLowerCase()) ||
+    !Array.isArray(transaction.storeNames) ||
+    !['inventoryTransactions', 'branchTransfers', 'branches'].every((name) => transaction.storeNames.includes(name)) ||
+    !transferId || !tenantId || !sourceBranchId || !targetBranchId ||
+    sourceBranchId === targetBranchId
+  ) {
+    throw new Error('FAIL_CLOSED: Transfer ledger capability requires the exact active read-write transfer transaction and both distinct branches.');
+  }
+  if (transferLedgerCapabilities.has(transaction)) {
+    throw new Error('FAIL_CLOSED: A transfer ledger capability is already bound to this transaction.');
+  }
+
+  const identity = resolveTenantSessionIdentity();
+  const session = getCurrentUserSession();
+  if (
+    !identity ||
+    identity.tenantId !== tenantId ||
+    session.tenantId !== tenantId ||
+    session.userId !== identity.userId
+  ) {
+    throw new Error('FAIL_CLOSED: Transfer ledger capability requires a trusted authenticated session for the same tenant.');
+  }
+
+  const authSession = identity.authSession as any;
+  const branchCandidates = [
+    authSession?.branchId,
+    identity.user?.branchId,
+    identity.user?.branch_id,
+    session.branchId
+  ].filter((value) => typeof value === 'string' && value.trim())
+    .map((value: string) => value.trim());
+  const distinctBranches = Array.from(new Set(branchCandidates));
+  if (distinctBranches.length > 1) {
+    throw new Error('FAIL_CLOSED: Conflicting active branch identities prevent transfer ledger capability binding.');
+  }
+  const sessionBranchId = distinctBranches[0] || '';
+  const roleCandidates = [
+    ...(Array.isArray(authSession?.roles) ? authSession.roles : []),
+    ...(Array.isArray(identity.user?.roles) ? identity.user.roles : []),
+    identity.user?.role,
+    identity.user?.Role
+  ];
+  const hasAdministrativeRole = roleCandidates.some(isTransferMultiBranchAdminRole);
+  const permissionCandidates = [
+    ...(Array.isArray(authSession?.permissions) ? authSession.permissions : []),
+    ...(Array.isArray(identity.user?.permissions) ? identity.user.permissions : [])
+  ];
+  // Deliberately do not recognize '*' as a transfer or branch-scope grant.
+  const hasExplicitCrossBranchPermission = permissionCandidates.includes('inventory.transfer.all_branches');
+  if (
+    !hasAdministrativeRole &&
+    !hasExplicitCrossBranchPermission &&
+    sessionBranchId !== sourceBranchId &&
+    sessionBranchId !== targetBranchId
+  ) {
+    throw new Error('FAIL_CLOSED: Active branch is not one of the authorized transfer branches.');
+  }
+
+  const tx: any = transaction;
+  const transferTable = tx.table('branchTransfers');
+  const branchTable = tx.table('branches');
+  if (!transferTable || !branchTable || !tx.table('inventoryTransactions')) {
+    throw new Error('FAIL_CLOSED: Transfer ledger capability transaction is missing required stores.');
+  }
+  const transfer = await transferTable.get(transferId);
+  const transferTenant = String(transfer?.tenantId || transfer?.tenant_id || '').trim();
+  if (
+    !transfer ||
+    String(transfer.id || '').trim() !== transferId ||
+    transferTenant !== tenantId ||
+    (transfer.tenantId !== undefined && transfer.tenantId !== tenantId) ||
+    (transfer.tenant_id !== undefined && transfer.tenant_id !== tenantId) ||
+    String(transfer.sourceBranchId || '').trim() !== sourceBranchId ||
+    String(transfer.targetBranchId || '').trim() !== targetBranchId
+  ) {
+    throw new Error('FAIL_CLOSED: Transfer ledger capability does not match the persisted transfer and trusted tenant.');
+  }
+
+  const assertBranchTenant = async (branchId: string): Promise<void> => {
+    let branch = await branchTable.get(branchId);
+    if (!branch) branch = await branchTable.where('code').equals(branchId).first();
+    const branchTenant = String(branch?.tenantId || branch?.tenant_id || '').trim();
+    if (
+      !branch ||
+      branchTenant !== tenantId ||
+      (branch.tenantId !== undefined && branch.tenantId !== tenantId) ||
+      (branch.tenant_id !== undefined && branch.tenant_id !== tenantId)
+    ) {
+      throw new Error('CROSS_TENANT_VIOLATION: Transfer capability branch ' + branchId + ' is not owned by the trusted tenant.');
+    }
+  };
+  await assertBranchTenant(sourceBranchId);
+  await assertBranchTenant(targetBranchId);
+
+  // Re-check the session after asynchronous branch lookups and immediately
+  // before binding to prevent a session switch during capability preparation.
+  const currentIdentity = resolveTenantSessionIdentity();
+  const currentSession = getCurrentUserSession();
+  if (
+    !currentIdentity ||
+    currentIdentity.userId !== identity.userId ||
+    currentIdentity.tenantId !== tenantId ||
+    currentIdentity.token !== identity.token ||
+    currentSession.userId !== identity.userId ||
+    currentSession.tenantId !== tenantId
+  ) {
+    throw new Error('FAIL_CLOSED: Trusted session changed while binding transfer ledger capability.');
+  }
+
+  transferLedgerCapabilities.set(transaction, {
+    transferId,
+    tenantId,
+    sourceBranchId,
+    targetBranchId,
+    userId: identity.userId,
+    token: identity.token,
+    sessionBranchId
+  });
+}
+
+function isAuthorizedTransferLedgerEntry(
+  item: any,
+  transaction: Transaction | undefined
+): boolean {
+  if (!transaction) return false;
+  const capability = transferLedgerCapabilities.get(transaction);
+  if (!capability || transaction.active === false) return false;
+
+  const identity = resolveTenantSessionIdentity();
+  const session = getCurrentUserSession();
+  if (
+    !identity ||
+    identity.userId !== capability.userId ||
+    identity.tenantId !== capability.tenantId ||
+    identity.token !== capability.token ||
+    session.userId !== capability.userId ||
+    session.tenantId !== capability.tenantId
+  ) return false;
+
+  const authSession = identity.authSession as any;
+  const branchCandidates = [
+    authSession?.branchId,
+    identity.user?.branchId,
+    identity.user?.branch_id,
+    session.branchId
+  ].filter((value) => typeof value === 'string' && value.trim())
+    .map((value: string) => value.trim());
+  if (
+    Array.from(new Set(branchCandidates)).length > 1 ||
+    (branchCandidates[0] || '') !== capability.sessionBranchId
+  ) return false;
+  const roles = [
+    ...(Array.isArray(authSession?.roles) ? authSession.roles : []),
+    ...(Array.isArray(identity.user?.roles) ? identity.user.roles : []),
+    identity.user?.role,
+    identity.user?.Role
+  ];
+  const hasAdministrativeRole = roles.some(isTransferMultiBranchAdminRole);
+  const permissions = [
+    ...(Array.isArray(authSession?.permissions) ? authSession.permissions : []),
+    ...(Array.isArray(identity.user?.permissions) ? identity.user.permissions : [])
+  ];
+  if (
+    !hasAdministrativeRole &&
+    !permissions.includes('inventory.transfer.all_branches') &&
+    capability.sessionBranchId !== capability.sourceBranchId &&
+    capability.sessionBranchId !== capability.targetBranchId
+  ) return false;
+
+  const tenantId = String(item?.tenantId || '').trim();
+  const tenantAlias = item?.tenant_id === undefined ? tenantId : String(item.tenant_id).trim();
+  const branchId = String(item?.branchId || '').trim();
+  const branchAlias = item?.branch_id === undefined ? branchId : String(item.branch_id).trim();
+  const documentIds = [
+    item?.SourceDocumentID,
+    item?.sourceDocId,
+    item?.source_doc_id
+  ].filter((value) => value !== undefined && value !== null && String(value).trim())
+    .map((value) => String(value).trim());
+  const documentTypes = [
+    item?.SourceDocumentType,
+    item?.sourceDocType,
+    item?.source_doc_type
+  ].filter((value) => value !== undefined && value !== null && String(value).trim())
+    .map((value) => String(value).trim().toUpperCase());
+  const movementTypes = [
+    item?.TransactionType,
+    item?.transactionType,
+    item?.transaction_type
+  ].filter((value) => value !== undefined && value !== null && String(value).trim())
+    .map((value) => String(value).trim().toUpperCase());
+
+  return (
+    tenantId === capability.tenantId &&
+    tenantAlias === capability.tenantId &&
+    (branchId === capability.sourceBranchId || branchId === capability.targetBranchId) &&
+    branchAlias === branchId &&
+    documentIds.length > 0 &&
+    documentIds.every((value) => value === capability.transferId) &&
+    documentTypes.length > 0 &&
+    documentTypes.every((value) => value === 'TRANSFER') &&
+    movementTypes.length > 0 &&
+    movementTypes.every((value) => value === 'TRANSFER_IN' || value === 'TRANSFER_OUT') &&
+    transaction.storeNames.includes('inventoryTransactions')
+  );
+}
+
+function hasTransferLedgerCapability(transaction: Transaction | undefined): boolean {
+  return Boolean(transaction && transferLedgerCapabilities.has(transaction));
+}
+
+function isTransferLedgerAddPayload(transaction: Transaction, item: any): boolean {
+  return Boolean(
+    item &&
+    typeof item === 'object' &&
+    transferLedgerAddPayloads.get(transaction)?.has(item)
+  );
+}
+
+/**
  * Install the tenant Table guards on a Dexie Table prototype.
  * Dexie 3.2.4 exposes its inner Table constructor through each db instance;
  * a WeakSet prevents duplicate wrapping when prototypes are shared.
@@ -296,11 +557,29 @@ function installTenantTablePrototypeGuards(TableProto: any) {
       Array.isArray(index?.keyPath) && index.keyPath.includes('tenantId')
     );
 
-  const assertCoreLedgerInputOwnership = (table: any, item: any, operation: string) => {
+  const assertCoreLedgerInputOwnership = (
+    table: any,
+    item: any,
+    operation: string,
+    transaction?: Transaction
+  ) => {
     if (!CORE_LEDGER_TABLES.has(table?.name)) return;
     if (!item || typeof item !== 'object') {
       throw new Error(`FAIL_CLOSED: Invalid core ledger payload for ${operation} on '${table.name}'.`);
     }
+
+    // The capability applies only to inventoryTransactions.add/create, never
+    // to put/update/delete or to settlements/financialTransactions.
+    if (table.name === 'inventoryTransactions' && (operation === 'Add' || operation === 'Create')) {
+      const capabilityTransaction = transaction || (Dexie as any).currentTransaction as Transaction | undefined;
+      if (hasTransferLedgerCapability(capabilityTransaction)) {
+        if (!isAuthorizedTransferLedgerEntry(item, capabilityTransaction)) {
+          throw new Error('FAIL_CLOSED: Inventory transfer ledger entry is outside the exact transaction capability scope.');
+        }
+        return;
+      }
+    }
+
     const owner = requireCoreLedgerSession(table.name, operation);
     if (
       (item.tenantId !== undefined && item.tenantId !== owner.tenantId) ||
@@ -335,12 +614,41 @@ function installTenantTablePrototypeGuards(TableProto: any) {
 
   if (originalAdd) {
     TableProto.add = function(this: any, item: any, key?: any) {
+      const transaction = (Dexie as any).currentTransaction as Transaction | undefined;
       try {
-        assertCoreLedgerInputOwnership(this, item, 'Add');
+        assertCoreLedgerInputOwnership(this, item, 'Add', transaction);
         ensureItemPrimaryKey(this, item);
       } catch (error) {
         return (Dexie as any).Promise.reject(error);
       }
+
+      // Mark only this direct add payload so the creating hook cannot mistake
+      // a put() or bulkAdd() operation for an authorized transfer add.
+      if (
+        this.name === 'inventoryTransactions' &&
+        transaction &&
+        hasTransferLedgerCapability(transaction) &&
+        item && typeof item === 'object'
+      ) {
+        let payloads = transferLedgerAddPayloads.get(transaction);
+        if (!payloads) {
+          payloads = new WeakSet<object>();
+          transferLedgerAddPayloads.set(transaction, payloads);
+        }
+        payloads.add(item);
+        const result = originalAdd.call(this, item, key);
+        return result.then(
+          (value: any) => {
+            payloads!.delete(item);
+            return value;
+          },
+          (error: any) => {
+            payloads!.delete(item);
+            throw error;
+          }
+        );
+      }
+
       return originalAdd.call(this, item, key);
     };
   }
@@ -1279,7 +1587,7 @@ export class PharmaFlowDB extends Dexie {
         throw new Error(`[SECURITY] Required tenant-scoped table '${tableName}' is missing.`);
       }
 
-      table.hook('creating', (_primKey: any, obj: any) => {
+      table.hook('creating', (_primKey: any, obj: any, transaction: Transaction) => {
         assertTenantAdminForUserManagement(tableName);
         const session = getCurrentUserSession();
         if (!session.tenantId) {
@@ -1314,6 +1622,19 @@ export class PharmaFlowDB extends Dexie {
             return;
           }
           if (CORE_LEDGER_TABLES.has(tableName)) {
+            if (
+              tableName === 'inventoryTransactions' &&
+              hasTransferLedgerCapability(transaction) &&
+              isTransferLedgerAddPayload(transaction, obj)
+            ) {
+              if (!isAuthorizedTransferLedgerEntry(obj, transaction)) {
+                throw new Error('FAIL_CLOSED: Inventory transfer ledger creation is outside the exact transaction capability scope.');
+              }
+              // Preserve the explicitly authorized source/target branch; never
+              // rewrite it to the currently active session branch.
+              obj.userId = obj.userId || getCurrentUserSession().userId;
+              return;
+            }
             const owner = requireCoreLedgerSession(tableName, 'Create');
             if (
               (obj.tenantId !== undefined && obj.tenantId !== owner.tenantId) ||
@@ -1419,6 +1740,12 @@ export class PharmaFlowDB extends Dexie {
         if (obj && (!obj.tenantId || obj.tenantId !== session.tenantId)) {
           console.error(`[SECURITY] Delete blocked on table '${tableName}' for key:`, _primKey, "Record Tenant:", obj.tenantId, "Session Tenant:", session.tenantId);
           throw new Error("FAIL_CLOSED: Unauthorized data deletion attempt (Cross-tenant or Orphaned).");
+        }
+        if (obj && tableName === 'inventoryTransactions') {
+          const owner = requireCoreLedgerSession(tableName, 'Delete');
+          if (obj.tenantId !== owner.tenantId || obj.branchId !== owner.branchId) {
+            throw new Error(`FAIL_CLOSED: Inventory ledger deletion ownership conflicts with the active session.`);
+          }
         }
       });
     });

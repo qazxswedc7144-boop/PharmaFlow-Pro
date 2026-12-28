@@ -1,5 +1,5 @@
 import { BusinessWorkflow, SyncContract, WorkflowContext } from '@/core/workflow';
-import { db } from '@/core/db';
+import { db, bindTransferLedgerCapability } from '@/core/db';
 import { TransferStatus } from '@/types';
 import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 import { unifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
@@ -38,8 +38,10 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
   };
   public requiredPermissions = ['inventory.transfer', 'inventory.manage'];
   public tables = [
-    'branchTransfers', 'branchTransferItems', 'branchInventory',
-    'products', 'warehouseStock', 'inventoryTransactions', 'inventory_layers', 'medicineBatches',
+    'branchTransfers', 'branchTransferItems', 'branchInventory', 'branches',
+    'products', 'warehouseStock', 'inventoryTransactions', 'inventory_layers',
+    'fifo_consumption_log', 'medicineBatches', 'stock_movements',
+    'accountingPeriods', 'settings', 'systemSettings',
     'auditLogs', 'idempotencyKeys', 'projectionEvents'
   ];
 
@@ -74,7 +76,7 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
     input: InventoryTransferInput,
     ctx: WorkflowContext
   ): Promise<InventoryTransferResult> {
-    const transferId = `TRF-${Date.now()}`;
+    const transferId = db.generateId('TRF');
     const now = ctx.startedAt || new Date().toISOString();
     const shouldAutoExecute = input.autoExecute === true;
     const initialStatus: TransferStatus = shouldAutoExecute ? 'RECEIVED' : 'DRAFT';
@@ -83,10 +85,17 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
       VerifiedPeriodSnapshot | undefined
     >;
 
+    const srcWarehouse = input.sourceWarehouseId ||
+      (input.sourceBranchId.startsWith('WH-') ? input.sourceBranchId : `WH-${input.sourceBranchId}`);
+    const tgtWarehouse = input.targetWarehouseId ||
+      (input.targetBranchId.startsWith('WH-') ? input.targetBranchId : `WH-${input.targetBranchId}`);
+
     const transferRecord = {
       id: transferId,
       sourceBranchId: input.sourceBranchId,
       targetBranchId: input.targetBranchId,
+      sourceWarehouseId: srcWarehouse,
+      targetWarehouseId: tgtWarehouse,
       status: initialStatus,
       createdBy: ctx.userId,
       notes: input.notes || 'تحويل مخزني بين الفروع',
@@ -96,27 +105,37 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
 
     await db.branchTransfers.put(transferRecord);
 
-    const transferItems = input.items.map((item) => ({
-      id: `TRFI-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      transferId,
-      productId: item.productId,
-      qty: item.qty,
-      receivedQty: shouldAutoExecute ? item.qty : 0,
-      batchNumber: item.batchNumber || '',
-      expiryDate: item.expiryDate || '',
-      createdAt: now
+    const transferItemPairs = input.items.map((item) => ({
+      inputItem: item,
+      transferItem: {
+        id: db.generateId('TRFI'),
+        transferId,
+        productId: item.productId,
+        qty: item.qty,
+        receivedQty: shouldAutoExecute ? item.qty : 0,
+        batchNumber: item.batchNumber ?? '',
+        expiryDate: item.expiryDate ?? '',
+        createdAt: now
+      }
     }));
+    const transferItems = transferItemPairs.map(({ transferItem }) => transferItem);
 
     await db.branchTransferItems.bulkAdd(transferItems);
 
+    // Bind narrowly-scoped ledger creation rights to this exact active Dexie
+    // transaction only after the transfer and its branch ownership are persisted.
+    if (shouldAutoExecute) {
+      await bindTransferLedgerCapability({
+        transferId,
+        tenantId: ctx.tenantId,
+        sourceBranchId: input.sourceBranchId,
+        targetBranchId: input.targetBranchId
+      });
+    }
+
     // If autoExecute is requested, execute atomic physical transfer immediately via Unified Engine
     if (shouldAutoExecute) {
-      const srcWarehouse = input.sourceWarehouseId || 
-        (input.sourceBranchId.startsWith('WH-') ? input.sourceBranchId : `WH-${input.sourceBranchId}`);
-      const tgtWarehouse = input.targetWarehouseId || 
-        (input.targetBranchId.startsWith('WH-') ? input.targetBranchId : `WH-${input.targetBranchId}`);
-
-      for (const item of input.items) {
+      for (const { inputItem: item, transferItem } of transferItemPairs) {
         const tenantId = ctx.tenantId;
         const forbiddenTenants = ['TEN-DEV-001', 'tenant_default', 'default', 'default-tenant'];
         if (!tenantId || forbiddenTenants.includes(tenantId)) {
@@ -134,7 +153,8 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
           userId: ctx.userId || 'system',
           tenantId,
           branchId: input.sourceBranchId,
-          transactionUuid: `${transferId}-${item.productId}`,
+          targetBranchId: input.targetBranchId,
+          transactionUuid: `${transferId}-${transferItem.id}`,
           notes: input.notes || `تحويل مخزني فوري من ${input.sourceBranchId} إلى ${input.targetBranchId}`,
           timestamp: now,
           periodVerification: verifiedPeriods[now]

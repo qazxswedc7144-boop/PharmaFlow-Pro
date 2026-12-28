@@ -30,6 +30,8 @@ export interface BranchTransfer {
   transferNumber: string;
   sourceBranchId: string;
   targetBranchId: string;
+  sourceWarehouseId?: string;
+  targetWarehouseId?: string;
   status: TransferStatus;
   reason?: string;
   createdBy?: string;

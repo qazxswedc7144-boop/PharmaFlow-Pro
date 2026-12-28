@@ -1,4 +1,4 @@
-import { db } from '@/core/db';
+import { db, bindTransferLedgerCapability, isTransferMultiBranchAdminRole } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { InvoiceItem, InvoiceStatus, Receipt, Payment, TransferStatus, JournalLine } from '@/types';
 import { TransactionService } from '@/services/transactions/TransactionService';
@@ -180,8 +180,10 @@ export const VOUCHER_WORKFLOW_TABLES = [
 ];
 
 const STOCK_TRANSFER_WORKFLOW_TABLES = [
-  'branchTransfers', 'branchTransferItems', 'branchInventory', 
-  'products', 'warehouseStock', 'inventoryTransactions', 'inventory_layers', 'medicineBatches',
+  'branchTransfers', 'branchTransferItems', 'branchInventory', 'branches',
+  'products', 'warehouseStock', 'inventoryTransactions', 'inventory_layers',
+  'fifo_consumption_log', 'medicineBatches', 'stock_movements',
+  'accountingPeriods', 'settings', 'systemSettings',
   'auditLogs', 'idempotencyKeys', 'projectionEvents'
 ];
 
@@ -562,148 +564,227 @@ export class UnifiedBusinessWorkflowOrchestrator {
   public static async processStockTransferStatusUpdate(
     params: WorkflowStockTransferStatusParams
   ): Promise<{ success: boolean }> {
-    const { transferId, newStatus, updatedBy, receivedQuantities } = params;
-    const rawTransfer = await db.branchTransfers.get(transferId);
-    if (!rawTransfer) throw new Error("لم يتم العثور على طلب النقل");
+    const { transferId, newStatus, receivedQuantities } = params;
+    const initialTransfer = await db.branchTransfers.get(transferId);
+    if (!initialTransfer) throw new Error("لم يتم العثور على طلب النقل");
 
-    if (rawTransfer.status === newStatus) return { success: true };
-
-    const { tenantId: trustedTenantId } = getTrustedContext();
-    const branchId = rawTransfer.sourceBranchId;
-    if (!branchId || branchId === 'BRH-MAIN-001' || branchId === 'BR-MAIN') {
-      throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: Valid branchId required for stock transfer status update.');
+    // Pre-lock snapshot is used only to select the source-branch lock namespace.
+    const lockSourceBranchId = String(initialTransfer.sourceBranchId || '').trim();
+    const forbiddenBranchIds = ['BRH-MAIN-001', 'BR-MAIN'];
+    if (!lockSourceBranchId || forbiddenBranchIds.includes(lockSourceBranchId)) {
+      throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: A valid source branch is required for the transfer lock.');
     }
-    const lockKey = `transfer:${transferId}`;
+
+    const session = TokenProvider.getCurrentSession();
+    const { tenantId: trustedTenantId } = getTrustedContext();
+    const sessionUser = session.user as any;
+    if (!session?.isAuthenticated || typeof session.token !== 'string' || !session.token.trim() || !sessionUser) {
+      throw new Error('TRUSTED_SESSION_REQUIRED: An authenticated session is required for transfer status updates.');
+    }
+    const sessionUserTenant = String(sessionUser.tenantId || sessionUser.tenant_id || '').trim();
+    if (!sessionUserTenant || sessionUserTenant !== trustedTenantId) {
+      throw new Error('CROSS_TENANT_VIOLATION: Authenticated user tenant does not match the trusted session tenant.');
+    }
+    const actorId = String(sessionUser.id || sessionUser.user_id || '').trim();
+    if (!actorId) throw new Error('TRUSTED_USER_CONTEXT_REQUIRED: An authenticated actor is required.');
+
+    const sessionBranchId = String(session.branchId || sessionUser?.branchId || sessionUser?.branch_id || '').trim();
+    const roleValues = [
+      ...(Array.isArray(session.roles) ? session.roles : []),
+      ...(Array.isArray(sessionUser?.roles) ? sessionUser.roles : []),
+      sessionUser?.role,
+      sessionUser?.Role
+    ];
+    const permissions = [
+      ...(Array.isArray(session.permissions) ? session.permissions : []),
+      ...(Array.isArray(sessionUser?.permissions) ? sessionUser.permissions : [])
+    ];
+    // Wildcard permissions cannot bypass branch isolation.
+    const multiBranchAdmin = roleValues.some(isTransferMultiBranchAdminRole) ||
+      permissions.includes('inventory.transfer.all_branches');
+
+    const allowedTransitions: Record<string, readonly TransferStatus[]> = {
+      DRAFT: ['APPROVED', 'CANCELLED'],
+      APPROVED: ['IN_TRANSIT', 'CANCELLED'],
+      IN_TRANSIT: ['RECEIVED', 'CANCELLED'],
+      RECEIVED: [],
+      CANCELLED: []
+    };
 
     return await LockService.withLock(
-      lockKey,
-      { branchId, lockType: "BRANCH_TRANSFER", ownerId: updatedBy, ttl: 15000 },
+      'transfer:' + transferId,
+      { branchId: lockSourceBranchId, lockType: "BRANCH_TRANSFER", ownerId: actorId, ttl: 15000 },
       async () => {
+        const periodStateSnapshot = await db.branchTransfers.get(transferId);
+        if (!periodStateSnapshot) throw new Error('TRANSFER_NOT_FOUND: Transfer disappeared after lock acquisition.');
+        const periodState = String(periodStateSnapshot.status || '').toUpperCase();
+        // Preserve idempotent no-op behavior after acquiring the transfer lock;
+        // the transaction callback still re-reads and revalidates every mutation.
+        if (periodState === newStatus) return { success: true };
+        const periodTransitionAllowed = allowedTransitions[periodState]?.includes(newStatus) === true;
+        const requiresInventoryPeriod =
+          periodTransitionAllowed && (
+            newStatus === 'IN_TRANSIT' ||
+            newStatus === 'RECEIVED' ||
+            (newStatus === 'CANCELLED' && periodState === 'IN_TRANSIT')
+          );
         const now = new Date().toISOString();
-        const mutatesInventory =
-          newStatus === "IN_TRANSIT" ||
-          newStatus === "RECEIVED" ||
-          (newStatus === "CANCELLED" && rawTransfer.status === "IN_TRANSIT");
-        const periodVerification: VerifiedPeriodSnapshot | undefined = mutatesInventory
-          ? await PeriodLockEngine.verifyOpenPeriodForTransaction(
-              now,
-              trustedTenantId,
-              'تحديث حالة تحويل مخزني'
-            )
+        const periodVerification: VerifiedPeriodSnapshot | undefined = requiresInventoryPeriod
+          ? await PeriodLockEngine.verifyOpenPeriodForTransaction(now, trustedTenantId, 'تحديث حالة تحويل مخزني')
           : undefined;
 
         return await TransactionService.runSafe(transferId, async () => {
-          const rawItems = await db.branchTransferItems.where("transferId").equals(transferId).toArray();
-          const previousStatus = rawTransfer.status;
+          // Authoritative live record: re-read inside both lock and transaction.
+          const lockedTransfer = await db.branchTransfers.get(transferId);
+          if (!lockedTransfer) throw new Error('TRANSFER_NOT_FOUND: Transfer disappeared before locked update.');
+          if (String(lockedTransfer.sourceBranchId || '').trim() !== lockSourceBranchId) {
+            throw new Error('TRANSFER_SCOPE_CHANGED: Source branch changed while acquiring the transfer lock.');
+          }
+          const transferTenant = String((lockedTransfer as any).tenantId || (lockedTransfer as any).tenant_id || '').trim();
+          if (!transferTenant || transferTenant !== trustedTenantId) {
+            throw new Error('CROSS_TENANT_VIOLATION: Transfer is not bound to the trusted tenant.');
+          }
 
-          if (newStatus === "APPROVED") {
-            rawTransfer.approvedBy = updatedBy;
-          } else if (newStatus === "IN_TRANSIT") {
-            rawTransfer.shippedBy = updatedBy;
-            rawTransfer.shippedAt = now;
+          const sourceBranchId = String(lockedTransfer.sourceBranchId || '').trim();
+          const targetBranchId = String(lockedTransfer.targetBranchId || '').trim();
+          if (!sourceBranchId || forbiddenBranchIds.includes(sourceBranchId) ||
+              !targetBranchId || forbiddenBranchIds.includes(targetBranchId) || sourceBranchId === targetBranchId) {
+            throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: Valid distinct source and target branches are required.');
+          }
 
-            for (const item of rawItems) {
-              const srcWarehouse = (rawTransfer as any).sourceWarehouseId || 
-                (rawTransfer.sourceBranchId.startsWith('WH-') ? rawTransfer.sourceBranchId : `WH-${rawTransfer.sourceBranchId}`);
+          const currentStatus = String(lockedTransfer.status || '').toUpperCase();
+          if (currentStatus === newStatus) return { success: true };
+          if (!allowedTransitions[currentStatus]?.includes(newStatus)) {
+            throw new Error('INVALID_TRANSFER_STATUS_TRANSITION: ' + (currentStatus || 'UNKNOWN') + ' -> ' + newStatus);
+          }
 
-              await unifiedInventoryMutationEngine.executeMutation({
-                productId: item.productId,
-                warehouseId: srcWarehouse,
-                delta: -Math.abs(item.qty),
-                docType: 'TRANSFER',
-                docId: transferId,
-                movementType: 'TRANSFER_OUT',
-                batchNumber: item.batchNumber,
-                expiryDate: item.expiryDate,
-                userId: updatedBy,
-                tenantId: trustedTenantId,
-                branchId: rawTransfer.sourceBranchId,
-                transactionUuid: `${transferId}-${item.productId}-OUT`,
-                notes: `شحن تحويل مخزني من الفرع ${rawTransfer.sourceBranchId} إلى الفرع ${rawTransfer.targetBranchId}`,
-                timestamp: now,
-                periodVerification
-              });
-
-              // branchInventory is now canonically handled by the mutation engine
+          const assertTrustedBranch = async (branchId: string): Promise<void> => {
+            const branch = await db.branches.get(branchId).catch(() => null) ||
+              await db.branches.where('code').equals(branchId).first().catch(() => null);
+            const ownerTenant = String((branch as any)?.tenantId || (branch as any)?.tenant_id || '').trim();
+            if (!branch || !ownerTenant || ownerTenant !== trustedTenantId) {
+              throw new Error('CROSS_TENANT_VIOLATION: Branch ' + branchId + ' is not owned by the trusted tenant.');
             }
-          } else if (newStatus === "RECEIVED") {
-            rawTransfer.receivedBy = updatedBy;
-            rawTransfer.receivedAt = now;
+          };
+          await assertTrustedBranch(sourceBranchId);
+          await assertTrustedBranch(targetBranchId);
 
-            for (const item of rawItems) {
-              const recQty = receivedQuantities && receivedQuantities[item.id] !== undefined
-                ? receivedQuantities[item.id]
-                : item.qty;
-
-              await db.branchTransferItems.update(item.id, { receivedQty: recQty });
-
-              const targetWarehouse = (rawTransfer as any).targetWarehouseId || 
-                (rawTransfer.targetBranchId.startsWith('WH-') ? rawTransfer.targetBranchId : `WH-${rawTransfer.targetBranchId}`);
-
-              await unifiedInventoryMutationEngine.executeMutation({
-                productId: item.productId,
-                warehouseId: targetWarehouse,
-                delta: Math.abs(recQty),
-                docType: 'TRANSFER',
-                docId: transferId,
-                movementType: 'TRANSFER_IN',
-                batchNumber: item.batchNumber,
-                expiryDate: item.expiryDate,
-                userId: updatedBy,
-                tenantId: trustedTenantId,
-                branchId: rawTransfer.targetBranchId,
-                transactionUuid: `${transferId}-${item.productId}-IN`,
-                notes: `استلام تحويل مخزني بالفرع ${rawTransfer.targetBranchId} من الفرع ${rawTransfer.sourceBranchId}`,
-                timestamp: now,
-                periodVerification
-              });
-
-              // branchInventory is now canonically handled by the mutation engine
-            }
-          } else if (newStatus === "CANCELLED") {
-            if (previousStatus === "IN_TRANSIT") {
-              for (const item of rawItems) {
-                const srcWarehouse = (rawTransfer as any).sourceWarehouseId || 
-                  (rawTransfer.sourceBranchId.startsWith('WH-') ? rawTransfer.sourceBranchId : `WH-${rawTransfer.sourceBranchId}`);
-
-                await unifiedInventoryMutationEngine.executeMutation({
-                  productId: item.productId,
-                  warehouseId: srcWarehouse,
-                  delta: Math.abs(item.qty),
-                  docType: 'TRANSFER',
-                  docId: transferId,
-                  movementType: 'TRANSFER_IN',
-                  batchNumber: item.batchNumber,
-                  expiryDate: item.expiryDate,
-                  userId: updatedBy,
-                  tenantId: trustedTenantId,
-                  branchId: rawTransfer.sourceBranchId,
-                  transactionUuid: `${transferId}-${item.productId}-CANCEL`,
-                  notes: `إلغاء تحويل مخزني واستعادة الكمية للفرع ${rawTransfer.sourceBranchId}`,
-                  timestamp: now,
-                  periodVerification
-                });
-
-                // branchInventory is now canonically handled by the mutation engine
-              }
+          if (!multiBranchAdmin) {
+            const authorized = newStatus === 'IN_TRANSIT'
+              ? sessionBranchId === sourceBranchId
+              : newStatus === 'RECEIVED'
+                ? sessionBranchId === targetBranchId
+                : (newStatus === 'APPROVED' || newStatus === 'CANCELLED')
+                  ? sessionBranchId === sourceBranchId || sessionBranchId === targetBranchId
+                  : false;
+            if (!authorized) {
+              throw new Error('BRANCH_AUTHORIZATION_DENIED: User is not authorized for this transfer transition from the active branch.');
             }
           }
 
-          rawTransfer.status = newStatus;
-          rawTransfer.updatedAt = now;
-          await db.branchTransfers.put(rawTransfer);
+          // Grant only the ledger rows belonging to this transfer and these
+          // two verified branches, scoped to the current Dexie transaction.
+          if (
+            newStatus === 'IN_TRANSIT' ||
+            newStatus === 'RECEIVED' ||
+            (newStatus === 'CANCELLED' && currentStatus === 'IN_TRANSIT')
+          ) {
+            await bindTransferLedgerCapability({
+              transferId,
+              tenantId: trustedTenantId,
+              sourceBranchId,
+              targetBranchId
+            });
+          }
 
+          const rawItems = await db.branchTransferItems.where("transferId").equals(transferId).toArray();
+          const previousStatus = currentStatus;
+          const validatedReceivedQuantities = new Map<string, number>();
+          if (newStatus === 'RECEIVED') {
+            for (const item of rawItems) {
+              const recQty = receivedQuantities && receivedQuantities[item.id] !== undefined ? receivedQuantities[item.id] : item.qty;
+              if (typeof recQty !== 'number' || !Number.isFinite(recQty) || recQty < 0 || recQty > item.qty) {
+                throw new Error('INVALID_RECEIVED_QUANTITY: Item ' + item.id + ' must be between zero and ' + item.qty + '.');
+              }
+              validatedReceivedQuantities.set(item.id, recQty);
+            }
+          }
+
+          const srcWarehouse = (lockedTransfer as any).sourceWarehouseId ||
+            (sourceBranchId.startsWith('WH-') ? sourceBranchId : 'WH-' + sourceBranchId);
+          const targetWarehouse = (lockedTransfer as any).targetWarehouseId ||
+            (targetBranchId.startsWith('WH-') ? targetBranchId : 'WH-' + targetBranchId);
+
+          if (newStatus === 'APPROVED') {
+            (lockedTransfer as any).approvedBy = actorId;
+          } else if (newStatus === 'IN_TRANSIT') {
+            (lockedTransfer as any).shippedBy = actorId;
+            (lockedTransfer as any).shippedAt = now;
+            for (const item of rawItems) {
+              await unifiedInventoryMutationEngine.executeMutation({
+                productId: item.productId, warehouseId: srcWarehouse, delta: -Math.abs(item.qty),
+                docType: 'TRANSFER', docId: transferId, movementType: 'TRANSFER_OUT',
+                batchNumber: item.batchNumber, expiryDate: item.expiryDate,
+                userId: actorId, tenantId: trustedTenantId, branchId: sourceBranchId,
+                transactionUuid: transferId + '-' + item.id + '-OUT',
+                notes: 'شحن تحويل مخزني من الفرع ' + sourceBranchId + ' إلى الفرع ' + targetBranchId,
+                timestamp: now, periodVerification
+              });
+            }
+          } else if (newStatus === 'RECEIVED') {
+            (lockedTransfer as any).receivedBy = actorId;
+            (lockedTransfer as any).receivedAt = now;
+            for (const item of rawItems) {
+              const recQty = validatedReceivedQuantities.get(item.id)!;
+              await db.branchTransferItems.update(item.id, { receivedQty: recQty });
+              if (recQty > 0) {
+                await unifiedInventoryMutationEngine.executeMutation({
+                  productId: item.productId, warehouseId: targetWarehouse, delta: recQty,
+                  docType: 'TRANSFER', docId: transferId, movementType: 'TRANSFER_IN',
+                  batchNumber: item.batchNumber, expiryDate: item.expiryDate,
+                  userId: actorId, tenantId: trustedTenantId, branchId: targetBranchId,
+                  transactionUuid: transferId + '-' + item.id + '-IN',
+                  notes: 'استلام تحويل مخزني بالفرع ' + targetBranchId + ' من الفرع ' + sourceBranchId,
+                  timestamp: now, periodVerification
+                });
+              }
+              const shortage = item.qty - recQty;
+              if (shortage > 0) {
+                await unifiedInventoryMutationEngine.executeMutation({
+                  productId: item.productId, warehouseId: srcWarehouse, delta: shortage,
+                  docType: 'TRANSFER', docId: transferId, movementType: 'TRANSFER_IN',
+                  batchNumber: item.batchNumber, expiryDate: item.expiryDate,
+                  userId: actorId, tenantId: trustedTenantId, branchId: sourceBranchId,
+                  transactionUuid: transferId + '-' + item.id + '-SHORTAGE-RETURN',
+                  notes: 'إرجاع فرق عدم الاستلام (' + shortage + ') إلى مستودع المصدر للفرع ' + sourceBranchId + ' — التحويل ' + transferId,
+                  timestamp: now, periodVerification
+                });
+              }
+            }
+          } else if (newStatus === 'CANCELLED' && previousStatus === 'IN_TRANSIT') {
+            for (const item of rawItems) {
+              await unifiedInventoryMutationEngine.executeMutation({
+                productId: item.productId, warehouseId: srcWarehouse, delta: Math.abs(item.qty),
+                docType: 'TRANSFER', docId: transferId, movementType: 'TRANSFER_IN',
+                batchNumber: item.batchNumber, expiryDate: item.expiryDate,
+                userId: actorId, tenantId: trustedTenantId, branchId: sourceBranchId,
+                transactionUuid: transferId + '-' + item.id + '-CANCEL',
+                notes: 'إلغاء تحويل مخزني واستعادة الكمية للفرع ' + sourceBranchId,
+                timestamp: now, periodVerification
+              });
+            }
+          }
+
+          (lockedTransfer as any).status = newStatus;
+          (lockedTransfer as any).updatedAt = now;
+          await db.branchTransfers.put(lockedTransfer);
           await ProjectionEventBus.publish('STOCK_TRANSFER_STATUS_CHANGED', transferId, { newStatus, previousStatus });
           await AuditService.log({
-            action: 'EDIT',
-            module: 'INVENTORY',
-            transactionUuid: transferId,
-            after: { transferId, newStatus, updatedBy },
-            recordId: transferId
+            action: 'EDIT', module: 'INVENTORY', transactionUuid: transferId,
+            after: { transferId, newStatus, updatedBy: actorId }, recordId: transferId
           });
-
           return { success: true };
-        }, transferId, STOCK_TRANSFER_WORKFLOW_TABLES);
+        }, transferId + '-STATUS-' + newStatus, STOCK_TRANSFER_WORKFLOW_TABLES);
       }
     );
   }
