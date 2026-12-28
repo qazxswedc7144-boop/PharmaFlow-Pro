@@ -118,7 +118,9 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
 
     // If autoExecute is requested, execute atomic physical transfer immediately via Unified Engine
     if (shouldAutoExecute) {
-      for (const item of input.items) {
+      for (let index = 0; index < input.items.length; index += 1) {
+        const item = input.items[index];
+        const transferItem = transferItems[index];
         const tenantId = ctx.tenantId;
         const forbiddenTenants = ['TEN-DEV-001', 'tenant_default', 'default', 'default-tenant'];
         if (!tenantId || forbiddenTenants.includes(tenantId)) {
@@ -136,7 +138,7 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
           userId: ctx.userId || 'system',
           tenantId,
           branchId: input.sourceBranchId,
-          transactionUuid: `${transferId}-${transferItems.find((transferItem) => transferItem.productId === item.productId && transferItem.batchNumber === (item.batchNumber ?? '') && transferItem.expiryDate === (item.expiryDate ?? '') )?.id || db.generateId('TRFI')}`,
+          transactionUuid: `${transferId}-${transferItem.id}`,
           notes: input.notes || `تحويل مخزني فوري من ${input.sourceBranchId} إلى ${input.targetBranchId}`,
           timestamp: now,
           periodVerification: verifiedPeriods[now]
