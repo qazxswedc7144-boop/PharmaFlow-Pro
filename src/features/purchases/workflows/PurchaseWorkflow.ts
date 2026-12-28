@@ -986,7 +986,8 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
 
       const syncEntityType = isReturn ? 'PURCHASE_RETURN' : this.syncContract.entityType;
       const returnSubtotalAmount = Number((savedDoc as any).subtotal ?? (savedDoc as any).subTotal ??
-        purchaseItems.reduce((sum: number, item: any) => sum + Number(item.quantity ?? item.qty ?? 0) * Number(item.unitPrice ?? item.price ?? 0), 0));
+        purchaseItems.reduce((sum: number, item: any) =>
+          sum + Number(item.quantity ?? item.qty ?? 0) * Number(item.unitPrice ?? item.price ?? 0) - Number(item.discount ?? item.discount_val ?? 0), 0));
       const returnDiscountPercent = Number((savedDoc as any).discountPercent ?? input.discountPercent ?? 0);
       const returnDiscountAmount = Number((savedDoc as any).discountAmount ?? (savedDoc as any).discount ?? (savedDoc as any).discountTotal ??
         (returnSubtotalAmount * returnDiscountPercent / 100));
@@ -1014,6 +1015,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
               productId: item.productId || item.product_id,
               qty: Number(item.quantity ?? item.qty),
               unitPrice: Number(item.unitPrice ?? item.price ?? item.unitCost ?? item.cost ?? 0),
+              discount: Number(item.discount ?? item.discount_val ?? 0),
               ...(item.originalItemId ? { originalItemId: item.originalItemId } : {}),
               ...(item.inventoryLayerId ? { inventoryLayerId: item.inventoryLayerId } : {}),
               ...(item.batchNumber ? { batchNumber: item.batchNumber } : {}),
