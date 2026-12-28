@@ -180,7 +180,7 @@ describe("inventory branch scope and transfer sync deletion hardening", () => {
     }],
   } as any);
 
-  it.each(["APPROVED", "IN_TRANSIT", "RECEIVED"])("rejects deletion of %s branch transfers", async (status) => {
+  it.each(["APPROVED", "IN_TRANSIT", "RECEIVED", "CANCELLED"])("rejects deletion of %s branch transfers", async (status) => {
     mocks.transferFindFirst.mockResolvedValueOnce({ id: "transfer-1", tenantId, status });
     const response = await SyncProcessorService.processBatch({
       envelope: transferMutation(status),
