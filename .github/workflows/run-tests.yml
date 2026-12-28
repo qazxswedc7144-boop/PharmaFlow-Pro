@@ -157,6 +157,7 @@ jobs:
           src/features/purchases/utils/purchaseSaveFailure.test.ts
           src/features/purchases/services/smartImport/smartImportOrchestrator.scope.test.ts
           src/features/purchases/services/smartImport/smartImportSupplierResolution.test.ts
+          src/features/purchases/services/smartImport/smartImportAliasScope.test.ts
           src/features/purchases/services/smartImport/batchProcessing/batchResolutionService.security.test.ts
           src/features/purchases/services/smartImport/batchProcessing/batchProcessingOrchestrator.scope.test.ts
           src/features/inventory/utils/newPurchaseProduct.test.ts
