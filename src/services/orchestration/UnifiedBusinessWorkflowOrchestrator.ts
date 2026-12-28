@@ -619,6 +619,9 @@ export class UnifiedBusinessWorkflowOrchestrator {
         const periodStateSnapshot = await db.branchTransfers.get(transferId);
         if (!periodStateSnapshot) throw new Error('TRANSFER_NOT_FOUND: Transfer disappeared after lock acquisition.');
         const periodState = String(periodStateSnapshot.status || '').toUpperCase();
+        // Preserve idempotent no-op behavior after acquiring the transfer lock;
+        // the transaction callback still re-reads and revalidates every mutation.
+        if (periodState === newStatus) return { success: true };
         const periodTransitionAllowed = allowedTransitions[periodState]?.includes(newStatus) === true;
         const requiresInventoryPeriod =
           periodTransitionAllowed && (
