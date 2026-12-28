@@ -275,11 +275,12 @@ export class BatchResolutionService {
     // Alias learning is auxiliary and occurs only after the master-data transaction commits.
     if (createdAliases.length > 0) {
       try {
-        const currentAliases = (await db.getSetting?.('smart_import_aliases', {})) || {};
+        const aliasSettingKey = `smart_import_aliases:${tenantId}`;
+        const currentAliases = (await db.getSetting?.(aliasSettingKey, {})) || {};
         const updatedAliases = { ...currentAliases };
         createdAliases.forEach(alias => { updatedAliases[alias.sourceName] = alias.targetName; });
-        if (typeof db.saveSetting === 'function') await db.saveSetting('smart_import_aliases', updatedAliases);
-        else if (typeof (db as any).setSetting === 'function') await (db as any).setSetting('smart_import_aliases', updatedAliases);
+        if (typeof db.saveSetting === 'function') await db.saveSetting(aliasSettingKey, updatedAliases);
+        else if (typeof (db as any).setSetting === 'function') await (db as any).setSetting(aliasSettingKey, updatedAliases);
       } catch (error) {
         console.warn('[BatchResolutionService] Could not save smart_import_aliases setting:', error);
       }
