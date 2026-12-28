@@ -60,8 +60,8 @@ export class BatchProcessingOrchestrator {
           return (s as any).tenantId === tenantId;
         });
       }
-    } catch {
-      existingSuppliers = [];
+    } catch (error) {
+      throw new Error('SMART_IMPORT_MASTER_DATA_READ_FAILED: unable to load tenant suppliers.', { cause: error });
     }
 
     try {
@@ -72,8 +72,8 @@ export class BatchProcessingOrchestrator {
           return (p as any).tenantId === tenantId;
         });
       }
-    } catch {
-      existingProducts = [];
+    } catch (error) {
+      throw new Error('SMART_IMPORT_MASTER_DATA_READ_FAILED: unable to load tenant products.', { cause: error });
     }
 
     try {
@@ -166,8 +166,8 @@ export class BatchProcessingOrchestrator {
           return (s as any).tenantId === tenantId;
         });
       }
-    } catch {
-      existingSuppliers = [];
+    } catch (error) {
+      throw new Error('SMART_IMPORT_MASTER_DATA_READ_FAILED: unable to load tenant suppliers.', { cause: error });
     }
 
     try {
@@ -178,8 +178,8 @@ export class BatchProcessingOrchestrator {
           return (p as any).tenantId === tenantId;
         });
       }
-    } catch {
-      existingProducts = [];
+    } catch (error) {
+      throw new Error('SMART_IMPORT_MASTER_DATA_READ_FAILED: unable to load tenant products.', { cause: error });
     }
 
     return BatchDecisionValidator.validate(session, {
