@@ -12,7 +12,7 @@ import { BatchSessionService } from './batchSessionService';
 import { BatchDecisionValidator } from './batchDecisionValidator';
 import { BatchResolutionService } from './batchResolutionService';
 import { ImportAnalysisResult, ImportSourceType } from '../types';
-import { authService } from '@/features/auth/services/authService';
+import { normalizeScopeId, resolveTrustedSessionScope } from '@/core/security/trustedScope';
 import { Product, Supplier } from '@/types';
 import { auditLogService } from '@/services/audit/auditLog';
 import { AliasMatchingEngine, PreloadedAliasContext } from '../aliasLearning';
@@ -26,15 +26,27 @@ export interface InitializeBatchSessionParams {
   userId?: string;
 }
 
+function resolveBatchSessionScope(params?: { tenantId?: string; branchId?: string; userId?: string }) {
+  const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+  if (params?.tenantId && normalizeScopeId(params.tenantId) !== scope.tenantId) throw new Error('CROSS_TENANT_VIOLATION: Smart import tenant does not match the authenticated session.');
+  if (params?.branchId && normalizeScopeId(params.branchId) !== scope.branchId) throw new Error('BRANCH_CONTEXT_MISMATCH: Smart import branch does not match the authenticated session.');
+  if (params?.userId && normalizeScopeId(params.userId) !== scope.userId) throw new Error('FAIL_CLOSED: TRUSTED_USER_CONTEXT_REQUIRED: Smart import user does not match the authenticated session.');
+  return scope;
+}
+
+function assertBatchSessionMatchesScope(session: BatchProcessingSession, scope: ReturnType<typeof resolveTrustedSessionScope>): void {
+  if (normalizeScopeId(session.tenantId) !== scope.tenantId) throw new Error('CROSS_TENANT_VIOLATION: Smart import session tenant no longer matches the authenticated session.');
+  if (normalizeScopeId(session.branchId) !== scope.branchId) throw new Error('BRANCH_CONTEXT_MISMATCH: Smart import session branch no longer matches the authenticated session.');
+  if (normalizeScopeId(session.userId) !== scope.userId) throw new Error('FAIL_CLOSED: TRUSTED_USER_CONTEXT_REQUIRED: Smart import session owner no longer matches the authenticated user.');
+}
+
 export class BatchProcessingOrchestrator {
   /**
    * Initializes a batch processing session from raw smart import analysis
    */
   static async startSession(params: InitializeBatchSessionParams): Promise<BatchProcessingSession> {
-    const user = authService.getCurrentUser();
-    const tenantId = params.tenantId || (user as any)?.tenantId || 'default-tenant';
-    const branchId = params.branchId || (user as any)?.branchId || 'MAIN';
-    const userId = params.userId || (user as any)?.id || (user as any)?.User_ID || 'SYSTEM';
+    const scope = resolveBatchSessionScope(params);
+    const { tenantId, branchId, userId } = scope;
 
     let existingSuppliers: Supplier[] = [];
     let existingProducts: Product[] = [];
@@ -45,8 +57,7 @@ export class BatchProcessingOrchestrator {
         const all = await db.suppliers.toArray();
         existingSuppliers = all.filter(s => {
           if (s.Is_Active === false) return false;
-          if (tenantId && (s as any).tenantId && (s as any).tenantId !== tenantId) return false;
-          return true;
+          return (s as any).tenantId === tenantId;
         });
       }
     } catch {
@@ -58,8 +69,7 @@ export class BatchProcessingOrchestrator {
         const all = await db.products.toArray();
         existingProducts = all.filter(p => {
           if (p.Is_Active === false) return false;
-          if (tenantId && (p as any).tenantId && (p as any).tenantId !== tenantId) return false;
-          return true;
+          return (p as any).tenantId === tenantId;
         });
       }
     } catch {
@@ -141,8 +151,9 @@ export class BatchProcessingOrchestrator {
    * Validates the session state against database master data
    */
   static async validateSession(session: BatchProcessingSession): Promise<DecisionValidationResult> {
-    const user = authService.getCurrentUser();
-    const tenantId = session.tenantId || (user as any)?.tenantId || 'default-tenant';
+    const scope = resolveBatchSessionScope();
+    assertBatchSessionMatchesScope(session, scope);
+    const { tenantId, branchId } = scope;
 
     let existingSuppliers: Supplier[] = [];
     let existingProducts: Product[] = [];
@@ -152,8 +163,7 @@ export class BatchProcessingOrchestrator {
         const all = await db.suppliers.toArray();
         existingSuppliers = all.filter(s => {
           if (s.Is_Active === false) return false;
-          if (tenantId && (s as any).tenantId && (s as any).tenantId !== tenantId) return false;
-          return true;
+          return (s as any).tenantId === tenantId;
         });
       }
     } catch {
@@ -165,8 +175,7 @@ export class BatchProcessingOrchestrator {
         const all = await db.products.toArray();
         existingProducts = all.filter(p => {
           if (p.Is_Active === false) return false;
-          if (tenantId && (p as any).tenantId && (p as any).tenantId !== tenantId) return false;
-          return true;
+          return (p as any).tenantId === tenantId;
         });
       }
     } catch {
@@ -175,7 +184,7 @@ export class BatchProcessingOrchestrator {
 
     return BatchDecisionValidator.validate(session, {
       tenantId,
-      branchId: session.branchId,
+      branchId,
       existingProducts,
       existingSuppliers
     });
@@ -188,10 +197,9 @@ export class BatchProcessingOrchestrator {
     session: BatchProcessingSession,
     customIdempotencyKey?: string
   ): Promise<CanonicalResolutionResult> {
-    const user = authService.getCurrentUser();
-    const tenantId = session.tenantId || (user as any)?.tenantId || 'default-tenant';
-    const branchId = session.branchId || (user as any)?.branchId || 'MAIN';
-    const userId = (user as any)?.id || (user as any)?.User_ID || 'SYSTEM';
+    const scope = resolveBatchSessionScope();
+    assertBatchSessionMatchesScope(session, scope);
+    const { tenantId, branchId, userId } = scope;
 
     const idempotencyKey = customIdempotencyKey || `IDEM-${session.sessionId}-${Date.now()}`;
 
@@ -211,9 +219,9 @@ export class BatchProcessingOrchestrator {
   static async cancelSession(sessionId: string): Promise<BatchProcessingSession | undefined> {
     const cancelled = BatchSessionService.cancelSession(sessionId);
     if (cancelled) {
-      const user = authService.getCurrentUser();
+      const { userId } = resolveBatchSessionScope();
       await auditLogService.log({
-        user_id: (user as any)?.id || (user as any)?.User_ID || 'SYSTEM',
+        user_id: userId,
         action: 'SMART_IMPORT_BATCH_CANCELLED',
         target_type: 'BATCH_SESSION',
         target_id: sessionId,
