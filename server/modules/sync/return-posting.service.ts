@@ -439,6 +439,9 @@ export class ReturnPostingService {
       ) as any[];
       if (!layers.length) fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
       let remaining = item.qty;
+      const lineDiscount = decimal(item.discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID")
+        .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+      let remainingDiscount = lineDiscount;
       if (Number(product.stockQuantity) < item.qty) fail("INSUFFICIENT_STOCK");
       const touchedBatchIds = new Set<string>();
       const batchTaken = new Map<string, number>();
@@ -448,6 +451,13 @@ export class ReturnPostingService {
         if (remaining <= 0) break;
         const quantity = Math.min(Number(layer.quantityRemaining), remaining);
         if (quantity <= 0) continue;
+        const isFinalLayerAllocation = quantity === remaining;
+        const proportionalDiscount = lineDiscount.mul(quantity).div(item.qty)
+          .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+        const allocatedDiscount = isFinalLayerAllocation || proportionalDiscount.greaterThan(remainingDiscount)
+          ? remainingDiscount
+          : proportionalDiscount;
+        remainingDiscount = remainingDiscount.minus(allocatedDiscount);
         const unitCost = new Prisma.Decimal(String(layer.unitCost));
         if (!unitCost.isFinite() || unitCost.lte(0)) fail("FIFO_INVALID_LAYER_COST");
         const currentBatchStock = batchCurrentStock.get(layer.batchId) ?? Number(layer.batchStock);
@@ -480,11 +490,13 @@ export class ReturnPostingService {
         totalCost = totalCost.plus(cost);
         rows.push({
           ...item, invoiceItemId, qty: quantity, unitCost, totalCost: cost,
+          discount: allocatedDiscount,
           note: `RETURN_PURCHASE_SOURCE:${layer.id}`, sourceLayerId: layer.id
         });
         remaining -= quantity;
       }
       if (remaining > 0) fail("PURCHASE_RETURN_EXCEEDS_SPECIFIC_FIFO_LAYERS");
+      if (!remainingDiscount.isZero()) fail("RETURN_ITEM_DISCOUNT_ALLOCATION_MISMATCH");
 
       for (const batchId of touchedBatchIds) {
         const remainingBatchLayers = await tx.inventoryLayer.findMany({
@@ -594,7 +606,8 @@ export class ReturnPostingService {
     const items = normalized.items;
     const itemSubtotal = items.reduce((sum, item) => {
       const lineAmount = decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty);
-      const lineDiscount = isSales ? ZERO : decimal((item as any).discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID");
+      const lineDiscount = isSales ? ZERO : decimal((item as any).discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID")
+        .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
       if (lineDiscount.gt(lineAmount)) fail("RETURN_ITEM_DISCOUNT_INVALID");
       return sum.plus(lineAmount.minus(lineDiscount));
     }, ZERO);
@@ -627,7 +640,11 @@ export class ReturnPostingService {
         subtotalAmount,
         discountPercent: isSales ? ZERO : decimal((normalized as any).discountPercent ?? 0, "RETURN_DISCOUNT_PERCENT_INVALID"),
         discountAmount,
-        taxRatePercent: isSales ? ZERO : decimal((normalized as any).taxRatePercent ?? 0, "RETURN_TAX_RATE_INVALID"),
+        // When the client has no authoritative rate, omit it and let the
+        // existing Prisma schema default apply instead of fabricating 0%.
+        ...(!isSales && (normalized as any).taxRatePercent !== undefined
+          ? { taxRatePercent: decimal((normalized as any).taxRatePercent, "RETURN_TAX_RATE_INVALID") }
+          : {}),
         taxAmount,
         totalAmount: settlementAmount,
         status: "CONFIRMED", paymentStatus: isCash ? "PAID" : "UNPAID",
@@ -640,7 +657,9 @@ export class ReturnPostingService {
       data: valuationRows.map((row: any) => ({
         id: row.invoiceItemId, invoiceId: returnId, tenantId, productId: row.productId,
         qty: row.qty, price: row.unitPrice, cost: row.unitCost,
-        total: row.unitPrice * row.qty - (isSales ? 0 : Number((row as any).discount || 0)), note: row.note || null
+        total: new Prisma.Decimal(String(row.unitPrice)).mul(row.qty).minus(
+          isSales ? ZERO : decimal((row as any).discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID")
+        ), note: row.note || null
       }))
     });
 

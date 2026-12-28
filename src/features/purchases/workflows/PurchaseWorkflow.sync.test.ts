@@ -551,6 +551,7 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     expect(queueRow).toMatchObject({ entityType: 'PURCHASE_RETURN', operationType: 'CREATE', payload: expect.objectContaining({ originalPurchaseId: 'PURCHASE-ORIGINAL-001' }) });
     expect(outboxRow).toMatchObject({ entityType: 'PURCHASE_RETURN', operation: 'CREATE' });
     expect(queueRow.payload.items[0]).not.toHaveProperty('unitCost');
+    expect(queueRow.payload).not.toHaveProperty('taxRatePercent');
   });
 
   it('rolls back a posted purchase return when the durable sync pair is missing', async () => {

@@ -992,6 +992,15 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
       const returnDiscountAmount = Number((savedDoc as any).discountAmount ?? (savedDoc as any).discount ?? (savedDoc as any).discountTotal ??
         (returnSubtotalAmount * returnDiscountPercent / 100));
       const returnTaxAmount = Number((savedDoc as any).taxAmount ?? (savedDoc as any).tax ?? (savedDoc as any).taxTotal ?? input.tax ?? 0);
+      const rawReturnTaxRatePercent = (savedDoc as any).taxRatePercent;
+      const returnTaxRatePercent = rawReturnTaxRatePercent === undefined ||
+        rawReturnTaxRatePercent === null || rawReturnTaxRatePercent === ''
+        ? undefined
+        : Number(rawReturnTaxRatePercent);
+      if (returnTaxRatePercent !== undefined &&
+          (!Number.isFinite(returnTaxRatePercent) || returnTaxRatePercent < 0)) {
+        throw new Error('PURCHASE_RETURN_TAX_RATE_INVALID');
+      }
       const returnOtherFees = Number((savedDoc as any).otherFees ?? input.otherFees ?? 0);
       const returnTotalAmount = Number((savedDoc as any).totalAmount ?? (savedDoc as any).finalTotal ?? input.total);
       const syncPayload = isReturn
@@ -1005,7 +1014,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
             subtotalAmount: returnSubtotalAmount,
             discountPercent: returnDiscountPercent,
             discountAmount: returnDiscountAmount,
-            taxRatePercent: Number((savedDoc as any).taxRatePercent ?? 0),
+            ...(returnTaxRatePercent !== undefined ? { taxRatePercent: returnTaxRatePercent } : {}),
             taxAmount: returnTaxAmount,
             otherFees: returnOtherFees,
             paymentStatus: input.isCash ? 'PAID' : 'UNPAID',

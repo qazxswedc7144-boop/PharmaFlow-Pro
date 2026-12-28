@@ -287,6 +287,83 @@ definePostgresHttpSuite(
       expect(await ctx.prisma.invoice.findFirst({ where: { id: exhaustedLayerReturnId, tenantId: ctx.tenantId } })).toBeNull();
     });
 
+    it("distributes a purchase return line discount across FIFO layers with exact rounding and preserves the schema tax-rate default", async () => {
+      const raw = getContext();
+      const ctx = testContext(raw);
+      const product = await createProduct(ctx, `purchase-discount-layers-${raw.suffix}`);
+      const receipt = await createPurchaseReceipt(ctx, product.id, 1, 4, 10);
+      const secondBatchNumber = `RET-DISCOUNT-LAYER-${raw.suffix}`;
+      const expiryDate = new Date("2099-12-31T00:00:00.000Z");
+
+      // A single source invoice line is deliberately represented by two immutable FIFO layers.
+      await ctx.prisma.$transaction((tx: any) => FifoService.addStock(
+        tx, product.id, secondBatchNumber, 2, 4, expiryDate,
+        receipt.invoiceId, "INVOICE", "Second FIFO layer for the same purchase source line",
+        ctx.tenantId, ctx.branchId, receipt.itemId
+      ));
+      await ctx.prisma.invoiceItem.update({
+        where: { id: receipt.itemId },
+        data: { qty: 3, total: 30 }
+      });
+      await ctx.prisma.invoice.update({
+        where: { id: receipt.invoiceId },
+        data: { subtotalAmount: 30, totalAmount: 30 }
+      });
+      await ctx.prisma.supplier.update({
+        where: { id: receipt.supplier.id },
+        data: { balance: { increment: 20 } }
+      });
+
+      const deviceId = await registerDevice(ctx, ctx.userId, ctx.branchId, `purchase-discount-layers-${raw.suffix}`);
+      const returnId = randomUUID();
+      const response = await pushReturn(ctx, {
+        token: ctx.token, branchId: ctx.branchId, deviceId, entity: "PURCHASE_RETURN",
+        returnId,
+        payload: {
+          returnId, originalPurchaseId: receipt.invoiceId, supplierId: receipt.supplier.id,
+          invoiceNumber: `RET-PUR-DISCOUNT-LAYERS-${raw.suffix}`,
+          subtotalAmount: 29, totalAmount: 29, paymentStatus: "UNPAID",
+          items: [{
+            productId: product.id, originalItemId: receipt.itemId,
+            qty: 3, unitPrice: 10, discount: 1
+          }]
+        }
+      });
+      expect(response.result?.status, `Unexpected purchase return rejection: ${JSON.stringify(response.result)}`).toBe("SUCCESS");
+
+      const [postedReturn, returnedItems, returnedItemTotal, sourceLayers, consumptions] = await Promise.all([
+        ctx.prisma.invoice.findFirst({ where: { id: returnId, tenantId: ctx.tenantId } }),
+        ctx.prisma.invoiceItem.findMany({
+          where: { invoiceId: returnId, tenantId: ctx.tenantId },
+          orderBy: [{ total: "asc" }, { id: "asc" }]
+        }),
+        ctx.prisma.invoiceItem.aggregate({
+          where: { invoiceId: returnId, tenantId: ctx.tenantId },
+          _sum: { total: true }
+        }),
+        ctx.prisma.inventoryLayer.findMany({
+          where: {
+            tenantId: ctx.tenantId, branchId: ctx.branchId,
+            sourceReferenceId: receipt.invoiceId, sourceLineId: receipt.itemId
+          }
+        }),
+        ctx.prisma.fifoConsumption.findMany({
+          where: { tenantId: ctx.tenantId, referenceId: returnId, referenceType: "RETURN_PURCHASE" }
+        })
+      ]);
+
+      expect(sourceLayers).toHaveLength(2);
+      expect(sourceLayers.every((layer: any) => layer.sourceLineId === receipt.itemId)).toBe(true);
+      expect(consumptions).toHaveLength(2);
+      expect(returnedItems).toHaveLength(2);
+      expect(Number(returnedItems[0].total)).toBeCloseTo(9.6667, 4);
+      expect(Number(returnedItems[1].total)).toBeCloseTo(19.3333, 4);
+      expect(Number(returnedItemTotal._sum.total)).toBeCloseTo(Number(postedReturn?.subtotalAmount), 4);
+      expect(Number(postedReturn?.subtotalAmount)).toBeCloseTo(29, 4);
+      // taxRatePercent was omitted from the mutation; PostgreSQL applies the schema's existing 0 default.
+      expect(Number(postedReturn?.taxRatePercent)).toBe(0);
+    });
+
     it("rejects ambiguous unlinked purchase batch layers and missing layer identifiers atomically", async () => {
       const raw = getContext();
       const ctx = testContext(raw);
