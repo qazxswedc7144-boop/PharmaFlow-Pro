@@ -120,7 +120,7 @@ const InvoiceItemRow = React.memo(({
 const PurchasesInvoice: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { addToast, refreshGlobal } = useUI();
   const can = useUiPermissionCheck();
-  const canCreatePurchase = useAuthStore((state) => state.hasPermission('purchases.invoice.create'));
+  const canCreatePurchase = useAuthStore((state) => state.isAuthenticated && state.permissionsLoaded && state.hasPermission('purchases.invoice.create'));
   const [isAddItemModalOpen, setIsAddItemModalOpen] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const attachmentInputRef = React.useRef<HTMLInputElement>(null);
