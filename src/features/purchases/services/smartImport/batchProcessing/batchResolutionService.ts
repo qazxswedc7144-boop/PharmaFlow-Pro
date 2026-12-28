@@ -13,8 +13,30 @@ import { BatchIdempotencyService } from './batchIdempotencyService';
 import { BatchSessionService } from './batchSessionService';
 import { InvoiceItem, Product, Supplier } from '@/types';
 import { normalizeToISODate } from '@/utils/expiryUtils';
-import { auditLogService } from '@/services/audit/auditLog';
 import { AliasLearningService, AliasLearningSummary } from '../aliasLearning';
+import { normalizeScopeId, resolveTrustedSessionScope } from '@/core/security/trustedScope';
+import { useAuthStore } from '@/store/authStore';
+
+function assertSmartImportPermission(permission: string): void {
+  const auth = useAuthStore.getState();
+  if (!auth.isAuthenticated || !auth.permissionsLoaded || !auth.hasPermission(permission)) {
+    throw new Error(`SMART_IMPORT_PERMISSION_DENIED: ${permission}`);
+  }
+}
+
+function assertTrustedBatchContext(session: BatchProcessingSession, context: BatchApplyContext) {
+  const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+  if (normalizeScopeId(session.tenantId) !== scope.tenantId || normalizeScopeId(context.tenantId) !== scope.tenantId) {
+    throw new Error('CROSS_TENANT_VIOLATION: Smart import batch tenant does not match the authenticated session.');
+  }
+  if (normalizeScopeId(session.branchId) !== scope.branchId || normalizeScopeId(context.branchId) !== scope.branchId) {
+    throw new Error('BRANCH_CONTEXT_MISMATCH: Smart import batch branch does not match the authenticated session.');
+  }
+  if (normalizeScopeId(session.userId) !== scope.userId || normalizeScopeId(context.userId) !== scope.userId) {
+    throw new Error('FAIL_CLOSED: TRUSTED_USER_CONTEXT_REQUIRED: Smart import batch owner does not match the authenticated user.');
+  }
+  return { tenantId: scope.tenantId, branchId: scope.branchId, userId: scope.userId };
+}
 
 export class BatchResolutionService {
   /**
@@ -25,7 +47,13 @@ export class BatchResolutionService {
     context: BatchApplyContext
   ): Promise<CanonicalResolutionResult> {
     const startTime = Date.now();
-    const { tenantId, branchId, userId, idempotencyKey } = context;
+    const { tenantId, branchId, userId } = assertTrustedBatchContext(session, context);
+    assertSmartImportPermission('purchases.invoice.create');
+    if (session.supplierDecision?.action === SupplierResolutionAction.CREATE_NEW) assertSmartImportPermission('partners.supplier.create');
+    if (session.productDecisions.some(product => !product.isSkipped && product.action === ProductResolutionAction.CREATE_NEW)) {
+      assertSmartImportPermission('inventory.product.create');
+    }
+    const idempotencyKey = context.idempotencyKey;
 
     // 1. Check Idempotency Cache
     const payloadHash = BatchIdempotencyService.hashPayload(session);
@@ -48,11 +76,7 @@ export class BatchResolutionService {
       try {
         if (db.suppliers && typeof db.suppliers.toArray === 'function') {
           const allSuppliers = await db.suppliers.toArray();
-          existingSuppliers = allSuppliers.filter(s => {
-            if (s.Is_Active === false) return false;
-            if (tenantId && (s as any).tenantId && (s as any).tenantId !== tenantId) return false;
-            return true;
-          });
+          existingSuppliers = allSuppliers.filter(s => s.Is_Active !== false && (s as any).tenantId === tenantId);
         }
       } catch {
         existingSuppliers = [];
@@ -63,11 +87,7 @@ export class BatchResolutionService {
       try {
         if (db.products && typeof db.products.toArray === 'function') {
           const allProducts = await db.products.toArray();
-          existingProducts = allProducts.filter(p => {
-            if (p.Is_Active === false) return false;
-            if (tenantId && (p as any).tenantId && (p as any).tenantId !== tenantId) return false;
-            return true;
-          });
+          existingProducts = allProducts.filter(p => p.Is_Active !== false && (p as any).tenantId === tenantId);
         }
       } catch {
         existingProducts = [];
@@ -96,7 +116,14 @@ export class BatchResolutionService {
     let appliedSupplierId = '';
     let appliedSupplierName = '';
 
-    const executeUnit = async () => {
+    const executeUnit = async (tx: any) => {
+      if (!tx || typeof tx.table !== 'function') throw new Error('SMART_IMPORT_TRANSACTION_REQUIRED: a scoped Dexie transaction is required.');
+      const supplierTable = tx.table('suppliers');
+      const productTable = tx.table('products');
+      const auditTable = tx.table('auditLogs');
+      const writeAudit = async (action: string, target_type: string, target_id: string, details: string) => {
+        await auditTable.add({ id: db.generateId('LOG'), timestamp: new Date().toISOString(), user_id: userId, action, target_type, target_id, details });
+      };
       // Step A: Supplier Resolution
       const supDecision = session.supplierDecision;
       if (supDecision.action === SupplierResolutionAction.CREATE_NEW) {
@@ -116,22 +143,13 @@ export class BatchResolutionService {
           Created_At: new Date().toISOString()
         };
         (createdSupplier as any).tenantId = tenantId;
-        (createdSupplier as any).branchId = branchId;
 
-        if (db.suppliers && typeof db.suppliers.put === 'function') {
-          await db.suppliers.put(createdSupplier);
-        }
+        await supplierTable.put(createdSupplier);
 
         appliedSupplierId = newSupId;
         appliedSupplierName = newSupName;
 
-        await auditLogService.log({
-          user_id: userId,
-          action: 'SMART_IMPORT_SUPPLIER_CREATED',
-          target_type: 'SUPPLIER',
-          target_id: newSupId,
-          details: `تم إنشاء مورد جديد من الاستيراد الذكي: ${newSupName}`
-        });
+        await writeAudit('SMART_IMPORT_SUPPLIER_CREATED', 'SUPPLIER', newSupId, `تم إنشاء مورد جديد من الاستيراد الذكي: ${newSupName}`);
       } else if (supDecision.action === SupplierResolutionAction.AUTO_MATCH || supDecision.action === SupplierResolutionAction.LINK_EXISTING) {
         appliedSupplierId = supDecision.matchedSupplierId || '';
         appliedSupplierName = supDecision.matchedSupplierName || supDecision.importedSupplierName;
@@ -141,13 +159,7 @@ export class BatchResolutionService {
       let itemIdx = 0;
       for (const prod of session.productDecisions) {
         if (prod.isSkipped || prod.action === ProductResolutionAction.SKIP) {
-          await auditLogService.log({
-            user_id: userId,
-            action: 'SMART_IMPORT_PRODUCT_SKIPPED',
-            target_type: 'PRODUCT',
-            target_id: prod.importedProductName,
-            details: `تم تخطي الصنف في الاستيراد الذكي: ${prod.importedProductName}`
-          });
+          await writeAudit('SMART_IMPORT_PRODUCT_SKIPPED', 'PRODUCT', prod.importedProductName, `تم تخطي الصنف في الاستيراد الذكي: ${prod.importedProductName}`);
           continue;
         }
 
@@ -181,23 +193,14 @@ export class BatchResolutionService {
             updated_at: new Date().toISOString()
           };
           (newProduct as any).tenantId = tenantId;
-          (newProduct as any).branchId = branchId;
 
-          if (db.products && typeof db.products.put === 'function') {
-            await db.products.put(newProduct);
-          }
+          await productTable.put(newProduct);
 
           createdProducts.push(newProduct);
           targetProdId = newId;
           targetProdName = newName;
 
-          await auditLogService.log({
-            user_id: userId,
-            action: 'SMART_IMPORT_PRODUCT_CREATED',
-            target_type: 'PRODUCT',
-            target_id: newId,
-            details: `تم إنشاء صنف جديد عبر الاستيراد الذكي: ${newName}`
-          });
+          await writeAudit('SMART_IMPORT_PRODUCT_CREATED', 'PRODUCT', newId, `تم إنشاء صنف جديد عبر الاستيراد الذكي: ${newName}`);
         } else {
           // AUTO_MATCH or LINK_EXISTING
           targetProdId = prod.matchedProductId || '';
@@ -211,13 +214,11 @@ export class BatchResolutionService {
             });
           }
 
-          await auditLogService.log({
-            user_id: userId,
-            action: prod.action === ProductResolutionAction.AUTO_MATCH ? 'SMART_IMPORT_PRODUCT_AUTO_MATCHED' : 'SMART_IMPORT_PRODUCT_LINKED',
-            target_type: 'PRODUCT',
-            target_id: targetProdId,
-            details: `تم ربط الصنف المستورد (${prod.importedProductName}) بالصنف المسجل (${targetProdName})`
-          });
+          await writeAudit(
+            prod.action === ProductResolutionAction.AUTO_MATCH ? 'SMART_IMPORT_PRODUCT_AUTO_MATCHED' : 'SMART_IMPORT_PRODUCT_LINKED',
+            'PRODUCT', targetProdId,
+            `تم ربط الصنف المستورد (${prod.importedProductName}) بالصنف المسجل (${targetProdName})`
+          );
         }
 
         const normExp = normalizeToISODate(prod.expiryDate || '');
@@ -262,47 +263,25 @@ export class BatchResolutionService {
         itemIdx++;
       }
 
-      // Step C: Persist Learned Aliases
-      if (createdAliases.length > 0) {
-        try {
-          const currentAliases = (await db.getSetting?.('smart_import_aliases', {})) || {};
-          const updatedAliases = { ...currentAliases };
-          createdAliases.forEach(a => {
-            updatedAliases[a.sourceName] = a.targetName;
-          });
-          if (typeof db.saveSetting === 'function') {
-            await db.saveSetting('smart_import_aliases', updatedAliases);
-          } else if (typeof (db as any).setSetting === 'function') {
-            await (db as any).setSetting('smart_import_aliases', updatedAliases);
-          }
-        } catch (err) {
-          console.warn('[BatchResolutionService] Could not save smart_import_aliases setting:', err);
-        }
-      }
     };
 
-    // Execute within Dexie transaction if available in browser, otherwise execute sequentially with resilience
-    if (typeof indexedDB !== 'undefined' && db.transaction && typeof db.transaction === 'function') {
+    // Master-data creation and audit records are one fail-closed atomic unit.
+    // No sequential or in-memory fallback is permitted when persistent storage is unavailable.
+    await db.safeTransaction('rw', ['suppliers', 'products', 'auditLogs'], async (tx) => {
+      await executeUnit(tx);
+    });
+
+    // Alias learning is auxiliary and occurs only after the master-data transaction commits.
+    if (createdAliases.length > 0) {
       try {
-        const tables = [db.suppliers, db.products, db.settings, db.auditLogs].filter(Boolean);
-        if (tables.length > 0) {
-          await db.transaction('rw', tables, async () => {
-            await executeUnit();
-          });
-        } else {
-          await executeUnit();
-        }
-      } catch (txErr: any) {
-        if (txErr?.name === 'MissingAPIError' || txErr?.message?.includes('IndexedDB')) {
-          console.warn('[BatchResolutionService] IndexedDB unavailable, executing in-memory unit fallback:', txErr);
-          await executeUnit();
-        } else {
-          console.error('[BatchResolutionService] Transaction error:', txErr);
-          throw txErr;
-        }
+        const currentAliases = (await db.getSetting?.('smart_import_aliases', {})) || {};
+        const updatedAliases = { ...currentAliases };
+        createdAliases.forEach(alias => { updatedAliases[alias.sourceName] = alias.targetName; });
+        if (typeof db.saveSetting === 'function') await db.saveSetting('smart_import_aliases', updatedAliases);
+        else if (typeof (db as any).setSetting === 'function') await (db as any).setSetting('smart_import_aliases', updatedAliases);
+      } catch (error) {
+        console.warn('[BatchResolutionService] Could not save smart_import_aliases setting:', error);
       }
-    } else {
-      await executeUnit();
     }
 
     // Step D: Structured Multi-Tenant Alias & Catalog Learning Engine (Phase 2.3)
