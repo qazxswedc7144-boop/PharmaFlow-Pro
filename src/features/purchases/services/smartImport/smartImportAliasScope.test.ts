@@ -94,4 +94,14 @@ describe('Smart import alias tenant scope', () => {
       {}
     )).toThrow('SMART_IMPORT_TENANT_SCOPE_REQUIRED');
   });
+
+  it('rejects an explicitly empty tenant in alias matching context', () => {
+    expect(() => BatchSessionService.resolveProductsInitial(
+      [{ productName: 'Example Product' } as any],
+      [],
+      {},
+      undefined,
+      { tenantId: '' }
+    )).toThrow('SMART_IMPORT_TENANT_SCOPE_REQUIRED');
+  });
 });
