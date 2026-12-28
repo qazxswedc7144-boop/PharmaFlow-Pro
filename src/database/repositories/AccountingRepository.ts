@@ -12,6 +12,15 @@ const sameTrustedScope = (left: TrustedSessionScope, right: TrustedSessionScope)
   left.branchId === right.branchId &&
   left.userId === right.userId;
 
+const sameTrustedTenantUserScope = (left: TrustedSessionScope, right: TrustedSessionScope): boolean =>
+  left.tenantId === right.tenantId && left.userId === right.userId;
+
+function assertTrustedScopeUnchanged(initial: TrustedSessionScope, requireBranch: boolean): void {
+  const current = resolveTrustedSessionScope({ requireAuth: true, requireBranch });
+  const unchanged = requireBranch ? sameTrustedScope(initial, current) : sameTrustedTenantUserScope(initial, current);
+  if (!unchanged) throw new Error('ACCOUNTING_SCOPE_CHANGED: Trusted tenant, branch, or user changed during the operation.');
+}
+
 /**
  * Reads journal entries only for the authenticated tenant and active branch.
  * Scope-resolution failures are expected during bootstrap/logout and fail closed;
@@ -325,200 +334,112 @@ export const AccountingRepository = {
 
   deleteEntry: async (entryId: string, tx?: any) => {
     const performDelete = async (t: any) => {
-      if (!t || typeof t.table !== 'function') {
-        throw new Error(
-          'ACCOUNTING_WRITE_REJECTED: ACTIVE_TRANSACTION_REQUIRED'
-        );
+      if (!t || typeof t.table !== 'function') throw new Error('ACCOUNTING_WRITE_REJECTED: ACTIVE_TRANSACTION_REQUIRED');
+      const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+      const je = t.table('journalEntries'), accounts = t.table('accounts'), lines = t.table('journalLines');
+      const entry = await je.get(entryId);
+      if (!entry) throw new Error(`JOURNAL_ENTRY_NOT_FOUND: Entry ${entryId} does not exist or was already deleted.`);
+      if (entry.tenantId !== scope.tenantId || entry.branchId !== scope.branchId) {
+        throw new Error('CROSS_SCOPE_JOURNAL_ENTRY_FORBIDDEN: Journal entry does not belong to the authenticated tenant and active branch.');
       }
-
-      const jeTbl = t.table('journalEntries');
-      const accTbl = t.table('accounts');
-      const jlTbl = t.table('journalLines');
-
-      const entry = await jeTbl.get(entryId);
-      if (!entry) {
-        throw new Error(`JOURNAL_ENTRY_NOT_FOUND: Entry ${entryId} does not exist or was already deleted.`);
+      const saved = await lines.where('entryId').equals(entryId).toArray();
+      const inline = Array.isArray(entry.lines) ? entry.lines : [];
+      if (!saved.length && !inline.length) throw new Error(`JOURNAL_LINES_MISSING: Entry ${entryId} has no journal lines.`);
+      if (!saved.length) throw new Error(`PERSISTED_JOURNAL_LINES_MISSING: Entry ${entryId} has no persisted journal lines.`);
+      if (!inline.length) throw new Error(`INLINE_JOURNAL_LINES_MISSING: Entry ${entryId} has no inline journal lines.`);
+      if (saved.length !== inline.length) throw new Error(`JOURNAL_LINE_COUNT_MISMATCH: Saved and inline line counts differ for ${entryId}.`);
+      if (saved.length < 2) throw new Error(`INVALID_JOURNAL_LINE_COUNT: Entry ${entryId} must contain at least 2 lines.`);
+      if (saved.some((line: any) => line.tenantId !== scope.tenantId || line.branchId !== scope.branchId)) {
+        throw new Error('CROSS_SCOPE_JOURNAL_LINE_FORBIDDEN: Persisted journal lines must belong to the authenticated tenant and branch.');
       }
-
-      const savedLines = await jlTbl.where('entryId').equals(entryId).toArray();
-      const inlineLines = Array.isArray(entry.lines) ? entry.lines : [];
-
-      if (savedLines.length === 0 && inlineLines.length === 0) {
-        throw new Error(`JOURNAL_LINES_MISSING: Entry ${entryId} has no journal lines in journalLines table or entry.lines.`);
-      }
-      if (savedLines.length === 0) {
-        throw new Error(`PERSISTED_JOURNAL_LINES_MISSING: Entry ${entryId} has inline entry.lines but no persisted rows in journalLines table.`);
-      }
-      if (inlineLines.length === 0) {
-        throw new Error(`INLINE_JOURNAL_LINES_MISSING: Entry ${entryId} has persisted journalLines rows but is missing inline entry.lines.`);
-      }
-      if (savedLines.length !== inlineLines.length) {
-        throw new Error(`JOURNAL_LINE_COUNT_MISMATCH: Saved lines count (${savedLines.length}) does not match entry.lines count (${inlineLines.length}).`);
-      }
-      if (savedLines.length < 2) {
-        throw new Error(`INVALID_JOURNAL_LINE_COUNT: Entry ${entryId} must contain at least 2 journal lines.`);
-      }
-
-      const parseLineAmount = (raw: unknown, fieldName: string): Decimal => {
-        if (raw === undefined || raw === null) {
-          return new Decimal(0);
-        }
-        if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
-          throw new Error(`INVALID_JOURNAL_AMOUNTS: ${fieldName} (${String(raw)}) in entry ${entryId} contains an invalid numeric value.`);
-        }
+      const parse = (raw: unknown, field: string): Decimal => {
+        if (raw == null) return new Decimal(0);
+        if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) throw new Error(`INVALID_JOURNAL_AMOUNTS: ${field} in entry ${entryId} is invalid.`);
         return new Decimal(raw);
       };
-
-      const normalizeLine = (line: any) => {
-        const rawAccId = line?.accountId ?? line?.account_id;
-        const accountId = typeof rawAccId === 'string' ? rawAccId.trim() : '';
-        if (!accountId || accountId === 'ACC-GENERIC') {
-          throw new Error(`INVALID_ACCOUNT_ID: Journal line for entry ${entryId} has missing or generic account ID.`);
-        }
-
-        const debit = parseLineAmount(line?.debit, 'Debit');
-        const credit = parseLineAmount(line?.credit, 'Credit');
-
-        if ((debit.greaterThan(0) && credit.greaterThan(0)) || (debit.equals(0) && credit.equals(0))) {
-          throw new Error(`INVALID_JOURNAL_AMOUNTS: Journal line for entry ${entryId} must have either positive debit or positive credit.`);
-        }
-
-        return {
-          accountId,
-          debit,
-          credit,
-          signature: `${accountId}|${debit.toFixed(4)}|${credit.toFixed(4)}`
-        };
+      const normalize = (line: any) => {
+        const rawId = line?.accountId ?? line?.account_id;
+        const accountId = typeof rawId === 'string' ? rawId.trim() : '';
+        if (!accountId || accountId === 'ACC-GENERIC') throw new Error(`INVALID_ACCOUNT_ID: Entry ${entryId} has a missing or generic account ID.`);
+        const debit = parse(line?.debit, 'Debit'), credit = parse(line?.credit, 'Credit');
+        if ((debit.greaterThan(0) && credit.greaterThan(0)) || (debit.equals(0) && credit.equals(0))) throw new Error(`INVALID_JOURNAL_AMOUNTS: Entry ${entryId} has an invalid debit/credit line.`);
+        return { accountId, debit, credit, signature: `${accountId}|${debit.toFixed(4)}|${credit.toFixed(4)}` };
       };
-
-      const normalizedSaved = savedLines.map(normalizeLine);
-      const normalizedInline = inlineLines.map(normalizeLine);
-
-      // Order-independent comparison of persisted journalLines against inline entry.lines
-      const savedSignatures = normalizedSaved.map((l) => l.signature).sort();
-      const inlineSignatures = normalizedInline.map((l) => l.signature).sort();
-
-      for (let i = 0; i < savedSignatures.length; i++) {
-        if (savedSignatures[i] !== inlineSignatures[i]) {
-          throw new Error(`JOURNAL_LINE_DATA_MISMATCH: Persisted journalLines do not match inline entry.lines for entry ${entryId}.`);
-        }
+      const savedN = saved.map(normalize), inlineN = inline.map(normalize);
+      const savedS = savedN.map((x: any) => x.signature).sort(), inlineS = inlineN.map((x: any) => x.signature).sort();
+      if (savedS.some((signature: string, i: number) => signature !== inlineS[i])) throw new Error(`JOURNAL_LINE_DATA_MISMATCH: Persisted lines differ from inline lines for ${entryId}.`);
+      let debitTotal = new Decimal(0), creditTotal = new Decimal(0);
+      const deltas = new Map<string, Decimal>();
+      for (const line of savedN) {
+        debitTotal = debitTotal.plus(line.debit); creditTotal = creditTotal.plus(line.credit);
+        deltas.set(line.accountId, (deltas.get(line.accountId) ?? new Decimal(0)).plus(line.credit.minus(line.debit)));
       }
-
-      // Verify journal entry balance before mutating any account
-      let totalDebit = new Decimal(0);
-      let totalCredit = new Decimal(0);
-      const accountDeltas = new Map<string, Decimal>();
-
-      for (const line of normalizedSaved) {
-        totalDebit = totalDebit.plus(line.debit);
-        totalCredit = totalCredit.plus(line.credit);
-
-        const reversalDelta = line.credit.minus(line.debit);
-        const existingDelta = accountDeltas.get(line.accountId) ?? new Decimal(0);
-        accountDeltas.set(line.accountId, existingDelta.plus(reversalDelta));
+      if (debitTotal.lessThanOrEqualTo(0) || debitTotal.minus(creditTotal).abs().greaterThan('0.01')) throw new Error(`UNBALANCED_JOURNAL_ENTRY: Entry ${entryId} is unbalanced.`);
+      const updates: Array<{ id: string; balance: number }> = [];
+      for (const [id, delta] of deltas) {
+        const account = await accounts.get(id);
+        if (!account) throw new Error(`ACCOUNT_NOT_FOUND: Account ${id} does not exist.`);
+        if (account.tenantId !== scope.tenantId) throw new Error(`CROSS_TENANT_ACCOUNT_FORBIDDEN: Account ${id} must belong to tenant ${scope.tenantId}.`);
+        if (account.branchId != null && account.branchId !== scope.branchId) throw new Error(`CROSS_BRANCH_ACCOUNT_FORBIDDEN: Account ${id} belongs to another branch.`);
+        const balance = account.balance ?? 0;
+        if (typeof balance !== 'number' || !Number.isFinite(balance)) throw new Error(`INVALID_ACCOUNT_BALANCE: Account ${id} has an invalid balance.`);
+        const next = new Decimal(balance).plus(delta).toNumber();
+        if (!Number.isFinite(next)) throw new Error(`INVALID_REVERSAL_AMOUNT: Account ${id} reversal is not finite.`);
+        updates.push({ id, balance: next });
       }
-
-      if (totalDebit.lessThanOrEqualTo(0) || totalDebit.minus(totalCredit).abs().greaterThan('0.01')) {
-        throw new Error(
-          `UNBALANCED_JOURNAL_ENTRY: Entry ${entryId} is unbalanced (debit=${totalDebit.toFixed(2)}, credit=${totalCredit.toFixed(2)}).`
-        );
-      }
-
-      // Validate all referenced accounts before mutating any balance
-      const accountsToUpdate: Array<{ accountId: string; nextBalance: number }> = [];
-      for (const [accountId, delta] of accountDeltas.entries()) {
-        const account = await accTbl.get(accountId);
-        if (!account) {
-          throw new Error(`ACCOUNT_NOT_FOUND: Account ${accountId} referenced in journal entry ${entryId} does not exist.`);
-        }
-        if (account.tenantId && entry.tenantId && account.tenantId !== entry.tenantId) {
-          throw new Error(`CROSS_TENANT_ACCOUNT_FORBIDDEN: Account ${accountId} does not belong to entry tenant ${entry.tenantId}.`);
-        }
-        const currentBalance = account.balance ?? 0;
-        if (typeof currentBalance !== 'number' || !Number.isFinite(currentBalance)) {
-          throw new Error(`INVALID_ACCOUNT_BALANCE: Account ${accountId} has a non-finite balance.`);
-        }
-        const nextBalance = new Decimal(currentBalance).plus(delta).toNumber();
-        if (!Number.isFinite(nextBalance)) {
-          throw new Error(`INVALID_REVERSAL_AMOUNT: Computed reversal balance for account ${accountId} is not finite.`);
-        }
-        accountsToUpdate.push({ accountId, nextBalance });
-      }
-
+      assertTrustedScopeUnchanged(scope, true);
       const now = new Date().toISOString();
-      for (const { accountId, nextBalance } of accountsToUpdate) {
-        await accTbl.update(accountId, {
-          balance: nextBalance,
-          updatedAt: now
-        });
+      for (const item of updates) {
+        assertTrustedScopeUnchanged(scope, true);
+        const changed = await accounts.update(item.id, { balance: item.balance, updatedAt: now });
+        if (changed !== 1) throw new Error(`ACCOUNT_BALANCE_UPDATE_FAILED: Account ${item.id} was not updated.`);
+        assertTrustedScopeUnchanged(scope, true);
       }
-
-      await jeTbl.delete(entryId);
-      await jlTbl.where('entryId').equals(entryId).delete();
+      assertTrustedScopeUnchanged(scope, true);
+      await je.delete(entryId);
+      assertTrustedScopeUnchanged(scope, true);
+      await lines.where('entryId').equals(entryId).delete();
+      assertTrustedScopeUnchanged(scope, true);
     };
-
-    if (tx !== undefined) {
-      await performDelete(tx);
-    } else {
-      await db.safeTransaction(
-        'rw',
-        [
-          'journalEntries',
-          'accounts',
-          'journalLines'
-        ],
-        performDelete
-      );
-    }
+    if (tx !== undefined) await performDelete(tx);
+    else await db.safeTransaction('rw', ['journalEntries', 'accounts', 'journalLines'], performDelete);
   },
 
-  deleteEntriesBySource: async (
-    sourceId: string
-  ) => {
-    const entries =
-      await db.journalEntries
-        .where('sourceId')
-        .equals(sourceId)
-        .toArray();
-
-    if (entries) {
-      for (const entry of entries) {
-        await AccountingRepository.deleteEntry(
-          entry.id
-        );
+  deleteEntriesBySource: async (sourceId: string, tx?: any) => {
+    const performDelete = async (t: any) => {
+      if (!t || typeof t.table !== 'function') throw new Error('ACCOUNTING_WRITE_REJECTED: ACTIVE_TRANSACTION_REQUIRED');
+      const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+      const entries = await t.table('journalEntries').where('[tenantId+branchId]').equals([scope.tenantId, scope.branchId]).toArray();
+      assertTrustedScopeUnchanged(scope, true);
+      const matches = entries.filter((entry: any) => entry.tenantId === scope.tenantId && entry.branchId === scope.branchId && entry.sourceId === sourceId);
+      for (const entry of matches) {
+        assertTrustedScopeUnchanged(scope, true);
+        await AccountingRepository.deleteEntry(entry.id, t);
+        assertTrustedScopeUnchanged(scope, true);
       }
-    }
+    };
+    if (tx !== undefined) await performDelete(tx);
+    else await db.safeTransaction('rw', ['journalEntries', 'accounts', 'journalLines'], performDelete);
   },
 
-  getAccountBalance: async (
-    accountName: string
-  ): Promise<number> => {
-    const account =
-      await db.accounts
-        .where('name')
-        .equals(accountName)
-        .first();
-
-    return account
-      ? account.balance || 0
-      : 0;
+  getAccountBalance: async (accountId: string): Promise<number> => {
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: false });
+    if (typeof accountId !== 'string' || !accountId.trim()) throw new Error('ACCOUNT_LOOKUP_REJECTED: ACCOUNT_ID_REQUIRED');
+    const account = await db.accounts.get(accountId);
+    assertTrustedScopeUnchanged(scope, false);
+    if (!account) return 0;
+    if (account.tenantId !== scope.tenantId) throw new Error('CROSS_TENANT_ACCOUNT_FORBIDDEN: Account balance is outside the authenticated tenant.');
+    if (typeof account.balance !== 'number' || !Number.isFinite(account.balance)) throw new Error('INVALID_ACCOUNT_BALANCE: Account balance is not finite.');
+    return account.balance;
   },
 
-  isDateLocked: async (
-    date: string
-  ): Promise<boolean> => {
-    const period =
-      await db.accountingPeriods
-        .where('Start_Date')
-        .belowOrEqual(date)
-        .and(
-          p =>
-            p.End_Date >= date &&
-            p.Is_Locked
-        )
-        .first();
-
-    return !!period;
+  isDateLocked: async (date: string): Promise<boolean> => {
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: false });
+    const period = await db.accountingPeriods.where('tenantId').equals(scope.tenantId)
+      .and((candidate: any) => candidate.Start_Date <= date && candidate.End_Date >= date && candidate.Is_Locked === true)
+      .first();
+    assertTrustedScopeUnchanged(scope, false);
+    return Boolean(period);
   },
 
   getTransactions: async (): Promise<Transaction[]> => {
