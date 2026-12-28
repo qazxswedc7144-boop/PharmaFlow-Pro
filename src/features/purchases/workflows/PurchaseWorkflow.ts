@@ -985,6 +985,13 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
       }
 
       const syncEntityType = isReturn ? 'PURCHASE_RETURN' : this.syncContract.entityType;
+      const returnSubtotalAmount = Number((savedDoc as any).subtotal ?? (savedDoc as any).subTotal ??
+        purchaseItems.reduce((sum: number, item: any) => sum + Number(item.quantity ?? item.qty ?? 0) * Number(item.unitPrice ?? item.price ?? 0), 0));
+      const returnDiscountPercent = Number((savedDoc as any).discountPercent ?? input.discountPercent ?? 0);
+      const returnDiscountAmount = Number((savedDoc as any).discountAmount ?? (savedDoc as any).discount ?? (savedDoc as any).discountTotal ??
+        (returnSubtotalAmount * returnDiscountPercent / 100));
+      const returnTaxAmount = Number((savedDoc as any).taxAmount ?? (savedDoc as any).tax ?? (savedDoc as any).taxTotal ?? input.tax ?? 0);
+      const returnOtherFees = Number((savedDoc as any).otherFees ?? input.otherFees ?? 0);
       const syncPayload = isReturn
         ? {
             id: refId,
@@ -993,14 +1000,12 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
             ...(input.originalPurchaseId ? { originalPurchaseId: input.originalPurchaseId } : {}),
             supplierId: input.supplierId || (savedDoc as any).partnerId || (savedDoc as any).partner_id,
             totalAmount: verifiedTotal,
-            subtotalAmount: Number((savedDoc as any).subtotal ?? (savedDoc as any).subTotal ??
-              purchaseItems.reduce((sum: number, item: any) => sum + Number(item.quantity ?? item.qty ?? 0) * Number(item.unitPrice ?? item.price ?? 0), 0)),
-            discountPercent: Number((savedDoc as any).discountPercent ?? input.discountPercent ?? 0),
-            discountAmount: Number((savedDoc as any).discountAmount ?? (savedDoc as any).discount ?? (savedDoc as any).discountTotal ??
-              (Number((savedDoc as any).subtotal ?? (savedDoc as any).subTotal ?? 0) * Number((savedDoc as any).discountPercent ?? input.discountPercent ?? 0) / 100)),
+            subtotalAmount: returnSubtotalAmount,
+            discountPercent: returnDiscountPercent,
+            discountAmount: returnDiscountAmount,
             taxRatePercent: Number((savedDoc as any).taxRatePercent ?? 0),
-            taxAmount: Number((savedDoc as any).taxAmount ?? (savedDoc as any).tax ?? (savedDoc as any).taxTotal ?? input.tax ?? 0),
-            otherFees: Number((savedDoc as any).otherFees ?? input.otherFees ?? 0),
+            taxAmount: returnTaxAmount,
+            otherFees: returnOtherFees,
             paymentStatus: input.isCash ? 'PAID' : 'UNPAID',
             date: effectiveDate,
             tenantId: ctx.tenantId,
