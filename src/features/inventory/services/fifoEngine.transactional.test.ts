@@ -70,7 +70,7 @@ describe('FIFOEngine caller transaction support', () => {
 
   it('reverses and removes FIFO records only through the supplied transaction', async () => {
     const layers = makeTable([
-      { id: 'L1', reference_id: 'PUR-TX', purchase_id: 'PUR-TX', quantity_initial: 5, quantity_remaining: 1 },
+      { id: 'L1', reference_id: 'PUR-TX', purchase_id: 'PUR-TX', quantity_initial: 5, quantity_remaining: 3 },
       { id: 'L2', reference_id: 'OTHER', purchase_id: 'OTHER', quantity_initial: 5, quantity_remaining: 5 }
     ]);
     const logs = makeTable([
@@ -82,7 +82,7 @@ describe('FIFOEngine caller transaction support', () => {
     const dbLogDelete = vi.spyOn(db.fifo_consumption_log, 'bulkDelete');
 
     await FIFOEngine.reverseFIFO('SALE-TX', tx);
-    expect(layers.rows.find(row => row.id === 'L1')?.quantity_remaining).toBe(3);
+    expect(layers.rows.find(row => row.id === 'L1')?.quantity_remaining).toBe(5);
     expect(logs.rows).toHaveLength(0);
 
     await FIFOEngine.removePurchaseLayer('PUR-TX', tx);

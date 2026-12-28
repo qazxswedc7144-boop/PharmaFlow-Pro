@@ -132,6 +132,8 @@ jobs:
           src/services/transactions/PeriodLockEngine.test.ts
           src/features/catalog/workflows/ProductApplicationWorkflow.test.ts
           src/features/purchases/workflows/PurchaseWorkflow.sync.test.ts
+          src/features/purchases/workflows/PurchaseWorkflow.update.test.ts
+          server/tests/purchase-update.unit.test.ts
           src/features/purchases/workflows/PurchaseWorkflow.numbering.test.ts
           src/core/workflow/syncContract.test.ts
           src/core/workflow/workflowContext.test.ts

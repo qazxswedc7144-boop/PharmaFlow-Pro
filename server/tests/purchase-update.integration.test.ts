@@ -304,4 +304,4 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — PURCHASE:UPDATE sync contract 
     const prodAfter = await prisma.product.findUnique({ where: { id: product.id } });
     expect(prodAfter?.stockQuantity).toBe(8);
   });
-});
+}, { includeSyncRoutes: true });
