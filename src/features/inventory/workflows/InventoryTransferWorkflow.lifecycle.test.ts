@@ -10,6 +10,10 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('@/core/db', () => ({
+  isTransferMultiBranchAdminRole: vi.fn((value: unknown) =>
+    typeof value === 'string' && ['admin', 'owner', 'super_admin', 'platform_owner']
+      .includes(value.trim().toLowerCase().replace(/[\\s-]+/g, '_'))
+  ),
   bindTransferLedgerCapability: vi.fn(async () => undefined),
   db: {
     branches: {
