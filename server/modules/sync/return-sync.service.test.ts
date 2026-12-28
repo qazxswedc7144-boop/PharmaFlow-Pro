@@ -36,29 +36,30 @@ describe("ReturnSyncService contract normalization", () => {
       unitPrice: 9
     });
     expect(result.items[0].unitCost).toBeUndefined();
+    expect(result.items[0].discount).toBe(2);
   });
 
   it("preserves the purchase return financial breakdown for server total validation", () => {
     const result = ReturnSyncService.normalizePurchaseReturn({
       returnId: "return-purchase-adjusted",
       supplierId: "supplier-1",
-      subtotalAmount: 100,
+      subtotalAmount: 98,
       discountPercent: 10,
-      discountAmount: 10,
+      discountAmount: 9.8,
       taxRatePercent: 5,
       taxAmount: 5,
       otherFees: 2,
-      totalAmount: 97,
-      items: [{ productId: "product-1", qty: 2, unitPrice: 50 }]
+      totalAmount: 95.2,
+      items: [{ productId: "product-1", qty: 2, unitPrice: 50, discount: 2 }]
     });
     expect(result).toMatchObject({
-      subtotalAmount: 100,
+      subtotalAmount: 98,
       discountPercent: 10,
-      discountAmount: 10,
+      discountAmount: 9.8,
       taxRatePercent: 5,
       taxAmount: 5,
       otherFees: 2,
-      totalAmount: 97
+      totalAmount: 95.2
     });
   });
 
