@@ -472,6 +472,12 @@ function isAuthorizedTransferLedgerEntry(
     item?.source_doc_type
   ].filter((value) => value !== undefined && value !== null && String(value).trim())
     .map((value) => String(value).trim().toUpperCase());
+  const movementTypes = [
+    item?.TransactionType,
+    item?.transactionType,
+    item?.transaction_type
+  ].filter((value) => value !== undefined && value !== null && String(value).trim())
+    .map((value) => String(value).trim().toUpperCase());
 
   return (
     tenantId === capability.tenantId &&
@@ -482,6 +488,8 @@ function isAuthorizedTransferLedgerEntry(
     documentIds.every((value) => value === capability.transferId) &&
     documentTypes.length > 0 &&
     documentTypes.every((value) => value === 'TRANSFER') &&
+    movementTypes.length > 0 &&
+    movementTypes.every((value) => value === 'TRANSFER_IN' || value === 'TRANSFER_OUT') &&
     transaction.storeNames.includes('inventoryTransactions')
   );
 }
