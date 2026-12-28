@@ -66,8 +66,10 @@ export async function resolveUnlinkedPurchaseReturnLayer(
 
   const qualified: any[] = [];
   for (const layer of candidates) {
+    if (Number(layer.quantityRemaining) <= 0) {
+      fail("PURCHASE_RETURN_FIFO_LAYER_NOT_FOUND");
+    }
     if (
-      Number(layer.quantityRemaining) <= 0 ||
       layer.sourceReferenceType !== "INVOICE" ||
       !String(layer.sourceReferenceId || "").trim() ||
       !String(layer.sourceLineId || "").trim()
