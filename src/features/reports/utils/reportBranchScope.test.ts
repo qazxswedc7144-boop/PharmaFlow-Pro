@@ -96,6 +96,35 @@ describe('report branch scope', () => {
     }
   );
 
+  it('allows all-branch matching only for valid branches in the loaded active branch list', () => {
+    configureAuth({
+      role: 'OWNER',
+      permissionsLoaded: true,
+      permissions: ['reports.cross_branch.view'],
+      activeBranchIds: ['branch-A', 'branch-B'],
+      branchContextLoaded: true
+    });
+    const scope = getReportBranchScope();
+    expect(scope).toMatchObject({ branchId: null, canViewCrossBranch: true });
+    expect(matchesReportBranch('branch-A', scope)).toBe(true);
+    expect(matchesReportBranch('branch-B', scope)).toBe(true);
+    expect(matchesReportBranch('branch-C', scope)).toBe(false);
+    expect(matchesReportBranch('main', scope)).toBe(false);
+  });
+
+  it('rejects report rows when the scope tenant is missing or forbidden', () => {
+    expect(matchesReportBranch('branch-A', {
+      tenantId: null,
+      branchId: 'branch-A',
+      canViewCrossBranch: false
+    })).toBe(false);
+    expect(matchesReportBranch('branch-A', {
+      tenantId: 'default-tenant',
+      branchId: 'branch-A',
+      canViewCrossBranch: true
+    })).toBe(false);
+  });
+
   it('accepts an authorized selected branch and limits matching to that branch', () => {
     configureAuth({
       role: 'TENANT_ADMIN',
