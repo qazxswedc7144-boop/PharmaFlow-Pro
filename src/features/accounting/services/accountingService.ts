@@ -95,7 +95,8 @@ export interface PartnerAging {
 }
 
 export function buildAgingReportCacheKey(type: 'CUSTOMER' | 'SUPPLIER', scope: ReportBranchScope): string {
-  return `aging_report_${scope.tenantId || 'no-tenant'}_${scope.branchId || 'all'}_${type}`;
+  const branchKey = scope.branchId || (scope.canViewCrossBranch === true ? 'all' : 'no-branch');
+  return `aging_report_${scope.tenantId || 'no-tenant'}_${branchKey}_${type}`;
 }
 
 export const accountingService = {
