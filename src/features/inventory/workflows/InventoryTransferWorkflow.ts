@@ -38,8 +38,10 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
   };
   public requiredPermissions = ['inventory.transfer', 'inventory.manage'];
   public tables = [
-    'branchTransfers', 'branchTransferItems', 'branchInventory',
-    'products', 'warehouseStock', 'inventoryTransactions', 'inventory_layers', 'medicineBatches',
+    'branchTransfers', 'branchTransferItems', 'branchInventory', 'branches',
+    'products', 'warehouseStock', 'inventoryTransactions', 'inventory_layers',
+    'fifo_consumption_log', 'medicineBatches', 'stock_movements',
+    'accountingPeriods', 'settings', 'systemSettings',
     'auditLogs', 'idempotencyKeys', 'projectionEvents'
   ];
 
@@ -140,6 +142,7 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
           userId: ctx.userId || 'system',
           tenantId,
           branchId: input.sourceBranchId,
+          targetBranchId: input.targetBranchId,
           transactionUuid: `${transferId}-${transferItem.id}`,
           notes: input.notes || `تحويل مخزني فوري من ${input.sourceBranchId} إلى ${input.targetBranchId}`,
           timestamp: now,
