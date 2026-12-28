@@ -104,7 +104,15 @@ export const reportCache = new ReportCacheService();
 
 type AuthCacheIdentity = Pick<
   ReturnType<typeof useAuthStore.getState>,
-  'tenantId' | 'branchId' | 'isAuthenticated' | 'permissionsLoaded' | 'permissions'
+  | 'tenantId'
+  | 'branchId'
+  | 'isAuthenticated'
+  | 'permissionsLoaded'
+  | 'permissions'
+  | 'user'
+  | 'roles'
+  | 'activeBranchIds'
+  | 'branchContextLoaded'
 >;
 
 let authUnsubscribe: (() => void) | null = null;
@@ -114,7 +122,11 @@ function authIdentityChanged(next: AuthCacheIdentity, previous: AuthCacheIdentit
     next.branchId !== previous.branchId ||
     next.isAuthenticated !== previous.isAuthenticated ||
     next.permissionsLoaded !== previous.permissionsLoaded ||
-    next.permissions !== previous.permissions;
+    next.permissions !== previous.permissions ||
+    next.user !== previous.user ||
+    next.roles !== previous.roles ||
+    next.activeBranchIds !== previous.activeBranchIds ||
+    next.branchContextLoaded !== previous.branchContextLoaded;
 }
 
 /** Install one auth listener; returned cleanup permits controlled teardown in tests/runtime. */
