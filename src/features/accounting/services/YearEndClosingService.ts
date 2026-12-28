@@ -3,6 +3,8 @@ import { db } from '@/core/db';
 import { AccountingEntry, JournalLine } from '@/types';
 import { AccountingEngine } from './AccountingEngine';
 import { createSafeDateRange } from '@/utils/safeRange';
+import { AccountingRepository } from '@/database/repositories/AccountingRepository';
+import { resolveTrustedSessionScope } from '@/core/security/trustedScope';
 
 export class YearEndClosingService {
   
@@ -10,7 +12,11 @@ export class YearEndClosingService {
     const startDate = `${year}-01-01`;
     const endDate = `${year}-12-31`;
 
-    await db.runTransaction(async () => {
+    await db.runTransaction(async (tx) => {
+      if (!tx || typeof tx.table !== 'function') {
+        throw new Error('YEAR_END_CLOSE_REJECTED: ACTIVE_TRANSACTION_REQUIRED');
+      }
+      const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
       // 1. Check if period is already locked
       const period = await db.Accounting_Periods.filter(p => p.Start_Date === startDate).first();
       if (period?.Is_Locked) throw new Error("السنة المالية مقفلة بالفعل.");
@@ -19,10 +25,18 @@ export class YearEndClosingService {
       const range = createSafeDateRange(`${year}-01-01`, `${year}-12-31`);
       if (!range) throw new Error("نطاق تاريخ غير صالح للسنة المالية.");
 
-      const entries = await db.journalEntries
-        .where('date')
-        .between(`${year}-01-01`, `${year}-12-31`, true, true)
-        .toArray();
+      const nextYearStart = `${year + 1}-01-01`;
+      const entries = (await AccountingRepository.getEntries(tx)).filter((entry) =>
+        typeof entry.date === 'string' && entry.date >= startDate && entry.date < nextYearStart
+      );
+      const verifiedScope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+      if (
+        verifiedScope.tenantId !== scope.tenantId ||
+        verifiedScope.branchId !== scope.branchId ||
+        verifiedScope.userId !== scope.userId
+      ) {
+        throw new Error('YEAR_END_CLOSE_REJECTED: TRUSTED_SCOPE_CHANGED_DURING_TRANSACTION');
+      }
       const revenueAcc = await AccountingEngine.getCoreAccount('SALES_REVENUE');
       const expenseAcc = await AccountingEngine.getCoreAccount('EXPENSE');
       const retainedEarningsAcc = 'ACC-RETAINED-EARNINGS';
@@ -68,6 +82,8 @@ export class YearEndClosingService {
         status: 'Posted',
         sourceId: String(year),
         sourceType: 'YEAR_CLOSE',
+        tenantId: scope.tenantId,
+        branchId: scope.branchId,
         lines,
         lastModified: new Date().toISOString()
       };

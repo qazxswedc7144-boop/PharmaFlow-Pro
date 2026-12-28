@@ -2,6 +2,9 @@ import { db } from '@/core/db';
 import { Sale } from '@/types';
 import { DashboardMetrics } from '@features/ai/services/AIDashboardEngine';
 import { eventBus, EVENTS } from '@/services/eventBus';
+import { AccountingRepository } from '@/database/repositories/AccountingRepository';
+import { resolveTrustedSessionScope } from '@/core/security/trustedScope';
+import { useAuthStore } from '@/store/authStore';
 
 // Simple in-memory cache with TTL
 interface CacheContainer<T> {
@@ -12,22 +15,36 @@ interface CacheContainer<T> {
 export class DashboardAggregationService {
   private static cache: Record<string, CacheContainer<any>> = {};
   private static CACHE_TTL = 8000; // 8 seconds
+  private static initialized = false;
+  private static unsubscribeListeners: Array<() => void> = [];
 
   static init() {
-    // Reactive update system: invalidate cache on data refresh
-    eventBus.subscribe(EVENTS.DATA_REFRESHED, () => {
-      this.clearCache();
-    });
-    eventBus.subscribe(EVENTS.SALE_COMPLETED, () => {
-      this.clearCache();
-    });
-    eventBus.subscribe(EVENTS.PURCHASE_COMPLETED, () => {
-      this.clearCache();
-    });
+    if (this.initialized) return;
+    this.initialized = true;
+
+    this.unsubscribeListeners.push(
+      eventBus.subscribe(EVENTS.DATA_REFRESHED, () => this.clearCache()),
+      eventBus.subscribe(EVENTS.SALE_COMPLETED, () => this.clearCache()),
+      eventBus.subscribe(EVENTS.PURCHASE_COMPLETED, () => this.clearCache()),
+      useAuthStore.subscribe((state, previous) => {
+        if (
+          state.tenantId !== previous.tenantId ||
+          state.branchId !== previous.branchId ||
+          state.isAuthenticated !== previous.isAuthenticated
+        ) this.clearCache();
+      })
+    );
   }
 
   static clearCache() {
     this.cache = {};
+  }
+
+  static dispose() {
+    this.unsubscribeListeners.forEach(unsubscribe => unsubscribe());
+    this.unsubscribeListeners = [];
+    this.initialized = false;
+    this.clearCache();
   }
 
   private static getCached<T>(key: string): T | null {
@@ -49,7 +66,8 @@ export class DashboardAggregationService {
    * Aggregates Live metrics safely with indexes and count constraints
    */
   static async getLiveFinancials() {
-    const cacheKey = 'live_financials';
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+    const cacheKey = `live_financials:${scope.tenantId}:${scope.branchId}`;
     const cached = this.getCached<any>(cacheKey);
     if (cached) return cached;
 
@@ -108,11 +126,9 @@ export class DashboardAggregationService {
       .filter(acc => acc.type === 'EXPENSE' || (acc.code && String(acc.code).startsWith('5')))
       .map(acc => acc.id);
 
-    // Filter journalEntries by status using indexed query
-    const journalEntries = await db.journalEntries
-      .where('status')
-      .equals('Posted')
-      .toArray();
+    // Journal rows are already restricted to the trusted active tenant and branch.
+    const journalEntries = (await AccountingRepository.getEntries())
+      .filter(entry => entry.status === 'Posted');
 
     let expenses = 0;
     journalEntries.forEach(entry => {
@@ -143,7 +159,8 @@ export class DashboardAggregationService {
    * Aggregates total metrics for the AIDashboardEngine, bypassing full tables
    */
   static async getFullDashboardMetrics(forceRefresh = false): Promise<DashboardMetrics> {
-    const cacheKey = 'full_dashboard_metrics';
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+    const cacheKey = `full_dashboard_metrics:${scope.tenantId}:${scope.branchId}`;
     if (!forceRefresh) {
       const cached = this.getCached<DashboardMetrics>(cacheKey);
       if (cached) return cached;
@@ -155,7 +172,7 @@ export class DashboardAggregationService {
     const [products, invoices, journalEntries] = await Promise.all([
       db.products.toArray(),
       db.invoices.toArray(),
-      db.journalEntries.toArray()
+      AccountingRepository.getEntries()
     ]);
 
     // Optimize operations using maps to avoid N+1 queries

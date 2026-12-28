@@ -1,4 +1,6 @@
 import { db } from '@/core/db';
+import { AccountingRepository } from '@/database/repositories/AccountingRepository';
+import { resolveTrustedSessionScope } from '@/core/security/trustedScope';
 import { WorkerClient } from '@features/workers/worker.client';
 import { reportCache } from '@features/reports/services/reportCacheService';
 import { Sale, Purchase, Product, Customer, Supplier, JournalEntry, JournalLine } from '@/types';
@@ -11,6 +13,11 @@ export interface TrialBalanceRow {
   endingDebit: number;
   endingCredit: number;
 }
+
+const getTrustedReportCacheScope = (): string => {
+  const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+  return `${scope.tenantId}:${scope.branchId}`;
+};
 
 export class ReportEngine {
   
@@ -67,7 +74,7 @@ export class ReportEngine {
    * Aggregates debits, credits, and calculates ending balances per account within date filters.
    */
   static async getTrialBalance(start?: string, end?: string): Promise<TrialBalanceRow[]> {
-    const cacheKey = `trial-balance-${start || 'all'}-${end || 'all'}`;
+    const cacheKey = `trial-balance-${getTrustedReportCacheScope()}-${start || 'all'}-${end || 'all'}`;
     const cached = reportCache.get<TrialBalanceRow[]>(cacheKey);
     if (cached) {
       console.log(`[ReportEngine] Returning cached Trial Balance for key ${cacheKey}`);
@@ -75,7 +82,7 @@ export class ReportEngine {
     }
 
     const accounts = await db.accounts.toArray();
-    const entries = await db.journalEntries.toArray();
+    const entries = await AccountingRepository.getEntries();
 
     const result = await WorkerClient.runTrialBalance(accounts, entries, start, end);
     reportCache.set(cacheKey, result);
@@ -86,7 +93,7 @@ export class ReportEngine {
    * Generates Profit & Loss Statement (قائمة الأرباح والخسائر).
    */
   static async getProfitLoss(start?: string, end?: string) {
-    const cacheKey = `profit-loss-${start || 'all'}-${end || 'all'}`;
+    const cacheKey = `profit-loss-${getTrustedReportCacheScope()}-${start || 'all'}-${end || 'all'}`;
     const cached = reportCache.get<Record<string, unknown>>(cacheKey);
     if (cached) {
       console.log(`[ReportEngine] Returning cached Profit & Loss for key ${cacheKey}`);
@@ -228,14 +235,14 @@ export class ReportEngine {
    * Direct method scanning General Ledger CASH and BANK lines.
    */
   static async getCashFlow(start?: string, end?: string) {
-    const cacheKey = `cash-flow-${start || 'all'}-${end || 'all'}`;
+    const cacheKey = `cash-flow-${getTrustedReportCacheScope()}-${start || 'all'}-${end || 'all'}`;
     const cached = reportCache.get<Record<string, unknown>>(cacheKey);
     if (cached) {
       console.log(`[ReportEngine] Returning cached Cash Flow for key ${cacheKey}`);
       return cached;
     }
 
-    const entries = await db.journalEntries.toArray();
+    const entries = await AccountingRepository.getEntries();
 
     const cashBankAccounts = ['ACC-101', 'ACC-104']; // CASH, BANK
 
@@ -564,11 +571,11 @@ export class ReportEngine {
    * Account Movements & General Ledger Statement (كشف حركة الحسابات ودفتر الأستاذ)
    */
   static async getAccountMovement(start?: string, end?: string, accountId?: string) {
-    const cacheKey = `account-movement-${start || 'all'}-${end || 'all'}-${accountId || 'all'}`;
+    const cacheKey = `account-movement-${getTrustedReportCacheScope()}-${start || 'all'}-${end || 'all'}-${accountId || 'all'}`;
     const cached = reportCache.get<unknown[]>(cacheKey);
     if (cached) return cached;
 
-    const entries = await db.journalEntries.toArray();
+    const entries = await AccountingRepository.getEntries();
     const accounts = await db.accounts.toArray();
     const accountMap = new Map<string, string>();
     accounts.forEach(a => {

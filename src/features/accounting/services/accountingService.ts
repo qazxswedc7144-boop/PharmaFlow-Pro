@@ -3,6 +3,7 @@ import { db, getCurrentUserSession } from '@/core/db';
 import { CashFlow, AccountingEntry, IntegrityReport, Sale, ReconciliationPoint, InvoiceSettlement, Purchase, UnifiedInvoice } from '@/types';
 import { dataValidator } from '@/services/integrity/dataValidator';
 import { AccountingRepository } from '@/database/repositories/AccountingRepository';
+import { resolveTrustedSessionScope } from '@/core/security/trustedScope';
 import { CashFlowRepository } from '@/database/repositories/CashFlowRepository';
 import { PurchaseRepository } from '@/database/repositories/PurchaseRepository';
 import { FinancialTransactionRepository } from '@/database/repositories/FinancialTransactionRepository';
@@ -100,7 +101,8 @@ export function buildAgingReportCacheKey(type: 'CUSTOMER' | 'SUPPLIER', scope: R
 export const accountingService = {
   
   getFinancialMetricsAsync: async (): Promise<FinancialMetrics> => {
-    const cacheKey = 'financial_metrics_v4_async';
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+    const cacheKey = `financial_metrics_v4_async_${scope.tenantId}:${scope.branchId}`;
     const cached = reportCache.get<FinancialMetrics>(cacheKey);
     if (cached) return cached;
 
@@ -128,7 +130,8 @@ export const accountingService = {
   },
 
   getChartAnalyticsAsync: async (days: number = 30): Promise<ChartAnalytics> => {
-    const cacheKey = `chart_analytics_${days}_v1`;
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+    const cacheKey = `chart_analytics_${scope.tenantId}:${scope.branchId}_${days}_v1`;
     const cached = reportCache.get<ChartAnalytics>(cacheKey);
     if (cached) return cached;
 
@@ -137,7 +140,7 @@ export const accountingService = {
     startDate.setDate(today.getDate() - days + 1);
     const startDateStr = startDate.toISOString().split('T')[0] || '';
 
-    const entries = await db.getJournalEntries();
+    const entries = await AccountingRepository.getEntries();
     const filteredEntries = entries.filter(e => e.date >= startDateStr);
     
     const labels: string[] = [];
@@ -450,7 +453,7 @@ export const accountingService = {
   
   runIntegrityCheck: async (): Promise<IntegrityReport> => {
     const points: ReconciliationPoint[] = [];
-    const entries = await db.getJournalEntries();
+    const entries = await AccountingRepository.getEntries();
     
     let balancedCount = 0;
     let corruptedCount = 0;
