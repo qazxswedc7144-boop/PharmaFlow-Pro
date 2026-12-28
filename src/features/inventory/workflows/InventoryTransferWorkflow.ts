@@ -1,5 +1,5 @@
 import { BusinessWorkflow, SyncContract, WorkflowContext } from '@/core/workflow';
-import { db } from '@/core/db';
+import { db, bindTransferLedgerCapability } from '@/core/db';
 import { TransferStatus } from '@/types';
 import { ProjectionEventBus } from '@/services/system/ProjectionEventBus';
 import { unifiedInventoryMutationEngine } from '@features/inventory/services/UnifiedInventoryMutationEngine';
@@ -121,6 +121,17 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
     const transferItems = transferItemPairs.map(({ transferItem }) => transferItem);
 
     await db.branchTransferItems.bulkAdd(transferItems);
+
+    // Bind narrowly-scoped ledger creation rights to this exact active Dexie
+    // transaction only after the transfer and its branch ownership are persisted.
+    if (shouldAutoExecute) {
+      await bindTransferLedgerCapability({
+        transferId,
+        tenantId: ctx.tenantId,
+        sourceBranchId: input.sourceBranchId,
+        targetBranchId: input.targetBranchId
+      });
+    }
 
     // If autoExecute is requested, execute atomic physical transfer immediately via Unified Engine
     if (shouldAutoExecute) {
