@@ -35,7 +35,7 @@ const rawPut = async (store: string, record: any) => {
 
 describe('AccountingRepository tenant/branch mutation scope', () => {
   beforeEach(async () => {
-    TokenProvider.clearSession(); db.close(); await db.delete(); await db.open(); activate(); await seedAccounts();
+    TokenProvider.clearSession(); await db.delete(); await db.open(); activate(); await seedAccounts();
   });
   afterEach(() => { vi.restoreAllMocks(); TokenProvider.clearSession(); db.close(); });
 
