@@ -50,6 +50,7 @@ interface SmartImportProcessingCenterProps {
     date?: string,
     canonicalResult?: CanonicalResolutionResult
   ) => void | Promise<void>;
+  onApplyAndSaveImmediately?: (
     approvedRows: ExtractedImportRow[],
     supplierName?: string,
     invoiceNumber?: string,
