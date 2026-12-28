@@ -75,7 +75,6 @@ vi.mock('@/core/workflow', () => ({ WorkflowOrchestrator: { execute: vi.fn() } }
 vi.mock('@features/purchases/workflows/PurchaseWorkflow', () => ({ purchaseWorkflow: {} }));
 vi.mock('@features/sales/workflows/SalesWorkflow', () => ({ salesWorkflow: {} }));
 vi.mock('@features/inventory/workflows/InventoryAdjustmentWorkflow', () => ({ inventoryAdjustmentWorkflow: {} }));
-vi.mock('@features/inventory/workflows/InventoryTransferWorkflow', () => ({ inventoryTransferWorkflow: {} }));
 vi.mock('@features/accounting/workflows/VoucherWorkflow', () => ({ voucherWorkflow: {} }));
 vi.mock('@features/sync/sync.engine', () => ({ DistributedSyncEngine: {} }));
 
