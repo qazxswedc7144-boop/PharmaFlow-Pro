@@ -180,12 +180,12 @@ describe('Inventory transfer real Dexie integration',()=>{
 
   it('limits transfer ledger capability to one transfer, its two branches, and add/create only',async()=>{
     const id=await createTransfer();
-    const makeLedgerRow=(rowId:string,branchId:string,documentId=id)=>({
+    const makeLedgerRow=(rowId:string,branchId:string,documentId=id,movementType='TRANSFER_IN')=>({
       id:rowId,TransactionID:rowId,tenantId:TENANT,tenant_id:TENANT,
       branchId,branch_id:branchId,SourceDocumentType:'TRANSFER',
       sourceDocType:'TRANSFER',source_doc_type:'TRANSFER',
       SourceDocumentID:documentId,sourceDocId:documentId,source_doc_id:documentId,
-      TransactionType:'TRANSFER_IN',transactionType:'TRANSFER_IN',
+      TransactionType:movementType,transactionType:movementType,transaction_type:movementType,
       QuantityChange:1,quantityChange:1,idempotencyKey:rowId
     });
 
@@ -206,6 +206,9 @@ describe('Inventory transfer real Dexie integration',()=>{
       )).rejects.toThrow(/FAIL_CLOSED/);
       await expect(db.inventoryTransactions.add(
         makeLedgerRow('ITX-OTHER-DOCUMENT',SOURCE,id+'-NOT-THE-TRANSFER')
+      )).rejects.toThrow(/FAIL_CLOSED/);
+      await expect(db.inventoryTransactions.add(
+        makeLedgerRow('ITX-NON-TRANSFER-MOVEMENT',SOURCE,id,'ADJUSTMENT')
       )).rejects.toThrow(/FAIL_CLOSED/);
       await expect(db.inventoryTransactions.put(
         makeLedgerRow('ITX-PUT-NOT-ADD',TARGET)
