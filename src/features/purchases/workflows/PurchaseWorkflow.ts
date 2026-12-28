@@ -993,6 +993,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
         (returnSubtotalAmount * returnDiscountPercent / 100));
       const returnTaxAmount = Number((savedDoc as any).taxAmount ?? (savedDoc as any).tax ?? (savedDoc as any).taxTotal ?? input.tax ?? 0);
       const returnOtherFees = Number((savedDoc as any).otherFees ?? input.otherFees ?? 0);
+      const returnTotalAmount = Number((savedDoc as any).totalAmount ?? (savedDoc as any).finalTotal ?? input.total);
       const syncPayload = isReturn
         ? {
             id: refId,
@@ -1000,7 +1001,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
             invoiceNumber: String((savedDoc as any).invoiceNumber || userFacingInvoiceNumber),
             ...(input.originalPurchaseId ? { originalPurchaseId: input.originalPurchaseId } : {}),
             supplierId: input.supplierId || (savedDoc as any).partnerId || (savedDoc as any).partner_id,
-            totalAmount: verifiedTotal,
+            totalAmount: returnTotalAmount,
             subtotalAmount: returnSubtotalAmount,
             discountPercent: returnDiscountPercent,
             discountAmount: returnDiscountAmount,
