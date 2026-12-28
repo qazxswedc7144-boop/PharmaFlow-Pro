@@ -129,6 +129,7 @@ describe('Inventory transfer real Dexie integration',()=>{
     expect(ledger.map((row:any)=>row.idempotencyKey)).toEqual(expect.arrayContaining([
       id+'-'+item.id+'-OUT',id+'-'+item.id+'-IN',id+'-'+item.id+'-SHORTAGE-RETURN'
     ]));
+    await expect(updateStatus(id,'RECEIVED')).resolves.toMatchObject({success:true});
   });
 
   it('conserves stock for zero receipt and restores source on cancellation from IN_TRANSIT',async()=>{
