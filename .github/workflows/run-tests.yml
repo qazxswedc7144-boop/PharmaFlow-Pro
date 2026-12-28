@@ -1,8 +1,9 @@
 name: Run Tests
+# Keep smart-import fail-closed regression suites executable on their isolated remediation branch.
 
 on:
   push:
-    branches: [ main, review/iam-001-clean-main-20261205, feat/iam-unified-permissions-20261206, feat/p1-and-rbac-upgrade-20261210, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state ]
+    branches: [ main, review/iam-001-clean-main-20261205, feat/iam-unified-permissions-20261206, feat/p1-and-rbac-upgrade-20261210, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state, fix/smart-import-fail-closed-scope ]
   pull_request:
     branches: [ main, review/iam-001-clean-main-20261205, fix/sync-outbox-ownership-phase3 ]
   workflow_dispatch:
@@ -154,6 +155,11 @@ jobs:
           src/features/purchases/utils/purchaseFailureDisposition.test.ts
           src/core/db.demoSeeding.production-safety.test.ts
           src/features/purchases/utils/purchaseSaveFailure.test.ts
+          src/features/purchases/services/smartImport/smartImportOrchestrator.scope.test.ts
+          src/features/purchases/services/smartImport/smartImportSupplierResolution.test.ts
+          src/features/purchases/services/smartImport/smartImportAliasScope.test.ts
+          src/features/purchases/services/smartImport/batchProcessing/batchResolutionService.security.test.ts
+          src/features/purchases/services/smartImport/batchProcessing/batchProcessingOrchestrator.scope.test.ts
           src/features/inventory/utils/newPurchaseProduct.test.ts
           src/core/db.indexeddb-failure.test.ts
           server/tests/purchase-integrity-phase2.test.ts

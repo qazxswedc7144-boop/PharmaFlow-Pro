@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { usePurchases } from '@features/purchases/hooks/usePurchases';
 import { useUI } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
+import { useAuthStore } from '@/store/authStore';
 import { CameraModule } from '@features/shared/pages/CameraModule';
 import { DocumentViewer } from '@/components/shared/DocumentViewer';
 import { AnimatedNumber } from '@/components/shared/AnimatedNumber';
@@ -119,6 +120,7 @@ const InvoiceItemRow = React.memo(({
 const PurchasesInvoice: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { addToast, refreshGlobal } = useUI();
   const can = useUiPermissionCheck();
+  const canCreatePurchase = useAuthStore((state) => state.isAuthenticated && state.permissionsLoaded && state.hasPermission('purchases.invoice.create'));
   const [isAddItemModalOpen, setIsAddItemModalOpen] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const attachmentInputRef = React.useRef<HTMLInputElement>(null);
@@ -364,12 +366,16 @@ const existingItemIndex = items.findIndex(i =>
                 accept=".jpg,.jpeg,.png,.pdf,.doc,.docx,.xls,.xlsx,.csv"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) handleAIImport(file);
+                  if (file) {
+                    void handleAIImport(file);
+                    e.currentTarget.value = '';
+                  }
                 }}
               />
-              <button 
+              {canCreatePurchase && <button 
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={isProcessingAI}
+                disabled={isProcessingAI || isLocked}
                 className="flex items-center gap-1 px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-lg text-[10px] font-black hover:bg-emerald-100 transition-all active:scale-95 disabled:opacity-50 shrink-0"
               >
                 {isProcessingAI ? (
@@ -378,7 +384,7 @@ const existingItemIndex = items.findIndex(i =>
                   <Sparkles size={12} />
                 )}
                 <span>الاستيراد الذكي</span>
-              </button>
+              </button>}
             </div>
 
             {/* Return Button */}
@@ -729,7 +735,6 @@ const existingItemIndex = items.findIndex(i =>
         isOpen={showAIConfirmModal}
         onClose={() => {
           setShowAIConfirmModal(false);
-          resetInvoiceState();
           setIsProcessingAI(false);
         }}
         onCancel={cancelSmartImport}
@@ -738,11 +743,11 @@ const existingItemIndex = items.findIndex(i =>
         progressStage={importProgressStage}
         progressPercent={importProgressPercent}
         progressMessage={importProgressMessage}
-        onApply={(approvedRows, supplier, invNum, date) => {
-          applySmartImportData(approvedRows, supplier, invNum, date);
+        onApply={(approvedRows, supplier, invNum, date, canonicalResult) => {
+          applySmartImportData(approvedRows, supplier, invNum, date, canonicalResult);
         }}
-        onApplyAndSaveImmediately={(approvedRows, supplier, invNum, date) => {
-          applyAndSaveSmartImport(approvedRows, supplier, invNum, date);
+        onApplyAndSaveImmediately={(approvedRows, supplier, invNum, date, canonicalResult) => {
+          return applyAndSaveSmartImport(approvedRows, supplier, invNum, date, canonicalResult);
         }}
         availableProducts={filteredProducts}
         availableSuppliers={filteredSuppliers || suppliers}

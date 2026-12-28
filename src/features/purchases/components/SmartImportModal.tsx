@@ -17,8 +17,8 @@ export interface SmartImportModalProps {
   progressStage?: string;
   progressPercent?: number;
   progressMessage?: string;
-  onApply: (approvedRows: ExtractedImportRow[], supplierName?: string, invoiceNumber?: string, date?: string, canonicalResult?: CanonicalResolutionResult) => void;
-  onApplyAndSaveImmediately?: (approvedRows: ExtractedImportRow[], supplierName?: string, invoiceNumber?: string, date?: string, canonicalResult?: CanonicalResolutionResult) => void;
+  onApply: (approvedRows: ExtractedImportRow[], supplierName?: string, invoiceNumber?: string, date?: string, canonicalResult?: CanonicalResolutionResult) => void | Promise<void>;
+  onApplyAndSaveImmediately?: (approvedRows: ExtractedImportRow[], supplierName?: string, invoiceNumber?: string, date?: string, canonicalResult?: CanonicalResolutionResult) => void | Promise<void>;
   availableProducts?: Product[];
   availableSuppliers?: Supplier[];
 }

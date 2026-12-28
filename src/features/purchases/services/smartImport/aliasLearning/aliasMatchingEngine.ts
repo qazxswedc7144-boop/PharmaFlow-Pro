@@ -25,6 +25,9 @@ export class AliasMatchingEngine {
     supplierId?: string,
     rows: ExtractedImportRow[] = []
   ): Promise<PreloadedAliasContext> {
+    if (!tenantId?.trim() || tenantId === '*' || tenantId.toLowerCase() === 'default-tenant') {
+      throw new Error('SMART_IMPORT_TENANT_SCOPE_REQUIRED: alias preload requires an explicit tenant id.');
+    }
     const rawNames = rows.map(r => r.productName || '').filter(Boolean);
     const supplierCodes = rows.map(r => r.productCode || '').filter(Boolean);
 
@@ -54,6 +57,9 @@ export class AliasMatchingEngine {
       preloaded?: PreloadedAliasContext;
     }
   ): AliasMatchCandidateResult | null {
+    if (!options.tenantId?.trim() || options.tenantId === '*' || options.tenantId.toLowerCase() === 'default-tenant') {
+      throw new Error('SMART_IMPORT_TENANT_SCOPE_REQUIRED: alias matching requires an explicit tenant id.');
+    }
     const rawName = (row.productName || '').trim();
     const barcode = (row.barcode || '').trim();
     const code = (row.productCode || '').trim();

@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '@/components/shared/SharedUI';
 import { useUIStore } from '@/store/useUIStore';
+import { useAuthStore } from '@/store/authStore';
 
 interface SmartImportProcessingCenterProps {
   isOpen: boolean;
@@ -48,14 +49,14 @@ interface SmartImportProcessingCenterProps {
     invoiceNumber?: string,
     date?: string,
     canonicalResult?: CanonicalResolutionResult
-  ) => void;
+  ) => void | Promise<void>;
   onApplyAndSaveImmediately?: (
     approvedRows: ExtractedImportRow[],
     supplierName?: string,
     invoiceNumber?: string,
     date?: string,
     canonicalResult?: CanonicalResolutionResult
-  ) => void;
+  ) => void | Promise<void>;
   availableProducts?: Product[];
   availableSuppliers?: Supplier[];
 }
@@ -235,6 +236,16 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
     setValidationErrorMsg(null);
 
     try {
+      const auth = useAuthStore.getState();
+      const hasPermission = (permission: string) => auth.isAuthenticated && auth.permissionsLoaded && auth.hasPermission(permission);
+      if (!hasPermission('purchases.invoice.create')) throw new Error('SMART_IMPORT_PERMISSION_DENIED: purchases.invoice.create');
+      if (session.supplierDecision?.action === SupplierResolutionAction.CREATE_NEW && !hasPermission('partners.supplier.create')) {
+        throw new Error('SMART_IMPORT_PERMISSION_DENIED: partners.supplier.create');
+      }
+      if (session.productDecisions.some(product => !product.isSkipped && product.action === ProductResolutionAction.CREATE_NEW) &&
+          !hasPermission('inventory.product.create')) {
+        throw new Error('SMART_IMPORT_PERMISSION_DENIED: inventory.product.create');
+      }
       const validation = await BatchProcessingOrchestrator.validateSession(session);
       if (!validation.canApply) {
         const firstError = validation.errors?.[0]?.message ?? 'يرجى استكمال القرارات لجميع الأصناف والمورد قبل التطبيق';
@@ -293,9 +304,9 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
       const finalDate = customInvoiceDate || canonicalResult.appliedDate || session.summary.detectedDate;
 
       if (saveImmediately && typeof onApplyAndSaveImmediately === 'function') {
-        onApplyAndSaveImmediately(approvedRows, finalSupplierName, finalInvoiceNumber, finalDate, canonicalResult);
+        await onApplyAndSaveImmediately(approvedRows, finalSupplierName, finalInvoiceNumber, finalDate, canonicalResult);
       } else {
-        onApply(approvedRows, finalSupplierName, finalInvoiceNumber, finalDate, canonicalResult);
+        await onApply(approvedRows, finalSupplierName, finalInvoiceNumber, finalDate, canonicalResult);
       }
 
       onClose();

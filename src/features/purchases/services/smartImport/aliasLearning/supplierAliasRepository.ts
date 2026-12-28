@@ -13,8 +13,16 @@ export class SupplierAliasRepository {
   // Resilient in-memory storage for high-speed lookups and offline/test environments
   private static memoryStore: Map<string, SupplierAlias> = new Map();
 
+  private static requireTenantId(tenantId: string): string {
+    const safeTenant = tenantId?.trim();
+    if (!safeTenant || safeTenant === '*' || safeTenant.toLowerCase() === 'default-tenant') {
+      throw new Error('SMART_IMPORT_TENANT_SCOPE_REQUIRED: supplier alias operations require a tenant id.');
+    }
+    return safeTenant;
+  }
+
   private static buildKey(tenantId: string, supplierId: string, aliasNormalized: string): string {
-    return `${tenantId || 'default-tenant'}::${supplierId}::${aliasNormalized}`;
+    return `${this.requireTenantId(tenantId)}::${supplierId}::${aliasNormalized}`;
   }
 
   /**
@@ -32,7 +40,7 @@ export class SupplierAliasRepository {
     rawNames: string[] = []
   ): Promise<Map<string, SupplierAlias>> {
     const resultMap = new Map<string, SupplierAlias>();
-    const safeTenant = tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(tenantId);
     const normalizedTargets = new Set(rawNames.map(n => AliasNormalization.normalize(n)).filter(Boolean));
 
     // 1. Check in-memory store first
@@ -102,7 +110,7 @@ export class SupplierAliasRepository {
     source?: AliasSource;
     userId?: string;
   }): Promise<SupplierAlias> {
-    const safeTenant = aliasInput.tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(aliasInput.tenantId);
     const rawTrimmed = aliasInput.aliasRaw.trim();
     const aliasNormalized = AliasNormalization.normalize(rawTrimmed);
 
@@ -185,7 +193,7 @@ export class SupplierAliasRepository {
     supplierId: string,
     rawName: string
   ): Promise<void> {
-    const safeTenant = tenantId || 'default-tenant';
+    const safeTenant = this.requireTenantId(tenantId);
     const norm = AliasNormalization.normalize(rawName);
     if (!norm) return;
 

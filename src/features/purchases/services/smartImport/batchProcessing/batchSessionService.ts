@@ -272,9 +272,15 @@ export class BatchSessionService {
 
       // 1. Try 8-Tier AliasMatchingEngine if available
       let candidate: any = null;
-      if (preloadedAliasContext || matchContext?.tenantId) {
+      if (matchContext && !matchContext.tenantId?.trim()) {
+        throw new Error('SMART_IMPORT_TENANT_SCOPE_REQUIRED: alias matching context requires an explicit tenant id.');
+      }
+      if (preloadedAliasContext && !matchContext?.tenantId?.trim()) {
+        throw new Error('SMART_IMPORT_TENANT_SCOPE_REQUIRED: preloaded alias context requires an explicit tenant id.');
+      }
+      if (matchContext?.tenantId?.trim()) {
         candidate = AliasMatchingEngine.matchRow(row, existingProducts, {
-          tenantId: matchContext?.tenantId || 'default-tenant',
+          tenantId: matchContext.tenantId,
           supplierId: matchContext?.supplierId,
           preloaded: preloadedAliasContext
         });
