@@ -975,28 +975,51 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
       purchase: savedDoc
     };
 
-    // Only a newly posted purchase invoice creates a PURCHASE/CREATE sync mutation.
-    // Drafts remain local; returns and edits require separate reverse/update contracts.
-    if (finalStatus === 'POSTED' && !isReturn && !input.isEdit) {
+    // A posted purchase or purchase return is paired with its own CREATE mutation
+    // inside this same Dexie transaction. Edits remain outside this CREATE contract.
+    if (finalStatus === 'POSTED' && !input.isEdit) {
       if (!tx || typeof tx.table !== 'function') {
         throw new Error(
           'PURCHASE_SYNC_TRANSACTION_REQUIRED: Posted purchase sync must be written inside the domain transaction.'
         );
       }
 
-      const syncPayload = {
-        ...this.syncContract.buildPayload(result, ctx),
-        // enqueueWithinTransaction derives entityId from payload.id. Keep the
-        // V-30A nested result envelope intact while adding its canonical identity.
-        id: refId,
-        tenantId: ctx.tenantId,
-        branchId: ctx.branchId
-      };
+      const syncEntityType = isReturn ? 'PURCHASE_RETURN' : this.syncContract.entityType;
+      const syncPayload = isReturn
+        ? {
+            id: refId,
+            returnId: refId,
+            invoiceNumber: String((savedDoc as any).invoiceNumber || userFacingInvoiceNumber),
+            ...(input.originalPurchaseId ? { originalPurchaseId: input.originalPurchaseId } : {}),
+            supplierId: input.supplierId || (savedDoc as any).partnerId || (savedDoc as any).partner_id,
+            totalAmount: verifiedTotal,
+            paymentStatus: input.isCash ? 'PAID' : 'UNPAID',
+            date: effectiveDate,
+            tenantId: ctx.tenantId,
+            branchId: ctx.branchId,
+            items: purchaseItems.map((item: any) => ({
+              productId: item.productId || item.product_id,
+              qty: Number(item.quantity ?? item.qty),
+              unitPrice: Number(item.unitPrice ?? item.price ?? item.unitCost ?? item.cost ?? 0),
+              ...(item.originalItemId ? { originalItemId: item.originalItemId } : {}),
+              ...(item.inventoryLayerId ? { inventoryLayerId: item.inventoryLayerId } : {}),
+              ...(item.batchNumber ? { batchNumber: item.batchNumber } : {}),
+              ...(item.expiryDate ? { expiryDate: item.expiryDate } : {})
+            }))
+          }
+        : {
+            ...this.syncContract.buildPayload(result, ctx),
+            // enqueueWithinTransaction derives entityId from payload.id. Keep the
+            // V-30B nested result envelope intact while adding its canonical identity.
+            id: refId,
+            tenantId: ctx.tenantId,
+            branchId: ctx.branchId
+          };
 
       const enqueueResult = await DistributedSyncEngine.getInstance().enqueueWithinTransaction(
         this.syncContract.operation,
         syncPayload,
-        this.syncContract.entityType,
+        syncEntityType,
         ctx.idempotencyKey,
         { tenantId: ctx.tenantId, branchId: ctx.branchId }
       );
@@ -1023,12 +1046,12 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
       if (
         !queueRow ||
         !outboxRow ||
-        queueRow.entityType !== this.syncContract.entityType ||
+        queueRow.entityType !== syncEntityType ||
         queueRow.payload?.id !== refId ||
         queueRow.operationType !== this.syncContract.operation ||
         queueRow.tenantId !== ctx.tenantId ||
         queueRow.branchId !== ctx.branchId ||
-        outboxRow.entityType !== this.syncContract.entityType ||
+        outboxRow.entityType !== syncEntityType ||
         outboxRow.operation !== this.syncContract.operation ||
         outboxRow.tenantId !== ctx.tenantId ||
         outboxRow.branchId !== ctx.branchId ||
