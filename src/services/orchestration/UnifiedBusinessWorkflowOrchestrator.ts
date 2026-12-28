@@ -1,4 +1,4 @@
-import { db, bindTransferLedgerCapability } from '@/core/db';
+import { db, bindTransferLedgerCapability, isTransferMultiBranchAdminRole } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { InvoiceItem, InvoiceStatus, Receipt, Payment, TransferStatus, JournalLine } from '@/types';
 import { TransactionService } from '@/services/transactions/TransactionService';
@@ -592,16 +592,15 @@ export class UnifiedBusinessWorkflowOrchestrator {
     const roleValues = [
       ...(Array.isArray(session.roles) ? session.roles : []),
       ...(Array.isArray(sessionUser?.roles) ? sessionUser.roles : []),
-      sessionUser?.role
+      sessionUser?.role,
+      sessionUser?.Role
     ];
-    const roles = new Set(roleValues.filter((v: unknown) => typeof v === 'string')
-      .map((v: string) => v.trim().toUpperCase().replace(/[\s-]+/g, '_')));
     const permissions = [
       ...(Array.isArray(session.permissions) ? session.permissions : []),
       ...(Array.isArray(sessionUser?.permissions) ? sessionUser.permissions : [])
     ];
     // Wildcard permissions cannot bypass branch isolation.
-    const multiBranchAdmin = ['ADMIN', 'OWNER', 'SUPER_ADMIN'].some((role) => roles.has(role)) ||
+    const multiBranchAdmin = roleValues.some(isTransferMultiBranchAdminRole) ||
       permissions.includes('inventory.transfer.all_branches');
 
     const allowedTransitions: Record<string, readonly TransferStatus[]> = {
