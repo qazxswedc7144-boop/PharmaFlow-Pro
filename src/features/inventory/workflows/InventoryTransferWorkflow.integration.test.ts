@@ -203,6 +203,9 @@ describe('Inventory transfer real Dexie integration',()=>{
       await expect(db.inventoryTransactions.add(
         makeLedgerRow('ITX-OTHER-DOCUMENT',SOURCE,id+'-NOT-THE-TRANSFER')
       )).rejects.toThrow(/FAIL_CLOSED/);
+      await expect(db.inventoryTransactions.put(
+        makeLedgerRow('ITX-PUT-NOT-ADD',TARGET)
+      )).rejects.toThrow(/FAIL_CLOSED/);
       await db.inventoryTransactions.add(makeLedgerRow('ITX-VALID-TRANSFER',SOURCE));
     });
 
