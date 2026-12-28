@@ -30,8 +30,8 @@
   },
   "dependencies": {
     "@google/genai": "^1.50.1",
-    "@prisma/adapter-pg": "^6.4.0",
-    "@prisma/client": "^6.4.0",
+    "@prisma/adapter-pg": "6.19.3",
+    "@prisma/client": "6.19.3",
     "@tailwindcss/vite": "^4.2.4",
     "@types/html2canvas": "^1.0.0",
     "@vercel/analytics": "^2.0.1",
@@ -43,6 +43,7 @@
     "cookie-parser": "^1.4.7",
     "crypto-js": "^4.2.0",
     "date-fns": "^4.2.1",
+    "decimal.js-light": "^2.5.1",
     "dexie": "3.2.4",
     "dexie-react-hooks": "^1.1.7",
     "esbuild": "^0.28.2",
@@ -62,10 +63,11 @@
     "pdfjs-dist": "^6.2.108",
     "pg": "^8.21.0",
     "pino": "^10.3.1",
-    "prisma": "^6.4.0",
+    "prisma": "6.19.3",
     "react": "18.3.1",
     "react-chartjs-2": "5.2.0",
     "react-dom": "18.3.1",
+    "react-is": "18.3.1",
     "react-markdown": "^9.0.1",
     "react-router-dom": "^7.14.0",
     "react-window": "1.8.10",
@@ -78,9 +80,7 @@
     "vite": "^6.2.0",
     "ws": "^8.21.0",
     "zod": "^4.4.3",
-    "zustand": "^5.0.11",
-    "decimal.js-light": "^2.5.1",
-    "react-is": "18.3.1"
+    "zustand": "^5.0.11"
   },
   "overrides": {
     "deepmerge-ts": "^8.0.0",
