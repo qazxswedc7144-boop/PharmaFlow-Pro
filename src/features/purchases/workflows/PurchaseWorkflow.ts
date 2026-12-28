@@ -997,7 +997,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
               purchaseItems.reduce((sum: number, item: any) => sum + Number(item.quantity ?? item.qty ?? 0) * Number(item.unitPrice ?? item.price ?? 0), 0)),
             discountPercent: Number((savedDoc as any).discountPercent ?? input.discountPercent ?? 0),
             discountAmount: Number((savedDoc as any).discountAmount ?? (savedDoc as any).discount ?? (savedDoc as any).discountTotal ??
-              0),
+              (Number((savedDoc as any).subtotal ?? (savedDoc as any).subTotal ?? 0) * Number((savedDoc as any).discountPercent ?? input.discountPercent ?? 0) / 100)),
             taxRatePercent: Number((savedDoc as any).taxRatePercent ?? 0),
             taxAmount: Number((savedDoc as any).taxAmount ?? (savedDoc as any).tax ?? (savedDoc as any).taxTotal ?? input.tax ?? 0),
             otherFees: Number((savedDoc as any).otherFees ?? input.otherFees ?? 0),
