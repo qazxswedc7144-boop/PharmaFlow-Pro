@@ -134,6 +134,13 @@ type SelfCredentialUpgradeCapability = {
 // Capabilities are bound to one Dexie transaction and one exact update.
 const selfCredentialUpgradeCapabilities = new WeakMap<Transaction, SelfCredentialUpgradeCapability>();
 
+const TRANSFER_MULTI_BRANCH_ADMIN_ROLES = new Set(['admin', 'owner', 'super_admin', 'platform_owner']);
+
+/** Canonical role check shared by transfer capability binding and consumption. */
+export function isTransferMultiBranchAdminRole(value: unknown): boolean {
+  return typeof value === 'string' && TRANSFER_MULTI_BRANCH_ADMIN_ROLES.has(normalizeRole(value));
+}
+
 export type TransferLedgerCapability = {
   transferId: string;
   tenantId: string;
@@ -321,11 +328,7 @@ export async function bindTransferLedgerCapability(input: {
     identity.user?.role,
     identity.user?.Role
   ];
-  const hasAdministrativeRole = roleCandidates.some((value: unknown) => {
-    if (typeof value !== 'string') return false;
-    const role = normalizeRole(value);
-    return role === 'admin' || role === 'owner' || role === 'super_admin' || role === 'platform_owner';
-  });
+  const hasAdministrativeRole = roleCandidates.some(isTransferMultiBranchAdminRole);
   const permissionCandidates = [
     ...(Array.isArray(authSession?.permissions) ? authSession.permissions : []),
     ...(Array.isArray(identity.user?.permissions) ? identity.user.permissions : [])
@@ -440,11 +443,7 @@ function isAuthorizedTransferLedgerEntry(
     identity.user?.role,
     identity.user?.Role
   ];
-  const hasAdministrativeRole = roles.some((value: unknown) => {
-    if (typeof value !== 'string') return false;
-    const role = normalizeRole(value);
-    return role === 'admin' || role === 'owner' || role === 'platform_owner';
-  });
+  const hasAdministrativeRole = roles.some(isTransferMultiBranchAdminRole);
   const permissions = [
     ...(Array.isArray(authSession?.permissions) ? authSession.permissions : []),
     ...(Array.isArray(identity.user?.permissions) ? identity.user.permissions : [])
