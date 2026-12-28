@@ -69,8 +69,8 @@ export class BatchResolutionService {
     }
 
     // 2. Fetch scoped master data for validation
-    let existingSuppliers: Supplier[] = context.masterData?.suppliers || [];
-    let existingProducts: Product[] = context.masterData?.products || [];
+    let existingSuppliers: Supplier[] = (context.masterData?.suppliers || []).filter(s => s.Is_Active !== false && (s as any).tenantId === tenantId);
+    let existingProducts: Product[] = (context.masterData?.products || []).filter(p => p.Is_Active !== false && (p as any).tenantId === tenantId);
 
     if (existingSuppliers.length === 0) {
       try {
@@ -78,8 +78,8 @@ export class BatchResolutionService {
           const allSuppliers = await db.suppliers.toArray();
           existingSuppliers = allSuppliers.filter(s => s.Is_Active !== false && (s as any).tenantId === tenantId);
         }
-      } catch {
-        existingSuppliers = [];
+      } catch (error) {
+        throw new Error('SMART_IMPORT_MASTER_DATA_READ_FAILED: unable to load tenant suppliers.', { cause: error });
       }
     }
 
@@ -89,8 +89,8 @@ export class BatchResolutionService {
           const allProducts = await db.products.toArray();
           existingProducts = allProducts.filter(p => p.Is_Active !== false && (p as any).tenantId === tenantId);
         }
-      } catch {
-        existingProducts = [];
+      } catch (error) {
+        throw new Error('SMART_IMPORT_MASTER_DATA_READ_FAILED: unable to load tenant products.', { cause: error });
       }
     }
 
