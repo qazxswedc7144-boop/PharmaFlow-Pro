@@ -578,7 +578,14 @@ export class UnifiedBusinessWorkflowOrchestrator {
     const session = TokenProvider.getCurrentSession();
     const { tenantId: trustedTenantId } = getTrustedContext();
     const sessionUser = session.user as any;
-    const actorId = String(sessionUser?.id || sessionUser?.user_id || '').trim();
+    if (!session?.isAuthenticated || typeof session.token !== 'string' || !session.token.trim() || !sessionUser) {
+      throw new Error('TRUSTED_SESSION_REQUIRED: An authenticated session is required for transfer status updates.');
+    }
+    const sessionUserTenant = String(sessionUser.tenantId || sessionUser.tenant_id || '').trim();
+    if (!sessionUserTenant || sessionUserTenant !== trustedTenantId) {
+      throw new Error('CROSS_TENANT_VIOLATION: Authenticated user tenant does not match the trusted session tenant.');
+    }
+    const actorId = String(sessionUser.id || sessionUser.user_id || '').trim();
     if (!actorId) throw new Error('TRUSTED_USER_CONTEXT_REQUIRED: An authenticated actor is required.');
 
     const sessionBranchId = String(session.branchId || sessionUser?.branchId || sessionUser?.branch_id || '').trim();
@@ -609,12 +616,20 @@ export class UnifiedBusinessWorkflowOrchestrator {
       'transfer:' + transferId,
       { branchId: lockSourceBranchId, lockType: "BRANCH_TRANSFER", ownerId: actorId, ttl: 15000 },
       async () => {
+        const periodStateSnapshot = await db.branchTransfers.get(transferId);
+        if (!periodStateSnapshot) throw new Error('TRANSFER_NOT_FOUND: Transfer disappeared after lock acquisition.');
+        const periodState = String(periodStateSnapshot.status || '').toUpperCase();
+        const periodTransitionAllowed = allowedTransitions[periodState]?.includes(newStatus) === true;
+        const requiresInventoryPeriod =
+          periodTransitionAllowed && (
+            newStatus === 'IN_TRANSIT' ||
+            newStatus === 'RECEIVED' ||
+            (newStatus === 'CANCELLED' && periodState === 'IN_TRANSIT')
+          );
         const now = new Date().toISOString();
-        // Cancellation may reverse an IN_TRANSIT shipment; verify before opening Dexie.
-        const periodVerification: VerifiedPeriodSnapshot | undefined =
-          (newStatus === 'IN_TRANSIT' || newStatus === 'RECEIVED' || newStatus === 'CANCELLED')
-            ? await PeriodLockEngine.verifyOpenPeriodForTransaction(now, trustedTenantId, 'تحديث حالة تحويل مخزني')
-            : undefined;
+        const periodVerification: VerifiedPeriodSnapshot | undefined = requiresInventoryPeriod
+          ? await PeriodLockEngine.verifyOpenPeriodForTransaction(now, trustedTenantId, 'تحديث حالة تحويل مخزني')
+          : undefined;
 
         return await TransactionService.runSafe(transferId, async () => {
           // Authoritative live record: re-read inside both lock and transaction.
@@ -624,8 +639,8 @@ export class UnifiedBusinessWorkflowOrchestrator {
             throw new Error('TRANSFER_SCOPE_CHANGED: Source branch changed while acquiring the transfer lock.');
           }
           const transferTenant = String((lockedTransfer as any).tenantId || (lockedTransfer as any).tenant_id || '').trim();
-          if (transferTenant && transferTenant !== trustedTenantId) {
-            throw new Error('CROSS_TENANT_VIOLATION: Transfer does not belong to the trusted tenant.');
+          if (!transferTenant || transferTenant !== trustedTenantId) {
+            throw new Error('CROSS_TENANT_VIOLATION: Transfer is not bound to the trusted tenant.');
           }
 
           const sourceBranchId = String(lockedTransfer.sourceBranchId || '').trim();
