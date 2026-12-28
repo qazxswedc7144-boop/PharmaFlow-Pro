@@ -590,7 +590,12 @@ export class ReturnPostingService {
     }
 
     const items = normalized.items;
-    const itemSubtotal = items.reduce((sum, item) => sum.plus(decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty)), ZERO);
+    const itemSubtotal = items.reduce((sum, item) => {
+      const lineAmount = decimal(item.unitPrice, "RETURN_UNIT_PRICE_INVALID").mul(item.qty);
+      const lineDiscount = isSales ? ZERO : decimal((item as any).discount ?? 0, "RETURN_ITEM_DISCOUNT_INVALID");
+      if (lineDiscount.gt(lineAmount)) fail("RETURN_ITEM_DISCOUNT_INVALID");
+      return sum.plus(lineAmount.minus(lineDiscount));
+    }, ZERO);
     const subtotalAmount = isSales
       ? itemSubtotal
       : decimal((normalized as any).subtotalAmount ?? itemSubtotal, "RETURN_SUBTOTAL_INVALID");
@@ -633,7 +638,7 @@ export class ReturnPostingService {
       data: valuationRows.map((row: any) => ({
         id: row.invoiceItemId, invoiceId: returnId, tenantId, productId: row.productId,
         qty: row.qty, price: row.unitPrice, cost: row.unitCost,
-        total: row.unitPrice * row.qty, note: row.note || null
+        total: row.unitPrice * row.qty - (isSales ? 0 : Number((row as any).discount || 0)), note: row.note || null
       }))
     });
 
