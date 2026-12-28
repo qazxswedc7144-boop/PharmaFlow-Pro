@@ -1734,6 +1734,12 @@ export class PharmaFlowDB extends Dexie {
           console.error(`[SECURITY] Delete blocked on table '${tableName}' for key:`, _primKey, "Record Tenant:", obj.tenantId, "Session Tenant:", session.tenantId);
           throw new Error("FAIL_CLOSED: Unauthorized data deletion attempt (Cross-tenant or Orphaned).");
         }
+        if (obj && CORE_LEDGER_TABLES.has(tableName)) {
+          const owner = requireCoreLedgerSession(tableName, 'Delete');
+          if (obj.tenantId !== owner.tenantId || obj.branchId !== owner.branchId) {
+            throw new Error(`FAIL_CLOSED: Core ledger deletion ownership conflicts with the active session on '${tableName}'.`);
+          }
+        }
       });
     });
 
