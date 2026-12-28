@@ -147,6 +147,7 @@ export type TransferLedgerCapability = {
 // A transfer capability is valid only for the exact Dexie transaction object
 // in which its trusted transfer, tenant, and branch bindings were verified.
 const transferLedgerCapabilities = new WeakMap<Transaction, TransferLedgerCapability>();
+const transferLedgerAddPayloads = new WeakMap<Transaction, WeakSet<object>>();
 
 function resolveTenantSessionIdentity(): TenantSessionIdentity | null {
   try {
@@ -323,7 +324,7 @@ export async function bindTransferLedgerCapability(input: {
   const hasAdministrativeRole = roleCandidates.some((value: unknown) => {
     if (typeof value !== 'string') return false;
     const role = normalizeRole(value);
-    return role === 'admin' || role === 'owner' || role === 'super_admin';
+    return role === 'admin' || role === 'owner' || role === 'super_admin' || role === 'platform_owner';
   });
   const permissionCandidates = [
     ...(Array.isArray(authSession?.permissions) ? authSession.permissions : []),
@@ -455,6 +456,14 @@ function hasTransferLedgerCapability(transaction: Transaction | undefined): bool
   return Boolean(transaction && transferLedgerCapabilities.has(transaction));
 }
 
+function isTransferLedgerAddPayload(transaction: Transaction, item: any): boolean {
+  return Boolean(
+    item &&
+    typeof item === 'object' &&
+    transferLedgerAddPayloads.get(transaction)?.has(item)
+  );
+}
+
 /**
  * Install the tenant Table guards on a Dexie Table prototype.
  * Dexie 3.2.4 exposes its inner Table constructor through each db instance;
@@ -564,12 +573,41 @@ function installTenantTablePrototypeGuards(TableProto: any) {
 
   if (originalAdd) {
     TableProto.add = function(this: any, item: any, key?: any) {
+      const transaction = (Dexie as any).currentTransaction as Transaction | undefined;
       try {
-        assertCoreLedgerInputOwnership(this, item, 'Add', (Dexie as any).currentTransaction as Transaction | undefined);
+        assertCoreLedgerInputOwnership(this, item, 'Add', transaction);
         ensureItemPrimaryKey(this, item);
       } catch (error) {
         return (Dexie as any).Promise.reject(error);
       }
+
+      // Mark only this direct add payload so the creating hook cannot mistake
+      // a put() or bulkAdd() operation for an authorized transfer add.
+      if (
+        this.name === 'inventoryTransactions' &&
+        transaction &&
+        hasTransferLedgerCapability(transaction) &&
+        item && typeof item === 'object'
+      ) {
+        let payloads = transferLedgerAddPayloads.get(transaction);
+        if (!payloads) {
+          payloads = new WeakSet<object>();
+          transferLedgerAddPayloads.set(transaction, payloads);
+        }
+        payloads.add(item);
+        const result = originalAdd.call(this, item, key);
+        return result.then(
+          (value: any) => {
+            payloads!.delete(item);
+            return value;
+          },
+          (error: any) => {
+            payloads!.delete(item);
+            throw error;
+          }
+        );
+      }
+
       return originalAdd.call(this, item, key);
     };
   }
@@ -1543,7 +1581,11 @@ export class PharmaFlowDB extends Dexie {
             return;
           }
           if (CORE_LEDGER_TABLES.has(tableName)) {
-            if (tableName === 'inventoryTransactions' && hasTransferLedgerCapability(transaction)) {
+            if (
+              tableName === 'inventoryTransactions' &&
+              hasTransferLedgerCapability(transaction) &&
+              isTransferLedgerAddPayload(transaction, obj)
+            ) {
               if (!isAuthorizedTransferLedgerEntry(obj, transaction)) {
                 throw new Error('FAIL_CLOSED: Inventory transfer ledger creation is outside the exact transaction capability scope.');
               }
