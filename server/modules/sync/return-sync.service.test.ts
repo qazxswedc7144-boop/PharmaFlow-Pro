@@ -36,7 +36,6 @@ describe("ReturnSyncService contract normalization", () => {
       unitPrice: 9
     });
     expect(result.items[0].unitCost).toBeUndefined();
-    expect(result.items[0].discount).toBe(2);
   });
 
   it("preserves the purchase return financial breakdown for server total validation", () => {
@@ -61,6 +60,7 @@ describe("ReturnSyncService contract normalization", () => {
       otherFees: 2,
       totalAmount: 95.2
     });
+    expect(result.items[0].discount).toBe(2);
   });
 
   it("requires a client cost only for sales returns and ignores it for purchase-return valuation", () => {
