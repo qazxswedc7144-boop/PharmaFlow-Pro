@@ -20,7 +20,6 @@ import {
   SmartImportProgressCallback,
   CanonicalImportDocument
 } from './types';
-import { authService } from '@features/auth/services/authService';
 import {
   isForbiddenBranchId,
   isForbiddenTenantId,
@@ -97,8 +96,7 @@ function resolveSmartImportScope(options: { tenantId?: string; branchId?: string
     }
   }
 
-  const user = authService.getCurrentUser();
-  const userId = normalizeScopeId(user?.User_Email) || trustedScope.userId;
+  const userId = trustedScope.userId;
 
   return {
     tenantId: trustedScope.tenantId,
