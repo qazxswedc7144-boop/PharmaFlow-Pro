@@ -574,6 +574,8 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
 
     expect(await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
     expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
+    expect(await db.invoices.get('PUR-LOCAL-001')).toBeUndefined();
+    expect(await db.purchases.get('PUR-LOCAL-001')).toBeUndefined();
   });
 
   it('reuses one durable PURCHASE_RETURN mutation for an exact idempotency replay', async () => {
