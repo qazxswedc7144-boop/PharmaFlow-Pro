@@ -34,7 +34,7 @@ export interface NormalizedPurchaseReturn {
 
 type RawReturnPayload = Record<string, any>;
 
-function normalizeItems(rawItems: unknown, allowMissingCost: boolean): NormalizedReturnItem[] {
+function normalizeItems(rawItems: unknown, allowMissingCost: boolean, ignoreClientCost = false): NormalizedReturnItem[] {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new Error("RETURN_ITEMS_REQUIRED");
   }
@@ -44,7 +44,8 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean): Normalize
     const productId = String(item.productId ?? item.product_id ?? "").trim();
     const qty = Number(item.qty ?? item.quantity);
     const unitPrice = Number(item.unitPrice ?? item.unit_price ?? item.price);
-    const unitCost = Number(item.unitCost ?? item.unit_cost ?? item.cost);
+    // Purchase-return valuation is always resolved from the server-owned FIFO layer.
+    const unitCost = ignoreClientCost ? Number.NaN : Number(item.unitCost ?? item.unit_cost ?? item.cost);
     const rawExpiry = item.expiryDate ?? item.expiry_date ?? null;
     let expiryDate: string | null = null;
     if (rawExpiry !== null && rawExpiry !== undefined && rawExpiry !== "") {
@@ -95,7 +96,7 @@ function optionalNonNegativeAmount(data: RawReturnPayload, key: string, code: st
   return value;
 }
 
-function normalizeCommon(payload: unknown, allowMissingCost: boolean) {
+function normalizeCommon(payload: unknown, allowMissingCost: boolean, ignoreClientCost = false) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("RETURN_PAYLOAD_INVALID");
   }
@@ -106,7 +107,7 @@ function normalizeCommon(payload: unknown, allowMissingCost: boolean) {
   if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
     throw new Error("RETURN_TOTAL_INVALID");
   }
-  return { data, returnId, totalAmount, items: normalizeItems(data.items, allowMissingCost) };
+  return { data, returnId, totalAmount, items: normalizeItems(data.items, allowMissingCost, ignoreClientCost) };
 }
 
 /**
@@ -133,7 +134,7 @@ export class ReturnSyncService {
     const originalPurchaseId = String(raw.originalPurchaseId ?? "").trim();
     // Purchase return valuation always comes from the server-owned FIFO layer,
     // including unlinked returns. Client unitCost is never authoritative here.
-    const { data, returnId, totalAmount, items } = normalizeCommon(payload, true);
+    const { data, returnId, totalAmount, items } = normalizeCommon(payload, true, true);
     const supplierId = String(data.supplierId ?? data.partnerId ?? "").trim();
     const subtotalAmount = optionalNonNegativeAmount(data, "subtotalAmount", "RETURN_SUBTOTAL_INVALID");
     const discountPercent = optionalNonNegativeAmount(data, "discountPercent", "RETURN_DISCOUNT_PERCENT_INVALID");
