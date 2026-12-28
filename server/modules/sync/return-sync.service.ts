@@ -23,6 +23,12 @@ export interface NormalizedPurchaseReturn {
   originalPurchaseId?: string;
   supplierId?: string;
   totalAmount: number;
+  subtotalAmount?: number;
+  discountPercent?: number;
+  discountAmount?: number;
+  taxRatePercent?: number;
+  taxAmount?: number;
+  otherFees?: number;
   items: NormalizedReturnItem[];
 }
 
@@ -81,6 +87,14 @@ function normalizeItems(rawItems: unknown, allowMissingCost: boolean): Normalize
   });
 }
 
+function optionalNonNegativeAmount(data: RawReturnPayload, key: string, code: string): number | undefined {
+  const raw = data[key];
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) throw new Error(code);
+  return value;
+}
+
 function normalizeCommon(payload: unknown, allowMissingCost: boolean) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("RETURN_PAYLOAD_INVALID");
@@ -121,11 +135,23 @@ export class ReturnSyncService {
     // including unlinked returns. Client unitCost is never authoritative here.
     const { data, returnId, totalAmount, items } = normalizeCommon(payload, true);
     const supplierId = String(data.supplierId ?? data.partnerId ?? "").trim();
+    const subtotalAmount = optionalNonNegativeAmount(data, "subtotalAmount", "RETURN_SUBTOTAL_INVALID");
+    const discountPercent = optionalNonNegativeAmount(data, "discountPercent", "RETURN_DISCOUNT_PERCENT_INVALID");
+    const discountAmount = optionalNonNegativeAmount(data, "discountAmount", "RETURN_DISCOUNT_INVALID");
+    const taxRatePercent = optionalNonNegativeAmount(data, "taxRatePercent", "RETURN_TAX_RATE_INVALID");
+    const taxAmount = optionalNonNegativeAmount(data, "taxAmount", "RETURN_TAX_INVALID");
+    const otherFees = optionalNonNegativeAmount(data, "otherFees", "RETURN_FEES_INVALID");
     return {
       returnId,
       ...(originalPurchaseId ? { originalPurchaseId } : {}),
       ...(supplierId ? { supplierId } : {}),
       totalAmount,
+      ...(subtotalAmount !== undefined ? { subtotalAmount } : {}),
+      ...(discountPercent !== undefined ? { discountPercent } : {}),
+      ...(discountAmount !== undefined ? { discountAmount } : {}),
+      ...(taxRatePercent !== undefined ? { taxRatePercent } : {}),
+      ...(taxAmount !== undefined ? { taxAmount } : {}),
+      ...(otherFees !== undefined ? { otherFees } : {}),
       items
     };
   }
