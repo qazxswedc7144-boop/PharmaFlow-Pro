@@ -138,7 +138,8 @@ describe('Inventory transfer real Dexie integration',()=>{
     const item=await db.branchTransferItems.where('transferId').equals(id).first() as any;
     await updateStatus(id,'RECEIVED',{[item.id]:0});
     expect(await warehouseQty(SOURCE_WH)).toBe(10); expect(await warehouseQty(TARGET_WH)).toBe(0);
-    const returned=await db.inventoryTransactions.where('idempotencyKey').equals(id+'-'+item.id+'-SHORTAGE-RETURN').first();
+    const returned=await db.inventoryTransactions.where('source_doc_id').equals(id)
+      .filter((row:any)=>row.idempotencyKey===id+'-'+item.id+'-SHORTAGE-RETURN').first();
     expect(returned?.QuantityChange).toBe(10);
 
     db.close(); await db.delete(); await db.open(); setSession(); await seedStock();
@@ -163,12 +164,14 @@ describe('Inventory transfer real Dexie integration',()=>{
     setSession(TARGET,[]);
     const item=await db.branchTransferItems.where('transferId').equals(id).first() as any;
     let count=0;
-    const unsubscribe=db.inventoryTransactions.hook('creating').subscribe(()=>{
+    const creatingHook=db.inventoryTransactions.hook('creating');
+    const failSecondLedgerInsert=()=>{
       count++; if(count===2) throw new Error('INJECTED_TRANSFER_FAILURE');
-    });
+    };
+    creatingHook.subscribe(failSecondLedgerInsert);
     try {
       await expect(updateStatus(id,'RECEIVED',{[item.id]:6})).rejects.toThrow(/INJECTED_TRANSFER_FAILURE/);
-    } finally { unsubscribe(); }
+    } finally { creatingHook.unsubscribe(failSecondLedgerInsert); }
     expect(await db.branchTransfers.get(id)).toMatchObject({status:'IN_TRANSIT'});
     expect((await db.branchTransferItems.get(item.id))?.receivedQty).toBe(0);
     expect(await warehouseQty(SOURCE_WH)).toBe(0); expect(await warehouseQty(TARGET_WH)).toBe(0);
