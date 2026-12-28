@@ -782,7 +782,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
             after: { transferId, newStatus, updatedBy: actorId }, recordId: transferId
           });
           return { success: true };
-        }, transferId, STOCK_TRANSFER_WORKFLOW_TABLES);
+        }, transferId + '-STATUS-' + newStatus, STOCK_TRANSFER_WORKFLOW_TABLES);
       }
     );
   }
