@@ -16,6 +16,7 @@ import { AliasNormalization } from './aliasNormalization';
 import { SupplierAliasRepository } from './supplierAliasRepository';
 import { ProductAliasRepository } from './productAliasRepository';
 import { AliasAuditService } from './aliasAuditService';
+import { normalizeScopeId, resolveTrustedSessionScope } from '@/core/security/trustedScope';
 import { Product } from '@/types';
 
 export interface AliasLearningSummary {
@@ -44,9 +45,17 @@ export class AliasLearningService {
       warnings: []
     };
 
-    const tenantId = context.tenantId || session.tenantId || 'default-tenant';
-    const branchId = context.branchId || session.branchId;
-    const userId = context.userId || session.userId || 'SYSTEM';
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+    if (normalizeScopeId(context.tenantId) !== scope.tenantId || normalizeScopeId(session.tenantId) !== scope.tenantId) {
+      throw new Error('CROSS_TENANT_VIOLATION: alias learning tenant does not match the authenticated session.');
+    }
+    if (normalizeScopeId(context.branchId) !== scope.branchId || normalizeScopeId(session.branchId) !== scope.branchId) {
+      throw new Error('BRANCH_CONTEXT_MISMATCH: alias learning branch does not match the authenticated session.');
+    }
+    if (normalizeScopeId(context.userId) !== scope.userId || normalizeScopeId(session.userId) !== scope.userId) {
+      throw new Error('TRUSTED_USER_CONTEXT_REQUIRED: alias learning user does not match the authenticated session.');
+    }
+    const { tenantId, branchId, userId } = scope;
 
     // -------------------------------------------------------------
     // Step 1: Supplier Alias Learning
