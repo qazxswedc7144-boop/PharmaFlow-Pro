@@ -68,6 +68,7 @@ jobs:
           server/tests/password-hash-compatibility.test.ts
           server/tests/sync-security-hardening.test.ts
           server/tests/sync-branch-security-hardening.test.ts
+          server/tests/inventory-branch-sync-hardening.test.ts
           server/tests/sync-processor-atomic-rollback.test.ts
           server/modules/sync/return-sync.service.test.ts
           server/tests/legacy-local-sync-cleanup.test.ts
@@ -196,6 +197,7 @@ jobs:
           src/core/workflow/workflowExecution.sales-atomicity.integration.test.ts
           src/core/workflow/workflowExecution.post-commit.test.ts
           src/features/inventory/services/phase0a-fifo-expiry-safety.test.ts
+          src/features/inventory/services/inventory-accounting-fail-closed.test.ts
           src/features/inventory/workflows/__tests__/InventoryAdjustmentWorkflow.failure-injection.test.ts
           server/tests/inventory-move-expiry-safety.test.ts
           src/features/settings/navigation/settingsNavigation.test.ts
