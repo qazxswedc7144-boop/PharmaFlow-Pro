@@ -35,9 +35,10 @@ export function getReportBranchScope(selectedBranchId?: string | null): ReportBr
     return { tenantId: null, branchId: null, canViewCrossBranch: false };
   }
 
-  const permissions = Array.isArray(authState.permissions)
-    ? authState.permissions
-    : (Array.isArray(session.permissions) ? session.permissions : []);
+  const permissions = [
+    ...(Array.isArray(authState.permissions) ? authState.permissions : []),
+    ...(Array.isArray(session.permissions) ? session.permissions : [])
+  ];
   const explicitlyDenied = hasExplicitDeny(permissions, CROSS_BRANCH_PERMISSION);
 
   let canViewCrossBranch = false;
