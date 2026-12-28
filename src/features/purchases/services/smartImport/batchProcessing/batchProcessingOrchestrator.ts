@@ -217,11 +217,15 @@ export class BatchProcessingOrchestrator {
    * Cancels a batch processing session
    */
   static async cancelSession(sessionId: string): Promise<BatchProcessingSession | undefined> {
+    const scope = resolveBatchSessionScope();
+    const activeSession = BatchSessionService.getSession(sessionId);
+    if (!activeSession) return undefined;
+    assertBatchSessionMatchesScope(activeSession, scope);
+
     const cancelled = BatchSessionService.cancelSession(sessionId);
     if (cancelled) {
-      const { userId } = resolveBatchSessionScope();
       await auditLogService.log({
-        user_id: userId,
+        user_id: scope.userId,
         action: 'SMART_IMPORT_BATCH_CANCELLED',
         target_type: 'BATCH_SESSION',
         target_id: sessionId,
