@@ -195,6 +195,7 @@ describe('Inventory transfer real Dexie integration',()=>{
       await expect(db.inventoryTransactions.add(
         makeLedgerRow('ITX-OTHER-DOCUMENT',SOURCE,id+'-NOT-THE-TRANSFER')
       )).rejects.toThrow(/FAIL_CLOSED/);
+      await db.inventoryTransactions.add(makeLedgerRow('ITX-VALID-TRANSFER',SOURCE));
     });
 
     // The same transfer identity cannot reuse a capability after its
@@ -205,7 +206,11 @@ describe('Inventory transfer real Dexie integration',()=>{
     )).rejects.toThrow(/FAIL_CLOSED/);
 
     // The capability is table- and operation-specific; it never grants
-    // creation rights on other core ledgers or update/delete rights.
+    // update/delete rights or creation rights on other core ledgers.
+    await expect(db.inventoryTransactions.update('ITX-VALID-TRANSFER',{notes:'forbidden'}))
+      .rejects.toThrow(/FAIL_CLOSED/);
+    await expect(db.inventoryTransactions.delete('ITX-VALID-TRANSFER'))
+      .rejects.toThrow(/FAIL_CLOSED/);
     await expect(db.settlements.add({
       id:'SETTLEMENT-TRANSFER-CAPABILITY',tenantId:TENANT,branchId:SOURCE
     })).rejects.toThrow(/FAIL_CLOSED/);
