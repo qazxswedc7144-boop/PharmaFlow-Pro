@@ -415,6 +415,7 @@ export const accountingService = {
     const today = new Date().toISOString();
     authService.assertPermission('FULL_ACCESS', 'إجراء تسوية آلية للحسابات');
     await periodService.validatePeriod(today);
+    const trustedScope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
 
     return await db.runTransaction(async () => {
       const entryId = db.generateId('ADJ');
@@ -423,7 +424,7 @@ export const accountingService = {
         description: `تسوية آلية لـ [${pointId}] - معالجة فرق جرد/تدقيق`,
         TotalAmount: Math.abs(diff),
         status: 'Posted', sourceId: pointId,
-        sourceType: 'ADJUSTMENT', branchId: await db.getCurrentBranchId(),
+        sourceType: 'ADJUSTMENT', branchId: trustedScope.branchId,
         lines: [
           { id: db.generateId('DET'), lineId: db.generateId('DET'), entryId, accountId: pointId, accountName: `حساب تسوية ${pointId}`, debit: diff > 0 ? diff : 0, credit: diff < 0 ? Math.abs(diff) : 0, type: diff > 0 ? 'DEBIT' : 'CREDIT', amount: Math.abs(diff) },
           { id: db.generateId('DET'), lineId: db.generateId('DET'), entryId, accountId: 'ACC-SUSPENSE', accountName: 'حساب التسويات المعلق', debit: diff < 0 ? Math.abs(diff) : 0, credit: diff > 0 ? diff : 0, type: diff < 0 ? 'DEBIT' : 'CREDIT', amount: Math.abs(diff) }

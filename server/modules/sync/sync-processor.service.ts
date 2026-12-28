@@ -617,6 +617,21 @@ export class SyncProcessorService {
     if (operation === "DELETE") {
       if (!existingAny) return { id: mutationId, mutationId, status: "REJECTED", success: false, errorCode: "ENTITY_NOT_FOUND", message: "السجل المطلوب حذفه غير موجود." };
 
+      const transferEntities = new Set(["BRANCH_TRANSFER", "STOCK_TRANSFER", "TRANSFER"]);
+      const transferStatus = typeof existingAny.status === "string"
+        ? existingAny.status.trim().toUpperCase()
+        : "";
+      if (transferEntities.has(upperEntity) && transferStatus !== "DRAFT") {
+        return {
+          id: mutationId,
+          mutationId,
+          status: "REJECTED",
+          success: false,
+          errorCode: "DELETION_OF_POSTED_DOCUMENT_FORBIDDEN",
+          message: "لا يمكن حذف تحويل مخزني معتمد أو قيد الشحن أو مستلم عبر المزامنة."
+        };
+      }
+
       const protectedDeleteEntities = new Set([
         "INVOICE", "SALE", "VOUCHER", "PAYMENT", "JOURNAL_ENTRY", "INVENTORY_MOVEMENT", "STOCK_ADJUSTMENT"
       ]);

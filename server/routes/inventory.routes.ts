@@ -149,11 +149,47 @@ inventoryRouter.post("/move", authenticateToken, requirePermission("inventory.ad
  * GET /api/inventory/batches
  * Fetches all dynamic medicine physical inventory batches
  */
-inventoryRouter.get("/batches", authenticateToken, requirePermission("inventory.batch.view"), async (_req: AuthenticatedRequest, res: Response) => {
+inventoryRouter.get("/batches", authenticateToken, requirePermission("inventory.batch.view"), async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(401).json({ error: "TENANT_REQUIRED", message: "A trusted tenant context is required for inventory batch reads." });
+    }
+
+    // Branch scope is taken only from the authenticated session, never a client selector.
+    const branchId = req.user?.branchId?.trim();
+    if (!branchId) {
+      return res.status(400).json({ error: "TRUSTED_BRANCH_CONTEXT_REQUIRED", message: "يجب تحديد فرع موثوق لعرض دفعات المخزون." });
+    }
+
+    const userId = req.user?.userId || "SYSTEM";
+    const branch = await prisma.branch.findFirst({
+      where: { id: branchId, tenantId, isActive: true },
+      select: { id: true, isActive: true }
+    });
+    if (!branch || branch.isActive !== true) {
+      return res.status(403).json({ error: "BRANCH_INACTIVE_OR_FORBIDDEN" });
+    }
+
+    const membership = await prisma.branchUser.findFirst({
+      where: { userId, branchId, tenantId },
+      select: { id: true }
+    });
+    if (!membership) {
+      return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED" });
+    }
+
     const batches = await prisma.inventoryBatch.findMany({
       where: {
-        stockQuantity: { gt: 0 }
+        tenantId,
+        stockQuantity: { gt: 0 },
+        fifoLayers: {
+          some: {
+            tenantId,
+            branchId,
+            quantityRemaining: { gt: 0 }
+          }
+        }
       },
       orderBy: [
         { expiryDate: "asc" },
