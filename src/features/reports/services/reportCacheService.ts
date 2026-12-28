@@ -131,7 +131,7 @@ function authIdentityChanged(next: AuthCacheIdentity, previous: AuthCacheIdentit
 
 /** Install one auth listener; returned cleanup permits controlled teardown in tests/runtime. */
 export function subscribeReportCacheToAuthChanges(): () => void {
-  if (!authUnsubscribe) {
+  if (!authUnsubscribe && typeof useAuthStore?.subscribe === 'function') {
     authUnsubscribe = useAuthStore.subscribe((next, previous) => {
       if (authIdentityChanged(next, previous)) reportCache.purge();
     });
