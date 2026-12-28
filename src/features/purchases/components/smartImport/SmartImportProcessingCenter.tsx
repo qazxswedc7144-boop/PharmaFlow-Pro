@@ -57,6 +57,7 @@ interface SmartImportProcessingCenterProps {
     date?: string,
     canonicalResult?: CanonicalResolutionResult
   ) => void | Promise<void>;
+  availableProducts?: Product[];
   availableSuppliers?: Supplier[];
 }
 
