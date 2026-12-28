@@ -56,7 +56,8 @@ export async function resolveUnlinkedPurchaseReturnLayer(
       branchId,
       productId,
       quantityRemaining: { gt: 0 },
-      ...(inventoryLayerId ? { id: inventoryLayerId } : { batchNumber }),
+      ...(inventoryLayerId ? { id: inventoryLayerId } : {}),
+      ...(batchNumber ? { batchNumber } : {}),
       ...(expiryDate ? { expiryDate } : {})
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }]
