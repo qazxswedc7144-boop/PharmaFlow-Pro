@@ -568,16 +568,31 @@ export class UnifiedBusinessWorkflowOrchestrator {
 
     if (rawTransfer.status === newStatus) return { success: true };
 
+    const allowedTransitions: Record<string, readonly TransferStatus[]> = {
+      DRAFT: ['APPROVED', 'CANCELLED'],
+      APPROVED: ['IN_TRANSIT', 'CANCELLED'],
+      IN_TRANSIT: ['RECEIVED', 'CANCELLED'],
+      RECEIVED: [],
+      CANCELLED: []
+    };
+    const currentStatus = String(rawTransfer.status || '').toUpperCase();
+    if (!allowedTransitions[currentStatus]?.includes(newStatus)) {
+      throw new Error(`INVALID_TRANSFER_STATUS_TRANSITION: ${currentStatus || 'UNKNOWN'} -> ${newStatus}`);
+    }
+
     const { tenantId: trustedTenantId } = getTrustedContext();
-    const branchId = rawTransfer.sourceBranchId;
-    if (!branchId || branchId === 'BRH-MAIN-001' || branchId === 'BR-MAIN') {
-      throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: Valid branchId required for stock transfer status update.');
+    const forbiddenBranchIds = ['BRH-MAIN-001', 'BR-MAIN'];
+    const sourceBranchId = String(rawTransfer.sourceBranchId || '').trim();
+    const targetBranchId = String(rawTransfer.targetBranchId || '').trim();
+    if (!sourceBranchId || forbiddenBranchIds.includes(sourceBranchId) ||
+        !targetBranchId || forbiddenBranchIds.includes(targetBranchId)) {
+      throw new Error('TRUSTED_BRANCH_CONTEXT_REQUIRED: Valid source and target branch IDs are required for stock transfer status update.');
     }
     const lockKey = `transfer:${transferId}`;
 
     return await LockService.withLock(
       lockKey,
-      { branchId, lockType: "BRANCH_TRANSFER", ownerId: updatedBy, ttl: 15000 },
+      { branchId: sourceBranchId, lockType: "BRANCH_TRANSFER", ownerId: updatedBy, ttl: 15000 },
       async () => {
         const now = new Date().toISOString();
         const mutatesInventory =
@@ -596,6 +611,19 @@ export class UnifiedBusinessWorkflowOrchestrator {
           const rawItems = await db.branchTransferItems.where("transferId").equals(transferId).toArray();
           const previousStatus = rawTransfer.status;
 
+          const validatedReceivedQuantities = new Map<string, number>();
+          if (newStatus === 'RECEIVED') {
+            for (const item of rawItems) {
+              const recQty = receivedQuantities && receivedQuantities[item.id] !== undefined
+                ? receivedQuantities[item.id]
+                : item.qty;
+              if (typeof recQty !== 'number' || !Number.isFinite(recQty) || recQty < 0 || recQty > item.qty) {
+                throw new Error(`INVALID_RECEIVED_QUANTITY: Item ${item.id} received quantity must be a finite number between 0 and ${item.qty}.`);
+              }
+              validatedReceivedQuantities.set(item.id, recQty);
+            }
+          }
+
           if (newStatus === "APPROVED") {
             rawTransfer.approvedBy = updatedBy;
           } else if (newStatus === "IN_TRANSIT") {
@@ -603,7 +631,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
             rawTransfer.shippedAt = now;
 
             for (const item of rawItems) {
-              const srcWarehouse = (rawTransfer as any).sourceWarehouseId || 
+              const srcWarehouse = (rawTransfer as any).sourceWarehouseId ||
                 (rawTransfer.sourceBranchId.startsWith('WH-') ? rawTransfer.sourceBranchId : `WH-${rawTransfer.sourceBranchId}`);
 
               await unifiedInventoryMutationEngine.executeMutation({
@@ -618,32 +646,28 @@ export class UnifiedBusinessWorkflowOrchestrator {
                 userId: updatedBy,
                 tenantId: trustedTenantId,
                 branchId: rawTransfer.sourceBranchId,
-                transactionUuid: `${transferId}-${item.productId}-OUT`,
+                transactionUuid: `${transferId}-${item.id}-OUT`,
                 notes: `شحن تحويل مخزني من الفرع ${rawTransfer.sourceBranchId} إلى الفرع ${rawTransfer.targetBranchId}`,
                 timestamp: now,
                 periodVerification
               });
-
-              // branchInventory is now canonically handled by the mutation engine
             }
           } else if (newStatus === "RECEIVED") {
             rawTransfer.receivedBy = updatedBy;
             rawTransfer.receivedAt = now;
 
             for (const item of rawItems) {
-              const recQty = receivedQuantities && receivedQuantities[item.id] !== undefined
-                ? receivedQuantities[item.id]
-                : item.qty;
-
+              const recQty = validatedReceivedQuantities.get(item.id)!;
               await db.branchTransferItems.update(item.id, { receivedQty: recQty });
+              if (recQty === 0) continue;
 
-              const targetWarehouse = (rawTransfer as any).targetWarehouseId || 
+              const targetWarehouse = (rawTransfer as any).targetWarehouseId ||
                 (rawTransfer.targetBranchId.startsWith('WH-') ? rawTransfer.targetBranchId : `WH-${rawTransfer.targetBranchId}`);
 
               await unifiedInventoryMutationEngine.executeMutation({
                 productId: item.productId,
                 warehouseId: targetWarehouse,
-                delta: Math.abs(recQty),
+                delta: recQty,
                 docType: 'TRANSFER',
                 docId: transferId,
                 movementType: 'TRANSFER_IN',
@@ -652,18 +676,16 @@ export class UnifiedBusinessWorkflowOrchestrator {
                 userId: updatedBy,
                 tenantId: trustedTenantId,
                 branchId: rawTransfer.targetBranchId,
-                transactionUuid: `${transferId}-${item.productId}-IN`,
+                transactionUuid: `${transferId}-${item.id}-IN`,
                 notes: `استلام تحويل مخزني بالفرع ${rawTransfer.targetBranchId} من الفرع ${rawTransfer.sourceBranchId}`,
                 timestamp: now,
                 periodVerification
               });
-
-              // branchInventory is now canonically handled by the mutation engine
             }
           } else if (newStatus === "CANCELLED") {
             if (previousStatus === "IN_TRANSIT") {
               for (const item of rawItems) {
-                const srcWarehouse = (rawTransfer as any).sourceWarehouseId || 
+                const srcWarehouse = (rawTransfer as any).sourceWarehouseId ||
                   (rawTransfer.sourceBranchId.startsWith('WH-') ? rawTransfer.sourceBranchId : `WH-${rawTransfer.sourceBranchId}`);
 
                 await unifiedInventoryMutationEngine.executeMutation({
@@ -678,13 +700,11 @@ export class UnifiedBusinessWorkflowOrchestrator {
                   userId: updatedBy,
                   tenantId: trustedTenantId,
                   branchId: rawTransfer.sourceBranchId,
-                  transactionUuid: `${transferId}-${item.productId}-CANCEL`,
+                  transactionUuid: `${transferId}-${item.id}-CANCEL`,
                   notes: `إلغاء تحويل مخزني واستعادة الكمية للفرع ${rawTransfer.sourceBranchId}`,
                   timestamp: now,
                   periodVerification
                 });
-
-                // branchInventory is now canonically handled by the mutation engine
               }
             }
           }
