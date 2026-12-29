@@ -292,14 +292,16 @@ export class UnifiedBusinessWorkflowOrchestrator {
     payload: WorkflowPurchasePayload,
     options?: WorkflowInvoiceOptions
   ): Promise<{ success: boolean; refId: string; invoiceNumber?: string; supplierInvoiceNumber?: string }> {
+    const isEdit = Boolean(options?.isEdit ?? payload.isEdit ?? false);
+    const isReturn = Boolean(options?.isReturn ?? payload.isReturn ?? false);
+    await this.checkTrialLimit(isEdit, isReturn ? 'PURCHASE_RETURN' : 'PURCHASE');
+
     const transactionUuid = payload.transactionUuid || generateTransactionUuid('PURCHASE');
     payload.transactionUuid = transactionUuid;
     if (!payload.id) {
       payload.id = `PUR-${transactionUuid}`;
     }
 
-    const isEdit = Boolean(options?.isEdit ?? payload.isEdit ?? false);
-    const isReturn = Boolean(options?.isReturn ?? payload.isReturn ?? false);
     const isCash = Boolean(options?.isCash ?? false);
     const currency = payload.currency || options?.currency;
     const warehouseId = payload.warehouseId || options?.warehouseId;
@@ -354,6 +356,10 @@ export class UnifiedBusinessWorkflowOrchestrator {
     payload: WorkflowSalePayload,
     options?: WorkflowInvoiceOptions
   ): Promise<{ success: boolean; refId: string }> {
+    const isEdit = Boolean(options?.isEdit ?? payload.isEdit ?? false);
+    const isReturn = Boolean(options?.isReturn ?? (payload as any).isReturn ?? false);
+    await this.checkTrialLimit(isEdit, isReturn ? 'SALES_RETURN' : 'SALE');
+
     const transactionUuid = payload.transactionUuid || generateTransactionUuid('SALE');
     payload.transactionUuid = transactionUuid;
     if (typeof payload.invoiceNumber !== 'string' || !payload.invoiceNumber.trim()) {
@@ -430,6 +436,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
   public static async processSupplierPayment(
     params: WorkflowVoucherParams
   ): Promise<{ success: boolean; payment: Payment }> {
+    await this.checkTrialLimit(false, 'SUPPLIER_PAYMENT');
     const user = authService.getCurrentUser?.() || useAuthStore.getState().user;
     const authState = useAuthStore.getState();
     const tenantId = (user as any)?.tenantId || (user as any)?.tenant_id || authState.tenantId || null;
@@ -484,6 +491,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
   public static async processCustomerReceipt(
     params: WorkflowVoucherParams
   ): Promise<{ success: boolean; receipt: Receipt }> {
+    await this.checkTrialLimit(false, 'CUSTOMER_RECEIPT');
     const user = authService.getCurrentUser?.() || useAuthStore.getState().user;
     const authState = useAuthStore.getState();
     const tenantId = (user as any)?.tenantId || (user as any)?.tenant_id || authState.tenantId || null;
