@@ -22,4 +22,10 @@ describe('invoice archive readable numbering', () => {
     expect(resolveArchiveInvoiceDisplayNumber({ id: 'PUR-internal', invoiceNumber: 'PUR-12', supplierInvoiceNumber: 'SUP-55' }, 'PURCHASE')).toBe('SUP-55');
     expect(resolveArchiveInvoiceDisplayNumber({ id: 'SALE-SALE-legacy' }, 'SALE')).toBe('SALE-legacy');
   });
+  it('keeps all five row actions visible on touch/small screens', () => {
+    const actionGroup = source.match(/<div className="flex justify-end gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-all">([\\s\\S]*?)<\\/div>/);
+    expect(actionGroup).not.toBeNull();
+    expect((actionGroup?.[1].match(/<button\\b/g) || []).length).toBe(5);
+  });
+
 });
