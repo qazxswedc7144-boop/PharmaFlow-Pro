@@ -237,7 +237,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     // The service's offline fallback reports a synthetic EXPIRED/TRIAL state.
     // Treat only the explicit unavailable + unverified pair as a transient outage.
     if (entitlement.blockReason !== 'SUBSCRIPTION_UNAVAILABLE' || entitlement.serverVerified !== false) {
-      if (isConfirmedBlocked) {
+      if (isConfirmedBlocked || entitlement.serverVerified !== true) {
         throw new SubscriptionBlockadeError(
           entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),
           entitlement

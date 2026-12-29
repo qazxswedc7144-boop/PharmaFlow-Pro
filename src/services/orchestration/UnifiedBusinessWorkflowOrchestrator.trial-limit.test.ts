@@ -88,6 +88,22 @@ describe('UnifiedBusinessWorkflowOrchestrator.checkTrialLimit Offline-First', ()
       .rejects.toBeInstanceOf(SubscriptionBlockadeError);
   });
 
+  it('allows a previously verified TRIAL tenant when the local usage meter cannot establish an overrun', async () => {
+    const tenantId = 'offline-trial-usage-unknown';
+    vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement')
+      .mockResolvedValueOnce(entitlement(tenantId, 'TRIAL', true))
+      .mockResolvedValueOnce(entitlement(tenantId, 'TRIAL', false, {
+        subscriptionStatus: 'EXPIRED',
+        isBlocked: true,
+        blockReason: 'SUBSCRIPTION_UNAVAILABLE',
+        serverVerified: false
+      }));
+    vi.spyOn(UsageMeterService, 'getTenantUsageMetrics').mockRejectedValue(new Error('IndexedDB unavailable'));
+
+    await UnifiedBusinessWorkflowOrchestrator.checkTrialLimit();
+    await expect(UnifiedBusinessWorkflowOrchestrator.checkTrialLimit()).resolves.toBeUndefined();
+  });
+
   it('blocks immediately when the server confirms TRIAL_LIMIT_REACHED', async () => {
     const tenantId = 'server-confirmed-trial-limit';
     vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement')
