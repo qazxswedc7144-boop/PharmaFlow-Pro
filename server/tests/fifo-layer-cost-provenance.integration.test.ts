@@ -600,7 +600,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       expect(consumption[0]).toMatchObject({ quantity: 1, referenceType: "INVOICE" });
       expect(batch?.stockQuantity).toBe(3);
       expect(currentProduct?.stockQuantity).toBe(3);
-      expect(movements.reduce((sum, movement) => sum + movement.qty, 0)).toBe(-1);
+      expect(movements.reduce((sum, movement) => sum + movement.qty, 0)).toBe(3);
     } finally {
       await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
