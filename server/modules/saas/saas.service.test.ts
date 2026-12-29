@@ -331,6 +331,52 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("adds renewal months to the latest active future endDate without losing remaining time", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2027-01-01T12:00:00.000Z");
+    const previousEndDate = new Date("2027-01-31T12:00:00.000Z");
+    vi.setSystemTime(now);
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      id: "subscription-current", endDate: previousEndDate, isActive: true,
+    });
+
+    try {
+      const result = await SaasService.activateSubscription({
+        tenantId: "tenant-preview-test", planCode: "BUSINESS", durationMonths: 1,
+      });
+
+      expect(mocks.subscriptionFindFirst).toHaveBeenCalledWith({
+        where: { tenantId: "tenant-preview-test", isActive: true },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, endDate: true },
+      });
+      expect(result.startsAt).toEqual(now);
+      expect(result.expiresAt).toEqual(new Date("2027-02-28T12:00:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts renewal from now when the latest active subscription has already expired", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2027-01-31T12:00:00.000Z");
+    vi.setSystemTime(now);
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      id: "subscription-expired", endDate: new Date("2026-12-15T12:00:00.000Z"), isActive: true,
+    });
+
+    try {
+      const result = await SaasService.activateSubscription({
+        tenantId: "tenant-preview-test", planCode: "BUSINESS", durationMonths: 1,
+      });
+
+      expect(result.startsAt).toEqual(now);
+      expect(result.expiresAt).toEqual(new Date("2027-02-28T12:00:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("activates a subscription and license together in one transaction", async () => {
     mocks.licenseFindFirst.mockResolvedValue({ id: "license-1" });
     const result = await SaasService.activateSubscription({
