@@ -164,7 +164,7 @@ describe('BranchReports menu interaction contracts', () => {
   it('binds the visible CSV, PDF, and share menu actions', () => {
     expect(source).toContain('handleExportCSV();');
     expect(source).toContain('handleExportPDF();');
-    expect(source).toContain('exportActions.sharePdf();');
+    expect(source).toContain('handleSharePDF();');
     expect(source).toContain('تصدير Excel (CSV)');
     expect(source).toContain('تصدير PDF');
     expect(source).toContain('مشاركة كملف PDF');
