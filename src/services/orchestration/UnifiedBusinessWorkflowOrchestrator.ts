@@ -250,7 +250,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     const isTransientUnavailable =
       entitlement.blockReason === 'SUBSCRIPTION_UNAVAILABLE' && entitlement.serverVerified === false;
     if (!isTransientUnavailable) {
-      if (isConfirmedBlocked || entitlement.serverVerified !== true) {
+      if (isConfirmedBlocked || !entitlement.serverVerified) {
         throw new SubscriptionBlockadeError(
           entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),
           entitlement
