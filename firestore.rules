@@ -21,7 +21,8 @@ service cloud.firestore {
       );
     }
 
-    // Central administrator check with bootstrapped support
+    // Keep the fixed bootstrap email as a compatibility fallback until /admins/{uid}
+    // is verified for every currently provisioned administrator; do not remove it yet.
     function isAdmin() {
       return isSignedIn() && (
         request.auth.token.email == 'qazxswedc7144@gmail.com' ||
@@ -153,7 +154,15 @@ service cloud.firestore {
     }
 
     match /branches/{branchId} {
-      allow get, list: if isVerifiedUser() && isValidId(branchId);
+      // Tenant users can read only branches belonging to their trusted Firebase tenant claim.
+      // Admins retain the established bootstrap/admin access path.
+      allow get, list: if isValidId(branchId) && (
+        isAdmin() || (
+          isVerifiedUser()
+          && request.auth.token.tenantId is string
+          && resource.data.tenantId == request.auth.token.tenantId
+        )
+      );
 
       allow create: if isVerifiedUser()
         && isValidId(branchId)
