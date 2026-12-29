@@ -22,4 +22,13 @@ describe('invoice archive readable numbering', () => {
     expect(resolveArchiveInvoiceDisplayNumber({ id: 'PUR-internal', invoiceNumber: 'PUR-12', supplierInvoiceNumber: 'SUP-55' }, 'PURCHASE')).toBe('SUP-55');
     expect(resolveArchiveInvoiceDisplayNumber({ id: 'SALE-SALE-legacy' }, 'SALE')).toBe('SALE-legacy');
   });
+  it('keeps all five row actions visible on touch/small screens', () => {
+    const actionGroupStart = source.indexOf('flex justify-end gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-all');
+    expect(actionGroupStart).toBeGreaterThanOrEqual(0);
+    const actionGroupEnd = source.indexOf('</div>', actionGroupStart);
+    const actionGroup = source.slice(actionGroupStart, actionGroupEnd);
+    // Six JSX button nodes encode five actions because the edit action has mutually exclusive POSTED/non-POSTED branches.
+    expect((actionGroup.match(/<button\b/g) || []).length).toBe(6);
+  });
+
 });
