@@ -296,6 +296,7 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade, onLogout, isSubscripti
         </div>
       </div>
     </section>
+  );
 }
 
 /**
