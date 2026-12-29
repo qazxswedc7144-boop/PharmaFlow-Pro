@@ -104,6 +104,7 @@ import { TransactionService } from '@/services/transactions/TransactionService';
 import { DistributedSyncEngine } from '@features/sync/sync.engine';
 import { isInvoiceCancelled } from '@features/reports/utils/invoiceStatus';
 import { UnifiedBusinessWorkflowOrchestrator } from './UnifiedBusinessWorkflowOrchestrator';
+import { SubscriptionEntitlementService } from '@/services/saas/subscriptionEntitlementService';
 
 const deleteInvoice = UnifiedBusinessWorkflowOrchestrator.deleteInvoice.bind(UnifiedBusinessWorkflowOrchestrator) as (...args: any[]) => Promise<any>;
 
@@ -502,5 +503,20 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
     TokenProvider.setSession(mocks.user as any, 'pr02b-access-token', 'pr02b-refresh-token');
     await expect(InvoiceRepository.getSaleById(id)).rejects.toThrow('FAIL_CLOSED');
     await expect(deleteInvoice(id, 'SALE')).rejects.toThrow('FAIL_CLOSED');
+  });
+});
+
+
+describe('TRIAL 200-operation guard at local workflow entry points', () => {
+  it.each([
+    ['sale', () => UnifiedBusinessWorkflowOrchestrator.processSale({} as any)],
+    ['purchase', () => UnifiedBusinessWorkflowOrchestrator.processPurchase({} as any)],
+    ['supplier payment', () => UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({ amount: 1, partnerId: 'supplier-a' } as any)],
+    ['customer receipt', () => UnifiedBusinessWorkflowOrchestrator.processCustomerReceipt({ amount: 1, partnerId: 'customer-a' } as any)],
+  ])('blocks %s before entering its Dexie workflow when the entitlement is exhausted', async (_name, invoke) => {
+    const guard = vi.spyOn(SubscriptionEntitlementService, 'assertOperationAllowed')
+      .mockRejectedValueOnce(new Error('TRIAL_LIMIT_REACHED'));
+    await expect(invoke()).rejects.toThrow('TRIAL_LIMIT_REACHED');
+    expect(guard).toHaveBeenCalledTimes(1);
   });
 });
