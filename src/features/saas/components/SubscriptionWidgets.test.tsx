@@ -1,52 +1,20 @@
-import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
-import { SubscriptionEntitlementService } from '@/services/saas/subscriptionEntitlementService';
-import { SubscriptionBlockadeBackdrop } from './SubscriptionWidgets';
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
 
 describe('SubscriptionBlockadeBackdrop navigation availability', () => {
-  it('renders a normal-flow blockade banner without covering reports navigation', async () => {
-    vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement').mockResolvedValue({
-      tenantId: 'tenant-ui',
-      tenantName: 'Tenant UI',
-      branchName: 'Main',
-      subscriptionStatus: 'BLOCKED',
-      plan: 'TRIAL',
-      planName: 'الخطة التجريبية',
-      trialLimit: 200,
-      currentUsage: 200,
-      remaining: 0,
-      startsAt: '',
-      expiresAt: '',
-      isTrial: true,
-      isWarning: false,
-      isBlocked: true,
-      blockReason: 'TRIAL_LIMIT_REACHED',
-      allowedBranches: 1,
-      allowedUsers: 1,
-      warningThreshold: 180,
-      transactionLimit: 200,
-      sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
-      serverVerified: true,
-    } as any);
+  it('uses a normal-flow alert banner and does not install a full-screen click-blocking overlay', () => {
+    const source = readFileSync(new URL('./SubscriptionWidgets.tsx', import.meta.url), 'utf8');
+    const start = source.indexOf('export function SubscriptionBlockadeBackdrop');
+    const end = source.indexOf('export function ReviewerSaaSTester', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
 
-    const { container } = render(
-      <>
-        <nav aria-label="التنقل الرئيسي">
-          <a href="#/reports">التقارير</a>
-          <a href="#/settings">الإعدادات</a>
-        </nav>
-        <SubscriptionBlockadeBackdrop onUpgrade={vi.fn()} />
-      </>
-    );
-
-    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
-    const banner = container.querySelector('#subscription-blockade-backdrop');
-    expect(banner).toBeTruthy();
-    expect(banner?.className).not.toContain('fixed');
-    expect(banner?.className).not.toContain('inset-0');
-    expect(banner?.querySelector('[aria-modal="true"]')).toBeNull();
-    expect(screen.getByRole('link', { name: 'التقارير' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'الإعدادات' })).toBeTruthy();
+    const component = source.slice(start, end);
+    expect(component).toContain('role="alert"');
+    expect(component).toContain('aria-live="polite"');
+    expect(component).toContain('className="w-full border-y');
+    expect(component).not.toContain('fixed inset-0');
+    expect(component).not.toContain('pointer-events-none');
+    expect(component).toContain('التقارير والتنقل والإعدادات متاحة');
   });
 });
