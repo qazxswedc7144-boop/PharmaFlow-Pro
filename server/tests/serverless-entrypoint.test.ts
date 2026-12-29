@@ -17,7 +17,7 @@ describe("serverless entrypoint isolation", () => {
     const sigtermListeners = process.listenerCount("SIGTERM");
     const sigintListeners = process.listenerCount("SIGINT");
 
-    const { buildServerlessApp } = await import("../serverless.js");
+    const { buildServerlessApp } = await import("../../serverless.js");
     const app = await buildServerlessApp();
 
     expect(buildAppMock).toHaveBeenCalledOnce();
