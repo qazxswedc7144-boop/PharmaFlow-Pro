@@ -139,6 +139,7 @@ jobs:
           src/core/workflow/workflowContext.test.ts
           src/core/integrity/executionGuard.local.test.ts
           src/features/branches/services/activeBranchRegistry.test.ts
+          src/features/branches/pages/BranchReports.test.tsx
           src/core/workflow/workflowContext.branch.test.ts
           src/features/inventory/utils/projectedAutocompleteStock.test.ts
           src/features/purchases/utils/lastPurchasePrice.test.ts

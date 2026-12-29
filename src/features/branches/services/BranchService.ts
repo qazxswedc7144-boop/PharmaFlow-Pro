@@ -8,6 +8,29 @@ import { UnifiedBusinessWorkflowOrchestrator } from "@/services/orchestration/Un
 import { AuditService } from "@/services/system/AuditService";
 import { ProjectionEventBus } from "@/services/system/ProjectionEventBus";
 import { unifiedTransport } from "@/shared/network/transport/unifiedTransport";
+import { TokenProvider } from "@/services/auth/tokenProvider";
+import { computeWarehouseStockByProduct } from "@/features/inventory/utils/warehouseStockByProduct";
+import { useAuthStore } from "@/store/authStore";
+
+type BranchScopeRecord = Record<string, unknown>;
+
+const readStrictScopeId = (
+  row: BranchScopeRecord,
+  camelKey: "tenantId" | "branchId",
+  snakeKey: "tenant_id" | "branch_id"
+): string => {
+  const values = [row[camelKey], row[snakeKey]]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map(value => value.trim());
+  if (values.length === 0 || new Set(values).size > 1) return "";
+  return values[0] || "";
+};
+
+const readStrictRowTenantId = (row: BranchScopeRecord): string =>
+  readStrictScopeId(row, "tenantId", "tenant_id");
+
+const readStrictRowBranchId = (row: BranchScopeRecord): string =>
+  readStrictScopeId(row, "branchId", "branch_id");
 
 export class BranchService {
   private static replicationListeners = new Set<(type: string, payload: any) => void>();
@@ -562,51 +585,134 @@ export class BranchService {
    * AI INVENTORY FOUNDATION GENERATORS
    * Forecasts demand, pre-allocates, and highlights low stock alerts mathematically
    */
+  private static getAuthorizedBranchIds(sessionBranchId?: string | null): string[] {
+    const authState = useAuthStore.getState();
+    if (authState.branchContextLoaded) {
+      return [...new Set(
+        (authState.activeBranchIds || [])
+          .filter((id): id is string => typeof id === "string")
+          .map(id => id.trim())
+          .filter(id => Boolean(id) && id !== "*" && id !== "ALL")
+      )];
+    }
+
+    const fallbackBranchId = typeof sessionBranchId === "string" ? sessionBranchId.trim() : "";
+    return fallbackBranchId && fallbackBranchId !== "*" && fallbackBranchId !== "ALL"
+      ? [fallbackBranchId]
+      : [];
+  }
+
+  static getAuthorizedBranchIdsForCurrentSession(): string[] {
+    const session = TokenProvider.getCurrentSession();
+    return this.getAuthorizedBranchIds(session?.branchId);
+  }
+
+  /**
+   * AI INVENTORY FOUNDATION GENERATORS
+   * Stock quantities are sourced exclusively from tenant-scoped warehouseStock.
+   */
   static async generateAIInventoryPredictions(branchId: string): Promise<{
     lowStockPredictions: any[];
     demandForecasts: any[];
     autoReorders: any[];
   }> {
-    const branchInvs = await this.getBranchInventory(branchId);
-    
-    // 1. Prediction on low stock
-    const lowStockPredictions = branchInvs
-      .filter(item => item.stockQuantity <= item.reorderPoint + 5)
-      .map(item => {
-        const safetyDays = Math.max(1, Math.floor(item.stockQuantity / 1.5));
-        return {
-          productId: item.productId,
-          productName: item.productName,
-          stockQuantity: item.stockQuantity,
-          reorderPoint: item.reorderPoint,
-          daysToStockout: safetyDays,
-          probability: item.stockQuantity <= item.reorderPoint ? 0.95 : 0.70,
-          recommendation: item.stockQuantity <= item.reorderPoint ? "إعادة طلب فوري" : "مراقبة مستوى التخزين"
-        };
-      });
+    const emptyResult = { lowStockPredictions: [], demandForecasts: [], autoReorders: [] };
+    const session = TokenProvider.getCurrentSession();
+    const activeTenantId = typeof session?.tenantId === "string" ? session.tenantId.trim() : "";
+    const requestedBranchId = typeof branchId === "string" ? branchId.trim() : "";
+    const authorizedBranchIds = this.getAuthorizedBranchIds(session?.branchId);
 
-    // Demand forecasting is unavailable until it is backed by verified sales history.
-    const demandForecasts: any[] = [];
+    if (
+      !activeTenantId ||
+      !requestedBranchId ||
+      !authorizedBranchIds.includes(requestedBranchId)
+    ) {
+      return emptyResult;
+    }
 
-    // 3. Automated reorder systems
-    const autoReorders = branchInvs
-      .filter(item => item.stockQuantity <= item.reorderPoint)
-      .map(item => {
-        const reorderQty = item.reorderQuantity || 50;
-        return {
-          productId: item.productId,
-          productName: item.productName,
-          minStockRequired: item.reorderPoint,
-          currentStock: item.stockQuantity,
-          suggestedReorderQuantity: reorderQty,
-          estimatedCost: parseFloat((item.cost * reorderQty).toFixed(2)),
-          priority: item.stockQuantity <= item.reorderPoint / 2 ? "HIGH" : "MEDIUM"
-        };
+    const [allProducts, allWarehouseStock, allBranchInventory] = await Promise.all([
+      db.products.toArray(),
+      db.warehouseStock.toArray(),
+      db.branchInventory.toArray()
+    ]);
+
+    const productById = new Map<string, any>();
+    for (const product of allProducts) {
+      const tenantId = readStrictRowTenantId(product);
+      if (typeof tenantId === "string" && tenantId.trim() === activeTenantId) {
+        productById.set(product.id, product);
+      }
+    }
+
+    const tenantWarehouseRows = allWarehouseStock.filter(row => {
+      return readStrictRowTenantId(row) === activeTenantId;
+    });
+    const stockByProduct = computeWarehouseStockByProduct(
+      tenantWarehouseRows as unknown as Record<string, unknown>[],
+      activeTenantId,
+      requestedBranchId
+    );
+
+    // branchInventory contributes reorder metadata only; its stockQuantity is never read.
+    const reorderMetadataByProduct = new Map<string, { reorderPoint: number; reorderQuantity: number }>();
+    for (const entry of allBranchInventory) {
+      const tenantId = readStrictRowTenantId(entry);
+      const entryBranchId = readStrictRowBranchId(entry);
+      if (
+        typeof tenantId !== "string" ||
+        tenantId.trim() !== activeTenantId ||
+        typeof entryBranchId !== "string" ||
+        entryBranchId.trim() !== requestedBranchId
+      ) continue;
+
+      const reorderPoint = Number(entry.reorderPoint);
+      const reorderQuantity = Number(entry.reorderQuantity);
+      reorderMetadataByProduct.set(entry.productId, {
+        reorderPoint: Number.isFinite(reorderPoint) && reorderPoint >= 0 ? reorderPoint : 0,
+        reorderQuantity: Number.isFinite(reorderQuantity) && reorderQuantity > 0 ? reorderQuantity : 50
       });
+    }
+
+    const lowStockPredictions: any[] = [];
+    const autoReorders: any[] = [];
+    for (const [productId, currentStock] of stockByProduct.entries()) {
+      const product = productById.get(productId);
+      if (!product) continue;
+      const metadata = reorderMetadataByProduct.get(productId) || {
+        reorderPoint: 0,
+        reorderQuantity: 50
+      };
+      const cost = Number(product.cost ?? 0);
+      const safeCost = Number.isFinite(cost) ? cost : 0;
+
+      if (currentStock <= metadata.reorderPoint + 5) {
+        lowStockPredictions.push({
+          productId,
+          productName: product.name || "منتج غير معروف",
+          stockQuantity: currentStock,
+          reorderPoint: metadata.reorderPoint,
+          daysToStockout: Math.max(1, Math.floor(currentStock / 1.5)),
+          probability: currentStock <= metadata.reorderPoint ? 0.95 : 0.70,
+          recommendation: currentStock <= metadata.reorderPoint ? "إعادة طلب فوري" : "مراقبة مستوى التخزين"
+        });
+      }
+
+      if (currentStock <= metadata.reorderPoint) {
+        autoReorders.push({
+          productId,
+          productName: product.name || "منتج غير معروف",
+          minStockRequired: metadata.reorderPoint,
+          currentStock,
+          suggestedReorderQuantity: metadata.reorderQuantity,
+          estimatedCost: Number((safeCost * metadata.reorderQuantity).toFixed(2)),
+          priority: currentStock <= metadata.reorderPoint / 2 ? "HIGH" : "MEDIUM"
+        });
+      }
+    }
 
     return {
       lowStockPredictions,
-      demandForecasts,
+      demandForecasts: [],
       autoReorders
     };
   }
@@ -621,54 +727,100 @@ export class BranchService {
     lowStockCount: number;
     itemsProcessed: number;
   }> {
-    const products = await db.products.toArray();
-    const invoices = await db.invoices.toArray();
+    const emptyMetrics = {
+      inventoryValue: 0,
+      totalSales: 0,
+      totalProfit: 0,
+      lowStockCount: 0,
+      itemsProcessed: 0
+    };
+    const session = TokenProvider.getCurrentSession();
+    const activeTenantId = typeof session?.tenantId === "string" ? session.tenantId.trim() : "";
+    const authorizedBranchIds = this.getAuthorizedBranchIds(session?.branchId);
+    const requestedBranchId = branchId === "ALL"
+      ? "ALL"
+      : (typeof branchId === "string" ? branchId.trim() : "");
 
-    let stockEntries: any[] = [];
-    if (branchId === "ALL") {
-      stockEntries = await db.branchInventory.toArray();
-    } else {
-      stockEntries = await db.branchInventory.where("branchId").equals(branchId).toArray();
+    // Fail closed before touching tenant data when identity or branch scope is unavailable.
+    if (!activeTenantId || authorizedBranchIds.length === 0) return emptyMetrics;
+    if (requestedBranchId !== "ALL" && !authorizedBranchIds.includes(requestedBranchId)) {
+      return emptyMetrics;
     }
 
-    const itemsProcessed = stockEntries.length;
-    
-    // Inventory Value Calculation
-    let inventoryValue = 0;
-    let lowStockCount = 0;
-    
-    for (const ent of stockEntries) {
-      const prod = products.find(p => p.id === ent.productId);
-      if (prod) {
-        const cost = parseFloat((prod.cost as any) || 0);
-        inventoryValue += ent.stockQuantity * cost;
-        if (ent.stockQuantity <= ent.reorderPoint) {
-          lowStockCount++;
-        }
+    const targetBranchIds = requestedBranchId === "ALL"
+      ? authorizedBranchIds
+      : [requestedBranchId];
+    const allowedBranchSet = new Set(targetBranchIds);
+
+    const [allProducts, allInvoices, allWarehouseStock, allBranchInventory] = await Promise.all([
+      db.products.toArray(),
+      db.invoices.toArray(),
+      db.warehouseStock.toArray(),
+      db.branchInventory.toArray()
+    ]);
+
+    const products = allProducts.filter(product => readStrictRowTenantId(product) === activeTenantId);
+    const productById = new Map<string, any>();
+    for (const product of products) productById.set(product.id, product);
+
+    // Read reorderPoint metadata only from the authorized tenant/branch records.
+    const reorderPointMap = new Map<string, number>();
+    for (const entry of allBranchInventory) {
+      if (readStrictRowTenantId(entry) !== activeTenantId) continue;
+      const entryBranchId = readStrictRowBranchId(entry);
+      if (!allowedBranchSet.has(entryBranchId)) continue;
+      const reorderPoint = Number((entry as any).reorderPoint);
+      if (Number.isFinite(reorderPoint)) {
+        reorderPointMap.set(`${entryBranchId}::${entry.productId}`, reorderPoint);
       }
     }
 
-    // Sales and profits scoped to branch
+    const tenantWarehouseRows = allWarehouseStock.filter(row =>
+      readStrictRowTenantId(row) === activeTenantId && allowedBranchSet.has(readStrictRowBranchId(row))
+    );
+
+    let inventoryValue = 0;
+    let lowStockCount = 0;
+    let itemsProcessed = 0;
+
+    for (const targetBranchId of targetBranchIds) {
+      const stockByProduct = computeWarehouseStockByProduct(
+        tenantWarehouseRows as unknown as Record<string, unknown>[],
+        activeTenantId,
+        targetBranchId
+      );
+      for (const [productId, quantity] of stockByProduct.entries()) {
+        itemsProcessed++;
+        const product = productById.get(productId);
+        if (!product) continue;
+        const cost = Number(product.cost ?? 0);
+        if (Number.isFinite(cost)) inventoryValue += quantity * cost;
+        const reorderPoint =
+          reorderPointMap.get(`${targetBranchId}::${productId}`) ??
+          Number(product.reorderPoint ?? product.minStock ?? 0);
+        if (Number.isFinite(reorderPoint) && quantity <= reorderPoint) lowStockCount++;
+      }
+    }
+
     let totalSales = 0;
     const totalProfit = 0;
-    
-    // Clean scoping invoices
-    const targetInvoices = invoices.filter(inv => {
-      if (inv.type !== "SALE" || inv.status === "CANCELLED") return false;
-      if (branchId === "ALL") return true;
-      return inv.branchId === branchId;
+    const targetInvoices = allInvoices.filter(invoice => {
+      if (readStrictRowTenantId(invoice) !== activeTenantId) return false;
+      if (invoice.status !== "POSTED") return false;
+      if (invoice.type !== "SALE" && invoice.type !== "SALE_RETURN") return false;
+      return allowedBranchSet.has(readStrictRowBranchId(invoice));
     });
 
     for (const invoice of targetInvoices) {
-      const amt = parseFloat((invoice.totalAmount as any) || 0);
-      totalSales += amt;
-      // Profit remains unavailable until actual FIFO COGS is calculated.
+      const amount = Number(invoice.totalAmount ?? 0);
+      if (!Number.isFinite(amount)) continue;
+      totalSales += invoice.type === "SALE_RETURN" ? -Math.abs(amount) : amount;
     }
 
     return {
-      inventoryValue: parseFloat(inventoryValue.toFixed(2)),
-      totalSales: parseFloat(totalSales.toFixed(2)),
-      totalProfit: parseFloat(totalProfit.toFixed(2)),
+      inventoryValue: Number(inventoryValue.toFixed(2)),
+      totalSales: Number(totalSales.toFixed(2)),
+      totalProfit: Number(totalProfit.toFixed(2)),
       lowStockCount,
       itemsProcessed
     };

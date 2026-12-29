@@ -394,6 +394,89 @@ describe('branch report data integrity', () => {
     expect(predictions.demandForecasts).toEqual([]);
     expect(randomSpy).not.toHaveBeenCalled();
   });
+
+  it('scopes getBranchScopedReports by tenantId, reads quantities from warehouseStock, includes only POSTED sales, and deducts SALE_RETURN', async () => {
+    await db.products.clear();
+    await db.invoices.clear();
+    await db.warehouseStock.clear();
+    await db.branchInventory.clear();
+
+    // Seed tenant-a rows under tenant-a session (DB enforces fail-closed tenant write isolation).
+    await db.products.bulkPut([
+      { id: 'prod-1', tenantId: 'tenant-a', name: 'Amoxicillin', cost: 10, reorderPoint: 5 }
+    ] as any);
+
+    await db.warehouseStock.bulkPut([
+      { id: 'ws-1', tenantId: 'tenant-a', branchId: 'branch-a', warehouseId: 'wh-1', productId: 'prod-1', quantity: 4 }
+    ] as any);
+
+    // Stale branchInventory quantity should NOT be used for stock valuation; only reorderPoint metadata applies.
+    await db.branchInventory.put({
+      id: 'bi-1',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      productId: 'prod-1',
+      stockQuantity: 999,
+      reorderPoint: 5
+    } as any);
+
+    await db.invoices.bulkPut([
+      { id: 'inv-sale', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 500 },
+      { id: 'inv-return', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE_RETURN', status: 'POSTED', totalAmount: 120 },
+      { id: 'inv-draft', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'DRAFT', totalAmount: 900 },
+      { id: 'inv-cancelled', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'CANCELLED', totalAmount: 700 }
+    ] as any);
+
+    // Seed tenant-b rows under tenant-b session, then switch back to tenant-a to verify read isolation.
+    TokenProvider.setSession({
+      id: 'user-b',
+      tenantId: 'tenant-b',
+      branchId: 'branch-a'
+    } as any, 'access-token-b', 'refresh-token-b');
+
+    await db.products.bulkPut([
+      { id: 'prod-other', tenantId: 'tenant-b', name: 'Other Tenant Drug', cost: 100, reorderPoint: 5 }
+    ] as any);
+
+    await db.warehouseStock.bulkPut([
+      { id: 'ws-other', tenantId: 'tenant-b', branchId: 'branch-a', warehouseId: 'wh-2', productId: 'prod-other', quantity: 50 }
+    ] as any);
+
+    await db.invoices.bulkPut([
+      { id: 'inv-other-tenant', tenantId: 'tenant-b', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 2000 }
+    ] as any);
+
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+
+    const report = await BranchService.getBranchScopedReports('branch-a');
+
+    expect(report.inventoryValue).toBe(40);
+    expect(report.lowStockCount).toBe(1);
+    expect(report.itemsProcessed).toBe(1);
+    expect(report.totalSales).toBe(380);
+    expect(report.totalProfit).toBe(0);
+
+    const allReport = await BranchService.getBranchScopedReports('ALL');
+    expect(allReport.inventoryValue).toBe(40);
+    expect(allReport.totalSales).toBe(380);
+  });
+
+  it('fails closed with zeroed report metrics when tenantId is missing from the session', async () => {
+    TokenProvider.clearSession();
+    const report = await BranchService.getBranchScopedReports('ALL');
+
+    expect(report).toEqual({
+      inventoryValue: 0,
+      totalSales: 0,
+      totalProfit: 0,
+      lowStockCount: 0,
+      itemsProcessed: 0
+    });
+  });
 });
 
 describe('active branch offline session and membership enforcement (Phase 2)', () => {
@@ -459,5 +542,139 @@ describe('active branch offline session and membership enforcement (Phase 2)', (
     await expect(
       ensureActiveBranchRegistered({ tenantId: 'TEN-DEV-001', branchId: 'branch-a' })
     ).rejects.toThrow(/TRUSTED_TENANT_CONTEXT_REQUIRED/);
+  });
+});
+
+describe('BranchService authorized report scope and warehouse stock consistency', () => {
+  beforeEach(async () => {
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+    useAuthStore.getState().setActiveBranches(['branch-a'], true);
+    await db.products.clear();
+    await db.invoices.clear();
+    await db.warehouseStock.clear();
+    await db.branchInventory.clear();
+  });
+
+  it('uses warehouseStock quantities for AI predictions and ignores stale branchInventory stockQuantity', async () => {
+    await db.products.put({
+      id: 'product-a',
+      tenantId: 'tenant-a',
+      name: 'Product A',
+      cost: 2
+    } as any);
+    await db.warehouseStock.put({
+      id: 'warehouse-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      warehouseId: 'warehouse-a',
+      productId: 'product-a',
+      quantity: 4
+    } as any);
+    await db.branchInventory.put({
+      id: 'inventory-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      productId: 'product-a',
+      stockQuantity: 999,
+      reorderPoint: 5,
+      reorderQuantity: 12
+    } as any);
+
+    const predictions = await BranchService.generateAIInventoryPredictions('branch-a');
+
+    expect(predictions.lowStockPredictions).toMatchObject([
+      { productId: 'product-a', stockQuantity: 4, reorderPoint: 5 }
+    ]);
+    expect(predictions.autoReorders).toMatchObject([
+      { productId: 'product-a', currentStock: 4, suggestedReorderQuantity: 12 }
+    ]);
+  });
+
+  it('returns empty AI predictions for a branch outside the authorized branch context', async () => {
+    const predictions = await BranchService.generateAIInventoryPredictions('branch-b');
+    expect(predictions).toEqual({ lowStockPredictions: [], demandForecasts: [], autoReorders: [] });
+  });
+
+  it('fails closed for an unauthorized branch and restricts ALL to activeBranchIds', async () => {
+    await db.products.put({
+      id: 'product-a',
+      tenantId: 'tenant-a',
+      name: 'Product A',
+      cost: 1
+    } as any);
+    await db.warehouseStock.bulkPut([
+      { id: 'warehouse-a', tenantId: 'tenant-a', branchId: 'branch-a', productId: 'product-a', quantity: 2 },
+      { id: 'warehouse-b', tenantId: 'tenant-a', branchId: 'branch-b', productId: 'product-a', quantity: 200 }
+    ] as any);
+    await db.invoices.bulkPut([
+      { id: 'invoice-a', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 10 },
+      { id: 'invoice-b', tenantId: 'tenant-a', branchId: 'branch-b', type: 'SALE', status: 'POSTED', totalAmount: 900 }
+    ] as any);
+
+    const unauthorized = await BranchService.getBranchScopedReports('branch-b');
+    expect(unauthorized).toEqual({
+      inventoryValue: 0,
+      totalSales: 0,
+      totalProfit: 0,
+      lowStockCount: 0,
+      itemsProcessed: 0
+    });
+
+    const allAuthorized = await BranchService.getBranchScopedReports('ALL');
+    expect(allAuthorized.inventoryValue).toBe(2);
+    expect(allAuthorized.totalSales).toBe(10);
+    expect(allAuthorized.itemsProcessed).toBe(1);
+  });
+
+  it('excludes conflicting tenantId/tenant_id and branchId/branch_id rows from branch reports', async () => {
+    await db.products.bulkPut([
+      { id: 'product-valid', tenantId: 'tenant-a', tenant_id: ' tenant-a ', name: 'Valid Product', cost: 2 },
+      { id: 'product-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', name: 'Conflicting Product', cost: 100 }
+    ] as any);
+    await db.warehouseStock.bulkPut([
+      { id: 'stock-valid', tenantId: 'tenant-a', tenant_id: ' tenant-a ', branchId: 'branch-a', branch_id: ' branch-a ', productId: 'product-valid', quantity: 4 },
+      { id: 'stock-tenant-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a', productId: 'product-valid', quantity: 100 },
+      { id: 'stock-branch-conflict', tenantId: 'tenant-a', branchId: 'branch-a', branch_id: 'branch-b', productId: 'product-valid', quantity: 200 },
+      { id: 'stock-for-conflicting-product', tenantId: 'tenant-a', branchId: 'branch-a', productId: 'product-conflict', quantity: 50 }
+    ] as any);
+    await db.branchInventory.bulkPut([
+      { id: 'inventory-valid', tenantId: 'tenant-a', branchId: 'branch-a', productId: 'product-valid', reorderPoint: 5, reorderQuantity: 12 },
+      { id: 'inventory-tenant-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a', productId: 'product-valid', reorderPoint: 999, reorderQuantity: 999 },
+      { id: 'inventory-branch-conflict', tenantId: 'tenant-a', branchId: 'branch-a', branch_id: 'branch-b', productId: 'product-valid', reorderPoint: 999, reorderQuantity: 999 }
+    ] as any);
+    await db.invoices.bulkPut([
+      { id: 'invoice-valid', tenantId: 'tenant-a', tenant_id: ' tenant-a ', branchId: 'branch-a', branch_id: ' branch-a ', type: 'SALE', status: 'POSTED', totalAmount: 10 },
+      { id: 'invoice-tenant-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 500 },
+      { id: 'invoice-branch-conflict', tenantId: 'tenant-a', branchId: 'branch-a', branch_id: 'branch-b', type: 'SALE', status: 'POSTED', totalAmount: 900 }
+    ] as any);
+    const report = await BranchService.getBranchScopedReports('branch-a');
+    expect(report).toEqual({ inventoryValue: 8, totalSales: 10, totalProfit: 0, lowStockCount: 1, itemsProcessed: 2 });
+  });
+
+  it('excludes conflicting tenantId/tenant_id and branchId/branch_id rows from AI inventory predictions', async () => {
+    await db.products.bulkPut([
+      { id: 'product-valid', tenantId: 'tenant-a', tenant_id: ' tenant-a ', name: 'Valid Product', cost: 2 },
+      { id: 'product-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', name: 'Conflicting Product', cost: 100 }
+    ] as any);
+    await db.warehouseStock.bulkPut([
+      { id: 'stock-valid', tenantId: 'tenant-a', tenant_id: ' tenant-a ', branchId: 'branch-a', branch_id: ' branch-a ', productId: 'product-valid', quantity: 4 },
+      { id: 'stock-tenant-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a', productId: 'product-valid', quantity: 100 },
+      { id: 'stock-branch-conflict', tenantId: 'tenant-a', branchId: 'branch-a', branch_id: 'branch-b', productId: 'product-valid', quantity: 200 },
+      { id: 'stock-for-conflicting-product', tenantId: 'tenant-a', branchId: 'branch-a', productId: 'product-conflict', quantity: 1 }
+    ] as any);
+    await db.branchInventory.bulkPut([
+      { id: 'inventory-valid', tenantId: 'tenant-a', branchId: 'branch-a', productId: 'product-valid', reorderPoint: 5, reorderQuantity: 12 },
+      { id: 'inventory-tenant-conflict', tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a', productId: 'product-valid', reorderPoint: 999, reorderQuantity: 999 },
+      { id: 'inventory-branch-conflict', tenantId: 'tenant-a', branchId: 'branch-a', branch_id: 'branch-b', productId: 'product-valid', reorderPoint: 999, reorderQuantity: 999 }
+    ] as any);
+    const predictions = await BranchService.generateAIInventoryPredictions('branch-a');
+    expect(predictions.lowStockPredictions).toMatchObject([{ productId: 'product-valid', stockQuantity: 4, reorderPoint: 5 }]);
+    expect(predictions.autoReorders).toMatchObject([{ productId: 'product-valid', currentStock: 4, suggestedReorderQuantity: 12 }]);
+    expect(predictions.lowStockPredictions).toHaveLength(1);
+    expect(predictions.autoReorders).toHaveLength(1);
   });
 });
