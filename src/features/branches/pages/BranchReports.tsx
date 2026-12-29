@@ -148,31 +148,43 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
 
   return (
     <div className="px-[1px] pt-[1px] space-y-3 w-full" dir="rtl">
-      {/* Compact Scope Filtering header action row */}
-      <div className="bg-white rounded-[28px] p-4 sm:p-5 border border-slate-100 shadow-md flex flex-col md:flex-row justify-between items-start md:items-center gap-3 w-full relative">
-        <div className="flex items-center gap-3 min-w-0">
-          {onNavigate && (
-            <ModuleBackButton onClick={() => onNavigate('dashboard')} />
-          )}
-          <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-black text-[#0B4B45] leading-tight">تقارير وتحليلات الفروع</h1>
-            <p className="text-[11px] sm:text-xs text-slate-500 font-bold mt-0.5 truncate">تقارير إحصائية، تقييم المخازن، وتنبيهات إعادة الطلب</p>
+      {/* Emerald Header Banner matching PharmaFlow Pro visual identity */}
+      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[28px] p-5 sm:p-6 text-white shadow-xl relative w-full">
+        <div className="absolute inset-0 overflow-hidden rounded-[28px] pointer-events-none">
+          <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/5 rounded-full blur-3xl" />
+          <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/5 rounded-full blur-2xl" />
+        </div>
+
+        <div className="flex justify-between items-start gap-4 mb-5 relative z-10">
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            {onNavigate && (
+              <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />
+            )}
+            <div className="min-w-0">
+              <h1 className="text-xl md:text-2xl font-bold text-white tracking-tight">تقارير وتحليلات الفروع</h1>
+              <p className="text-xs md:text-sm text-emerald-200/90 font-medium mt-1 leading-relaxed">
+                تقارير إحصائية، تقييم المخازن، وتنبيهات إعادة الطلب
+              </p>
+            </div>
+          </div>
+          <div className="w-12 h-12 md:w-14 md:h-14 bg-emerald-500/20 border border-emerald-500/30 rounded-2xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
+            <PieChartIcon size={24} />
           </div>
         </div>
 
         {/* Single-row compact controls on mobile: select (right) -> refresh -> three-dots (far left in RTL) */}
-        <div className="flex items-center gap-2 w-full md:w-auto flex-nowrap">
-          <label htmlFor="branch-report-scope" className="hidden sm:inline text-xs font-black text-slate-500 shrink-0">نطاق التقرير:</label>
+        <div className="flex items-center gap-2 w-full md:w-auto flex-nowrap relative z-10">
+          <label htmlFor="branch-report-scope" className="hidden sm:inline text-xs font-bold text-emerald-200/90 shrink-0">نطاق التقرير:</label>
           <select
             id="branch-report-scope"
             aria-label="نطاق التقرير"
             value={selectedBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
-            className="flex-1 min-w-0 md:flex-initial md:min-w-[210px] px-3 py-2.5 bg-slate-50 border border-slate-200 text-slate-700 font-black rounded-2xl focus:outline-none focus:ring-1 focus:ring-[#0B4B45] text-xs"
+            className="flex-1 min-w-0 md:flex-initial md:min-w-[210px] px-3 py-2.5 bg-emerald-900/50 border border-emerald-700/60 text-white font-bold rounded-2xl focus:outline-none focus:ring-1 focus:ring-emerald-400 text-xs"
           >
-            <option value="ALL">كل الفروع (تقرير مجمع)</option>
+            <option value="ALL" className="bg-[#0f3834] text-white">كل الفروع (تقرير مجمع)</option>
             {branches.map(b => (
-              <option key={b.id} value={b.id}>{b.name}</option>
+              <option key={b.id} value={b.id} className="bg-[#0f3834] text-white">{b.name}</option>
             ))}
           </select>
           <button 
@@ -180,7 +192,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
             onClick={() => calculateReportData(branches)}
             title="تحديث البيانات"
             aria-label="تحديث البيانات"
-            className="p-2.5 shrink-0 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl border border-slate-100 transition-all cursor-pointer"
+            className="p-2.5 shrink-0 bg-emerald-900/40 hover:bg-emerald-900/60 text-white rounded-xl border border-emerald-700/50 transition-all cursor-pointer"
           >
             <RefreshCw size={15} className={isLoading ? "animate-spin" : ""} />
           </button>
@@ -192,7 +204,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
               onClick={() => setShowDropdown(prev => !prev)}
               aria-expanded={showDropdown}
               aria-haspopup="menu"
-              className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl transition-all cursor-pointer border border-slate-100 flex items-center justify-center"
+              className="p-2.5 bg-emerald-900/40 hover:bg-emerald-900/60 text-white rounded-xl transition-all cursor-pointer border border-emerald-700/50 flex items-center justify-center"
               title="المزيد من الخيارات"
               aria-label="المزيد من الخيارات"
             >
@@ -202,7 +214,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
             {showDropdown && (
               <div
                 role="menu"
-                className="absolute left-0 top-full mt-2 w-48 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-100 py-2 z-50"
+                className="absolute left-0 top-full mt-2 w-40 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-100 py-1.5 z-50"
               >
                 <button
                   type="button"
@@ -211,9 +223,9 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                     addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
                     setShowDropdown(false);
                   }}
-                  className="w-full px-4 py-2.5 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                  className="w-full px-3.5 py-2 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                 >
-                  <FileText size={14} className="text-[#0B4B45]" />
+                  <FileText size={14} className="text-[#0B4B45] shrink-0" />
                   <span>PDF</span>
                 </button>
                 <button
@@ -223,9 +235,9 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                     addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
                     setShowDropdown(false);
                   }}
-                  className="w-full px-4 py-2.5 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                  className="w-full px-3.5 py-2 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                 >
-                  <FileSpreadsheet size={14} className="text-emerald-600" />
+                  <FileSpreadsheet size={14} className="text-emerald-600 shrink-0" />
                   <span>تصدير Excel</span>
                 </button>
                 <button
@@ -235,9 +247,9 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                     window.print();
                     setShowDropdown(false);
                   }}
-                  className="w-full px-4 py-2.5 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
+                  className="w-full px-3.5 py-2 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                 >
-                  <Printer size={14} className="text-slate-500" />
+                  <Printer size={14} className="text-slate-500 shrink-0" />
                   <span>طباعة</span>
                 </button>
               </div>
