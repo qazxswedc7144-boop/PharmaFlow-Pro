@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const saasMocks = vi.hoisted(() => ({
@@ -93,4 +95,10 @@ describe("P1 Fixes: PLATFORM_OWNER limits exemption & Tenant-isolated core accou
     expect(tenantBRows.length).toBe(9);
     expect(tenantBRows.find((r) => r.id === "TENANT-B::ACC-102")?.tenantId).toBe("TENANT-B");
   });
+  it("generates platform license suffixes with a cryptographic RNG and preserves the key format", () => {
+    const source = readFileSync(resolve(process.cwd(), "server/modules/platform/platform.service.ts"), "utf8");
+    expect(source).toContain("licenseKey: `LIC-${tenantId.slice(0, 6).toUpperCase()}-${crypto.randomInt(100000, 1000000)}`");
+    expect(source).not.toContain("Math.random()");
+  });
+
 });

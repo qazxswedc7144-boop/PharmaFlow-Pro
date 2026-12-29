@@ -544,3 +544,89 @@ describe('active branch offline session and membership enforcement (Phase 2)', (
     ).rejects.toThrow(/TRUSTED_TENANT_CONTEXT_REQUIRED/);
   });
 });
+
+describe('BranchService authorized report scope and warehouse stock consistency', () => {
+  beforeEach(async () => {
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
+    useAuthStore.getState().setActiveBranches(['branch-a'], true);
+    await db.products.clear();
+    await db.invoices.clear();
+    await db.warehouseStock.clear();
+    await db.branchInventory.clear();
+  });
+
+  it('uses warehouseStock quantities for AI predictions and ignores stale branchInventory stockQuantity', async () => {
+    await db.products.put({
+      id: 'product-a',
+      tenantId: 'tenant-a',
+      name: 'Product A',
+      cost: 2
+    } as any);
+    await db.warehouseStock.put({
+      id: 'warehouse-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      warehouseId: 'warehouse-a',
+      productId: 'product-a',
+      quantity: 4
+    } as any);
+    await db.branchInventory.put({
+      id: 'inventory-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      productId: 'product-a',
+      stockQuantity: 999,
+      reorderPoint: 5,
+      reorderQuantity: 12
+    } as any);
+
+    const predictions = await BranchService.generateAIInventoryPredictions('branch-a');
+
+    expect(predictions.lowStockPredictions).toMatchObject([
+      { productId: 'product-a', stockQuantity: 4, reorderPoint: 5 }
+    ]);
+    expect(predictions.autoReorders).toMatchObject([
+      { productId: 'product-a', currentStock: 4, suggestedReorderQuantity: 12 }
+    ]);
+  });
+
+  it('returns empty AI predictions for a branch outside the authorized branch context', async () => {
+    const predictions = await BranchService.generateAIInventoryPredictions('branch-b');
+    expect(predictions).toEqual({ lowStockPredictions: [], demandForecasts: [], autoReorders: [] });
+  });
+
+  it('fails closed for an unauthorized branch and restricts ALL to activeBranchIds', async () => {
+    await db.products.put({
+      id: 'product-a',
+      tenantId: 'tenant-a',
+      name: 'Product A',
+      cost: 1
+    } as any);
+    await db.warehouseStock.bulkPut([
+      { id: 'warehouse-a', tenantId: 'tenant-a', branchId: 'branch-a', productId: 'product-a', quantity: 2 },
+      { id: 'warehouse-b', tenantId: 'tenant-a', branchId: 'branch-b', productId: 'product-a', quantity: 200 }
+    ] as any);
+    await db.invoices.bulkPut([
+      { id: 'invoice-a', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 10 },
+      { id: 'invoice-b', tenantId: 'tenant-a', branchId: 'branch-b', type: 'SALE', status: 'POSTED', totalAmount: 900 }
+    ] as any);
+
+    const unauthorized = await BranchService.getBranchScopedReports('branch-b');
+    expect(unauthorized).toEqual({
+      inventoryValue: 0,
+      totalSales: 0,
+      totalProfit: 0,
+      lowStockCount: 0,
+      itemsProcessed: 0
+    });
+
+    const allAuthorized = await BranchService.getBranchScopedReports('ALL');
+    expect(allAuthorized.inventoryValue).toBe(2);
+    expect(allAuthorized.totalSales).toBe(10);
+    expect(allAuthorized.itemsProcessed).toBe(1);
+  });
+});

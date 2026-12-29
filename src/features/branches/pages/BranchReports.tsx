@@ -23,16 +23,110 @@ interface BranchReportsProps {
 
 type ReportSectionFilter = 'ALL' | 'SALES_INVENTORY' | 'SMART_INSIGHTS';
 
-const normalizeSectionFilter = (tab?: string): ReportSectionFilter => {
+export interface BranchReportMetrics {
+  inventoryValue: number;
+  totalSales: number;
+  totalProfit: number;
+  lowStockCount: number;
+  itemsProcessed: number;
+}
+
+export const getReportSectionVisibility = (section: ReportSectionFilter) => {
+  const showKpis = section === 'ALL' || section === 'SALES_INVENTORY';
+  const showSalesChart = section === 'ALL' || section === 'SALES_INVENTORY';
+  const showInventoryChart = section === 'ALL' || section === 'SALES_INVENTORY';
+  return {
+    showKpis,
+    showSalesChart,
+    showInventoryChart,
+    showCharts: showSalesChart || showInventoryChart,
+    showAiHub: section === 'ALL' || section === 'SMART_INSIGHTS'
+  };
+};
+
+export const isLatestReportRequest = (requestId: number, latestRequestId: number): boolean =>
+  requestId === latestRequestId;
+
+export const buildBranchReportExportRows = (
+  selectedBranchLabel: string,
+  metrics: BranchReportMetrics,
+  autoReorders: Array<{ productName: string; suggestedReorderQuantity: number; currentStock: number; estimatedCost: number }>,
+  currency: string
+): Array<Record<string, string>> => {
+  const baseRows = [
+    { 'البند / المؤشر': 'نطاق التقرير', 'القيمة': selectedBranchLabel, 'التفاصيل': 'تقارير وتحليلات الفروع' },
+    { 'البند / المؤشر': 'قيمة بضاعة المخازن', 'القيمة': `${metrics.inventoryValue.toLocaleString()} ${currency}`, 'التفاصيل': 'بناءً على رصيد المستودع المعتمد' },
+    { 'البند / المؤشر': 'إجمالي المبيعات', 'القيمة': `${metrics.totalSales.toLocaleString()} ${currency}`, 'التفاصيل': 'صافي الفواتير المرحلة بعد المرتجعات' },
+    { 'البند / المؤشر': 'الأرباح', 'القيمة': 'غير متاح', 'التفاصيل': 'يتطلب تكلفة FIFO فعلية' },
+    { 'البند / المؤشر': 'أصناف تحت حد إعادة الطلب', 'القيمة': `${metrics.lowStockCount} دواء`, 'التفاصيل': `عدد الأصناف المعالجة: ${metrics.itemsProcessed}` }
+  ];
+  const reorderRows = autoReorders.map(reorder => ({
+    'البند / المؤشر': `إعادة تموين: ${reorder.productName}`,
+    'القيمة': `${reorder.suggestedReorderQuantity} عبوة`,
+    'التفاصيل': `المخزون الحالي: ${reorder.currentStock} | التكلفة التقديرية: ${reorder.estimatedCost.toLocaleString()} ${currency}`
+  }));
+  return [...baseRows, ...reorderRows];
+};
+
+export const buildBranchReportExportMatrix = (
+  rows: Array<Record<string, string>>,
+  headers: string[]
+): string[][] => rows.map(row => headers.map(header => row[header] ?? ''));
+
+export const createBranchReportExportActions = (args: {
+  rows: Array<Record<string, string>>;
+  headers: string[];
+  matrixRows: string[][];
+  filename: string;
+  title: string;
+  currency: string;
+  exportCsv: (rows: Array<Record<string, string>>, filename: string, headers: string[]) => unknown;
+  exportPdf: (title: string, headers: string[], rows: string[][], filename: string, meta: { currency: string }) => unknown;
+  sharePdf: () => unknown;
+}) => ({
+  exportCsv: () => args.exportCsv(args.rows, args.filename, args.headers),
+  exportPdf: () => args.exportPdf(args.title, args.headers, args.matrixRows, args.filename, { currency: args.currency }),
+  sharePdf: () => args.sharePdf()
+});
+
+export const BranchReportKpiCards: React.FC<{ metrics: BranchReportMetrics; currency: string }> = ({ metrics, currency }) => (
+  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+    <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm">
+      <span className="text-[10px] font-black text-slate-500 block">قيمة بضاعة المخازن</span>
+      <span className="text-sm sm:text-lg font-black text-slate-800">{metrics.inventoryValue.toLocaleString()} {currency}</span>
+    </div>
+    <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm">
+      <span className="text-[10px] font-black text-slate-500 block">إجمالي المبيعات</span>
+      <span className="text-sm sm:text-lg font-black text-slate-800">{metrics.totalSales.toLocaleString()} {currency}</span>
+    </div>
+    <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm">
+      <span className="text-[10px] font-black text-slate-500 block">الأرباح (يتطلب FIFO فعلي)</span>
+      <span className="text-sm sm:text-lg font-black text-slate-800">غير متاح</span>
+    </div>
+    <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm">
+      <span className="text-[10px] font-black text-slate-500 block">أصناف تحت حد إعادة الطلب</span>
+      <span className="text-sm sm:text-lg font-black text-slate-800">{metrics.lowStockCount} دواء</span>
+    </div>
+  </div>
+);
+
+
+export const normalizeSectionFilter = (tab?: string): ReportSectionFilter => {
   if (tab === 'SMART_INSIGHTS') return 'SMART_INSIGHTS';
   if (tab === 'SALES' || tab === 'INVENTORY' || tab === 'SALES_INVENTORY') return 'SALES_INVENTORY';
   return 'ALL';
 };
 
-const resolvePredictionBranchId = (selectedId: string, loadedBranches: Branch[]): string | null => {
-  if (selectedId !== 'ALL') return selectedId;
-  const mainBranch = loadedBranches.find(b => b.isMain);
-  return mainBranch?.id || loadedBranches[0]?.id || null;
+export const resolvePredictionBranchId = (
+  selectedId: string,
+  loadedBranches: Branch[],
+  authorizedBranchIds?: string[]
+): string | null => {
+  const allowed = authorizedBranchIds ? new Set(authorizedBranchIds) : null;
+  const candidates = loadedBranches.filter(branch => !allowed || allowed.has(branch.id));
+  if (selectedId !== 'ALL') return !allowed || allowed.has(selectedId) ? selectedId : null;
+  const mainBranch = candidates.find(branch => branch.isMain);
+  return mainBranch?.id || candidates[0]?.id || (authorizedBranchIds?.[0] ?? null);
 };
 
 export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initialTab = 'ALL' }) => {
@@ -100,28 +194,36 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
     }
   };
 
+  const requestIdRef = useRef(0);
+
   const calculateReportData = async (availableBranches?: Branch[]) => {
+    const requestId = ++requestIdRef.current;
     setIsLoading(true);
     try {
       const metrics = await BranchService.getBranchScopedReports(selectedBranchId);
-      setReportMetrics(metrics);
+      if (!isLatestReportRequest(requestId, requestIdRef.current)) return;
 
       const branchList = availableBranches ?? branches;
-      const targetBranchId = resolvePredictionBranchId(selectedBranchId, branchList);
-      if (targetBranchId) {
-        const predictions = await BranchService.generateAIInventoryPredictions(targetBranchId);
-        setAiPredictions(predictions);
-      } else {
-        setAiPredictions({
-          lowStockPredictions: [],
-          demandForecasts: [],
-          autoReorders: []
-        });
-      }
+      const targetBranchId = resolvePredictionBranchId(
+        selectedBranchId,
+        branchList,
+        BranchService.getAuthorizedBranchIdsForCurrentSession()
+      );
+      const predictions = targetBranchId
+        ? await BranchService.generateAIInventoryPredictions(targetBranchId)
+        : { lowStockPredictions: [], demandForecasts: [], autoReorders: [] };
+
+      if (!isLatestReportRequest(requestId, requestIdRef.current)) return;
+      setReportMetrics(metrics);
+      setAiPredictions(predictions);
     } catch {
-      addToast("فشل تجميع مستند التقارير للفروع", "error");
+      if (isLatestReportRequest(requestId, requestIdRef.current)) {
+        addToast("فشل تجميع مستند التقارير للفروع", "error");
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatestReportRequest(requestId, requestIdRef.current)) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -152,65 +254,18 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
 
   const exportHeaders = useMemo(() => ['البند / المؤشر', 'القيمة', 'التفاصيل'], []);
 
-  const exportRecordRows = useMemo(() => {
-    const baseRows = [
-      {
-        'البند / المؤشر': 'نطاق التقرير',
-        'القيمة': selectedBranchLabel,
-        'التفاصيل': 'تقارير وتحليلات الفروع'
-      },
-      {
-        'البند / المؤشر': 'قيمة بضاعة المخازن',
-        'القيمة': `${reportMetrics.inventoryValue.toLocaleString()} ${currency}`,
-        'التفاصيل': 'بناءً على رصيد المستودع المعتمد'
-      },
-      {
-        'البند / المؤشر': 'إجمالي المبيعات',
-        'القيمة': `${reportMetrics.totalSales.toLocaleString()} ${currency}`,
-        'التفاصيل': 'صافي الفواتير المرحلة بعد المرتجعات'
-      },
-      {
-        'البند / المؤشر': 'الأرباح',
-        'القيمة': 'غير متاح',
-        'التفاصيل': 'يتطلب تكلفة FIFO فعلية'
-      },
-      {
-        'البند / المؤشر': 'أصناف تحت حد إعادة الطلب',
-        'القيمة': `${reportMetrics.lowStockCount} دواء`,
-        'التفاصيل': `عدد الأصناف المعالجة: ${reportMetrics.itemsProcessed}`
-      }
-    ];
-
-    const reorderRows = aiPredictions.autoReorders.map(reorder => ({
-      'البند / المؤشر': `إعادة تموين: ${reorder.productName}`,
-      'القيمة': `${reorder.suggestedReorderQuantity} عبوة`,
-      'التفاصيل': `المخزون الحالي: ${reorder.currentStock} | التكلفة التقديرية: ${reorder.estimatedCost.toLocaleString()} ${currency}`
-    }));
-
-    return [...baseRows, ...reorderRows];
-  }, [selectedBranchLabel, reportMetrics, currency, aiPredictions.autoReorders]);
+  const exportRecordRows = useMemo(
+    () => buildBranchReportExportRows(selectedBranchLabel, reportMetrics, aiPredictions.autoReorders, currency),
+    [selectedBranchLabel, reportMetrics, currency, aiPredictions.autoReorders]
+  );
 
   const exportMatrixRows = useMemo(
-    () => exportRecordRows.map(row => exportHeaders.map(header => row[header as keyof typeof row])),
+    () => buildBranchReportExportMatrix(exportRecordRows, exportHeaders),
     [exportRecordRows, exportHeaders]
   );
 
   const reportTitle = `تقارير وتحليلات الفروع - ${selectedBranchLabel}`;
   const reportFilename = `تقارير_الفروع_${selectedBranchId === 'ALL' ? 'مجمع' : selectedBranchId}`;
-
-  const handleExportCSV = () => {
-    void ExportService.exportToCSV(exportRecordRows, reportFilename, exportHeaders);
-  };
-
-  const handleExportPDF = () => {
-    void ExportService.exportToPDFFile(
-      reportTitle,
-      exportHeaders,
-      exportMatrixRows,
-      reportFilename,
-      { currency }
-    );
-  };
 
   const shareReportPDF = useReportPdfShare({
     title: reportTitle,
@@ -223,17 +278,33 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
     addToast
   });
 
+  const exportActions = useMemo(() => createBranchReportExportActions({
+    rows: exportRecordRows,
+    headers: exportHeaders,
+    matrixRows: exportMatrixRows,
+    filename: reportFilename,
+    title: reportTitle,
+    currency,
+    exportCsv: (rows, filename, headers) => ExportService.exportToCSV(rows, filename, headers),
+    exportPdf: (title, headers, rows, filename, meta) =>
+      ExportService.exportToPDFFile(title, headers, rows, filename, meta),
+    sharePdf: shareReportPDF
+  }), [
+    exportRecordRows, exportHeaders, exportMatrixRows, reportFilename,
+    reportTitle, currency, shareReportPDF
+  ]);
+
+  const handleExportCSV = () => { void exportActions.exportCsv(); };
+  const handleExportPDF = () => { void exportActions.exportPdf(); };
+
   // These historical and per-branch series are not connected to verified source data yet.
   const chartSalesData: Array<{ name: string; 'المبيعات': number; 'الأرباح': number }> = [];
   const pieData: Array<{ name: string; value: number }> = [];
 
   const COLORS = ['#0B4B45', '#10B981', '#3B82F6', '#F59E0B'];
 
-  const showKpis = activeSection === 'ALL' || activeSection === 'SALES_INVENTORY';
-  const showSalesChart = activeSection === 'ALL' || activeSection === 'SALES_INVENTORY';
-  const showInventoryChart = activeSection === 'ALL' || activeSection === 'SALES_INVENTORY';
-  const showCharts = showSalesChart || showInventoryChart;
-  const showAiHub = activeSection === 'ALL' || activeSection === 'SMART_INSIGHTS';
+  const { showKpis, showSalesChart, showInventoryChart, showCharts, showAiHub } =
+    getReportSectionVisibility(activeSection);
 
   return (
     <div className="px-[1px] pt-[1px] space-y-3 w-full" dir="rtl">
@@ -333,7 +404,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    shareReportPDF();
+                    exportActions.sharePdf();
                     setShowDropdown(false);
                   }}
                   className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
@@ -399,50 +470,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
         </div>
       ) : (
         <div className="space-y-4 sm:space-y-6 relative z-0">
-          {/* Metrics summary cards: 2x2 grid on mobile, 4 columns on desktop */}
-          {showKpis && (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
-              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
-                <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center font-bold shadow-inner">
-                  <Package size={20} />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-black text-slate-500 block leading-snug">قيمة بضاعة المخازن</span>
-                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block truncate">{reportMetrics.inventoryValue.toLocaleString()} {currency}</span>
-                </div>
-              </div>
-
-              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
-                <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shadow-inner">
-                  <DollarSign size={20} />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-black text-slate-500 block leading-snug">إجمالي المبيعات</span>
-                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block truncate">{reportMetrics.totalSales.toLocaleString()} {currency}</span>
-                </div>
-              </div>
-
-              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
-                <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-teal-50 text-[#0B4B45] flex items-center justify-center font-bold shadow-inner">
-                  <Wallet2 size={20} />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-black text-slate-500 block leading-snug">الأرباح (يتطلب FIFO فعلي)</span>
-                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block">غير متاح</span>
-                </div>
-              </div>
-
-              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
-                <div className={`w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl flex items-center justify-center font-bold shadow-inner ${reportMetrics.lowStockCount > 0 ? "bg-rose-50 text-rose-600" : "bg-slate-50 text-slate-500"}`}>
-                  <AlertTriangle size={20} />
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[10px] font-black text-slate-500 block leading-snug">أصناف تحت حد إعادة الطلب</span>
-                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block">{reportMetrics.lowStockCount} دواء</span>
-                </div>
-              </div>
-            </div>
-          )}
+          {showKpis && <BranchReportKpiCards metrics={reportMetrics} currency={currency} />}
 
           {/* Graphical Analytics section */}
           {showCharts && (

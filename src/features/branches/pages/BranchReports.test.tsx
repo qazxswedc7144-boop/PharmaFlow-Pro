@@ -1,77 +1,159 @@
+import React from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 
-const source = readFileSync(
-  resolve(process.cwd(), 'src/features/branches/pages/BranchReports.tsx'),
-  'utf8'
-);
+const mocks = vi.hoisted(() => ({
+  addToast: vi.fn(),
+  getBranches: vi.fn().mockResolvedValue([]),
+  getBranchScopedReports: vi.fn().mockResolvedValue({
+    inventoryValue: 0, totalSales: 0, totalProfit: 0, lowStockCount: 0, itemsProcessed: 0
+  }),
+  generateAIInventoryPredictions: vi.fn().mockResolvedValue({
+    lowStockPredictions: [], demandForecasts: [], autoReorders: []
+  }),
+  exportToCSV: vi.fn(),
+  exportToPDFFile: vi.fn(),
+  sharePdf: vi.fn()
+}));
 
-describe('BranchReports UI, RTL dropdown, copy, export, and section filter contracts', () => {
-  it('fixes all 5 Arabic copy typos and removes invalid Tailwind color classes', () => {
-    expect(source).toContain('تقارير وتحليلات الفروع');
-    expect(source).toContain('إجمالي المبيعات');
-    expect(source).toContain('المبيعات والأرباح الشهرية حسب الفرع');
-    expect(source).toContain('اسم الصنف الدوائي');
+vi.mock('@/contexts/AppContext', () => ({
+  useUI: () => ({ addToast: mocks.addToast, currency: 'ر.س' })
+}));
+vi.mock('../services/BranchService', () => ({
+  BranchService: {
+    getBranches: mocks.getBranches,
+    getBranchScopedReports: mocks.getBranchScopedReports,
+    generateAIInventoryPredictions: mocks.generateAIInventoryPredictions,
+    getAuthorizedBranchIdsForCurrentSession: () => ['branch-a']
+  }
+}));
+vi.mock('@/services/data/exportService', () => ({
+  ExportService: { exportToCSV: mocks.exportToCSV, exportToPDFFile: mocks.exportToPDFFile }
+}));
+vi.mock('@/features/reports/utils/reportPdfShare', () => ({
+  useReportPdfShare: () => mocks.sharePdf
+}));
+vi.mock('@/components/shared/ModuleBackButton', () => ({ ModuleBackButton: 'button' }));
+vi.mock('lucide-react', () => ({
+  PieChart: 'span', TrendingUp: 'span', Sparkles: 'span', AlertTriangle: 'span',
+  Package: 'span', DollarSign: 'span', Wallet2: 'span', RefreshCw: 'span',
+  Zap: 'span', MoreVertical: 'span', FileDown: 'span', Share2: 'span',
+  FileSpreadsheet: 'span', Check: 'span'
+}));
+vi.mock('recharts', () => ({
+  BarChart: 'div', Bar: 'div', XAxis: 'div', YAxis: 'div', CartesianGrid: 'div',
+  Tooltip: 'div', ResponsiveContainer: 'div', PieChart: 'div', Pie: 'div',
+  Cell: 'div', Legend: 'div'
+}));
 
-    expect(source).not.toContain('لوحة التحليلات تقارير الفروع الفروع');
-    expect(source).not.toContain('إجمالي مبيعات المبيعات');
-    expect(source).not.toContain('منحنى نمو مبيعات الربح الشهري بالفروع');
-    expect(source).not.toContain('اسم المستحضر العقاري');
-    expect(source).not.toContain('Excel بالإنجليزية');
+import {
+  BranchReports, BranchReportKpiCards, buildBranchReportExportMatrix,
+  buildBranchReportExportRows, createBranchReportExportActions,
+  getReportSectionVisibility, isLatestReportRequest, normalizeSectionFilter,
+  resolvePredictionBranchId
+} from './BranchReports';
 
-    expect(source).not.toContain('text-slate-450');
-    expect(source).not.toContain('text-slate-350');
+const source = readFileSync(resolve(process.cwd(), 'src/features/branches/pages/BranchReports.tsx'), 'utf8');
+
+describe('BranchReports server rendering and mobile layout', () => {
+  it('server-renders the emerald hero and keeps the horizontal tab strip absent', () => {
+    const markup = renderToStaticMarkup(React.createElement(BranchReports, { onNavigate: vi.fn() }));
+    expect(markup).toContain('from-[#0c312d] via-[#0f3834] to-[#08221f]');
+    expect(markup).toContain('تقارير وتحليلات الفروع');
+    expect(markup).not.toContain('role="tablist"');
   });
 
-  it('matches the compact emerald hero header identity and removes the hardcoded BRH-MAIN-001 fallback', () => {
-    expect(source).toContain('from-[#0c312d] via-[#0f3834] to-[#08221f]');
-    expect(source).toContain('variant="dark"');
-    expect(source).not.toContain('BRH-MAIN-001');
-    expect(source).toContain('const resolvePredictionBranchId =');
-    expect(source).toContain('loadedBranches.find(b => b.isMain)');
+  it('server-renders the four KPI cards in the responsive two-column mobile grid', () => {
+    const markup = renderToStaticMarkup(React.createElement(BranchReportKpiCards, {
+      currency: 'ر.س',
+      metrics: { inventoryValue: 1200, totalSales: 450, totalProfit: 0, lowStockCount: 2, itemsProcessed: 8 }
+    }));
+    expect(markup).toContain('grid-cols-2 lg:grid-cols-4');
+    expect(markup).toContain('قيمة بضاعة المخازن');
+    expect(markup).toContain('إجمالي المبيعات');
+    expect(markup).toContain('أصناف تحت حد إعادة الطلب');
+  });
+});
+
+describe('BranchReports operational pure helpers', () => {
+  it('filters all sections, sales/inventory, and smart insights correctly', () => {
+    expect(getReportSectionVisibility(normalizeSectionFilter('ALL'))).toMatchObject({
+      showKpis: true, showSalesChart: true, showInventoryChart: true, showAiHub: true
+    });
+    expect(getReportSectionVisibility(normalizeSectionFilter('SALES_INVENTORY'))).toMatchObject({
+      showKpis: true, showSalesChart: true, showInventoryChart: true, showAiHub: false
+    });
+    expect(getReportSectionVisibility(normalizeSectionFilter('SMART_INSIGHTS'))).toMatchObject({
+      showKpis: false, showSalesChart: false, showInventoryChart: false, showAiHub: true
+    });
   });
 
-  it('wires working CSV export, PDF export, and PDF share in the RTL dropdown without advanced search', () => {
-    expect(source).toContain('ExportService.exportToCSV(');
-    expect(source).toContain('ExportService.exportToPDFFile(');
-    expect(source).toContain('useReportPdfShare(');
-    expect(source).toContain('تصدير Excel (CSV)');
-    expect(source).toContain('تصدير PDF');
-    expect(source).toContain('مشاركة كملف PDF');
-    expect(source).not.toContain('بحث متقدم');
-    expect(source).not.toContain('التصدير الفعلي قيد التطوير');
+  it('builds CSV/PDF rows and matrix from the same report payload', () => {
+    const rows = buildBranchReportExportRows('فرع أ', {
+      inventoryValue: 1200, totalSales: 450, totalProfit: 0, lowStockCount: 2, itemsProcessed: 8
+    }, [{ productName: 'دواء أ', suggestedReorderQuantity: 12, currentStock: 3, estimatedCost: 24 }], 'ر.س');
+    expect(rows[2]['القيمة']).toBe('450 ر.س');
+    expect(rows[5]['التفاصيل']).toContain('المخزون الحالي: 3');
+    expect(buildBranchReportExportMatrix(rows, ['البند / المؤشر', 'القيمة', 'التفاصيل'])[5]).toEqual([
+      'إعادة تموين: دواء أ', '12 عبوة', 'المخزون الحالي: 3 | التكلفة التقديرية: 24 ر.س'
+    ]);
+  });
 
-    expect(source).toContain('flex items-center gap-2 w-full md:w-auto flex-nowrap');
-    expect(source).toContain('max-w-[calc(100vw-2rem)]');
-    expect(source).toContain('dropdownRef');
+  it('invokes CSV, PDF, and share actions with their report payloads', () => {
+    const exportCsv = vi.fn(), exportPdf = vi.fn(), sharePdf = vi.fn();
+    const rows = [{ 'البند / المؤشر': 'إجمالي المبيعات', 'القيمة': '450 ر.س', 'التفاصيل': 'صافي المبيعات' }];
+    const headers = ['البند / المؤشر', 'القيمة', 'التفاصيل'];
+    const matrixRows = [['إجمالي المبيعات', '450 ر.س', 'صافي المبيعات']];
+    const actions = createBranchReportExportActions({
+      rows, headers, matrixRows, filename: 'branch-report', title: 'Branch report',
+      currency: 'ر.س', exportCsv, exportPdf, sharePdf
+    });
+    actions.exportCsv(); actions.exportPdf(); actions.sharePdf();
+    expect(exportCsv).toHaveBeenCalledWith(rows, 'branch-report', headers);
+    expect(exportPdf).toHaveBeenCalledWith('Branch report', headers, matrixRows, 'branch-report', { currency: 'ر.س' });
+    expect(sharePdf).toHaveBeenCalledOnce();
+  });
+
+  it('chooses an authorized prediction branch when ALL is selected', () => {
+    const branches = [{ id: 'branch-main', isMain: true }, { id: 'branch-a', isMain: false }] as any;
+    expect(resolvePredictionBranchId('ALL', branches, ['branch-a'])).toBe('branch-a');
+    expect(resolvePredictionBranchId('branch-main', branches, ['branch-a'])).toBeNull();
+  });
+
+  it('ignores a late response after a newer request has started', async () => {
+    let latestRequestId = 0;
+    const firstId = ++latestRequestId, secondId = ++latestRequestId;
+    const applied: string[] = [];
+    let resolveFirst!: (value: string) => void, resolveSecond!: (value: string) => void;
+    const first = new Promise<string>(resolve => { resolveFirst = resolve; });
+    const second = new Promise<string>(resolve => { resolveSecond = resolve; });
+    const applyIfCurrent = async (id: number, pending: Promise<string>) => {
+      const value = await pending;
+      if (isLatestReportRequest(id, latestRequestId)) applied.push(value);
+    };
+    const firstTask = applyIfCurrent(firstId, first), secondTask = applyIfCurrent(secondId, second);
+    resolveSecond('branch-b'); await secondTask;
+    resolveFirst('branch-a'); await firstTask;
+    expect(applied).toEqual(['branch-b']);
+  });
+});
+
+describe('BranchReports menu interaction contracts', () => {
+  it('closes the dropdown on outside click and Escape and routes consolidation', () => {
     expect(source).toContain("document.addEventListener('mousedown', handleOutsideClick)");
     expect(source).toContain("document.addEventListener('keydown', handleEscape)");
-  });
-
-  it('removes the horizontal tab strip and moves section filters plus branch comparison into the dropdown menu', () => {
-    expect(source).not.toContain('role="tablist"');
-    expect(source).toContain('عرض الأقسام');
-    expect(source).toContain('عرض الكل');
-    expect(source).toContain('المبيعات والمخزون');
-    expect(source).toContain('التنبيهات الذكية');
-    expect(source).toContain('مقارنة الفروع');
-    expect(source).toContain('const showKpis =');
-    expect(source).toContain('const showSalesChart =');
-    expect(source).toContain('const showInventoryChart =');
-    expect(source).toContain('const showAiHub =');
-    expect(source).toContain("{showKpis && (");
-    expect(source).toContain("{showCharts && (");
-    expect(source).toContain("{showAiHub && (");
+    expect(source).toContain("if (event.key === 'Escape')");
     expect(source).toContain("onNavigate('consolidation')");
   });
 
-  it('uses a 2-column KPI grid on mobile, compact chart empty states, and higher contrast dark AI card text', () => {
-    expect(source).toContain('grid-cols-2 lg:grid-cols-4');
-    expect(source).toContain('h-28 sm:h-36');
-    expect(source).not.toContain('text-slate-500 font-bold bg-white/5');
-    expect(source).toContain('text-slate-200 font-bold bg-white/10');
-    expect(source).toContain('ModuleBackButton');
-    expect(source).toContain('dir="rtl"');
+  it('binds the visible CSV, PDF, and share menu actions', () => {
+    expect(source).toContain('handleExportCSV();');
+    expect(source).toContain('handleExportPDF();');
+    expect(source).toContain('exportActions.sharePdf();');
+    expect(source).toContain('تصدير Excel (CSV)');
+    expect(source).toContain('تصدير PDF');
+    expect(source).toContain('مشاركة كملف PDF');
   });
 });

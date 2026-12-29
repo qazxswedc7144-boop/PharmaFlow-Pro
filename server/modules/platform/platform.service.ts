@@ -493,7 +493,7 @@ export class PlatformService {
       id: `lic_${tenantId}`,
       tenantId,
       tenantName: summary.name,
-      licenseKey: `LIC-${tenantId.slice(0, 6).toUpperCase()}-${Math.floor(100000 + Math.random() * 900000)}`,
+      licenseKey: `LIC-${tenantId.slice(0, 6).toUpperCase()}-${crypto.randomInt(100000, 1000000)}`,
       planCode: summary.planCode,
       status: summary.isActive ? 'ACTIVE' : 'SUSPENDED',
       maxBranches: SAAS_PLAN_CATALOG[summary.planCode as keyof typeof SAAS_PLAN_CATALOG]?.maxBranches ?? SAAS_PLAN_CATALOG.TRIAL.maxBranches,
