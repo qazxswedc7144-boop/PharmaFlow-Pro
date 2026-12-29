@@ -12,8 +12,9 @@
 @layer base {
   html, body, #root {
     width: 100%;
-    min-height: 100vh;
-    overflow-x: hidden;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
@@ -180,11 +181,12 @@ html.dark .dashboard-stat-value {
     margin: 10mm;
   }
 
-  body, html {
+  body, html, #root {
     background: #ffffff !important;
     color: #000000 !important;
     overflow: visible !important;
     height: auto !important;
+    max-height: none !important;
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;

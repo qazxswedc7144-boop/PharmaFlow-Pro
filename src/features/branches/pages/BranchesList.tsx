@@ -106,26 +106,26 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   }, [branches, metricsMap]);
 
   return (
-    <div className="space-y-4 sm:space-y-5 w-full pb-12 max-w-7xl mx-auto px-2 sm:px-4" dir="rtl">
+    <div className="space-y-4 sm:space-y-5 w-full pb-4 max-w-7xl mx-auto px-2 sm:px-4" dir="rtl">
       {/* 1. Header Banner */}
       <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[24px] p-4 sm:p-5 text-white shadow-xl relative overflow-hidden w-full">
         {/* Background ambient lighting */}
         <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/10 rounded-full blur-2xl pointer-events-none" />
 
-        {/* Header Top Section: Back -> Icon -> Single-line Title, followed by 2-line Description */}
-        <div className="mb-4 relative z-10">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            {onNavigate && (
-              <ModuleBackButton 
-                onClick={() => onNavigate('dashboard')} 
-                variant="dark" 
-              />
-            )}
-            <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-              <Building2 size={18} />
-            </div>
-            <div className="flex items-center gap-2 min-w-0 flex-1">
+        {/* Header Top Section: Back -> Icon -> Title + 2-line Description aligned directly under Title */}
+        <div className="flex items-start gap-2 sm:gap-2.5 mb-4 relative z-10 min-w-0">
+          {onNavigate && (
+            <ModuleBackButton 
+              onClick={() => onNavigate('dashboard')} 
+              variant="dark" 
+            />
+          )}
+          <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
+            <Building2 size={18} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
               <h1 className="text-[15px] sm:text-xl md:text-2xl font-black text-white tracking-tight leading-tight whitespace-nowrap truncate">
                 إدارة شبكة الفروع والمخازن
               </h1>
@@ -134,10 +134,10 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                 <span>ERP Enterprise</span>
               </span>
             </div>
+            <p className="text-[11px] sm:text-xs md:text-sm text-emerald-200/90 font-medium mt-1.5 leading-relaxed line-clamp-2 max-w-2xl">
+              إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية
+            </p>
           </div>
-          <p className="text-[11px] sm:text-xs md:text-sm text-emerald-200/90 font-medium mt-2 leading-relaxed line-clamp-2 max-w-2xl">
-            إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية
-          </p>
         </div>
 
         {/* Action Controls Row */}
