@@ -20,9 +20,9 @@ export function buildSubscriptionContactLinks(input: {
   tenantId?: string;
 }) {
   const supportNumber = (input.supportNumber || UNIFIED_SUPPORT_NUMBER).trim();
-  const digits = supportNumber.replace(/\\D/g, "");
+  const digits = supportNumber.replace(/\D/g, "");
   const whatsappNumber = digits.startsWith("967") ? digits : `967${digits}`;
-  const phoneNumber = supportNumber.replace(/[^\\d+]/g, "");
+  const phoneNumber = supportNumber.replace(/[^\d+]/g, "");
   const tenantDetails = [
     input.tenantName ? `اسم المنشأة: ${input.tenantName}` : "",
     input.tenantId ? `Tenant ID: ${input.tenantId}` : "",
@@ -30,11 +30,11 @@ export function buildSubscriptionContactLinks(input: {
   const whatsappMessage = [
     "مرحباً إدارة PharmaFlow Pro، أود الاستفسار عن باقات الترقية وتفعيل الاشتراك السحابي.",
     ...tenantDetails,
-  ].join("\\n");
+  ].join("\n");
   const smsMessage = [
     "مرحباً، أود ترقية وتفعيل اشتراك صيدليتي في PharmaFlow Pro.",
     ...tenantDetails,
-  ].join("\\n");
+  ].join("\n");
 
   return {
     whatsappUrl: `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(whatsappMessage)}`,
