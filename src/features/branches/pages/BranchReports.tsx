@@ -8,7 +8,7 @@ import { ExportService } from '@/services/data/exportService';
 import { useReportPdfShare } from '@/features/reports/utils/reportPdfShare';
 import { 
   PieChart as PieChartIcon, TrendingUp, Sparkles, AlertTriangle, 
-  Package, DollarSign, Wallet2, RefreshCw, Zap, MoreVertical, FileDown, Share2, FileSpreadsheet
+  Package, DollarSign, Wallet2, RefreshCw, Zap, MoreVertical, FileDown, Share2, FileSpreadsheet, Check
 } from 'lucide-react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { 
@@ -21,6 +21,14 @@ interface BranchReportsProps {
   initialTab?: string;
 }
 
+type ReportSectionFilter = 'ALL' | 'SALES_INVENTORY' | 'SMART_INSIGHTS';
+
+const normalizeSectionFilter = (tab?: string): ReportSectionFilter => {
+  if (tab === 'SMART_INSIGHTS') return 'SMART_INSIGHTS';
+  if (tab === 'SALES' || tab === 'INVENTORY' || tab === 'SALES_INVENTORY') return 'SALES_INVENTORY';
+  return 'ALL';
+};
+
 const resolvePredictionBranchId = (selectedId: string, loadedBranches: Branch[]): string | null => {
   if (selectedId !== 'ALL') return selectedId;
   const mainBranch = loadedBranches.find(b => b.isMain);
@@ -31,14 +39,14 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
   const { addToast, currency } = useUI();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("ALL");
-  const [activeTab, setActiveTab] = useState<string>(initialTab || 'ALL');
+  const [activeSection, setActiveSection] = useState<ReportSectionFilter>(() => normalizeSectionFilter(initialTab));
   const [isLoading, setIsLoading] = useState(true);
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (initialTab) {
-      setActiveTab(initialTab);
+      setActiveSection(normalizeSectionFilter(initialTab));
     }
   }, [initialTab]);
 
@@ -210,7 +218,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
     rows: exportMatrixRows,
     filename: reportFilename,
     meta: { currency },
-    scopeKey: JSON.stringify({ selectedBranchId, activeTab, metrics: reportMetrics }),
+    scopeKey: JSON.stringify({ selectedBranchId, activeSection, metrics: reportMetrics }),
     enabled: !isLoading,
     addToast
   });
@@ -221,11 +229,11 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
 
   const COLORS = ['#0B4B45', '#10B981', '#3B82F6', '#F59E0B'];
 
-  const showKpis = ['ALL', 'PERFORMANCE', 'SALES', 'INVENTORY', 'KPI'].includes(activeTab);
-  const showSalesChart = ['ALL', 'PERFORMANCE', 'SALES'].includes(activeTab);
-  const showInventoryChart = ['ALL', 'PERFORMANCE', 'INVENTORY'].includes(activeTab);
+  const showKpis = activeSection === 'ALL' || activeSection === 'SALES_INVENTORY';
+  const showSalesChart = activeSection === 'ALL' || activeSection === 'SALES_INVENTORY';
+  const showInventoryChart = activeSection === 'ALL' || activeSection === 'SALES_INVENTORY';
   const showCharts = showSalesChart || showInventoryChart;
-  const showAiHub = ['ALL', 'PERFORMANCE', 'SMART_INSIGHTS'].includes(activeTab);
+  const showAiHub = activeSection === 'ALL' || activeSection === 'SMART_INSIGHTS';
 
   return (
     <div className="px-[1px] pt-[1px] space-y-3 w-full" dir="rtl">
@@ -295,7 +303,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
             {showDropdown && (
               <div
                 role="menu"
-                className="absolute left-0 top-full mt-2 w-48 max-w-[calc(100vw-2rem)] bg-white rounded-3xl shadow-2xl border border-slate-100 p-2 z-50"
+                className="absolute left-0 top-full mt-2 w-52 max-w-[calc(100vw-2rem)] bg-white rounded-3xl shadow-2xl border border-slate-100 p-2 z-50"
               >
                 <button
                   type="button"
@@ -333,45 +341,56 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                   <Share2 size={16} className="shrink-0" />
                   <span>مشاركة كملف PDF</span>
                 </button>
+
+                <div className="my-1.5 border-t border-slate-100 pt-1.5">
+                  <div className="px-3.5 py-1 text-[10px] font-bold text-slate-400">عرض الأقسام</div>
+                  {(
+                    [
+                      { id: 'ALL', label: 'عرض الكل' },
+                      { id: 'SALES_INVENTORY', label: 'المبيعات والمخزون' },
+                      { id: 'SMART_INSIGHTS', label: 'التنبيهات الذكية' }
+                    ] as const
+                  ).map(option => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={activeSection === option.id}
+                      onClick={() => {
+                        setActiveSection(option.id);
+                        setShowDropdown(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl text-xs font-black transition-all ${
+                        activeSection === option.id
+                          ? 'bg-emerald-50/70 text-[#0B4B45]'
+                          : 'text-slate-600 hover:bg-slate-50 hover:text-[#0B4B45]'
+                      }`}
+                    >
+                      <span>{option.label}</span>
+                      {activeSection === option.id && (
+                        <Check size={14} className="text-emerald-600 shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                  {onNavigate && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowDropdown(false);
+                        onNavigate('consolidation');
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#0B4B45] transition-all"
+                    >
+                      <span>مقارنة الفروع</span>
+                      <Zap size={13} className="text-emerald-600 shrink-0" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
         </div>
-      </div>
-
-      {/* Sub-tabs for Smart Branch Analytics */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar pt-1" role="tablist" aria-label="أقسام تقارير الفروع">
-        {[
-          { id: 'ALL', label: 'التقرير الشامل', icon: PieChartIcon },
-          { id: 'PERFORMANCE', label: 'أداء الفروع', icon: TrendingUp },
-          { id: 'SALES', label: 'تحليل المبيعات حسب الفرع', icon: DollarSign },
-          { id: 'INVENTORY', label: 'تحليل المخزون حسب الفرع', icon: Package },
-          { id: 'COMPARISON', label: 'مقارنة الفروع', icon: Zap },
-          { id: 'KPI', label: 'مؤشرات الأداء', icon: Wallet2 },
-          { id: 'SMART_INSIGHTS', label: 'التنبيهات والتحليلات الذكية', icon: Sparkles }
-        ].map(tab => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            onClick={() => {
-              if (tab.id === 'COMPARISON' && onNavigate) {
-                onNavigate('consolidation');
-              } else {
-                setActiveTab(tab.id);
-              }
-            }}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black shrink-0 transition-all ${
-              activeTab === tab.id
-                ? 'bg-[#0B4B45] text-white shadow-md'
-                : 'bg-white border border-slate-100 text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <tab.icon size={14} className={activeTab === tab.id ? 'text-emerald-400' : 'text-slate-400'} />
-            <span>{tab.label}</span>
-          </button>
-        ))}
       </div>
 
       {isLoading ? (
