@@ -7,13 +7,12 @@ const source = readFileSync(
   'utf8'
 );
 
-describe('BranchReports UI, RTL dropdown, copy, and tab contracts', () => {
+describe('BranchReports UI, RTL dropdown, copy, export, and tab contracts', () => {
   it('fixes all 5 Arabic copy typos and removes invalid Tailwind color classes', () => {
     expect(source).toContain('تقارير وتحليلات الفروع');
     expect(source).toContain('إجمالي المبيعات');
     expect(source).toContain('المبيعات والأرباح الشهرية حسب الفرع');
     expect(source).toContain('اسم الصنف الدوائي');
-    expect(source).toContain('تصدير Excel');
 
     expect(source).not.toContain('لوحة التحليلات تقارير الفروع الفروع');
     expect(source).not.toContain('إجمالي مبيعات المبيعات');
@@ -25,13 +24,24 @@ describe('BranchReports UI, RTL dropdown, copy, and tab contracts', () => {
     expect(source).not.toContain('text-slate-350');
   });
 
-  it('removes the hardcoded BRH-MAIN-001 fallback and resolves the branch from loaded branches', () => {
+  it('matches the emerald hero header identity and removes the hardcoded BRH-MAIN-001 fallback', () => {
+    expect(source).toContain('from-[#0c312d] via-[#0f3834] to-[#08221f]');
+    expect(source).toContain('variant="dark"');
     expect(source).not.toContain('BRH-MAIN-001');
     expect(source).toContain('const resolvePredictionBranchId =');
     expect(source).toContain('loadedBranches.find(b => b.isMain)');
   });
 
-  it('keeps the mobile filter header on one row and constrains the RTL three-dots dropdown with click-outside closing', () => {
+  it('wires working CSV export, PDF export, and PDF share in the RTL dropdown without advanced search', () => {
+    expect(source).toContain('ExportService.exportToCSV(');
+    expect(source).toContain('ExportService.exportToPDFFile(');
+    expect(source).toContain('useReportPdfShare(');
+    expect(source).toContain('تصدير Excel (CSV)');
+    expect(source).toContain('تصدير PDF');
+    expect(source).toContain('مشاركة كملف PDF');
+    expect(source).not.toContain('بحث متقدم');
+    expect(source).not.toContain('التصدير الفعلي قيد التطوير');
+
     expect(source).toContain('flex items-center gap-2 w-full md:w-auto flex-nowrap');
     expect(source).toContain('max-w-[calc(100vw-2rem)]');
     expect(source).toContain('dropdownRef');

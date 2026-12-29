@@ -1,12 +1,14 @@
 // src/modules/branches/pages/BranchReports.tsx
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { BranchService } from '../services/BranchService';
 import { Branch } from '@/types';
 import { useUI } from '@/contexts/AppContext';
+import { ExportService } from '@/services/data/exportService';
+import { useReportPdfShare } from '@/features/reports/utils/reportPdfShare';
 import { 
   PieChart as PieChartIcon, TrendingUp, Sparkles, AlertTriangle, 
-  Package, DollarSign, Wallet2, RefreshCw, Zap, MoreVertical, Printer, FileText, FileSpreadsheet
+  Package, DollarSign, Wallet2, RefreshCw, Zap, MoreVertical, FileDown, Share2, FileSpreadsheet
 } from 'lucide-react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { 
@@ -134,6 +136,85 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
     }
   }, [selectedBranchId]);
 
+  // Export & PDF share payload matching the Reports module contract
+  const selectedBranchLabel = useMemo(() => {
+    if (selectedBranchId === 'ALL') return 'كل الفروع (تقرير مجمع)';
+    return branches.find(b => b.id === selectedBranchId)?.name || selectedBranchId;
+  }, [selectedBranchId, branches]);
+
+  const exportHeaders = useMemo(() => ['البند / المؤشر', 'القيمة', 'التفاصيل'], []);
+
+  const exportRecordRows = useMemo(() => {
+    const baseRows = [
+      {
+        'البند / المؤشر': 'نطاق التقرير',
+        'القيمة': selectedBranchLabel,
+        'التفاصيل': 'تقارير وتحليلات الفروع'
+      },
+      {
+        'البند / المؤشر': 'قيمة بضاعة المخازن',
+        'القيمة': `${reportMetrics.inventoryValue.toLocaleString()} ${currency}`,
+        'التفاصيل': 'بناءً على رصيد المستودع المعتمد'
+      },
+      {
+        'البند / المؤشر': 'إجمالي المبيعات',
+        'القيمة': `${reportMetrics.totalSales.toLocaleString()} ${currency}`,
+        'التفاصيل': 'صافي الفواتير المرحلة بعد المرتجعات'
+      },
+      {
+        'البند / المؤشر': 'الأرباح',
+        'القيمة': 'غير متاح',
+        'التفاصيل': 'يتطلب تكلفة FIFO فعلية'
+      },
+      {
+        'البند / المؤشر': 'أصناف تحت حد إعادة الطلب',
+        'القيمة': `${reportMetrics.lowStockCount} دواء`,
+        'التفاصيل': `عدد الأصناف المعالجة: ${reportMetrics.itemsProcessed}`
+      }
+    ];
+
+    const reorderRows = aiPredictions.autoReorders.map(reorder => ({
+      'البند / المؤشر': `إعادة تموين: ${reorder.productName}`,
+      'القيمة': `${reorder.suggestedReorderQuantity} عبوة`,
+      'التفاصيل': `المخزون الحالي: ${reorder.currentStock} | التكلفة التقديرية: ${reorder.estimatedCost.toLocaleString()} ${currency}`
+    }));
+
+    return [...baseRows, ...reorderRows];
+  }, [selectedBranchLabel, reportMetrics, currency, aiPredictions.autoReorders]);
+
+  const exportMatrixRows = useMemo(
+    () => exportRecordRows.map(row => exportHeaders.map(header => row[header as keyof typeof row])),
+    [exportRecordRows, exportHeaders]
+  );
+
+  const reportTitle = `تقارير وتحليلات الفروع - ${selectedBranchLabel}`;
+  const reportFilename = `تقارير_الفروع_${selectedBranchId === 'ALL' ? 'مجمع' : selectedBranchId}`;
+
+  const handleExportCSV = () => {
+    void ExportService.exportToCSV(exportRecordRows, reportFilename, exportHeaders);
+  };
+
+  const handleExportPDF = () => {
+    void ExportService.exportToPDFFile(
+      reportTitle,
+      exportHeaders,
+      exportMatrixRows,
+      reportFilename,
+      { currency }
+    );
+  };
+
+  const shareReportPDF = useReportPdfShare({
+    title: reportTitle,
+    columns: exportHeaders,
+    rows: exportMatrixRows,
+    filename: reportFilename,
+    meta: { currency },
+    scopeKey: JSON.stringify({ selectedBranchId, activeTab, metrics: reportMetrics }),
+    enabled: !isLoading,
+    addToast
+  });
+
   // These historical and per-branch series are not connected to verified source data yet.
   const chartSalesData: Array<{ name: string; 'المبيعات': number; 'الأرباح': number }> = [];
   const pieData: Array<{ name: string; value: number }> = [];
@@ -214,43 +295,43 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
             {showDropdown && (
               <div
                 role="menu"
-                className="absolute left-0 top-full mt-2 w-40 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-100 py-1.5 z-50"
+                className="absolute left-0 top-full mt-2 w-48 max-w-[calc(100vw-2rem)] bg-white rounded-3xl shadow-2xl border border-slate-100 p-2 z-50"
               >
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
+                    handleExportCSV();
                     setShowDropdown(false);
                   }}
-                  className="w-full px-3.5 py-2 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-emerald-600 transition-all"
                 >
-                  <FileText size={14} className="text-[#0B4B45] shrink-0" />
-                  <span>PDF</span>
+                  <FileSpreadsheet size={16} className="shrink-0" />
+                  <span>تصدير Excel (CSV)</span>
                 </button>
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
+                    handleExportPDF();
                     setShowDropdown(false);
                   }}
-                  className="w-full px-3.5 py-2 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-red-600 transition-all"
                 >
-                  <FileSpreadsheet size={14} className="text-emerald-600 shrink-0" />
-                  <span>تصدير Excel</span>
+                  <FileDown size={16} className="shrink-0" />
+                  <span>تصدير PDF</span>
                 </button>
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    window.print();
+                    shareReportPDF();
                     setShowDropdown(false);
                   }}
-                  className="w-full px-3.5 py-2 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
                 >
-                  <Printer size={14} className="text-slate-500 shrink-0" />
-                  <span>طباعة</span>
+                  <Share2 size={16} className="shrink-0" />
+                  <span>مشاركة كملف PDF</span>
                 </button>
               </div>
             )}
