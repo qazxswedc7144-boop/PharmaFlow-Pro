@@ -143,12 +143,41 @@ export class SaasService {
       if (!plan) throw new Error("SUBSCRIPTION_PLAN_UNAVAILABLE");
 
       const startsAt = new Date();
-      const expiresAt = new Date(startsAt);
+      const activeSubscriptions = await tx.tenantSubscription.findMany({
+        where: { tenantId: input.tenantId, isActive: true },
+        orderBy: { endDate: "desc" },
+        select: { endDate: true, plan: { select: { code: true } } },
+      });
+      const previousEndDate = planDefinition.code === "TRIAL"
+        ? null
+        : activeSubscriptions.reduce((latest: Date | null, activeSubscription: any): Date | null => {
+            if (activeSubscription.plan?.code !== planDefinition.code || !activeSubscription.endDate) {
+              return latest;
+            }
+            const candidate = new Date(activeSubscription.endDate);
+            if (candidate.getTime() <= startsAt.getTime()) return latest;
+            return !latest || candidate.getTime() > latest.getTime() ? candidate : latest;
+          }, null);
+      const renewalBaseDate = previousEndDate || startsAt;
+      const expiresAt = new Date(renewalBaseDate);
       const originalDay = expiresAt.getUTCDate();
+      const lastDayOfSourceMonth = new Date(Date.UTC(
+        expiresAt.getUTCFullYear(),
+        expiresAt.getUTCMonth() + 1,
+        0,
+      )).getUTCDate();
       expiresAt.setUTCDate(1);
       expiresAt.setUTCMonth(expiresAt.getUTCMonth() + input.durationMonths);
-      const lastDayOfTargetMonth = new Date(Date.UTC(expiresAt.getUTCFullYear(), expiresAt.getUTCMonth() + 1, 0)).getUTCDate();
-      expiresAt.setUTCDate(Math.min(originalDay, lastDayOfTargetMonth));
+      const lastDayOfTargetMonth = new Date(Date.UTC(
+        expiresAt.getUTCFullYear(),
+        expiresAt.getUTCMonth() + 1,
+        0,
+      )).getUTCDate();
+      expiresAt.setUTCDate(
+        originalDay === lastDayOfSourceMonth
+          ? lastDayOfTargetMonth
+          : Math.min(originalDay, lastDayOfTargetMonth),
+      );
 
       await tx.tenantSubscription.updateMany({
         where: { tenantId: input.tenantId, isActive: true },
@@ -408,7 +437,11 @@ export class SaasService {
       prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true } }),
       prisma.tenantSubscription.findFirst({
         where: { tenantId },
-        orderBy: { updatedAt: "desc" },
+        orderBy: [
+          { isActive: "desc" },
+          { updatedAt: "desc" },
+          { createdAt: "desc" },
+        ],
         include: { plan: true },
       }),
       prisma.usageCounter.findUnique({ where: { tenantId } }),

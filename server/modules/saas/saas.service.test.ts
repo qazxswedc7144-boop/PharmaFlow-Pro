@@ -202,6 +202,15 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 180 });
     const status = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(mocks.subscriptionFindFirst).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-preview-test" },
+      orderBy: [
+        { isActive: "desc" },
+        { updatedAt: "desc" },
+        { createdAt: "desc" },
+      ],
+      include: { plan: true },
+    });
     expect(status).toMatchObject({
       plan: "TRIAL",
       subscriptionStatus: "WARNING",
@@ -329,6 +338,100 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({
       allowed: false, current: 2, limit: -1, status: "EXPIRED", blockReason: "SUBSCRIPTION_EXPIRED",
     });
+  });
+
+  it("renews the same paid plan from the farthest active future endDate and preserves UTC month-end", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2027-01-01T12:00:00.000Z");
+    vi.setSystemTime(now);
+    mocks.tenantSubscriptionFindMany.mockResolvedValue([
+      { endDate: new Date("2027-02-28T12:00:00.000Z"), plan: { code: "BUSINESS" } },
+      { endDate: new Date("2027-03-31T12:00:00.000Z"), plan: { code: "BUSINESS" } },
+      { endDate: new Date("2027-12-31T12:00:00.000Z"), plan: { code: "TRIAL" } },
+      { endDate: new Date("2027-08-31T12:00:00.000Z"), plan: { code: "BASIC" } },
+    ]);
+
+    try {
+      const result = await SaasService.activateSubscription({
+        tenantId: "tenant-preview-test", planCode: "BUSINESS", durationMonths: 1,
+      });
+      expect(result.startsAt).toEqual(now);
+      expect(result.expiresAt).toEqual(new Date("2027-04-30T12:00:00.000Z"));
+      expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts a paid subscription from now when upgrading from TRIAL regardless of the trial endDate", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2027-01-01T12:00:00.000Z");
+    vi.setSystemTime(now);
+    mocks.tenantSubscriptionFindMany.mockResolvedValue([
+      { endDate: new Date("2027-09-30T12:00:00.000Z"), plan: { code: "TRIAL" } },
+    ]);
+    try {
+      const result = await SaasService.activateSubscription({
+        tenantId: "tenant-preview-test", planCode: "BUSINESS", durationMonths: 1,
+      });
+      expect(result.startsAt).toEqual(now);
+      expect(result.expiresAt).toEqual(new Date("2027-02-01T12:00:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts a different paid plan from now instead of carrying the previous plan balance", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2027-01-01T12:00:00.000Z");
+    vi.setSystemTime(now);
+    mocks.tenantSubscriptionFindMany.mockResolvedValue([
+      { endDate: new Date("2027-09-30T12:00:00.000Z"), plan: { code: "BUSINESS" } },
+    ]);
+    try {
+      const result = await SaasService.activateSubscription({
+        tenantId: "tenant-preview-test", planCode: "BASIC", durationMonths: 1,
+      });
+      expect(result.startsAt).toEqual(now);
+      expect(result.expiresAt).toEqual(new Date("2027-02-01T12:00:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts a same-plan renewal from now when every matching active endDate is expired", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2027-01-31T12:00:00.000Z");
+    vi.setSystemTime(now);
+    mocks.tenantSubscriptionFindMany.mockResolvedValue([
+      { endDate: new Date("2026-12-15T12:00:00.000Z"), plan: { code: "BUSINESS" } },
+    ]);
+    try {
+      const result = await SaasService.activateSubscription({
+        tenantId: "tenant-preview-test", planCode: "BUSINESS", durationMonths: 1,
+      });
+      expect(result.startsAt).toEqual(now);
+      expect(result.expiresAt).toEqual(new Date("2027-02-28T12:00:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the last day of February as the month-end anchor for the next UTC renewal", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2027-01-01T12:00:00.000Z");
+    vi.setSystemTime(now);
+    mocks.tenantSubscriptionFindMany.mockResolvedValue([
+      { endDate: new Date("2027-02-28T12:00:00.000Z"), plan: { code: "BUSINESS" } },
+    ]);
+    try {
+      const result = await SaasService.activateSubscription({
+        tenantId: "tenant-preview-test", planCode: "BUSINESS", durationMonths: 1,
+      });
+      expect(result.expiresAt).toEqual(new Date("2027-03-31T12:00:00.000Z"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("activates a subscription and license together in one transaction", async () => {
