@@ -2,8 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  ShieldAlert, CheckCircle, XCircle, ArrowUpRight,
-  Settings, CreditCard, X
+  ShieldAlert, ArrowUpRight, Settings, CreditCard, X
 } from 'lucide-react';
 import { 
   SubscriptionEntitlementService,
@@ -260,116 +259,42 @@ export function SubscriptionBlockadeBackdrop({ onUpgrade, onLogout, isSubscripti
   if (!entitlement || !shouldRenderSubscriptionBlockade(entitlement, isSubscriptionRoute)) return null;
 
   return (
-    <div 
-      id="subscription-blockade-backdrop" 
-      className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[2000] flex items-center justify-center p-4 overflow-y-auto" 
+    <section
+      id="subscription-blockade-backdrop"
+      role="alert"
+      aria-live="polite"
       dir="rtl"
+      className="w-full border-y border-rose-300/70 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-4 py-3"
     >
-      <motion.div 
-        initial={{ opacity: 0, scale: 0.9, y: 30 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ type: "spring", duration: 0.5 }}
-        className="bg-white dark:bg-gray-900 rounded-[32px] border border-slate-100 dark:border-slate-800 shadow-2xl max-w-xl w-full text-right p-6 sm:p-8 relative overflow-hidden"
-      >
-        {/* Warning Badge & Title inside Blockade */}
-        <div className="flex justify-center mb-5">
-          <div className="w-16 h-16 bg-rose-50 dark:bg-rose-950/45 text-rose-500 rounded-full flex items-center justify-center animate-bounce shadow-sm">
-            <ShieldAlert size={36} />
-          </div>
+      <div className="mx-auto flex w-full max-w-screen-2xl flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 flex-1">
+          <h3 className="flex items-center gap-2 text-sm font-black text-rose-700 dark:text-rose-300">
+            <ShieldAlert size={18} className="shrink-0" />
+            {entitlement.blockReason === 'TRIAL_LIMIT_REACHED' ? 'تم بلوغ الحد المسموح للعمليات'
+              : entitlement.blockReason === 'SUBSCRIPTION_EXPIRED' ? 'انتهت مدة الاشتراك'
+              : entitlement.blockReason === 'NO_ACTIVE_SUBSCRIPTION' ? 'لا يوجد اشتراك نشط'
+              : entitlement.blockReason === 'UNKNOWN_SUBSCRIPTION_PLAN' ? 'خطة الاشتراك غير معروفة'
+              : 'تعذر التحقق من الاشتراك'}
+          </h3>
+          <p className="mt-1 text-xs font-bold leading-relaxed text-rose-800 dark:text-rose-200">
+            {getSubscriptionBlockMessage(entitlement)} تم إيقاف العمليات المالية الجديدة فقط؛ تبقى التقارير والتنقل والإعدادات متاحة.
+          </p>
         </div>
-
-        <h3 className="text-xl font-black text-rose-600 text-center mb-2">
-          {entitlement.blockReason === 'TRIAL_LIMIT_REACHED' ? 'تم بلوغ الحد المسموح للعمليات'
-            : entitlement.blockReason === 'SUBSCRIPTION_EXPIRED' ? 'انتهت مدة الاشتراك'
-            : entitlement.blockReason === 'NO_ACTIVE_SUBSCRIPTION' ? 'لا يوجد اشتراك نشط'
-            : entitlement.blockReason === 'UNKNOWN_SUBSCRIPTION_PLAN' ? 'خطة الاشتراك غير معروفة'
-            : 'تعذر التحقق من الاشتراك'}
-        </h3>
-        <p className="text-slate-600 dark:text-gray-400 text-xs font-bold text-center mb-6 leading-relaxed">
-          {getSubscriptionBlockMessage(entitlement)}
-          {' '}تم إيقاف إنشاء العمليات الجديدة احترازياً للمحافظة على سلامة البيانات.
-        </p>
-
-        {/* Feature Matrix lists */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-          {/* Allowed actions check */}
-          <div className="bg-emerald-50/50 dark:bg-emerald-950/10 border border-emerald-100/50 dark:border-emerald-900/30 rounded-2xl p-4">
-            <span className="text-[11px] font-black text-emerald-600 block mb-2">العمليات المسموح بها:</span>
-            <ul className="space-y-2 text-xs font-bold text-slate-600 dark:text-gray-300">
-              <li className="flex items-center gap-2">
-                <CheckCircle className="text-emerald-500 flex-shrink-0" size={14} />
-                <span>عرض البيانات والتقارير المحاسبية</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle className="text-emerald-500 flex-shrink-0" size={14} />
-                <span>تصدير تقارير PDF وإكسيل</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle className="text-emerald-500 flex-shrink-0" size={14} />
-                <span>إدارة حساب الصيدلية والمستخدمين</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle className="text-emerald-500 flex-shrink-0" size={14} />
-                <span>الوصول لبوابة إدارة الاشتراكات</span>
-              </li>
-            </ul>
-          </div>
-
-          {/* Blocked Actions crosses */}
-          <div className="bg-rose-50/50 dark:bg-rose-950/10 border border-rose-100/50 dark:border-rose-900/30 rounded-2xl p-4">
-            <span className="text-[11px] font-black text-rose-600 block mb-2">العمليات المحظورة (مغلقة):</span>
-            <ul className="space-y-2 text-xs font-bold text-slate-600 dark:text-gray-300">
-              <li className="flex items-center gap-2">
-                <XCircle className="text-rose-500 flex-shrink-0" size={14} />
-                <span>إنشاء فواتير بيع (كاشير مبيعات)</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <XCircle className="text-rose-500 flex-shrink-0" size={14} />
-                <span>إدخال وتوريد مشتريات</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <XCircle className="text-rose-500 flex-shrink-0" size={14} />
-                <span>تحويل مخزون دوائي بين الفروع</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <XCircle className="text-rose-500 flex-shrink-0" size={14} />
-                <span>إثبات مرتجعات أو تسويات جديدة</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Action controls */}
-        <div className="space-y-3">
-          <button 
-            id="btn-blockade-subscribe-now"
-            type="button"
-            onClick={onUpgrade}
-            className="w-full bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-black py-3.5 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-blue-500/20 cursor-pointer transition-all duration-200"
-          >
-            <CreditCard size={16} />
-            <span>اشترك الآن (طلب الترقية والتفعيل)</span>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button id="btn-blockade-subscribe-now" type="button" onClick={onUpgrade}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-black text-white transition hover:bg-blue-700">
+            <CreditCard size={14} className="ml-1 inline" /> اشترك الآن
           </button>
-          
-          <button
-            id="btn-blockade-logout"
-            type="button"
-            onClick={handleLogout}
-            className="w-full border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-black py-3 rounded-2xl text-xs cursor-pointer transition-all"
-          >
+          <button id="btn-blockade-logout" type="button" onClick={handleLogout}
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-black text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
             تسجيل الخروج والعودة لصفحة الدخول
           </button>
-
-          <div className="text-center">
-            <span className="text-[10px] text-slate-400 font-bold block">
-              يرجى التواصل مع الإدارة لترقية الاشتراك واستئناف كافة الصلاحيات فوراً.
-            </span>
-          </div>
-          
+        </div>
+        <div className="w-full lg:max-w-sm">
           <SubscriptionContactFooter supportNumber={UNIFIED_SUPPORT_NUMBER} systemVersion="2.5.0" />
         </div>
-      </motion.div>
-    </div>
+      </div>
+    </section>
   );
 }
 

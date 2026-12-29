@@ -312,20 +312,16 @@ export class SaasService {
     }));
   }
 
-  static async incrementUsage(tenantId: string): Promise<boolean> {
+  static async incrementUsage(tenantId: string, transactionClient: PrismaLike = prisma): Promise<boolean> {
     try {
-      const counter = await prisma.usageCounter.findUnique({ where: { tenantId } });
-      if (!counter) {
-        await prisma.usageCounter.create({ data: { tenantId, transactionCount: 1 } });
-        return true;
-      }
-      await prisma.usageCounter.update({
+      await transactionClient.usageCounter.upsert({
         where: { tenantId },
-        data: { transactionCount: { increment: 1 } },
+        create: { tenantId, transactionCount: 1 },
+        update: { transactionCount: { increment: 1 } },
       });
       return true;
     } catch (err: any) {
-      console.warn("[SaaS Base] Usage increment failed:", err.message);
+      console.error("[SaaS Base] Usage increment failed; caller must abort its transaction:", err);
       return false;
     }
   }

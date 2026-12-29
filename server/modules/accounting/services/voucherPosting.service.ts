@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { SaasService } from "../../saas/saas.service.js";
 
 type VoucherType = "RECEIPT" | "PAYMENT";
 type PartnerType = "CUSTOMER" | "SUPPLIER";
@@ -363,6 +364,11 @@ export class VoucherPostingService {
       tenantId,
       branchId,
     });
+    const usageIncremented = await SaasService.incrementUsage(tenantId, tx);
+    if (!usageIncremented) {
+      fail("TRIAL_USAGE_INCREMENT_FAILED", "Voucher posting was rolled back because usage could not be recorded.");
+    }
+
     await tx.auditLog.create({
       data: {
         userId,

@@ -318,9 +318,6 @@ invoiceRouter.post("/create", authenticateToken, validateRequestBody(InvoiceSche
       return createdInvoice;
     });
 
-    // Usage is incremented only after the invoice transaction commits.
-    await SaasService.incrementUsage(tenantId);
-
     return res.status(201).json({
       success: true,
       invoice

@@ -1,4 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('@/services/saas/subscriptionEntitlementService', async () => {
+  const actual = await vi.importActual<any>('@/services/saas/subscriptionEntitlementService');
+  actual.SubscriptionEntitlementService.assertOperationAllowed = vi.fn().mockResolvedValue(undefined);
+  return actual;
+});
 import { FinancialTransactionService } from '../modules/accounting/services/financialTransaction.service.js';
 import { DocumentStatus, InvoiceStatus, InvoiceType } from '@prisma/client';
 
@@ -15,6 +21,9 @@ vi.mock('../modules/inventory/services/fifo.service.js', () => ({
 }));
 
 const fakeTx: any = {
+  usageCounter: {
+    upsert: vi.fn().mockResolvedValue({ tenantId: 'tenant-A', transactionCount: 1 }),
+  },
   invoice: {
     findFirst: vi.fn(),
     update: vi.fn(),

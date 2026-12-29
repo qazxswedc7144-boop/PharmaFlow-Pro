@@ -76,7 +76,25 @@ export class UsageMeterService {
         }
       }
 
-      // 2. Branch Transfers
+      // 2. Posted receipts and payments. VoucherWorkflow persists only after
+      // the complete local posting transaction succeeds; ignore cancelled,
+      // voided, reversed, and draft records if a legacy row carries a status.
+      let vouchersCount = 0;
+      try {
+        const vouchers = await db.vouchers.toArray().catch(() => []);
+        vouchersCount = vouchers.filter((voucher: any) => {
+          const voucherTenant = voucher.tenantId || voucher.tenant_id;
+          if (activeTenant !== 'ALL' && voucherTenant !== activeTenant && voucherTenant !== 'default-tenant') return false;
+          const type = String(voucher.type || '').trim().toUpperCase();
+          if (type !== 'RECEIPT' && type !== 'PAYMENT') return false;
+          const status = String(voucher.documentStatus || voucher.document_status || voucher.status || '').trim().toUpperCase();
+          return !['DRAFT', 'CANCELLED', 'VOID', 'REVERSED'].includes(status);
+        }).length;
+      } catch {
+        vouchersCount = 0;
+      }
+
+      // 3. Branch Transfers
       let transfersCount = 0;
       try {
         const transfers = await db.branchTransfers.toArray().catch(() => []);
@@ -102,7 +120,7 @@ export class UsageMeterService {
         adjustmentsCount = 0;
       }
 
-      const totalActualUsage = salesCount + purchasesCount + returnsCount + transfersCount + adjustmentsCount;
+      const totalActualUsage = salesCount + purchasesCount + returnsCount + vouchersCount + transfersCount + adjustmentsCount;
 
       // In QA / Developer Sandbox mode only, check if offset simulation is injected
       let simOffset = 0;
