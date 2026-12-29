@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { buildReconciliationItems } from '../utils/reconciliationData';
+import { deleteAccountWithGuard } from './AccountManagement';
 import { executeTransferCancellation } from '../../branches/utils/transferCancellationGuard';
 import { matchesPartnerExactSearch, matchesPartnerId, matchesPartnerSearch, filterPartnersForSearch, resolvePartnerDisplayName, resolvePartnerId } from '../utils/partnerSearch';
 import { buildJournalEntryPrintHtml, extractCanonicalAccountCode, formatJournalReference, formatJournalSourceTypeLabel, resolveJournalAccountName } from '../utils/journalDisplay';
