@@ -204,6 +204,7 @@ const PurchasesInvoice: React.FC<{ onNavigate?: (view: string, params?: Record<s
 
   // Helper to open modal with product data
   const handleSelectProduct = (p: Product) => {
+    if (isLocked) return;
     setEditingItem(null);
     selectProduct(p);
     setIsAddItemModalOpen(true);
@@ -231,6 +232,7 @@ interface ItemEntryPayload {
 }
 
   const handleAddItem = (item: ItemEntryPayload) => {
+    if (isLocked) return;
     const rawExp = item.expiryDate || item.ExpiryDate || item.expiry_date || item.expirationDate || '';
     const normExp = normalizeToISODate(rawExp);
 
@@ -616,6 +618,8 @@ const existingItemIndex = items.findIndex(i =>
                   {filteredProducts.map((p, idx) => (
                     <button 
                       key={p.id} 
+                      type="button"
+                      disabled={isLocked}
                       onClick={() => handleSelectProduct(p)}
                       className={`w-full p-4 flex items-center justify-between transition-colors border-b border-slate-50 last:border-0 ${selectedIndex === idx ? 'bg-emerald-50' : 'hover:bg-slate-50'}`}
                     >
