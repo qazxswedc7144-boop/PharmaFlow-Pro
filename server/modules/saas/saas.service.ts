@@ -143,7 +143,18 @@ export class SaasService {
       if (!plan) throw new Error("SUBSCRIPTION_PLAN_UNAVAILABLE");
 
       const startsAt = new Date();
-      const expiresAt = new Date(startsAt);
+      const latestActiveSubscription = await tx.tenantSubscription.findFirst({
+        where: { tenantId: input.tenantId, isActive: true },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, endDate: true },
+      });
+      const previousEndDate = latestActiveSubscription?.endDate
+        ? new Date(latestActiveSubscription.endDate)
+        : null;
+      const renewalBaseDate = previousEndDate && previousEndDate.getTime() > startsAt.getTime()
+        ? previousEndDate
+        : startsAt;
+      const expiresAt = new Date(renewalBaseDate);
       const originalDay = expiresAt.getUTCDate();
       expiresAt.setUTCDate(1);
       expiresAt.setUTCMonth(expiresAt.getUTCMonth() + input.durationMonths);
