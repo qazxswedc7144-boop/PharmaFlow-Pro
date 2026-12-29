@@ -37,6 +37,17 @@ describe('Subscription upgrade request and display safeguards', () => {
     expect(links.whatsappUrl).toMatch(/^https:\/\/wa\.me\/967700123456\?text=/);
     expect(links.phoneUrl).toBe('tel:+967700123456');
     expect(links.smsUrl).toMatch(/^sms:\+967700123456\?body=/);
+    expect(links.displaySupportNumber).toBe('+967 700 123 456');
+
+    const internationalPrefix = buildSubscriptionContactLinks({ supportNumber: '00967 700 123 456' });
+    expect(internationalPrefix.whatsappUrl).toMatch(/^https:\/\/wa\.me\/967700123456\?text=/);
+    expect(internationalPrefix.phoneUrl).toBe('tel:+967700123456');
+    expect(internationalPrefix.displaySupportNumber).toBe('00967 700 123 456');
+
+    const otherCountry = buildSubscriptionContactLinks({ supportNumber: '+1 (415) 555-0134' });
+    expect(otherCountry.whatsappUrl).toMatch(/^https:\/\/wa\.me\/14155550134\?text=/);
+    expect(otherCountry.phoneUrl).toBe('tel:+14155550134');
+    expect(otherCountry.displaySupportNumber).toBe('+1 (415) 555-0134');
 
     const whatsappMessage = decodeURIComponent(links.whatsappUrl.split('?text=')[1] ?? '');
     const smsMessage = decodeURIComponent(links.smsUrl.split('?body=')[1] ?? '');

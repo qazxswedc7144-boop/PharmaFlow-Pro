@@ -21,8 +21,16 @@ export function buildSubscriptionContactLinks(input: {
 }) {
   const supportNumber = (input.supportNumber || UNIFIED_SUPPORT_NUMBER).trim();
   const digits = supportNumber.replace(/\D/g, "");
-  const whatsappNumber = digits.startsWith("967") ? digits : `967${digits}`;
-  const phoneNumber = supportNumber.replace(/[^\d+]/g, "");
+  const hasInternationalPrefix = supportNumber.startsWith("+") || supportNumber.startsWith("00");
+  const internationalDigits = supportNumber.startsWith("00") ? digits.slice(2) : digits;
+  const normalizedDigits = hasInternationalPrefix || internationalDigits.startsWith("967")
+    ? internationalDigits
+    : `967${internationalDigits}`;
+  const phoneNumber = `+${normalizedDigits}`;
+  const whatsappNumber = normalizedDigits;
+  const displaySupportNumber = hasInternationalPrefix
+    ? supportNumber
+    : `${supportNumber} (+967)`;
   const tenantDetails = [
     input.tenantName ? `اسم المنشأة: ${input.tenantName}` : "",
     input.tenantId ? `Tenant ID: ${input.tenantId}` : "",
@@ -40,6 +48,7 @@ export function buildSubscriptionContactLinks(input: {
     whatsappUrl: `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(whatsappMessage)}`,
     phoneUrl: `tel:${phoneNumber}`,
     smsUrl: `sms:${phoneNumber}?body=${encodeURIComponent(smsMessage)}`,
+    displaySupportNumber,
   };
 }
 
@@ -98,7 +107,7 @@ export const SubscriptionContactFooter: React.FC<SubscriptionContactFooterProps>
 
       <div className="mt-3.5 flex items-center justify-center gap-2 text-[11px] font-mono text-emerald-700/80 dark:text-emerald-400/80 bg-emerald-50/60 dark:bg-emerald-950/30 py-1.5 px-3 rounded-lg border border-emerald-100/60 dark:border-emerald-900/30 w-fit mx-auto">
         <span className="font-sans font-bold">الرقم الموحد:</span>
-        <span dir="ltr" className="font-black text-emerald-800 dark:text-emerald-300 select-all">{supportNumber} (+967)</span>
+        <span dir="ltr" className="font-black text-emerald-800 dark:text-emerald-300 select-all">{displaySupportNumber}</span>
         <span className="text-slate-300 dark:text-gray-700">|</span>
         <span className="text-[10px] font-sans text-slate-400 dark:text-slate-500">v{systemVersion}</span>
       </div>
