@@ -160,10 +160,11 @@ export const resolvePredictionBranchId = (
 export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initialTab = 'ALL' }) => {
   const { addToast, currency } = useUI();
   const hasPermission = useAuthStore(state => state.hasPermission);
-  // Subscribe to permission state so menu visibility updates after the server permission load.
-  useAuthStore(state => state.permissions);
-  useAuthStore(state => state.permissionsLoaded);
-  const reportPermissions = resolveBranchReportPermissions(hasPermission);
+  const reportPermissions = {
+    canExportCsv: useAuthStore(state => state.hasPermission('reports.export') || state.hasPermission('reports.export.excel')),
+    canExportPdf: useAuthStore(state => state.hasPermission('reports.export') || state.hasPermission('reports.export.pdf')),
+    canCompareBranches: useAuthStore(state => state.hasPermission('reports.financial.view'))
+  };
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("ALL");
   const [activeSection, setActiveSection] = useState<ReportSectionFilter>(() => normalizeSectionFilter(initialTab));
