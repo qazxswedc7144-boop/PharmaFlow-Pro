@@ -1,6 +1,6 @@
 // src/modules/branches/pages/BranchReports.tsx
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BranchService } from '../services/BranchService';
 import { Branch } from '@/types';
 import { useUI } from '@/contexts/AppContext';
@@ -19,6 +19,12 @@ interface BranchReportsProps {
   initialTab?: string;
 }
 
+const resolvePredictionBranchId = (selectedId: string, loadedBranches: Branch[]): string | null => {
+  if (selectedId !== 'ALL') return selectedId;
+  const mainBranch = loadedBranches.find(b => b.isMain);
+  return mainBranch?.id || loadedBranches[0]?.id || null;
+};
+
 export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initialTab = 'ALL' }) => {
   const { addToast, currency } = useUI();
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -26,12 +32,33 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
   const [activeTab, setActiveTab] = useState<string>(initialTab || 'ALL');
   const [isLoading, setIsLoading] = useState(true);
   const [showDropdown, setShowDropdown] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
     }
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!showDropdown) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setShowDropdown(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showDropdown]);
 
   // Scoped metrics and AI predictions
   const [reportMetrics, setReportMetrics] = useState({
@@ -52,25 +79,35 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
     autoReorders: []
   });
 
-  const loadBranches = async () => {
+  const loadBranches = async (): Promise<Branch[]> => {
     try {
       const data = await BranchService.getBranches();
       setBranches(data);
+      return data;
     } catch {
       addToast("خطأ أثناء جلب قائمة الفروع", "error");
+      return [];
     }
   };
 
-  const calculateReportData = async () => {
+  const calculateReportData = async (availableBranches?: Branch[]) => {
     setIsLoading(true);
     try {
       const metrics = await BranchService.getBranchScopedReports(selectedBranchId);
       setReportMetrics(metrics);
 
-      // Load predictions for target branch (or use MAIN if ALL is selected)
-      const targetBranchId = selectedBranchId === "ALL" ? "BRH-MAIN-001" : selectedBranchId;
-      const predictions = await BranchService.generateAIInventoryPredictions(targetBranchId);
-      setAiPredictions(predictions);
+      const branchList = availableBranches ?? branches;
+      const targetBranchId = resolvePredictionBranchId(selectedBranchId, branchList);
+      if (targetBranchId) {
+        const predictions = await BranchService.generateAIInventoryPredictions(targetBranchId);
+        setAiPredictions(predictions);
+      } else {
+        setAiPredictions({
+          lowStockPredictions: [],
+          demandForecasts: [],
+          autoReorders: []
+        });
+      }
     } catch {
       addToast("فشل تجميع مستند التقارير للفروع", "error");
     } finally {
@@ -79,11 +116,22 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
   };
 
   useEffect(() => {
-    loadBranches();
+    let active = true;
+    (async () => {
+      const loaded = await loadBranches();
+      if (active) {
+        await calculateReportData(loaded);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    calculateReportData();
+    if (branches.length > 0 || selectedBranchId !== 'ALL') {
+      calculateReportData(branches);
+    }
   }, [selectedBranchId]);
 
   // These historical and per-branch series are not connected to verified source data yet.
@@ -92,26 +140,35 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
 
   const COLORS = ['#0B4B45', '#10B981', '#3B82F6', '#F59E0B'];
 
+  const showKpis = ['ALL', 'PERFORMANCE', 'SALES', 'INVENTORY', 'KPI'].includes(activeTab);
+  const showSalesChart = ['ALL', 'PERFORMANCE', 'SALES'].includes(activeTab);
+  const showInventoryChart = ['ALL', 'PERFORMANCE', 'INVENTORY'].includes(activeTab);
+  const showCharts = showSalesChart || showInventoryChart;
+  const showAiHub = ['ALL', 'PERFORMANCE', 'SMART_INSIGHTS'].includes(activeTab);
+
   return (
-    <div className="px-[1px] pt-[1px] space-y-[1px] w-full" dir="rtl">
-      {/* Scope Filtering header action row */}
-      <div className="bg-white rounded-[32px] p-5 sm:p-6 border border-slate-100 shadow-md flex flex-col md:flex-row justify-between items-start md:items-center gap-4 w-full relative">
-        <div className="flex items-center gap-3">
+    <div className="px-[1px] pt-[1px] space-y-3 w-full" dir="rtl">
+      {/* Compact Scope Filtering header action row */}
+      <div className="bg-white rounded-[28px] p-4 sm:p-5 border border-slate-100 shadow-md flex flex-col md:flex-row justify-between items-start md:items-center gap-3 w-full relative">
+        <div className="flex items-center gap-3 min-w-0">
           {onNavigate && (
             <ModuleBackButton onClick={() => onNavigate('dashboard')} />
           )}
-          <div>
-            <h1 className="text-xl font-black text-[#0B4B45]">لوحة التحليلات تقارير الفروع الفروع</h1>
-            <p className="text-xs text-slate-400 font-bold mt-0.5">تقارير إحصائية، قوائم تقييم المخازن، وتنبؤات كفاءة الطلب على الأدوية</p>
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-black text-[#0B4B45] leading-tight">تقارير وتحليلات الفروع</h1>
+            <p className="text-[11px] sm:text-xs text-slate-500 font-bold mt-0.5 truncate">تقارير إحصائية، تقييم المخازن، وتنبيهات إعادة الطلب</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 w-full md:w-auto flex-wrap md:flex-nowrap">
-          <label className="text-xs font-black text-slate-400 shrink-0">نطاق التقرير:</label>
+        {/* Single-row compact controls on mobile: select (right) -> refresh -> three-dots (far left in RTL) */}
+        <div className="flex items-center gap-2 w-full md:w-auto flex-nowrap">
+          <label htmlFor="branch-report-scope" className="hidden sm:inline text-xs font-black text-slate-500 shrink-0">نطاق التقرير:</label>
           <select
+            id="branch-report-scope"
+            aria-label="نطاق التقرير"
             value={selectedBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
-            className="flex-1 md:flex-initial px-4 py-3 bg-slate-50 border border-slate-100 text-slate-700 font-black rounded-2xl focus:outline-none focus:ring-1 focus:ring-[#0B4B45] text-xs min-w-[200px]"
+            className="flex-1 min-w-0 md:flex-initial md:min-w-[210px] px-3 py-2.5 bg-slate-50 border border-slate-200 text-slate-700 font-black rounded-2xl focus:outline-none focus:ring-1 focus:ring-[#0B4B45] text-xs"
           >
             <option value="ALL">كل الفروع (تقرير مجمع)</option>
             {branches.map(b => (
@@ -120,28 +177,36 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
           </select>
           <button 
             type="button"
-            onClick={calculateReportData}
+            onClick={() => calculateReportData(branches)}
             title="تحديث البيانات"
-            className="p-3 bg-slate-50 hover:bg-slate-100 text-slate-500 rounded-xl transition-all cursor-pointer"
+            aria-label="تحديث البيانات"
+            className="p-2.5 shrink-0 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl border border-slate-100 transition-all cursor-pointer"
           >
-            <RefreshCw size={14} className={isLoading ? "animate-spin" : ""} />
+            <RefreshCw size={15} className={isLoading ? "animate-spin" : ""} />
           </button>
 
-          {/* Three Dots Menu Button */}
-          <div className="relative">
+          {/* Three Dots Menu Button (anchored left in RTL single row so left-0 expands inward to the right) */}
+          <div className="relative shrink-0" ref={dropdownRef}>
             <button
               type="button"
-              onClick={() => setShowDropdown(!showDropdown)}
-              className="p-3 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl transition-all cursor-pointer border border-slate-100 flex items-center justify-center"
+              onClick={() => setShowDropdown(prev => !prev)}
+              aria-expanded={showDropdown}
+              aria-haspopup="menu"
+              className="p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-xl transition-all cursor-pointer border border-slate-100 flex items-center justify-center"
               title="المزيد من الخيارات"
+              aria-label="المزيد من الخيارات"
             >
               <MoreVertical size={16} />
             </button>
 
             {showDropdown && (
-              <div className="absolute left-0 mt-2 w-48 bg-white rounded-2xl shadow-xl border border-slate-100 py-2 z-50">
+              <div
+                role="menu"
+                className="absolute left-0 top-full mt-2 w-48 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-100 py-2 z-50"
+              >
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
                     setShowDropdown(false);
@@ -153,6 +218,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     addToast("التصدير الفعلي قيد التطوير — استخدم الطباعة حالياً", "info");
                     setShowDropdown(false);
@@ -160,10 +226,11 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                   className="w-full px-4 py-2.5 text-right text-xs font-black text-slate-700 hover:bg-slate-50 flex items-center gap-2.5"
                 >
                   <FileSpreadsheet size={14} className="text-emerald-600" />
-                  <span>Excel بالإنجليزية</span>
+                  <span>تصدير Excel</span>
                 </button>
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     window.print();
                     setShowDropdown(false);
@@ -180,7 +247,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
       </div>
 
       {/* Sub-tabs for Smart Branch Analytics */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar pt-2">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar pt-1" role="tablist" aria-label="أقسام تقارير الفروع">
         {[
           { id: 'ALL', label: 'التقرير الشامل', icon: PieChartIcon },
           { id: 'PERFORMANCE', label: 'أداء الفروع', icon: TrendingUp },
@@ -193,6 +260,8 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
           <button
             key={tab.id}
             type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
             onClick={() => {
               if (tab.id === 'COMPARISON' && onNavigate) {
                 onNavigate('consolidation');
@@ -200,7 +269,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 setActiveTab(tab.id);
               }
             }}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black shrink-0 transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-black shrink-0 transition-all ${
               activeTab === tab.id
                 ? 'bg-[#0B4B45] text-white shadow-md'
                 : 'bg-white border border-slate-100 text-slate-600 hover:bg-slate-50'
@@ -217,228 +286,246 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
           <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
         </div>
       ) : (
-        <div className="space-y-6">
-          {/* Metrics summary cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="bg-white p-6 rounded-[24px] border border-slate-100 shadow-sm flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center font-bold text-lg shadow-inner"><Package size={22} /></div>
-              <div>
-                <span className="text-[10px] text-slate-450 font-black text-slate-400 block uppercase">قيمة بضاعة المخازن</span>
-                <span className="text-lg font-black text-slate-800 mt-1 block">{reportMetrics.inventoryValue.toLocaleString()} {currency}</span>
+        <div className="space-y-4 sm:space-y-6">
+          {/* Metrics summary cards: 2x2 grid on mobile, 4 columns on desktop */}
+          {showKpis && (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center font-bold shadow-inner">
+                  <Package size={20} />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-black text-slate-500 block leading-snug">قيمة بضاعة المخازن</span>
+                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block truncate">{reportMetrics.inventoryValue.toLocaleString()} {currency}</span>
+                </div>
               </div>
-            </div>
 
-            <div className="bg-white p-6 rounded-[24px] border border-slate-100 shadow-sm flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-lg shadow-inner"><DollarSign size={22} /></div>
-              <div>
-                <span className="text-[10px] text-slate-450 font-black text-slate-400 block uppercase">إجمالي مبيعات المبيعات</span>
-                <span className="text-lg font-black text-slate-800 mt-1 block">{reportMetrics.totalSales.toLocaleString()} {currency}</span>
+              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shadow-inner">
+                  <DollarSign size={20} />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-black text-slate-500 block leading-snug">إجمالي المبيعات</span>
+                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block truncate">{reportMetrics.totalSales.toLocaleString()} {currency}</span>
+                </div>
               </div>
-            </div>
 
-            <div className="bg-white p-6 rounded-[24px] border border-slate-100 shadow-sm flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-teal-50 text-[#0B4B45] flex items-center justify-center font-bold text-lg shadow-inner"><Wallet2 size={22} /></div>
-              <div>
-                <span className="text-[10px] text-slate-450 font-black text-slate-400 block uppercase">الأرباح غير متاحة — تتطلب تكلفة FIFO فعلية</span>
-                <span className="text-lg font-black text-slate-800 mt-1 block">غير متاح</span>
+              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-teal-50 text-[#0B4B45] flex items-center justify-center font-bold shadow-inner">
+                  <Wallet2 size={20} />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-black text-slate-500 block leading-snug">الأرباح (يتطلب FIFO فعلي)</span>
+                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block">غير متاح</span>
+                </div>
               </div>
-            </div>
 
-            <div className="bg-white p-6 rounded-[24px] border border-slate-100 shadow-sm flex items-center gap-4">
-              <div className={`w-12 h-12 rounded-xl flex items-center justify-center font-bold text-lg shadow-inner ${reportMetrics.lowStockCount > 0 ? "bg-rose-50 text-rose-600" : "bg-slate-50 text-slate-400"}`}><AlertTriangle size={22} /></div>
-              <div>
-                <span className="text-[10px] text-slate-450 font-black text-slate-400 block uppercase">أصناف تحت حد إعادة الطلب</span>
-                <span className="text-lg font-black text-slate-800 mt-1 block">{reportMetrics.lowStockCount} دواء</span>
+              <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm flex flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-4">
+                <div className={`w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl flex items-center justify-center font-bold shadow-inner ${reportMetrics.lowStockCount > 0 ? "bg-rose-50 text-rose-600" : "bg-slate-50 text-slate-500"}`}>
+                  <AlertTriangle size={20} />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-black text-slate-500 block leading-snug">أصناف تحت حد إعادة الطلب</span>
+                  <span className="text-sm sm:text-lg font-black text-slate-800 mt-0.5 block">{reportMetrics.lowStockCount} دواء</span>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           {/* Graphical Analytics section */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="bg-white rounded-[32px] p-6 border border-slate-100 shadow-md lg:col-span-2 space-y-4">
-              <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
-                <TrendingUp size={16} className="text-emerald-500" />
-                <span>منحنى نمو مبيعات الربح الشهري بالفروع</span>
-              </h3>
-              
-              {chartSalesData.length === 0 ? (
-                <div className="h-64 flex items-center justify-center text-center text-xs text-slate-400">
-                  السجل التاريخي الشهري للمبيعات والأرباح غير متصل بمصدر بيانات موثوق حالياً.
-                </div>
-              ) : (
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartSalesData}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                      <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} />
-                      <Tooltip cursor={{ fill: '#f8fafc' }} />
-                      <Legend verticalAlign="top" height={36} iconType="circle" />
-                      <Bar dataKey="المبيعات" fill="#0B4B45" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="الأرباح" fill="#10B981" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </div>
-
-            <div className="bg-white rounded-[32px] p-6 border border-slate-100 shadow-md space-y-4">
-              <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
-                <PieChartIcon size={16} className="text-[#0B4B45]" />
-                <span>حصة توزيع المخزون المالي</span>
-              </h3>
-
-              {pieData.length === 0 ? (
-                <div className="h-64 flex items-center justify-center text-center text-xs text-slate-400">
-                  تفصيل توزيع المخزون حسب الفرع غير متاح حالياً؛ لم تُربط بيانات موثوقة لهذا العرض بعد.
-                </div>
-              ) : (
-                <div className="h-56 relative">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={pieData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={50}
-                        outerRadius={80}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        {pieData.map((_, index) => (
-                          <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(value: any) => `${(value || 0).toLocaleString()} ${currency}`} />
-                    </PieChart>
-                  </ResponsiveContainer>
+          {showCharts && (
+            <div className={`grid grid-cols-1 ${showSalesChart && showInventoryChart ? 'lg:grid-cols-3' : ''} gap-4 sm:gap-6`}>
+              {showSalesChart && (
+                <div className={`bg-white rounded-[28px] p-4 sm:p-6 border border-slate-100 shadow-md ${showInventoryChart ? 'lg:col-span-2' : ''} space-y-3`}>
+                  <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                    <TrendingUp size={16} className="text-emerald-500" />
+                    <span>المبيعات والأرباح الشهرية حسب الفرع</span>
+                  </h3>
+                  
+                  {chartSalesData.length === 0 ? (
+                    <div className="h-28 sm:h-36 flex items-center justify-center text-center text-xs font-semibold text-slate-500 bg-slate-50 rounded-2xl px-4">
+                      السجل التاريخي الشهري للمبيعات والأرباح غير متصل بمصدر بيانات موثوق حالياً.
+                    </div>
+                  ) : (
+                    <div className="h-64">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={chartSalesData}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
+                          <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} />
+                          <Tooltip cursor={{ fill: '#f8fafc' }} />
+                          <Legend verticalAlign="top" height={36} iconType="circle" />
+                          <Bar dataKey="المبيعات" fill="#0B4B45" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="الأرباح" fill="#10B981" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* Per-branch inventory values remain hidden until a verified breakdown is available. */}
-            </div>
-          </div>
+              {showInventoryChart && (
+                <div className="bg-white rounded-[28px] p-4 sm:p-6 border border-slate-100 shadow-md space-y-3">
+                  <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                    <PieChartIcon size={16} className="text-[#0B4B45]" />
+                    <span>حصة توزيع المخزون المالي</span>
+                  </h3>
 
-          {/* AI Decision Hub - Forecast modules */}
-          <div className="bg-slate-900 text-white rounded-[32px] p-8 space-y-6 shadow-xl relative overflow-hidden">
-            <div className="absolute right-0 top-0 w-80 h-80 bg-white/[0.02] rounded-full pointer-events-none -mr-20 -mt-20" />
-            <div className="absolute left-0 bottom-0 w-48 h-48 bg-emerald-500/[0.02] rounded-full pointer-events-none -ml-10 -mb-10" />
+                  {pieData.length === 0 ? (
+                    <div className="h-28 sm:h-36 flex items-center justify-center text-center text-xs font-semibold text-slate-500 bg-slate-50 rounded-2xl px-4">
+                      تفصيل توزيع المخزون حسب الفرع غير متاح حالياً؛ لم تُربط بيانات موثوقة لهذا العرض بعد.
+                    </div>
+                  ) : (
+                    <div className="h-56 relative">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={pieData}
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={50}
+                            outerRadius={80}
+                            paddingAngle={5}
+                            dataKey="value"
+                          >
+                            {pieData.map((_, index) => (
+                              <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <Tooltip formatter={(value: any) => `${(value || 0).toLocaleString()} ${currency}`} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                  )}
 
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-white/10 pb-4 relative z-10">
-              <div className="flex items-center gap-3">
-                <div className="p-3 bg-emerald-500/10 text-emerald-400 rounded-2xl">
-                  <Sparkles size={20} />
+                  {/* Per-branch inventory values remain hidden until a verified breakdown is available. */}
                 </div>
-                <div>
-                  <h3 className="text-base font-black">مركز التنبؤات والذكاء الاصطناعي للمخزون</h3>
-                  <p className="text-xs text-slate-400 font-bold mt-1">تحديد فترات التوريد المثالية، وتقديم اقتراحات لإعادة تعبئة الفروع بناءً على مبيعاتها الحالية</p>
+              )}
+            </div>
+          )}
+
+          {/* AI Decision Hub - Forecast modules (high-contrast dark card) */}
+          {showAiHub && (
+            <div className="bg-slate-900 text-white rounded-[28px] p-5 sm:p-7 space-y-5 shadow-xl relative overflow-hidden">
+              <div className="absolute right-0 top-0 w-80 h-80 bg-white/[0.03] rounded-full pointer-events-none -mr-20 -mt-20" />
+              <div className="absolute left-0 bottom-0 w-48 h-48 bg-emerald-500/[0.04] rounded-full pointer-events-none -ml-10 -mb-10" />
+
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-white/10 pb-4 relative z-10">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 sm:p-3 bg-emerald-500/15 text-emerald-300 rounded-2xl">
+                    <Sparkles size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-white">مركز التنبؤات والذكاء الاصطناعي للمخزون</h3>
+                    <p className="text-xs text-slate-300 font-bold mt-1">تحديد فترات التوريد المثالية، وتقديم اقتراحات لإعادة تعبئة الفروع بناءً على مبيعاتها الحالية</p>
+                  </div>
+                </div>
+
+                <div className="text-xs font-black bg-emerald-500/15 text-emerald-300 px-3 py-1.5 rounded-lg flex items-center gap-1.5 shrink-0">
+                  <Zap size={12} fill="currentColor" />
+                  <span>مؤشرات المخزون الحالية</span>
                 </div>
               </div>
 
-              <div className="text-xs font-black bg-emerald-500/10 text-emerald-400 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
-                <Zap size={12} fill="currentColor" />
-                <span>مؤشرات المخزون الحالية</span>
-              </div>
-            </div>
+              {/* predictions details */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 relative z-10">
+                {/* Product Out predictions */}
+                <div className="space-y-3">
+                  <h4 className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+                    <AlertTriangle size={14} />
+                    <span>تنبؤ بنفاذ المخزون الدوائي (أيام الأمان المتبقية)</span>
+                  </h4>
 
-            {/* predictions details */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 relative z-10">
-              {/* Product Out predictions */}
-              <div className="space-y-4">
-                <h4 className="text-xs font-black text-emerald-400 flex items-center gap-1.5">
-                  <AlertTriangle size={14} />
-                  <span>تنبؤ بنفاذ المخزون الدوائي (أيام الأمان المتبقية)</span>
-                </h4>
-
-                {aiPredictions.lowStockPredictions.length === 0 ? (
-                  <p className="text-xs text-slate-500 font-bold bg-white/5 p-4 rounded-2xl text-center">لا توجد مخاطر نفاذ فورية بالصيدلية المحددة.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {aiPredictions.lowStockPredictions.slice(0, 3).map(pred => (
-                      <div key={pred.productId} className="bg-white/5 p-4 rounded-2xl border border-white/5 flex justify-between items-center gap-4 text-xs">
-                        <div>
-                          <span className="font-black block text-sm">{pred.productName}</span>
-                          <span className="text-slate-400 block mt-1">مستوى المخازن الحالي: {pred.stockQuantity} عبوة</span>
+                  {aiPredictions.lowStockPredictions.length === 0 ? (
+                    <p className="text-xs text-slate-200 font-bold bg-white/10 p-3.5 rounded-2xl text-center">لا توجد مخاطر نفاذ فورية بالصيدلية المحددة.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {aiPredictions.lowStockPredictions.slice(0, 3).map(pred => (
+                        <div key={pred.productId} className="bg-white/10 p-4 rounded-2xl border border-white/10 flex justify-between items-center gap-4 text-xs">
+                          <div>
+                            <span className="font-black block text-sm text-white">{pred.productName}</span>
+                            <span className="text-slate-300 block mt-1">مستوى المخازن الحالي: {pred.stockQuantity} عبوة</span>
+                          </div>
+                          <div className="text-right">
+                            <span className="bg-rose-500/20 text-rose-300 px-3 py-1 rounded-full text-[10px] font-black">{pred.recommendation}</span>
+                            <span className="text-emerald-300 font-black block mt-1.5">نفاذ تقديري خلال: {pred.daysToStockout} أيام</span>
+                          </div>
                         </div>
-                        <div className="text-right">
-                          <span className="bg-rose-500/10 text-rose-400 px-3 py-1 rounded-full text-[10px] font-black">{pred.recommendation}</span>
-                          <span className="text-emerald-400 font-black block mt-1.5">نفاذ خلال: {pred.daysToStockout} أيام</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Demand Forecasting predictions */}
-              <div className="space-y-4">
-                <h4 className="text-xs font-black text-emerald-400 flex items-center gap-1.5">
-                  <TrendingUp size={14} />
-                  <span>الطلب الشهري المتوقع بناءً على مبيعات الفروع</span>
-                </h4>
-
-                {aiPredictions.demandForecasts.length === 0 ? (
-                  <p className="text-xs text-slate-500 font-bold bg-white/5 p-4 rounded-2xl text-center">لا تتوفر سلسلة مبيعات تاريخية موثوقة لحساب الطلب المتوقع حالياً.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {aiPredictions.demandForecasts.slice(0, 3).map(forecast => (
-                      <div key={forecast.productId} className="bg-white/5 p-4 rounded-2xl border border-white/5 flex justify-between items-center gap-4 text-xs">
-                        <div>
-                          <span className="font-black block text-sm">{forecast.productName}</span>
-                          <span className="text-slate-400 block mt-1">المبيعات الأسبوعية التقريبية: {forecast.weeklyAverageDemand} عبوة</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-emerald-400 font-black block">مستهدف الطلب الشهري: {forecast.projectedMonthlyDemand}</span>
-                          <span className="text-slate-500 block text-[10px] mt-1">نسبة الدقة المتوقعة: {Math.floor(forecast.confidenceLevel * 100)}%</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Auto reorders Suggestion list */}
-            <div className="pt-4 border-t border-white/10 relative z-10">
-              <h4 className="text-xs font-black text-emerald-400 mb-4 flex items-center gap-1.5">
-                <Sparkles size={14} />
-                <span>جدول إعادة التموين التلقائي المقترح من محرك التنبؤ للفرع:</span>
-              </h4>
-
-              {aiPredictions.autoReorders.length === 0 ? (
-                <p className="text-xs text-slate-500 font-bold bg-white/5 p-4 rounded-2xl text-center">لا توجد مقترحات إعادة ملء حالياً. مستويات المخزون بالدائرة الخضراء.</p>
-              ) : (
-                <div className="overflow-x-auto bg-white/5 rounded-2xl border border-white/5">
-                  <table className="w-full text-right text-xs">
-                    <thead>
-                      <tr className="bg-white/5 text-slate-400 font-black">
-                        <th className="p-3">اسم المستحضر العقاري</th>
-                        <th className="p-3 text-center">المخزون الحالي</th>
-                        <th className="p-3 text-center">الكمية المقترحة للشراء</th>
-                        <th className="p-3 text-center">التكلفة التقديرية للشراء</th>
-                        <th className="p-3 text-center">مستوى الأولوية</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5 font-semibold text-slate-350">
-                      {aiPredictions.autoReorders.slice(0, 4).map(reorder => (
-                        <tr key={reorder.productId}>
-                          <td className="p-3 font-black text-white">{reorder.productName}</td>
-                          <td className="p-3 text-center">{reorder.currentStock}</td>
-                          <td className="p-3 text-center text-emerald-400 font-black">{reorder.suggestedReorderQuantity} عبوة</td>
-                          <td className="p-3 text-center">{reorder.estimatedCost.toLocaleString()} {currency}</td>
-                          <td className="p-3 text-center">
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-black ${reorder.priority === 'HIGH' ? "bg-rose-500/10 text-rose-400" : "bg-amber-500/10 text-amber-400"}`}>
-                              {reorder.priority === 'HIGH' ? 'قصوى' : 'متوسطة'}
-                            </span>
-                          </td>
-                        </tr>
                       ))}
-                    </tbody>
-                  </table>
+                    </div>
+                  )}
                 </div>
-              )}
+
+                {/* Demand Forecasting predictions */}
+                <div className="space-y-3">
+                  <h4 className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+                    <TrendingUp size={14} />
+                    <span>الطلب الشهري المتوقع بناءً على مبيعات الفروع</span>
+                  </h4>
+
+                  {aiPredictions.demandForecasts.length === 0 ? (
+                    <p className="text-xs text-slate-200 font-bold bg-white/10 p-3.5 rounded-2xl text-center">لا تتوفر سلسلة مبيعات تاريخية موثوقة لحساب الطلب المتوقع حالياً.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {aiPredictions.demandForecasts.slice(0, 3).map(forecast => (
+                        <div key={forecast.productId} className="bg-white/10 p-4 rounded-2xl border border-white/10 flex justify-between items-center gap-4 text-xs">
+                          <div>
+                            <span className="font-black block text-sm text-white">{forecast.productName}</span>
+                            <span className="text-slate-300 block mt-1">المبيعات الأسبوعية التقريبية: {forecast.weeklyAverageDemand} عبوة</span>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-emerald-300 font-black block">مستهدف الطلب الشهري: {forecast.projectedMonthlyDemand}</span>
+                            <span className="text-slate-300 block text-[10px] mt-1">نسبة الدقة المتوقعة: {Math.floor(forecast.confidenceLevel * 100)}%</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Auto reorders Suggestion list */}
+              <div className="pt-4 border-t border-white/10 relative z-10">
+                <h4 className="text-xs font-black text-emerald-300 mb-3 flex items-center gap-1.5">
+                  <Sparkles size={14} />
+                  <span>جدول إعادة التموين التلقائي المقترح من محرك التنبؤ للفرع:</span>
+                </h4>
+
+                {aiPredictions.autoReorders.length === 0 ? (
+                  <p className="text-xs text-slate-200 font-bold bg-white/10 p-3.5 rounded-2xl text-center">لا توجد مقترحات إعادة ملء حالياً. مستويات المخزون بالدائرة الخضراء.</p>
+                ) : (
+                  <div className="overflow-x-auto bg-white/5 rounded-2xl border border-white/10">
+                    <table className="w-full text-right text-xs">
+                      <thead>
+                        <tr className="bg-white/10 text-slate-200 font-black">
+                          <th className="p-3">اسم الصنف الدوائي</th>
+                          <th className="p-3 text-center">المخزون الحالي</th>
+                          <th className="p-3 text-center">الكمية المقترحة للشراء</th>
+                          <th className="p-3 text-center">التكلفة التقديرية للشراء</th>
+                          <th className="p-3 text-center">مستوى الأولوية</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/10 font-semibold text-slate-200">
+                        {aiPredictions.autoReorders.slice(0, 4).map(reorder => (
+                          <tr key={reorder.productId}>
+                            <td className="p-3 font-black text-white">{reorder.productName}</td>
+                            <td className="p-3 text-center">{reorder.currentStock}</td>
+                            <td className="p-3 text-center text-emerald-300 font-black">{reorder.suggestedReorderQuantity} عبوة</td>
+                            <td className="p-3 text-center">{reorder.estimatedCost.toLocaleString()} {currency}</td>
+                            <td className="p-3 text-center">
+                              <span className={`px-2 py-0.5 rounded text-[9px] font-black ${reorder.priority === 'HIGH' ? "bg-rose-500/20 text-rose-300" : "bg-amber-500/20 text-amber-300"}`}>
+                                {reorder.priority === 'HIGH' ? 'قصوى' : 'متوسطة'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </div>

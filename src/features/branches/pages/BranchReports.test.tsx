@@ -1,0 +1,61 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const source = readFileSync(
+  resolve(process.cwd(), 'src/features/branches/pages/BranchReports.tsx'),
+  'utf8'
+);
+
+describe('BranchReports UI, RTL dropdown, copy, and tab contracts', () => {
+  it('fixes all 5 Arabic copy typos and removes invalid Tailwind color classes', () => {
+    expect(source).toContain('تقارير وتحليلات الفروع');
+    expect(source).toContain('إجمالي المبيعات');
+    expect(source).toContain('المبيعات والأرباح الشهرية حسب الفرع');
+    expect(source).toContain('اسم الصنف الدوائي');
+    expect(source).toContain('تصدير Excel');
+
+    expect(source).not.toContain('لوحة التحليلات تقارير الفروع الفروع');
+    expect(source).not.toContain('إجمالي مبيعات المبيعات');
+    expect(source).not.toContain('منحنى نمو مبيعات الربح الشهري بالفروع');
+    expect(source).not.toContain('اسم المستحضر العقاري');
+    expect(source).not.toContain('Excel بالإنجليزية');
+
+    expect(source).not.toContain('text-slate-450');
+    expect(source).not.toContain('text-slate-350');
+  });
+
+  it('removes the hardcoded BRH-MAIN-001 fallback and resolves the branch from loaded branches', () => {
+    expect(source).not.toContain('BRH-MAIN-001');
+    expect(source).toContain('const resolvePredictionBranchId =');
+    expect(source).toContain('loadedBranches.find(b => b.isMain)');
+  });
+
+  it('keeps the mobile filter header on one row and constrains the RTL three-dots dropdown with click-outside closing', () => {
+    expect(source).toContain('flex items-center gap-2 w-full md:w-auto flex-nowrap');
+    expect(source).toContain('max-w-[calc(100vw-2rem)]');
+    expect(source).toContain('dropdownRef');
+    expect(source).toContain("document.addEventListener('mousedown', handleOutsideClick)");
+    expect(source).toContain("document.addEventListener('keydown', handleEscape)");
+  });
+
+  it('wires activeTab to actual section visibility and preserves navigation to consolidation', () => {
+    expect(source).toContain('const showKpis =');
+    expect(source).toContain('const showSalesChart =');
+    expect(source).toContain('const showInventoryChart =');
+    expect(source).toContain('const showAiHub =');
+    expect(source).toContain("{showKpis && (");
+    expect(source).toContain("{showCharts && (");
+    expect(source).toContain("{showAiHub && (");
+    expect(source).toContain("onNavigate('consolidation')");
+  });
+
+  it('uses a 2-column KPI grid on mobile, compact chart empty states, and higher contrast dark AI card text', () => {
+    expect(source).toContain('grid-cols-2 lg:grid-cols-4');
+    expect(source).toContain('h-28 sm:h-36');
+    expect(source).not.toContain('text-slate-500 font-bold bg-white/5');
+    expect(source).toContain('text-slate-200 font-bold bg-white/10');
+    expect(source).toContain('ModuleBackButton');
+    expect(source).toContain('dir="rtl"');
+  });
+});
