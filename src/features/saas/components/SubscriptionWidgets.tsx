@@ -2,8 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  ShieldAlert, CheckCircle, XCircle, ArrowUpRight,
-  Settings, CreditCard, X
+  ShieldAlert, ArrowUpRight, Settings, CreditCard, X
 } from 'lucide-react';
 import { 
   SubscriptionEntitlementService,
