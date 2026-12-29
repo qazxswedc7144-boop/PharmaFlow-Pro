@@ -94,8 +94,8 @@ describe('BranchReports operational pure helpers', () => {
     const rows = buildBranchReportExportRows('فرع أ', {
       inventoryValue: 1200, totalSales: 450, totalProfit: 0, lowStockCount: 2, itemsProcessed: 8
     }, [{ productName: 'دواء أ', suggestedReorderQuantity: 12, currentStock: 3, estimatedCost: 24 }], 'ر.س');
-    expect(rows[2]['القيمة']).toBe('450 ر.س');
-    expect(rows[5]['التفاصيل']).toContain('المخزون الحالي: 3');
+    expect(rows[2]!['القيمة']).toBe('450 ر.س');
+    expect(rows[5]!['التفاصيل']).toContain('المخزون الحالي: 3');
     expect(buildBranchReportExportMatrix(rows, ['البند / المؤشر', 'القيمة', 'التفاصيل'])[5]).toEqual([
       'إعادة تموين: دواء أ', '12 عبوة', 'المخزون الحالي: 3 | التكلفة التقديرية: 24 ر.س'
     ]);

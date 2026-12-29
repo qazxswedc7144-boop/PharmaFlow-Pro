@@ -616,14 +616,13 @@ export class BranchService {
       db.branchInventory.toArray()
     ]);
 
-    const productById = new Map(
-      allProducts
-        .filter(product => {
-          const tenantId = product.tenantId ?? (product as any).tenant_id;
-          return typeof tenantId === "string" && tenantId.trim() === activeTenantId;
-        })
-        .map(product => [product.id, product])
-    );
+    const productById = new Map<string, any>();
+    for (const product of allProducts) {
+      const tenantId = product.tenantId ?? (product as any).tenant_id;
+      if (typeof tenantId === "string" && tenantId.trim() === activeTenantId) {
+        productById.set(product.id, product);
+      }
+    }
 
     const tenantWarehouseRows = allWarehouseStock.filter(row => {
       const tenantId = row.tenantId ?? (row as any).tenant_id;

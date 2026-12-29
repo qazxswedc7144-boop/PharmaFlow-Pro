@@ -8,7 +8,7 @@ import { ExportService } from '@/services/data/exportService';
 import { useReportPdfShare } from '@/features/reports/utils/reportPdfShare';
 import { 
   PieChart as PieChartIcon, TrendingUp, Sparkles, AlertTriangle, 
-  Package, DollarSign, Wallet2, RefreshCw, Zap, MoreVertical, FileDown, Share2, FileSpreadsheet, Check
+  RefreshCw, Zap, MoreVertical, FileDown, Share2, FileSpreadsheet, Check
 } from 'lucide-react';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import { 
