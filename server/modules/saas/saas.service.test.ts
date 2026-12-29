@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => {
     branchUser: { create: vi.fn() },
     tenantSubscription: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
     license: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    usageCounter: { create: vi.fn(), findUnique: vi.fn() },
+    usageCounter: { create: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() },
     account: { create: vi.fn() },
   };
   return {
@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => {
     licenseUpdateMany: tx.license.updateMany,
     usageCounterCreate: tx.usageCounter.create,
     usageCounterFindUnique: tx.usageCounter.findUnique,
+    usageCounterUpsert: tx.usageCounter.upsert,
     accountCreate: tx.account.create,
   };
 });
@@ -62,7 +63,7 @@ vi.mock("../../database/prisma.js", () => ({
       findMany: mocks.tenantSubscriptionFindMany,
     },
     license: { create: mocks.licenseCreate, findFirst: mocks.licenseFindFirst, update: mocks.licenseUpdate, updateMany: mocks.licenseUpdateMany },
-    usageCounter: { create: mocks.usageCounterCreate, findUnique: mocks.usageCounterFindUnique, findMany: vi.fn() },
+    usageCounter: { create: mocks.usageCounterCreate, findUnique: mocks.usageCounterFindUnique, upsert: mocks.usageCounterUpsert, findMany: vi.fn() },
     account: { create: mocks.accountCreate },
     product: { count: vi.fn() },
     invoice: { count: vi.fn() },
@@ -104,6 +105,7 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     mocks.licenseUpdateMany.mockResolvedValue({ count: 1 });
     mocks.usageCounterCreate.mockResolvedValue({});
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 0 });
+    mocks.usageCounterUpsert.mockResolvedValue({ tenantId: "tenant-preview-test", transactionCount: 1 });
     mocks.accountCreate.mockResolvedValue({});
   });
 
@@ -525,5 +527,23 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     await expect(SaasService.isPlatformOwner("admin-user")).resolves.toBe(false);
     mocks.userFindUnique.mockResolvedValueOnce({ role: "PLATFORM_OWNER", isActive: false });
     await expect(SaasService.isPlatformOwner("disabled-owner")).resolves.toBe(false);
+  });
+});
+
+
+describe("SaaS posted-operation usage counter", () => {
+  it("increments atomically with upsert and supports the caller transaction client", async () => {
+    const transactionClient = { usageCounter: { upsert: vi.fn().mockResolvedValue({}) } };
+    await expect(SaasService.incrementUsage("tenant-atomic", transactionClient)).resolves.toBe(true);
+    expect(transactionClient.usageCounter.upsert).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-atomic" },
+      create: { tenantId: "tenant-atomic", transactionCount: 1 },
+      update: { transactionCount: { increment: 1 } },
+    });
+  });
+
+  it("returns an explicit failure when the transactional counter write fails", async () => {
+    const transactionClient = { usageCounter: { upsert: vi.fn().mockRejectedValue(new Error("counter unavailable")) } };
+    await expect(SaasService.incrementUsage("tenant-atomic", transactionClient)).resolves.toBe(false);
   });
 });
