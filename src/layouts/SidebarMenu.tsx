@@ -59,9 +59,7 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
   const { resolvedTheme, setThemeMode } = useTheme();
   const { currency, setCurrency } = useUI();
   const { signOut, profile } = useAuth();
-  const hasPermission = useAuthStore(state => state.hasPermission);
-  useAuthStore(state => state.permissions);
-  useAuthStore(state => state.permissionsLoaded);
+  const canViewBranchReports = useAuthStore(state => state.hasPermission('reports.branch.view'));
   const isDarkMode = resolvedTheme === 'dark';
 
   const handleNavClick = (view: string, params?: any) => {
@@ -226,7 +224,7 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
               </AccordionSection>
 
               {/* 5️⃣ Smart Branch Analytics */}
-              {hasPermission('reports.branch.view') && (
+              {canViewBranchReports && (
                 <AccordionSection title="قسم تحليلات الفروع الذكية" icon={BarChart2}>
                   <button 
                     onClick={() => handleNavClick('branch-reports')}
