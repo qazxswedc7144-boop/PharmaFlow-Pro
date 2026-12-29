@@ -271,6 +271,10 @@ jobs:
           server/tests/purchase-phase2-accounting-integrity.test.ts
           server/tests/purchase-phase2-reversal-precision.test.ts
           server/tests/purchase-total-enforcement.test.ts
+          server/security/productionEncryptionStartup.test.ts
+          server/security/runtimeEnvironment.test.ts
+          server/security/subscriptionPlan.test.ts
+          server/tests/serverless-entrypoint.test.ts
         env:
           NODE_ENV: test
 

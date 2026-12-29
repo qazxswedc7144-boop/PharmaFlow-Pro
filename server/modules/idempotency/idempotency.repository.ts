@@ -1,4 +1,5 @@
 // server/modules/idempotency/idempotency.repository.ts
+import { randomUUID } from "node:crypto";
 import { prisma } from "../../database/prisma.js";
 import { IdempotencyKey } from "@prisma/client";
 import { getTenantContext } from "../../context/tenantContext.js";
@@ -138,7 +139,7 @@ export class IdempotencyRepository {
         }
 
         const mockRecord: IdempotencyKey = {
-          id: Math.random().toString(36).substring(3, 11),
+          id: randomUUID(),
           tenantId: effectiveTenantId,
           key,
           requestHash,
@@ -215,7 +216,7 @@ export class IdempotencyRepository {
       if (isDbConnectionError(error)) {
         // Fallback create if not there
         const mockRecord: IdempotencyKey = {
-          id: Math.random().toString(36).substring(3, 11),
+          id: randomUUID(),
           tenantId: effectiveTenantId,
           key,
           requestHash: "",

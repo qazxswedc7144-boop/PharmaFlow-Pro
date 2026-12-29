@@ -8,24 +8,13 @@ import { ReplicationGateway } from "./server/modules/replication/replication.gat
 import { ReplicationSubscriber } from "./server/modules/replication/replication.subscriber.js";
 import { registerIdempotencyCleanupCron } from "./server/jobs/cleanup-idempotency.job.js";
 import { assertProductionJwtSecrets } from "./server/security/productionJwtStartup.js";
+import { prepareRuntimeEnvironment } from "./server/security/runtimeEnvironment.js";
 
 // Production must never start with missing, weak, or shared JWT secrets.
 assertProductionJwtSecrets();
 
-// Production secret validation (Fail clearly if secrets are missing in production)
-if (process.env.NODE_ENV === "production") {
-  if (!process.env.ENCRYPTION_KEY) {
-    console.error("🚨 CRITICAL SECURITY ERROR: ENCRYPTION_KEY is not set in production! Silent fallback is strictly prohibited.");
-  }
-} else {
-  if (!process.env.ENCRYPTION_KEY) {
-    console.warn("⚠️ Notice: ENCRYPTION_KEY is not set. Using resilient fallback key for development.");
-    process.env.ENCRYPTION_KEY = 'pharmaflow-development-vault-key-32bytes!';
-  }
-}
-if (!process.env.DIRECT_URL && process.env.DATABASE_URL) {
-  process.env.DIRECT_URL = process.env.DATABASE_URL;
-}
+// Validate encryption configuration and preserve the existing development fallback.
+prepareRuntimeEnvironment();
 
 // Global resilience listeners
 process.on("unhandledRejection", (reason: any) => {

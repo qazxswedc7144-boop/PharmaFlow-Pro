@@ -112,7 +112,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
         activeBranchIds: [],
         branchContextLoaded: false,
         subscriptionPlan:
-          context?.subscriptionPlan ?? user?.subscriptionPlan ?? 'ENTERPRISE',
+          context?.subscriptionPlan ?? user?.subscriptionPlan ?? null,
         isAuthenticated: true
       })),
 

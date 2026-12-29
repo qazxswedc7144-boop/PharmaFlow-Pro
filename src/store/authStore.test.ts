@@ -9,6 +9,19 @@ describe('authStore tenant and branch context isolation', () => {
     useAuthStore.getState().setActiveBranches(['branch-a', 'branch-b'], true);
   });
 
+  it('keeps the subscription plan null when neither trusted context nor user provides one', () => {
+    expect(useAuthStore.getState().subscriptionPlan).toBeNull();
+  });
+
+  it('preserves a real subscription plan supplied by authenticated context', () => {
+    useAuthStore.getState().login(
+      { id: 'user-2', tenantId: 'tenant-a', branchId: 'branch-a', role: 'TENANT_ADMIN' } as any,
+      'access-b',
+      { tenantId: 'tenant-a', branchId: 'branch-a', subscriptionPlan: 'PRO' }
+    );
+    expect(useAuthStore.getState().subscriptionPlan).toBe('PRO');
+  });
+
   it('clears previous branch permissions and branch membership immediately on branch switch', () => {
     useAuthStore.getState().setTenantContext({ tenantId: 'tenant-a', branchId: 'branch-b' });
     const state = useAuthStore.getState();
