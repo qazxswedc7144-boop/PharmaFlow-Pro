@@ -5,6 +5,7 @@ import { Prisma, InvoiceStatus, DocumentStatus, InvoiceType } from "@prisma/clie
 import { prisma } from "../../../database/prisma.js";
 import { AuthorizationService } from "../../../services/rbac/authorization.service.js";
 import { SalesPricingService } from "./salesPricing.service.js";
+import { SaasService } from "../../saas/saas.service.js";
 
 export class FinancialTransactionService {
   /**
@@ -65,7 +66,12 @@ export class FinancialTransactionService {
           throw new Error(`INVOICE_NOT_FOUND: Invoice ID ${invoiceId} doesn't exist or access is unauthorized.`);
         }
 
-        return await this.executeInvoiceLedgerPosting(tx, invoice, userId, ipAddress, tenantId, userRole);
+        const result = await this.executeInvoiceLedgerPosting(tx, invoice, userId, ipAddress, tenantId, userRole);
+        const usageIncremented = await SaasService.incrementUsage(tenantId, tx);
+        if (!usageIncremented) {
+          throw new Error("TRIAL_USAGE_INCREMENT_FAILED: invoice posting was rolled back because usage could not be recorded.");
+        }
+        return result;
       });
     } catch (err: any) {
       if (
