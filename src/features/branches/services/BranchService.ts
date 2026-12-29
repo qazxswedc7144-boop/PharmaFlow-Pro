@@ -8,6 +8,8 @@ import { UnifiedBusinessWorkflowOrchestrator } from "@/services/orchestration/Un
 import { AuditService } from "@/services/system/AuditService";
 import { ProjectionEventBus } from "@/services/system/ProjectionEventBus";
 import { unifiedTransport } from "@/shared/network/transport/unifiedTransport";
+import { TokenProvider } from "@/services/auth/tokenProvider";
+import { computeWarehouseStockByProduct } from "@/features/inventory/utils/warehouseStockByProduct";
 
 export class BranchService {
   private static replicationListeners = new Set<(type: string, payload: any) => void>();
@@ -621,47 +623,107 @@ export class BranchService {
     lowStockCount: number;
     itemsProcessed: number;
   }> {
-    const products = await db.products.toArray();
-    const invoices = await db.invoices.toArray();
+    const session = TokenProvider.getCurrentSession();
+    const activeTenantId = typeof session?.tenantId === "string" ? session.tenantId.trim() : "";
 
-    let stockEntries: any[] = [];
-    if (branchId === "ALL") {
-      stockEntries = await db.branchInventory.toArray();
-    } else {
-      stockEntries = await db.branchInventory.where("branchId").equals(branchId).toArray();
+    // Fail closed when tenant scope is missing instead of scanning across tenants.
+    if (!activeTenantId) {
+      return {
+        inventoryValue: 0,
+        totalSales: 0,
+        totalProfit: 0,
+        lowStockCount: 0,
+        itemsProcessed: 0
+      };
     }
 
-    const itemsProcessed = stockEntries.length;
-    
-    // Inventory Value Calculation
+    const readRowTenantId = (row: any): string => {
+      const raw = row?.tenantId ?? row?.tenant_id ?? "";
+      return typeof raw === "string" ? raw.trim() : "";
+    };
+    const readRowBranchId = (row: any): string => {
+      const raw = row?.branchId ?? row?.branch_id ?? "";
+      return typeof raw === "string" ? raw.trim() : "";
+    };
+
+    const [allProducts, allInvoices, allWarehouseStock, allBranchInventory] = await Promise.all([
+      db.products.toArray(),
+      db.invoices.toArray(),
+      db.warehouseStock.toArray(),
+      db.branchInventory.toArray()
+    ]);
+
+    const products = allProducts.filter(p => readRowTenantId(p) === activeTenantId);
+    const productById = new Map<string, any>();
+    for (const prod of products) {
+      productById.set(prod.id, prod);
+    }
+
+    // Read reorderPoint metadata scoped by tenant and branch from branchInventory.
+    const reorderPointMap = new Map<string, number>();
+    for (const entry of allBranchInventory) {
+      if (readRowTenantId(entry) !== activeTenantId) continue;
+      const entryBranchId = readRowBranchId(entry);
+      if (!entryBranchId) continue;
+      const rp = Number((entry as any).reorderPoint);
+      if (Number.isFinite(rp)) {
+        reorderPointMap.set(`${entryBranchId}::${entry.productId}`, rp);
+      }
+    }
+
+    // warehouseStock is the authoritative source of truth for displayed stock quantities.
+    const tenantWarehouseRows = allWarehouseStock.filter(row => readRowTenantId(row) === activeTenantId);
+    const targetBranchIds = branchId === "ALL"
+      ? Array.from(new Set(tenantWarehouseRows.map(readRowBranchId).filter(Boolean)))
+      : [branchId.trim()].filter(Boolean);
+
     let inventoryValue = 0;
     let lowStockCount = 0;
-    
-    for (const ent of stockEntries) {
-      const prod = products.find(p => p.id === ent.productId);
-      if (prod) {
+    let itemsProcessed = 0;
+
+    for (const targetBranchId of targetBranchIds) {
+      const stockByProduct = computeWarehouseStockByProduct(
+        tenantWarehouseRows as unknown as Record<string, unknown>[],
+        activeTenantId,
+        targetBranchId
+      );
+      for (const [productId, quantity] of stockByProduct.entries()) {
+        itemsProcessed++;
+        const prod = productById.get(productId);
+        if (!prod) continue;
         const cost = parseFloat((prod.cost as any) || 0);
-        inventoryValue += ent.stockQuantity * cost;
-        if (ent.stockQuantity <= ent.reorderPoint) {
+        if (Number.isFinite(cost)) {
+          inventoryValue += quantity * cost;
+        }
+        const reorderPoint =
+          reorderPointMap.get(`${targetBranchId}::${productId}`) ??
+          Number(prod.reorderPoint ?? prod.minStock ?? 0);
+        if (Number.isFinite(reorderPoint) && quantity <= reorderPoint) {
           lowStockCount++;
         }
       }
     }
 
-    // Sales and profits scoped to branch
+    // Only POSTED SALE and SALE_RETURN invoices scoped to the active tenant and branch are included.
     let totalSales = 0;
     const totalProfit = 0;
-    
-    // Clean scoping invoices
-    const targetInvoices = invoices.filter(inv => {
-      if (inv.type !== "SALE" || inv.status === "CANCELLED") return false;
+
+    const targetInvoices = allInvoices.filter(inv => {
+      if (readRowTenantId(inv) !== activeTenantId) return false;
+      if (inv.status !== "POSTED") return false;
+      if (inv.type !== "SALE" && inv.type !== "SALE_RETURN") return false;
       if (branchId === "ALL") return true;
-      return inv.branchId === branchId;
+      return readRowBranchId(inv) === branchId;
     });
 
     for (const invoice of targetInvoices) {
       const amt = parseFloat((invoice.totalAmount as any) || 0);
-      totalSales += amt;
+      if (!Number.isFinite(amt)) continue;
+      if (invoice.type === "SALE_RETURN") {
+        totalSales -= Math.abs(amt);
+      } else {
+        totalSales += amt;
+      }
       // Profit remains unavailable until actual FIFO COGS is calculated.
     }
 
