@@ -1,5 +1,3 @@
-import { getExpiryStatus } from '@/utils/expiryUtils';
-
 type InventoryLayerLike = {
   item_id?: string;
   product_id?: string;
@@ -22,7 +20,8 @@ type MedicineBatchLike = {
 
 /**
  * Computes saleable stock using FIFO layer balance as the stock ceiling and
- * medicineBatches as the source of batch expiry/remaining quantities.
+ * medicineBatches as the source of remaining batch quantities. Expiry dates
+ * are FEFO ordering metadata, not an eligibility gate under Option 2.
  *
  * If no batch records exist, the product is treated as non-batched and its
  * layer balance is used. If batch records exist but none are valid for the
@@ -32,7 +31,7 @@ export function getSellableLayerQuantity(
   layers: InventoryLayerLike[],
   batches: MedicineBatchLike[] = [],
   hasBatchRecords = batches.length > 0,
-  productExpiry?: string | null
+  _productExpiry?: string | null
 ): number {
   const layerQuantity = layers.reduce((total, layer) => {
     const rawQuantity = layer.quantity_remaining
@@ -43,14 +42,11 @@ export function getSellableLayerQuantity(
     const quantity = Number(rawQuantity);
     if (!Number.isFinite(quantity) || quantity <= 0) return total;
 
-    const expiry = layer.expiry_date ?? layer.expiryDate;
-    if (expiry && getExpiryStatus(expiry).isExpired) return total;
-
     return total + quantity;
   }, 0);
 
   if (!hasBatchRecords) {
-    return productExpiry && getExpiryStatus(productExpiry).isExpired ? 0 : layerQuantity;
+    return layerQuantity;
   }
 
   const validBatchQuantity = batches.reduce((total, batch) => {
@@ -58,9 +54,6 @@ export function getSellableLayerQuantity(
       batch.quantity ?? batch.remaining_qty ?? batch.remainingQty ?? 0
     );
     if (!Number.isFinite(quantity) || quantity <= 0) return total;
-
-    const expiry = batch.expiry_date ?? batch.expiryDate;
-    if (expiry && getExpiryStatus(expiry).isExpired) return total;
 
     return total + quantity;
   }, 0);

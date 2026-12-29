@@ -27,7 +27,8 @@ export class FifoService {
     reason: string | undefined,
     expectedTenantId: string,
     referenceLineId: string | undefined,
-    branchId: string
+    branchId: string,
+    allowExpired = false
   ): Promise<DepletionResult> {
     if (!expectedTenantId || !expectedTenantId.trim()) {
       throw new Error("TRUSTED_TENANT_CONTEXT_REQUIRED: Expected tenantId is mandatory for stock depletion.");
@@ -93,7 +94,6 @@ export class FifoService {
           productId,
           branchId: null,
           quantityRemaining: { gt: 0 },
-          OR: [{ expiryDate: null }, { expiryDate: { gt: new Date() } }]
         },
         _sum: { quantityRemaining: true }
       });
@@ -113,8 +113,11 @@ export class FifoService {
       );
     }
 
-    // Lock the exact receipt layers. Expired stock is excluded; undated layers
-    // remain eligible but are always considered after dated layers.
+    // Sales and purchase-return stock-outs opt into Option 2. Manual inventory
+    // moves keep their existing expiry restriction unless explicitly authorized.
+    const expiryEligibilityFilter = allowExpired
+      ? Prisma.sql``
+      : Prisma.sql`AND ("expiryDate" IS NULL OR "expiryDate" > NOW())`;
     const activeLayers = await tx.$queryRaw<any[]>(
       Prisma.sql`
         SELECT id, "batchId", "batchNumber", "quantityRemaining", "unitCost", "expiryDate", "createdAt"
@@ -123,7 +126,7 @@ export class FifoService {
           AND "tenantId" = ${tenantId}
           AND "branchId" = ${trustedBranchId}
           AND "quantityRemaining" > 0
-          AND ("expiryDate" IS NULL OR "expiryDate" > NOW())
+          ${expiryEligibilityFilter}
         ORDER BY "expiryDate" ASC NULLS LAST, "createdAt" ASC, id ASC
         FOR UPDATE
       `
@@ -140,7 +143,6 @@ export class FifoService {
           productId,
           branchId: null,
           quantityRemaining: { gt: 0 },
-          OR: [{ expiryDate: null }, { expiryDate: { gt: new Date() } }]
         },
         _sum: { quantityRemaining: true }
       });
@@ -150,7 +152,7 @@ export class FifoService {
         );
       }
       throw new Error(
-        `INSUFFICIENT_FIFO_STOCK: Branch ${trustedBranchId} has only ${eligibleQuantity} non-expired eligible units for product ${productId}; ${quantityToDeplete} required.`
+        `INSUFFICIENT_FIFO_STOCK: Branch ${trustedBranchId} has only ${eligibleQuantity} eligible units for product ${productId}; ${quantityToDeplete} required.`
       );
     }
 

@@ -513,21 +513,21 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
         );
       });
 
-      // The product projection includes the expired unit, but only two units
-      // are eligible for sale. The full request must be rejected pre-write.
+      // Three units exist in total, including the expired unit. Requesting
+      // four keeps this rollback case genuinely insufficient under Option 2.
       await expect(prisma.$transaction(async (tx) => {
         await FifoService.depleteStock(
           tx,
           product.id,
-          3,
+          4,
           `SALE-RB-${suffix}`,
           "INVOICE",
-          "Expected insufficient eligible FIFO stock",
+          "Expected insufficient total FIFO stock",
           ctx.tenantAId,
           `SALE-LINE-RB-${suffix}`,
           ctx.branchAId,
         );
-      })).rejects.toThrow(/INSUFFICIENT_FIFO_STOCK/);
+      })).rejects.toThrow(/INSUFFICIENT_BRANCH_STOCK|INSUFFICIENT_FIFO_STOCK/);
 
       const [layers, consumptions, batches, currentProduct, movements] = await Promise.all([
         prisma.inventoryLayer.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
@@ -552,7 +552,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
     }
   });
 
-  it("does not consume expired layers even when product stock projection reports enough units", async () => {
+  it("consumes expired layers when product stock projection reports enough units", async () => {
     assertTestDatabase();
     const ctx = getContext();
     const { prisma } = await import("../database/prisma.js");
@@ -578,24 +578,29 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
         );
       });
 
-      await expect(prisma.$transaction(async (tx) => {
-        await FifoService.depleteStock(
-          tx, product.id, 1, `SALE-EX-${suffix}`, "INVOICE",
-          "Expired layer must not be consumed", ctx.tenantAId,
-          `SALE-LINE-EX-${suffix}`, ctx.branchAId,
-        );
-      })).rejects.toThrow(/INSUFFICIENT_FIFO_STOCK/);
+      const result = await prisma.$transaction(async (tx) => FifoService.depleteStock(
+        tx, product.id, 1, `SALE-EX-${suffix}`, "INVOICE",
+        "Option 2 permits consuming expired stock in FEFO order", ctx.tenantAId,
+        `SALE-LINE-EX-${suffix}`, ctx.branchAId, true
+      ));
 
-      const [layer, consumption, batch, currentProduct] = await Promise.all([
+      const [layer, consumption, batch, currentProduct, movements] = await Promise.all([
         prisma.inventoryLayer.findFirst({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
         prisma.fifoConsumption.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
         prisma.inventoryBatch.findFirst({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
         prisma.product.findFirst({ where: { id: product.id, tenantId: ctx.tenantAId } }),
+        prisma.inventoryMovement.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
       ]);
-      expect(layer?.quantityRemaining).toBe(4);
-      expect(consumption).toHaveLength(0);
-      expect(batch?.stockQuantity).toBe(4);
-      expect(currentProduct?.stockQuantity).toBe(4);
+      expect(result.allocations).toMatchObject([{
+        batchNumber: `BATCH-EX-${suffix}`,
+        qtyAllocated: 1
+      }]);
+      expect(layer?.quantityRemaining).toBe(3);
+      expect(consumption).toHaveLength(1);
+      expect(consumption[0]).toMatchObject({ quantity: 1, referenceType: "INVOICE" });
+      expect(batch?.stockQuantity).toBe(3);
+      expect(currentProduct?.stockQuantity).toBe(3);
+      expect(movements.reduce((sum, movement) => sum + movement.qty, 0)).toBe(3);
     } finally {
       await prisma.fifoConsumption.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });
       await prisma.inventoryMovement.deleteMany({ where: { tenantId: ctx.tenantAId, productId: product.id } });

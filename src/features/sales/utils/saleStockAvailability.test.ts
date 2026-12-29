@@ -18,22 +18,22 @@ describe('sale inventory-layer availability', () => {
     ])).toBe(17);
   });
 
-  it('excludes expired layers from sale availability', () => {
+  it('keeps expired layers eligible for sale availability', () => {
     expect(getSellableLayerQuantity([
       { quantity_remaining: 8, expiry_date: '2000-01-01' },
       { quantity_remaining: 3, expiry_date: '2099-12-31' }
-    ])).toBe(3);
+    ])).toBe(11);
   });
 
-  it('returns zero when no valid positive layer exists', () => {
+  it('returns zero when no positive layer exists', () => {
     expect(getSellableLayerQuantity([
       { quantity_remaining: 0, expiry_date: '2099-12-31' },
-      { quantity_remaining: 9, expiry_date: '2000-01-01' }
+      { quantity_remaining: -9, expiry_date: '2000-01-01' }
     ])).toBe(0);
     expect(getSellableLayerQuantity([])).toBe(0);
   });
 
-  it('caps FIFO stock to non-expired tenant batch quantity', () => {
+  it('caps FIFO stock to all positive tenant batch quantities, including expired batches', () => {
     expect(getSellableLayerQuantity(
       [{ item_id: 'p-1', quantity_remaining: 10 }],
       [
@@ -41,7 +41,7 @@ describe('sale inventory-layer availability', () => {
         { quantity: 3, expiryDate: '2099-12-31' }
       ],
       true
-    )).toBe(3);
+    )).toBe(10);
   });
 
   it('fails closed when batch records exist but none belong to the active tenant', () => {
@@ -60,13 +60,13 @@ describe('sale inventory-layer availability', () => {
     )).toBe(6);
   });
 
-  it('rejects expired product-level stock when no batch records exist', () => {
+  it('keeps expired product-level stock eligible when no batch records exist', () => {
     expect(getSellableLayerQuantity(
       [{ item_id: 'p-1', quantity_remaining: 5 }],
       [],
       false,
       '2000-01-01'
-    )).toBe(0);
+    )).toBe(5);
   });
 
   it('ignores non-finite and negative quantities', () => {

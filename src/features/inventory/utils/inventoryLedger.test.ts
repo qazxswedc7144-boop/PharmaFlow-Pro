@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildLedgerRows, computeProductFlowTotals, filterLedgerRows } from './inventoryLedger';
 import { formatInventoryMovementTypeLabel } from './formatInventoryMovementTypeLabel';
+import { computeWarehouseStockByProduct } from './warehouseStockByProduct';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const scope = { tenantId: 'tenant-a', branchId: 'branch-a' };
 const invoice = (id: string, type: string, qty: number, extra: Record<string, unknown> = {}) => ({
@@ -143,5 +146,46 @@ describe('ledger rows and labels', () => {
   it('labels both return types in Arabic', () => {
     expect(formatInventoryMovementTypeLabel('PURCHASE_RETURN')).toBe('مرتجع مشتريات');
     expect(formatInventoryMovementTypeLabel('SALE_RETURN')).toBe('مرتجع مبيعات');
+  });
+});
+
+ 
+describe('computeWarehouseStockByProduct', () => {
+  it('uses warehouseStock even when legacy branchInventory carries a different quantity', () => {
+    const warehouseStock = [{ tenantId: 'tenant-a', branchId: 'branch-a', productId: 'p1', quantity: 7 }];
+    const legacyBranchInventory = [{ tenantId: 'tenant-a', branchId: 'branch-a', productId: 'p1', stockQuantity: 99 }];
+    const result = computeWarehouseStockByProduct(warehouseStock, scope.tenantId, scope.branchId);
+    expect(result.get('p1')).toBe(7);
+    const moduleSource = readFileSync(resolve(process.cwd(), 'src/features/inventory/pages/InventoryModule.tsx'), 'utf8');
+    expect(moduleSource).toContain('computeWarehouseStockByProduct(');
+    expect(moduleSource).not.toContain('db.branchInventory.toArray()');
+    expect(legacyBranchInventory[0]?.stockQuantity).not.toBe(result.get('p1'));
+  });
+
+  it('sums multiple warehouseStock records for the same product and exact branch', () => {
+    const result = computeWarehouseStockByProduct([
+      { tenantId: 'tenant-a', branchId: 'branch-a', productId: 'p1', quantity: 4 },
+      { tenantId: 'tenant-a', branchId: 'branch-a', productId: 'p1', quantity: 6 },
+      { tenantId: 'tenant-a', branchId: 'branch-a', productId: 'p2', quantity: 3 }
+    ], scope.tenantId, scope.branchId);
+    expect(result.get('p1')).toBe(10);
+    expect(result.get('p2')).toBe(3);
+  });
+
+  it('excludes other tenants, other branches, missing scope and conflicting aliases', () => {
+    const result = computeWarehouseStockByProduct([
+      { tenantId: 'tenant-a', branchId: 'branch-a', productId: 'p1', quantity: 5 },
+      { tenantId: 'tenant-b', branchId: 'branch-a', productId: 'p1', quantity: 100 },
+      { tenantId: 'tenant-a', branchId: 'branch-b', productId: 'p1', quantity: 200 },
+      { tenantId: 'tenant-a', productId: 'p1', quantity: 300 },
+      { tenantId: 'tenant-a', tenant_id: 'tenant-b', branchId: 'branch-a', productId: 'p1', quantity: 400 },
+      { tenantId: 'tenant-a', branchId: 'branch-a', branch_id: 'branch-b', productId: 'p1', quantity: 500 }
+    ], scope.tenantId, scope.branchId);
+    expect(result.get('p1')).toBe(5);
+  });
+
+  it('fails closed when the active tenant or branch is missing', () => {
+    expect(() => computeWarehouseStockByProduct([], '', scope.branchId)).toThrow('WAREHOUSE_STOCK_SCOPE_REQUIRED');
+    expect(() => computeWarehouseStockByProduct([], scope.tenantId, '')).toThrow('WAREHOUSE_STOCK_SCOPE_REQUIRED');
   });
 });
