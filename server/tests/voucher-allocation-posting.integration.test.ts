@@ -165,6 +165,8 @@ definePostgresHttpSuite("Phase 4B — PostgreSQL voucher allocation and reversal
       }
     });
     const receiptId = `P4-REC-${suffix}`;
+    const receiptCounterBefore = await prisma.usageCounter.findUnique({ where: { tenantId: ctx.tenantAId } });
+    const receiptUsageBefore = receiptCounterBefore?.transactionCount || 0;
 
     try {
       const result = await prisma.$transaction((tx) =>
@@ -196,6 +198,8 @@ definePostgresHttpSuite("Phase 4B — PostgreSQL voucher allocation and reversal
       expect(updatedInvoice?.paymentStatus).toBe("PARTIALLY_PAID");
       expect(Number(updatedCustomer?.balance)).toBe(70);
       expect(Number(journal?.debitTotal)).toBe(30);
+      const receiptCounterAfter = await prisma.usageCounter.findUnique({ where: { tenantId: ctx.tenantAId } });
+      expect(receiptCounterAfter?.transactionCount).toBe(receiptUsageBefore + 1);
       expect(Number(journal?.creditTotal)).toBe(30);
       expect(journal?.lines.find((line) => Number(line.debit) > 0)?.account.code).toBe("101004");
       expect(journal?.lines.find((line) => Number(line.credit) > 0)?.account.code).toBe("101002");
