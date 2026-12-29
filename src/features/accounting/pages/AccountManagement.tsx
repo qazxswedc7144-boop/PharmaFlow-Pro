@@ -71,7 +71,7 @@ const AccountManagement: React.FC<AccountManagementProps> = ({ onNavigate }) => 
   };
 
   const handleDelete = async (accountId: string) => {
-    if (deletingId || deletingIdsRef.current.has(accountId)) return;
+    if (deletingIdsRef.current.size > 0) return;
     setDeletingId(accountId);
     try {
       await deleteAccountWithGuard(
