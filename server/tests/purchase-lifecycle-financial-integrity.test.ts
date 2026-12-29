@@ -7,6 +7,12 @@ import { useAuthStore } from '@/store/authStore';
 import { IdempotencyRegistry } from '../../src/core/integrity/idempotencyRegistry';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { AccountingEngine } from '../../src/features/accounting/services/AccountingEngine';
+import {
+  SubscriptionBlockadeError,
+  SubscriptionEntitlementService,
+  type SubscriptionEntitlement
+} from '@/services/saas/subscriptionEntitlementService';
+import { UsageMeterService, type TenantUsageMetrics } from '@/services/saas/usageMeterService';
 
 const putRawTenantRecord = async (tableName: string, record: Record<string, any>) => {
   const nativeDb = (db as any).backendDB();
@@ -712,4 +718,118 @@ describe('Purchase Lifecycle Integrity Audit & Verification Suite', () => {
     expect(reversalLines.reduce((sum, line) => sum + line.credit, 0)).toBe(200);
   });
 
+});
+
+
+describe('PR #278 checkTrialLimit Offline-First entitlement boundaries', () => {
+  function makeEntitlement(
+    tenantId: string,
+    plan: 'TRIAL' | 'BASIC' | 'BUSINESS' | 'ENTERPRISE',
+    serverVerified: boolean,
+    overrides: Partial<SubscriptionEntitlement> = {}
+  ): SubscriptionEntitlement {
+    return {
+      tenantId,
+      subscriptionStatus: plan === 'TRIAL' ? 'TRIAL' : 'ACTIVE',
+      plan,
+      planName: plan,
+      trialLimit: 200,
+      currentUsage: 0,
+      remaining: plan === 'TRIAL' ? 200 : 999999,
+      startsAt: '2026-01-01T00:00:00.000Z',
+      expiresAt: '2100-01-01T00:00:00.000Z',
+      isTrial: plan === 'TRIAL',
+      isWarning: false,
+      isBlocked: false,
+      allowedBranches: 100,
+      allowedUsers: 1000,
+      sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
+      serverVerified,
+      transactionLimit: plan === 'TRIAL' ? 200 : -1,
+      ...overrides
+    };
+  }
+
+  function makeUsage(tenantId: string, totalUsage: number): TenantUsageMetrics {
+    return {
+      tenantId,
+      salesCount: totalUsage,
+      purchasesCount: 0,
+      returnsCount: 0,
+      transfersCount: 0,
+      adjustmentsCount: 0,
+      totalUsage,
+      calculatedAt: new Date().toISOString()
+    };
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { tenantId: 'offline-paid-over-200', plan: 'BUSINESS' as const, localUsage: 245 },
+    { tenantId: 'offline-trial-under-200', plan: 'TRIAL' as const, localUsage: 199 }
+  ])('allows $plan when subscription verification is unavailable and local usage is $localUsage', async ({ tenantId, plan, localUsage }) => {
+    vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement')
+      .mockResolvedValueOnce(makeEntitlement(tenantId, plan, true))
+      .mockResolvedValueOnce(makeEntitlement(tenantId, 'TRIAL', false, {
+        subscriptionStatus: 'EXPIRED',
+        isBlocked: true,
+        blockReason: 'SUBSCRIPTION_UNAVAILABLE',
+        serverVerified: false
+      }));
+    vi.spyOn(UsageMeterService, 'getTenantUsageMetrics').mockResolvedValue(makeUsage(tenantId, localUsage));
+
+    await UnifiedBusinessWorkflowOrchestrator.checkTrialLimit();
+    await expect(UnifiedBusinessWorkflowOrchestrator.checkTrialLimit()).resolves.toBeUndefined();
+  });
+
+  it('blocks a previously verified TRIAL tenant locally at 200 or more operations during an outage', async () => {
+    const tenantId = 'offline-trial-at-limit';
+    vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement')
+      .mockResolvedValueOnce(makeEntitlement(tenantId, 'TRIAL', true))
+      .mockResolvedValueOnce(makeEntitlement(tenantId, 'TRIAL', false, {
+        subscriptionStatus: 'EXPIRED',
+        isBlocked: true,
+        blockReason: 'SUBSCRIPTION_UNAVAILABLE',
+        serverVerified: false
+      }));
+    vi.spyOn(UsageMeterService, 'getTenantUsageMetrics').mockResolvedValue(makeUsage(tenantId, 200));
+
+    await UnifiedBusinessWorkflowOrchestrator.checkTrialLimit();
+    await expect(UnifiedBusinessWorkflowOrchestrator.checkTrialLimit())
+      .rejects.toBeInstanceOf(SubscriptionBlockadeError);
+  });
+
+  it('allows a previously verified TRIAL tenant when local usage cannot be determined', async () => {
+    const tenantId = 'offline-trial-usage-unknown';
+    vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement')
+      .mockResolvedValueOnce(makeEntitlement(tenantId, 'TRIAL', true))
+      .mockResolvedValueOnce(makeEntitlement(tenantId, 'TRIAL', false, {
+        subscriptionStatus: 'EXPIRED',
+        isBlocked: true,
+        blockReason: 'SUBSCRIPTION_UNAVAILABLE',
+        serverVerified: false
+      }));
+    vi.spyOn(UsageMeterService, 'getTenantUsageMetrics').mockRejectedValue(new Error('IndexedDB unavailable'));
+
+    await UnifiedBusinessWorkflowOrchestrator.checkTrialLimit();
+    await expect(UnifiedBusinessWorkflowOrchestrator.checkTrialLimit()).resolves.toBeUndefined();
+  });
+
+  it('blocks immediately when the server confirms TRIAL_LIMIT_REACHED', async () => {
+    const tenantId = 'server-confirmed-trial-limit';
+    vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement')
+      .mockResolvedValue(makeEntitlement(tenantId, 'TRIAL', true, {
+        currentUsage: 200,
+        remaining: 0,
+        isBlocked: true,
+        blockReason: 'TRIAL_LIMIT_REACHED'
+      }));
+    vi.spyOn(UsageMeterService, 'getTenantUsageMetrics').mockResolvedValue(makeUsage(tenantId, 10));
+
+    await expect(UnifiedBusinessWorkflowOrchestrator.checkTrialLimit())
+      .rejects.toBeInstanceOf(SubscriptionBlockadeError);
+  });
 });
