@@ -38,8 +38,8 @@ describe('Subscription upgrade request and display safeguards', () => {
     expect(links.phoneUrl).toBe('tel:+967700123456');
     expect(links.smsUrl).toMatch(/^sms:\+967700123456\?body=/);
 
-    const whatsappMessage = decodeURIComponent(links.whatsappUrl.split('?text=')[1]);
-    const smsMessage = decodeURIComponent(links.smsUrl.split('?body=')[1]);
+    const whatsappMessage = decodeURIComponent(links.whatsappUrl.split('?text=')[1] ?? '');
+    const smsMessage = decodeURIComponent(links.smsUrl.split('?body=')[1] ?? '');
     for (const message of [whatsappMessage, smsMessage]) {
       expect(message).toContain('اسم المنشأة: صيدلية الأمل');
       expect(message).toContain('Tenant ID: tenant-456');
