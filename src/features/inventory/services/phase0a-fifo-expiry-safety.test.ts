@@ -296,7 +296,9 @@ describe("Phase 0B — FIFO & Expiry safety regression", () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       inventoryBatch: {
-        findFirst: vi.fn().mockResolvedValue(batch),
+        findFirst: vi.fn()
+          .mockResolvedValueOnce(batch)
+          .mockResolvedValueOnce({ ...batch, stockQuantity: 0 }),
         update: vi.fn()
       },
       inventoryMovement: { create: vi.fn() },
@@ -314,6 +316,7 @@ describe("Phase 0B — FIFO & Expiry safety regression", () => {
       TENANT,
       undefined,
       "BRANCH-0A",
+      true
     );
 
     expect(result.allocations).toEqual([expect.objectContaining({

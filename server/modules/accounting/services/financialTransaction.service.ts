@@ -302,7 +302,8 @@ export class FinancialTransactionService {
           `صرف مبيعات - فاتورة #${invoice.invoiceNumber}`,
           tenantId,
           item.id,
-          fifoBranchId
+          fifoBranchId,
+          true
         );
         
         const fifoCost = new Prisma.Decimal(fifoResult.totalCost.toString());

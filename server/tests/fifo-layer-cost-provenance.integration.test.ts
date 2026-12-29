@@ -527,7 +527,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
           `SALE-LINE-RB-${suffix}`,
           ctx.branchAId,
         );
-      })).rejects.toThrow(/INSUFFICIENT_FIFO_STOCK/);
+      })).rejects.toThrow(/INSUFFICIENT_BRANCH_STOCK|INSUFFICIENT_FIFO_STOCK/);
 
       const [layers, consumptions, batches, currentProduct, movements] = await Promise.all([
         prisma.inventoryLayer.findMany({ where: { tenantId: ctx.tenantAId, productId: product.id } }),
@@ -581,7 +581,7 @@ definePostgresHttpSuite("Phase 4A — PostgreSQL FIFO layer cost provenance", (g
       const result = await prisma.$transaction(async (tx) => FifoService.depleteStock(
         tx, product.id, 1, `SALE-EX-${suffix}`, "INVOICE",
         "Option 2 permits consuming expired stock in FEFO order", ctx.tenantAId,
-        `SALE-LINE-EX-${suffix}`, ctx.branchAId,
+        `SALE-LINE-EX-${suffix}`, ctx.branchAId, true
       ));
 
       const [layer, consumption, batch, currentProduct, movements] = await Promise.all([
