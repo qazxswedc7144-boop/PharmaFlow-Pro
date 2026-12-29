@@ -307,7 +307,7 @@ const AgingReportModule: React.FC<{ onNavigate?: (v: any) => void }> = ({ onNavi
                               </span>
                            </td>
                            <td className="px-6 py-4 text-left whitespace-nowrap">
-                             <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                             <div className="flex items-center justify-end gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                                <div className="flex flex-col items-end">
                                  <span className="text-[8px] text-slate-400 font-bold">+90: {d.buckets.overdue90.toLocaleString()}</span>
                                  <span className="text-[8px] text-slate-400 font-bold">0-30: {d.buckets.current.toLocaleString()}</span>
