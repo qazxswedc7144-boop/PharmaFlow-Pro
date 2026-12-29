@@ -389,17 +389,16 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — PURCHASE:UPDATE sync contract 
         transferNumber: `TR-${randomUUID().slice(0, 8)}`,
         sourceBranchId: ctx.branchAId,
         targetBranchId: targetBranch.id,
-        status: "IN_TRANSIT",
-        items: {
-          create: [
-            {
-              tenantId: ctx.tenantAId,
-              productId: product.id,
-              qty: 3,
-              batchNumber: "B-TR-1"
-            }
-          ]
-        }
+        status: "IN_TRANSIT"
+      }
+    });
+    await prisma.branchTransferItem.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        transferId: transfer.id,
+        productId: product.id,
+        qty: 3,
+        batchNumber: "B-TR-1"
       }
     });
 
