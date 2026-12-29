@@ -147,16 +147,27 @@ export default function SubscriptionTab() {
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">حالة الاشتراك والترخيص المعتمدة من الخادم</p>
             </div>
           </div>
+          <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
+          <button
+            id="btn-settings-refresh-subscription"
+            type="button"
+            onClick={() => void fetchEntitlement()}
+            disabled={isLoading}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-black text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700 sm:w-auto"
+          >
+            <RefreshCw size={15} /> تحديث الحالة
+          </button>
           <button
             id="btn-settings-upgrade-subscription"
             type="button"
             onClick={() => setIsUpgradeModalOpen(true)}
             className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-black text-white shadow-sm hover:bg-emerald-700 sm:w-auto"
           >
-            {paidPlan && !isExpired ? <RefreshCw size={15} /> : <Sparkles size={15} />}
-            {paidPlan && !isExpired ? 'تجديد الاشتراك' : 'ترقية الاشتراك'}
+            {paidPlan && expiresAt !== null && !isExpired ? <RefreshCw size={15} /> : <Sparkles size={15} />}
+            {paidPlan && expiresAt === null ? 'إدارة / تغيير الباقة' : paidPlan && !isExpired ? 'تجديد الاشتراك' : 'ترقية الاشتراك'}
             <ArrowUpRight size={14} />
           </button>
+          </div>
         </header>
 
         {shouldShowSubscriptionExpiryWarning(expiresAt) && daysRemaining !== null && (
@@ -253,11 +264,11 @@ export default function SubscriptionTab() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/50">
                   <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">حد الفروع</span>
-                  <strong className="mt-1 block text-sm font-black text-slate-900 dark:text-white">{formatPlanLimit(plan.maxBranches)} فرع</strong>
+                  <strong className="mt-1 block text-sm font-black text-slate-900 dark:text-white">{plan.maxBranches === -1 ? 'غير محدود' : formatPlanLimit(plan.maxBranches) + ' فرع'}</strong>
                 </div>
                 <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/50">
                   <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">حد المستخدمين</span>
-                  <strong className="mt-1 block text-sm font-black text-slate-900 dark:text-white">{formatPlanLimit(plan.maxUsers)} مستخدم</strong>
+                  <strong className="mt-1 block text-sm font-black text-slate-900 dark:text-white">{plan.maxUsers === -1 ? 'غير محدود' : formatPlanLimit(plan.maxUsers) + ' مستخدم'}</strong>
                 </div>
               </div>
             </>
@@ -299,7 +310,12 @@ export default function SubscriptionTab() {
       </section>
 
       <div className="pt-1">
-        <SubscriptionContactFooter supportNumber={UNIFIED_SUPPORT_NUMBER} systemVersion="2.5.0" />
+        <SubscriptionContactFooter
+          supportNumber={UNIFIED_SUPPORT_NUMBER}
+          tenantName={entitlement.tenantName || undefined}
+          tenantId={entitlement.tenantId}
+          systemVersion="2.5.0"
+        />
       </div>
 
       {isUpgradeModalOpen && (
@@ -320,8 +336,8 @@ export default function SubscriptionTab() {
                   <button key={code} type="button" onClick={() => setSelectedPlan(code)} aria-pressed={active} className={'rounded-xl border-2 p-3 text-right transition ' + (active ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30' : 'border-slate-200 hover:border-slate-300 dark:border-slate-700')}>
                     <span className="block text-sm font-black text-slate-900 dark:text-white">{item.name}</span>
                     <span className="mt-1 block text-[11px] font-bold text-slate-500 dark:text-slate-400">{code}</span>
-                    <span className="mt-3 block text-xs font-bold text-slate-700 dark:text-slate-200">{formatPlanLimit(item.maxBranches)} فروع</span>
-                    <span className="mt-1 block text-xs font-bold text-slate-700 dark:text-slate-200">{formatPlanLimit(item.maxUsers)} مستخدمين</span>
+                    <span className="mt-3 block text-xs font-bold text-slate-700 dark:text-slate-200">{item.maxBranches === -1 ? 'غير محدود' : formatPlanLimit(item.maxBranches) + ' فروع'}</span>
+                    <span className="mt-1 block text-xs font-bold text-slate-700 dark:text-slate-200">{item.maxUsers === -1 ? 'غير محدود' : formatPlanLimit(item.maxUsers) + ' مستخدمين'}</span>
                     {active && <CheckCircle2 size={16} className="mt-2 text-emerald-600" />}
                   </button>
                 );
