@@ -97,6 +97,47 @@ vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     });
   }
 
+  if (pathname === '/api/saas/subscription-status') {
+    // Authenticated Phase C endpoint stub; scope is derived from the session,
+    // never from an untrusted request payload or tenant header.
+    if (
+      !session.isAuthenticated ||
+      !session.token ||
+      !trustedTenantId ||
+      tenantHeaderValues.some(value => value !== trustedTenantId)
+    ) {
+      return new Response(JSON.stringify({ success: false, error: 'TENANT_CONTEXT_MISMATCH' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return new Response(JSON.stringify({
+      success: true,
+      data: {
+        tenantId: trustedTenantId,
+        tenantName: 'Phase C Test Tenant',
+        branchName: null,
+        plan: 'BUSINESS',
+        planName: 'Phase C Test Plan',
+        subscriptionStatus: 'ACTIVE',
+        currentUsage: 0,
+        transactionLimit: -1,
+        warningThreshold: 180,
+        maxBranches: 100,
+        maxUsers: 1000,
+        startsAt: '2026-01-01T00:00:00.000Z',
+        expiresAt: '2100-01-01T00:00:00.000Z',
+        isTrial: false,
+        isBlocked: false,
+        isWarning: false,
+        isPlatformOwnerExempt: false
+      }
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  }
+
   if (pathname === '/api/invoices/sales-policy') {
     if (!session.isAuthenticated || !session.token || !session.tenantId) {
       return new Response(JSON.stringify({ success: false, error: 'TENANT_REQUIRED' }), {

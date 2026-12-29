@@ -12,7 +12,7 @@ import { authService } from '@features/auth/services/authService';
 import { useAuthStore } from '@/store/authStore';
 import { GlobalGuard } from '@/services/security/GlobalGuard';
 import { BackupService } from '@/services/backupService';
-import { SubscriptionEntitlementService } from '@/services/saas/subscriptionEntitlementService';
+import { SubscriptionEntitlementService, SubscriptionBlockadeError, getSubscriptionBlockMessage } from '@/services/saas/subscriptionEntitlementService';
 import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { generateTransactionUuid } from '@/utils/uuid';
 import { normalizeSalesTechnicalId } from '@/features/sales/utils/salesInvoiceNumber';
@@ -206,8 +206,97 @@ export class UnifiedBusinessWorkflowOrchestrator {
   /**
    * Check Trial plan usage bounds and assert subscription entitlement
    */
+  private static readonly lastVerifiedEntitlementByTenant = new Map<string, Awaited<ReturnType<typeof SubscriptionEntitlementService.getAuthoritativeEntitlement>>>();
+
   public static async checkTrialLimit(isEdit = false, operationName = 'عملية تجارية'): Promise<void> {
-    await SubscriptionEntitlementService.assertOperationAllowed(operationName, { isEdit });
+    // Only server-verified state is authoritative. A last verified plan is retained
+    // in memory solely to identify a TRIAL tenant during a temporary network outage.
+    void isEdit;
+    const entitlement = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
+    const tenantId = entitlement.tenantId;
+    const isConfirmedBlocked =
+      entitlement.isBlocked ||
+      entitlement.subscriptionStatus === 'EXPIRED' ||
+      entitlement.subscriptionStatus === 'BLOCKED' ||
+      entitlement.blockReason === 'TRIAL_LIMIT_REACHED' ||
+      entitlement.blockReason === 'SUBSCRIPTION_EXPIRED' ||
+      entitlement.blockReason === 'NO_ACTIVE_SUBSCRIPTION' ||
+      entitlement.blockReason === 'UNKNOWN_SUBSCRIPTION_PLAN';
+
+    if (entitlement.serverVerified === true) {
+      if (tenantId) this.lastVerifiedEntitlementByTenant.set(tenantId, entitlement);
+      if (isConfirmedBlocked) {
+        throw new SubscriptionBlockadeError(
+          entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),
+          entitlement
+        );
+      }
+      return;
+    }
+
+    // The service's offline fallback reports a synthetic EXPIRED/TRIAL state.
+    // Treat only the explicit unavailable + unverified pair as a transient outage.
+    if (entitlement.blockReason !== 'SUBSCRIPTION_UNAVAILABLE' || entitlement.serverVerified !== false) {
+      if (isConfirmedBlocked) {
+        throw new SubscriptionBlockadeError(
+          entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),
+          entitlement
+        );
+      }
+      return;
+    }
+
+    const lastVerified = tenantId ? this.lastVerifiedEntitlementByTenant.get(tenantId) : undefined;
+    if (!lastVerified) {
+      // A cold offline start has no verified plan: the fallback's TRIAL value
+      // must not be mistaken for a real plan or a confirmed local over-limit state.
+      return;
+    }
+
+    if (
+      lastVerified.isBlocked ||
+      lastVerified.subscriptionStatus === 'EXPIRED' ||
+      lastVerified.subscriptionStatus === 'BLOCKED' ||
+      lastVerified.blockReason === 'TRIAL_LIMIT_REACHED' ||
+      lastVerified.blockReason === 'SUBSCRIPTION_EXPIRED' ||
+      lastVerified.blockReason === 'NO_ACTIVE_SUBSCRIPTION' ||
+      lastVerified.blockReason === 'UNKNOWN_SUBSCRIPTION_PLAN'
+    ) {
+      throw new SubscriptionBlockadeError(
+        lastVerified.enforcementReason || getSubscriptionBlockMessage(lastVerified, operationName),
+        lastVerified
+      );
+    }
+
+    // Paid plans never use the local TRIAL counter as an entitlement boundary.
+    if (lastVerified.plan !== 'TRIAL') return;
+
+    let localUsage: number | null = null;
+    try {
+      const metrics = await UsageMeterService.getTenantUsageMetrics(tenantId);
+      if (Number.isFinite(metrics?.totalUsage)) localUsage = metrics.totalUsage;
+    } catch {
+      // If the local meter cannot establish usage, it cannot prove an overrun.
+      localUsage = null;
+    }
+
+    if (localUsage === null || localUsage < SubscriptionEntitlementService.DEFAULT_TRIAL_LIMIT) {
+      return;
+    }
+
+    const localTrialBlock = {
+      ...lastVerified,
+      currentUsage: localUsage,
+      remaining: 0,
+      isBlocked: true,
+      blockReason: 'TRIAL_LIMIT_REACHED' as const,
+      serverVerified: false,
+      enforcementReason: `تم بلوغ الحد المحلي لخطة TRIAL (${localUsage}/${SubscriptionEntitlementService.DEFAULT_TRIAL_LIMIT}) أثناء تعذر الاتصال بالخادم.`
+    };
+    throw new SubscriptionBlockadeError(
+      getSubscriptionBlockMessage(localTrialBlock, operationName),
+      localTrialBlock
+    );
   }
 
   /**
