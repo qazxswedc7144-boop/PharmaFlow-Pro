@@ -673,8 +673,14 @@ export class BranchService {
 
     // warehouseStock is the authoritative source of truth for displayed stock quantities.
     const tenantWarehouseRows = allWarehouseStock.filter(row => readRowTenantId(row) === activeTenantId);
-    const targetBranchIds = branchId === "ALL"
-      ? Array.from(new Set(tenantWarehouseRows.map(readRowBranchId).filter(Boolean)))
+    const targetBranchIds: string[] = branchId === "ALL"
+      ? Array.from(
+          new Set(
+            tenantWarehouseRows
+              .map(row => readRowBranchId(row))
+              .filter((id): id is string => Boolean(id))
+          )
+        )
       : [branchId.trim()].filter(Boolean);
 
     let inventoryValue = 0;

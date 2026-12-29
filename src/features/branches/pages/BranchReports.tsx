@@ -229,28 +229,28 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
 
   return (
     <div className="px-[1px] pt-[1px] space-y-3 w-full" dir="rtl">
-      {/* Emerald Header Banner matching PharmaFlow Pro visual identity */}
-      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[28px] p-5 sm:p-6 text-white shadow-xl relative w-full">
-        <div className="absolute inset-0 overflow-hidden rounded-[28px] pointer-events-none">
-          <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/5 rounded-full blur-3xl" />
-          <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/5 rounded-full blur-2xl" />
+      {/* Compact Emerald Header Banner matching PharmaFlow Pro visual identity */}
+      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[22px] p-3.5 sm:p-4 text-white shadow-lg relative w-full">
+        <div className="absolute inset-0 overflow-hidden rounded-[22px] pointer-events-none">
+          <div className="absolute left-0 top-0 w-40 h-40 bg-emerald-500/5 rounded-full blur-3xl" />
+          <div className="absolute right-0 bottom-0 w-40 h-40 bg-teal-500/5 rounded-full blur-2xl" />
         </div>
 
-        <div className="flex justify-between items-start gap-4 mb-5 relative z-10">
-          <div className="flex items-start gap-3 flex-1 min-w-0">
+        <div className="mb-3 relative z-10">
+          <div className="flex items-center gap-2.5 min-w-0">
             {onNavigate && (
               <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />
             )}
-            <div className="min-w-0">
-              <h1 className="text-xl md:text-2xl font-bold text-white tracking-tight">تقارير وتحليلات الفروع</h1>
-              <p className="text-xs md:text-sm text-emerald-200/90 font-medium mt-1 leading-relaxed">
-                تقارير إحصائية، تقييم المخازن، وتنبيهات إعادة الطلب
-              </p>
+            <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
+              <PieChartIcon size={18} />
             </div>
+            <h1 className="text-base sm:text-xl font-bold text-white tracking-tight truncate">
+              تقارير وتحليلات الفروع
+            </h1>
           </div>
-          <div className="w-12 h-12 md:w-14 md:h-14 bg-emerald-500/20 border border-emerald-500/30 rounded-2xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-            <PieChartIcon size={24} />
-          </div>
+          <p className="text-[11px] sm:text-xs text-emerald-200/90 font-medium mt-1.5 whitespace-nowrap truncate">
+            تقارير إحصائية، تقييم المخازن، وتنبيهات إعادة الطلب
+          </p>
         </div>
 
         {/* Single-row compact controls on mobile: select (right) -> refresh -> three-dots (far left in RTL) */}
@@ -261,7 +261,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
             aria-label="نطاق التقرير"
             value={selectedBranchId}
             onChange={(e) => setSelectedBranchId(e.target.value)}
-            className="flex-1 min-w-0 md:flex-initial md:min-w-[210px] px-3 py-2.5 bg-emerald-900/50 border border-emerald-700/60 text-white font-bold rounded-2xl focus:outline-none focus:ring-1 focus:ring-emerald-400 text-xs"
+            className="flex-1 min-w-0 md:flex-initial md:min-w-[210px] px-3 py-2 bg-emerald-900/50 border border-emerald-700/60 text-white font-bold rounded-xl focus:outline-none focus:ring-1 focus:ring-emerald-400 text-xs"
           >
             <option value="ALL" className="bg-[#0f3834] text-white">كل الفروع (تقرير مجمع)</option>
             {branches.map(b => (
@@ -273,7 +273,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
             onClick={() => calculateReportData(branches)}
             title="تحديث البيانات"
             aria-label="تحديث البيانات"
-            className="p-2.5 shrink-0 bg-emerald-900/40 hover:bg-emerald-900/60 text-white rounded-xl border border-emerald-700/50 transition-all cursor-pointer"
+            className="p-2 shrink-0 bg-emerald-900/40 hover:bg-emerald-900/60 text-white rounded-xl border border-emerald-700/50 transition-all cursor-pointer"
           >
             <RefreshCw size={15} className={isLoading ? "animate-spin" : ""} />
           </button>
@@ -285,7 +285,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
               onClick={() => setShowDropdown(prev => !prev)}
               aria-expanded={showDropdown}
               aria-haspopup="menu"
-              className="p-2.5 bg-emerald-900/40 hover:bg-emerald-900/60 text-white rounded-xl transition-all cursor-pointer border border-emerald-700/50 flex items-center justify-center"
+              className="p-2 bg-emerald-900/40 hover:bg-emerald-900/60 text-white rounded-xl transition-all cursor-pointer border border-emerald-700/50 flex items-center justify-center"
               title="المزيد من الخيارات"
               aria-label="المزيد من الخيارات"
             >

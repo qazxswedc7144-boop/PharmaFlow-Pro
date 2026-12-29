@@ -401,14 +401,13 @@ describe('branch report data integrity', () => {
     await db.warehouseStock.clear();
     await db.branchInventory.clear();
 
+    // Seed tenant-a rows under tenant-a session (DB enforces fail-closed tenant write isolation).
     await db.products.bulkPut([
-      { id: 'prod-1', tenantId: 'tenant-a', name: 'Amoxicillin', cost: 10, reorderPoint: 5 },
-      { id: 'prod-other', tenantId: 'tenant-b', name: 'Other Tenant Drug', cost: 100, reorderPoint: 5 }
+      { id: 'prod-1', tenantId: 'tenant-a', name: 'Amoxicillin', cost: 10, reorderPoint: 5 }
     ] as any);
 
     await db.warehouseStock.bulkPut([
-      { id: 'ws-1', tenantId: 'tenant-a', branchId: 'branch-a', warehouseId: 'wh-1', productId: 'prod-1', quantity: 4 },
-      { id: 'ws-other', tenantId: 'tenant-b', branchId: 'branch-a', warehouseId: 'wh-2', productId: 'prod-other', quantity: 50 }
+      { id: 'ws-1', tenantId: 'tenant-a', branchId: 'branch-a', warehouseId: 'wh-1', productId: 'prod-1', quantity: 4 }
     ] as any);
 
     // Stale branchInventory quantity should NOT be used for stock valuation; only reorderPoint metadata applies.
@@ -425,9 +424,33 @@ describe('branch report data integrity', () => {
       { id: 'inv-sale', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 500 },
       { id: 'inv-return', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE_RETURN', status: 'POSTED', totalAmount: 120 },
       { id: 'inv-draft', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'DRAFT', totalAmount: 900 },
-      { id: 'inv-cancelled', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'CANCELLED', totalAmount: 700 },
+      { id: 'inv-cancelled', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'CANCELLED', totalAmount: 700 }
+    ] as any);
+
+    // Seed tenant-b rows under tenant-b session, then switch back to tenant-a to verify read isolation.
+    TokenProvider.setSession({
+      id: 'user-b',
+      tenantId: 'tenant-b',
+      branchId: 'branch-a'
+    } as any, 'access-token-b', 'refresh-token-b');
+
+    await db.products.bulkPut([
+      { id: 'prod-other', tenantId: 'tenant-b', name: 'Other Tenant Drug', cost: 100, reorderPoint: 5 }
+    ] as any);
+
+    await db.warehouseStock.bulkPut([
+      { id: 'ws-other', tenantId: 'tenant-b', branchId: 'branch-a', warehouseId: 'wh-2', productId: 'prod-other', quantity: 50 }
+    ] as any);
+
+    await db.invoices.bulkPut([
       { id: 'inv-other-tenant', tenantId: 'tenant-b', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 2000 }
     ] as any);
+
+    TokenProvider.setSession({
+      id: 'user-a',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a'
+    } as any, 'access-token', 'refresh-token');
 
     const report = await BranchService.getBranchScopedReports('branch-a');
 
