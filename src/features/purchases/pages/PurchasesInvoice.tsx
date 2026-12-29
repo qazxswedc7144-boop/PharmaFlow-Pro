@@ -512,6 +512,7 @@ const existingItemIndex = items.findIndex(i =>
             </div>
             <div className="relative min-w-0 flex items-center">
               <textarea 
+                disabled={isLocked}
                 placeholder="ملاحظة"
                 value={header.notes || ''}
                 onChange={(e) => setHeader({...header, notes: e.target.value})}
@@ -521,6 +522,7 @@ const existingItemIndex = items.findIndex(i =>
           {/* حقل مخفي لرفع الملفات */}
           <input
             type="file"
+            disabled={isLocked}
             ref={attachmentInputRef}
             className="hidden"
             accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
@@ -549,7 +551,8 @@ const existingItemIndex = items.findIndex(i =>
           ) : (
             <button
               type="button"
-              onClick={() => attachmentInputRef.current?.click()}
+              disabled={isLocked}
+              onClick={() => !isLocked && attachmentInputRef.current?.click()}
               className="text-slate-400 hover:text-[#1E4D4D] transition-colors"
               title="تصوير أو استيراد مستند"
             >
@@ -576,7 +579,7 @@ const existingItemIndex = items.findIndex(i =>
           isOpen={isViewerOpen} 
           onClose={() => setIsViewerOpen(false)} 
           image={header.attachment} 
-          onDelete={() => setHeader({ ...header, attachment: '' })}
+          onDelete={() => !isLocked && setHeader({ ...header, attachment: '' })}
         />
       )}
 
@@ -586,6 +589,7 @@ const existingItemIndex = items.findIndex(i =>
           <div className="flex-1 relative">
             <Search className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
             <input 
+              disabled={isLocked}
               ref={itemNameInputRef}
               value={searchTerm || manualItemName}
               onChange={(e) => {
@@ -632,7 +636,9 @@ const existingItemIndex = items.findIndex(i =>
             </AnimatePresence>
           </div>
           <button 
-            onClick={() => setIsAddItemModalOpen(true)}
+            type="button"
+            disabled={isLocked}
+            onClick={() => !isLocked && setIsAddItemModalOpen(true)}
             className="w-12 h-12 bg-[#1E4D4D] text-white rounded-xl flex items-center justify-center shadow-lg shadow-emerald-900/20 active:scale-95 transition-all"
           >
             <Plus size={24} />

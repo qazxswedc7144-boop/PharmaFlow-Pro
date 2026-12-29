@@ -77,8 +77,15 @@ export class PurchaseUpdateService {
 
   private static async assertNoLinkedDependencies(
     tx: Prisma.TransactionClient,
-    invoice: { id: string; invoiceNumber: string; tenantId: string; branchId: string },
-    layers: Array<{ id: string; batchId: string; quantityInitial: number; quantityRemaining: number }>
+    invoice: { id: string; invoiceNumber: string; tenantId: string; branchId: string; createdAt: Date },
+    layers: Array<{
+      id: string;
+      batchId: string;
+      productId: string;
+      quantityInitial: number;
+      quantityRemaining: number;
+      batch?: { batchNumber?: string | null } | null;
+    }>
   ): Promise<void> {
     if (layers.length === 0) {
       fail("PURCHASE_FIFO_PROVENANCE_MISSING", "لم يتم العثور على طبقات FIFO أصلية لفاتورة المشتريات.");
@@ -152,7 +159,45 @@ export class PurchaseUpdateService {
       )
     );
 
-    if (linkedReturnMovements.length > 0 || hasLinkedReturnInvoice) {
+    const layerProductIds = [...new Set(layers.map((l) => l.productId))];
+    const layerBatchNumbers = [
+      ...new Set(
+        layers
+          .map((l) => l.batch?.batchNumber)
+          .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+      )
+    ];
+
+    const linkedTransferItems =
+      layerProductIds.length > 0 && tx.branchTransferItem
+        ? await tx.branchTransferItem.findMany({
+            where: {
+              tenantId: invoice.tenantId,
+              productId: { in: layerProductIds },
+              transfer: {
+                tenantId: invoice.tenantId,
+                sourceBranchId: invoice.branchId,
+                status: { not: "CANCELLED" }
+              }
+            },
+            select: {
+              id: true,
+              batchNumber: true,
+              createdAt: true,
+              transfer: { select: { createdAt: true } }
+            }
+          })
+        : [];
+
+    const hasLinkedBranchTransfer = linkedTransferItems.some((item) => {
+      const itemBatch = typeof item.batchNumber === "string" ? item.batchNumber.trim() : "";
+      if (itemBatch && layerBatchNumbers.includes(itemBatch)) return true;
+      const transferTime = item.transfer?.createdAt ?? item.createdAt;
+      if (!itemBatch && transferTime && transferTime.getTime() >= invoice.createdAt.getTime()) return true;
+      return false;
+    });
+
+    if (linkedReturnMovements.length > 0 || hasLinkedReturnInvoice || hasLinkedBranchTransfer) {
       fail(
         "PURCHASE_EDIT_DEPENDENCY_CONFLICT",
         "لا يمكن تعديل فاتورة الشراء لوجود مرتجع مشتريات أو تحويل مخزني مرتبط بها."
@@ -239,11 +284,12 @@ export class PurchaseUpdateService {
         paidAmount: Prisma.Decimal | null;
         totalAmount: Prisma.Decimal;
         branchId: string | null;
+        createdAt: Date;
         updatedAt: Date;
       }>
     >(
       Prisma.sql`SELECT id, "invoiceNumber", type, status, "documentStatus", date, "partnerId",
-        "partnerType", "paymentStatus", "paidAmount", "totalAmount", "branchId", "updatedAt"
+        "partnerType", "paymentStatus", "paidAmount", "totalAmount", "branchId", "createdAt", "updatedAt"
         FROM "invoices"
         WHERE id = ${invoiceId} AND "tenantId" = ${tenantId}
         FOR UPDATE`
@@ -411,6 +457,12 @@ export class PurchaseUpdateService {
     ) {
       fail("PURCHASE_TOTAL_INVALID", "Purchase discount, tax, or otherFees values are invalid.");
     }
+    if (otherFees > 0) {
+      fail(
+        "PURCHASE_UPDATE_OTHER_FEES_NOT_SUPPORTED",
+        "لا يمكن تعديل فاتورة مشتريات تتضمن رسوماً إضافية (otherFees) لأن نموذج الفاتورة الحالي لا يحفظها بشكل مستقل."
+      );
+    }
 
     const computedTotal =
       Math.round((computedSubtotal - discountAmount + taxAmount + otherFees) * 10000) / 10000;
@@ -517,7 +569,32 @@ export class PurchaseUpdateService {
       }
     }
 
-    // 7. Lock old & new real suppliers in sorted order.
+    // 7. Canonical lock order matching FinancialTransactionService:
+    //    (a) Original journal accounts -> (b) Suppliers -> (c) Products -> (d) FIFO layers FOR UPDATE.
+    const originalJournal = await tx.journalEntry.findFirst({
+      where: { sourceId: invoiceId, sourceType: "INVOICE", tenantId, branchId, status: "POSTED" },
+      include: { lines: true },
+      orderBy: { createdAt: "desc" }
+    });
+    if (!originalJournal || originalJournal.lines.length < 2) {
+      fail("PURCHASE_JOURNAL_ENTRY_MISSING", "لم يتم العثور على القيد المحاسبي المرحّل لفاتورة المشتريات.");
+    }
+    const existingReversal = await tx.journalEntry.findFirst({
+      where: { tenantId, reversalOfId: originalJournal.id },
+      select: { id: true }
+    });
+    if (existingReversal) {
+      fail("PURCHASE_JOURNAL_STATE_INCONSISTENT", "القيد المحاسبي الأصلي معكوس مسبقاً.");
+    }
+
+    const accountIds = [...new Set(originalJournal.lines.map((line) => line.accountId))].sort();
+    if (accountIds.length > 0) {
+      await tx.$queryRaw(
+        Prisma.sql`SELECT id FROM "accounts" WHERE "tenantId" = ${tenantId}
+          AND id IN (${Prisma.join(accountIds)}) ORDER BY id FOR UPDATE`
+      );
+    }
+
     const isNewCashSupplierPlaceholder = CASH_SUPPLIER_LABELS.has(newSupplierId) && newIsCash;
     const isOldCashSupplierPlaceholder =
       !existing.partnerId || (CASH_SUPPLIER_LABELS.has(existing.partnerId) && oldIsCash);
@@ -548,21 +625,13 @@ export class PurchaseUpdateService {
       }
     }
 
-    // 8. Fetch active original FIFO layers & verify zero consumption/return/transfer dependencies.
-    const originalLayers = await tx.inventoryLayer.findMany({
+    // 8. Lock all affected products (old + new) in sorted order BEFORE reading/verifying FIFO layers.
+    const preLockLayerProducts = await tx.inventoryLayer.findMany({
       where: { tenantId, branchId, sourceReferenceId: invoiceId, sourceReferenceType: "INVOICE" },
-      orderBy: [{ productId: "asc" }, { id: "asc" }]
+      select: { productId: true }
     });
-
-    await this.assertNoLinkedDependencies(
-      tx,
-      { id: invoiceId, invoiceNumber: existing.invoiceNumber, tenantId, branchId },
-      originalLayers
-    );
-
-    // 9. Lock all affected products (old + new) in sorted order.
     const allProductIds = [
-      ...new Set([...originalLayers.map((l) => l.productId), ...normalizedItems.map((i) => i.productId)])
+      ...new Set([...preLockLayerProducts.map((l) => l.productId), ...normalizedItems.map((i) => i.productId)])
     ].sort();
     if (allProductIds.length > 0) {
       await tx.$queryRaw(
@@ -570,6 +639,32 @@ export class PurchaseUpdateService {
           AND id IN (${Prisma.join(allProductIds)}) ORDER BY id FOR UPDATE`
       );
     }
+
+    // 9. Lock original FIFO layers FOR UPDATE, then re-fetch authoritative state and verify zero dependencies.
+    await tx.$queryRaw(
+      Prisma.sql`SELECT id FROM "inventory_layers"
+        WHERE "tenantId" = ${tenantId} AND "branchId" = ${branchId}
+          AND "sourceReferenceId" = ${invoiceId} AND "sourceReferenceType" = 'INVOICE'
+        ORDER BY id FOR UPDATE`
+    );
+
+    const originalLayers = await tx.inventoryLayer.findMany({
+      where: { tenantId, branchId, sourceReferenceId: invoiceId, sourceReferenceType: "INVOICE" },
+      include: { batch: { select: { batchNumber: true } } },
+      orderBy: [{ productId: "asc" }, { id: "asc" }]
+    });
+
+    await this.assertNoLinkedDependencies(
+      tx,
+      {
+        id: invoiceId,
+        invoiceNumber: existing.invoiceNumber,
+        tenantId,
+        branchId,
+        createdAt: existing.createdAt ?? existing.date
+      },
+      originalLayers
+    );
 
     // 10. Reverse old FIFO layers across all 4 inventory tables + movement log.
     let reversedInventoryUnits = 0;
@@ -649,22 +744,7 @@ export class PurchaseUpdateService {
     }
 
     // 12. Create balanced reversal JournalEntry (preserving accounting history).
-    const originalJournal = await tx.journalEntry.findFirst({
-      where: { sourceId: invoiceId, sourceType: "INVOICE", tenantId, branchId, status: "POSTED" },
-      include: { lines: true },
-      orderBy: { createdAt: "desc" }
-    });
-    if (!originalJournal || originalJournal.lines.length < 2) {
-      fail("PURCHASE_JOURNAL_ENTRY_MISSING", "لم يتم العثور على القيد المحاسبي المرحّل لفاتورة المشتريات.");
-    }
-    const existingReversal = await tx.journalEntry.findFirst({
-      where: { tenantId, reversalOfId: originalJournal.id },
-      select: { id: true }
-    });
-    if (existingReversal) {
-      fail("PURCHASE_JOURNAL_STATE_INCONSISTENT", "القيد المحاسبي الأصلي معكوس مسبقاً.");
-    }
-
+    // originalJournal and its accounts were already validated & locked in canonical order in Step 7.
     const originalDebit = new Prisma.Decimal(originalJournal.debitTotal.toString());
     const originalCredit = new Prisma.Decimal(originalJournal.creditTotal.toString());
     if (!originalDebit.equals(originalCredit)) {
@@ -683,12 +763,6 @@ export class PurchaseUpdateService {
     if (!reversalDebit.equals(reversalCredit) || !reversalDebit.equals(originalDebit)) {
       fail("PURCHASE_REVERSAL_UNBALANCED", "القيد العكسي غير متوازن.");
     }
-
-    const accountIds = [...new Set(originalJournal.lines.map((line) => line.accountId))].sort();
-    await tx.$queryRaw(
-      Prisma.sql`SELECT id FROM "accounts" WHERE "tenantId" = ${tenantId}
-        AND id IN (${Prisma.join(accountIds)}) ORDER BY id FOR UPDATE`
-    );
 
     const reversalJournal = await tx.journalEntry.create({
       data: {

@@ -181,4 +181,38 @@ describe('Wave 2C client safety: FIFO removePurchaseLayer, pending syncStatus, a
       )
     ).rejects.toThrow('PURCHASE_INVOICE_LOCKED');
   });
+
+  it('refuses to delete purchase layers when a real BranchTransfer + BranchTransferItem references the batch', async () => {
+    await (db as any).inventory_layers.put({
+      id: 'LAYER-TR-1',
+      reference_id: 'PUR-WITH-TR-1',
+      purchase_id: 'PUR-WITH-TR-1',
+      item_id: 'PROD-TR-1',
+      batch_number: 'B-TR-LOCAL',
+      quantity_initial: 10,
+      quantity_remaining: 10,
+      unit_cost: 50,
+      tenantId: 'TENANT-PUR-UPD',
+      branchId: 'BRANCH-PUR-UPD',
+      created_at: '2026-12-28T00:00:00.000Z'
+    });
+    await (db as any).branchTransfers.put({
+      id: 'TR-LOCAL-1',
+      transferNumber: 'TR-LOCAL-1',
+      sourceBranchId: 'BRANCH-PUR-UPD',
+      targetBranchId: 'BRANCH-TARGET-2',
+      status: 'IN_TRANSIT',
+      createdAt: '2026-12-28T01:00:00.000Z'
+    });
+    await (db as any).branchTransferItems.put({
+      id: 'BTI-LOCAL-1',
+      transferId: 'TR-LOCAL-1',
+      productId: 'PROD-TR-1',
+      qty: 2,
+      batchNumber: 'B-TR-LOCAL'
+    });
+
+    await expect(FIFOEngine.removePurchaseLayer('PUR-WITH-TR-1')).rejects.toThrow('FIFO_LAYER_DEPENDENCY_CONFLICT');
+    expect(await (db as any).inventory_layers.get('LAYER-TR-1')).toBeTruthy();
+  });
 });

@@ -304,4 +304,129 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — PURCHASE:UPDATE sync contract 
     const prodAfter = await prisma.product.findUnique({ where: { id: product.id } });
     expect(prodAfter?.stockQuantity).toBe(8);
   });
+
+  it("rejects PURCHASE:UPDATE when a real BranchTransferItem exists or when otherFees > 0", async () => {
+    const ctx = getContext();
+    const { prisma } = await import("../database/prisma.js");
+    const deviceId = await registerDevice(
+      { tenantId: ctx.tenantAId },
+      ctx.userAId,
+      ctx.branchAId,
+      "transfer"
+    );
+
+    const [supplier, product, targetBranch] = await Promise.all([
+      prisma.supplier.create({ data: { tenantId: ctx.tenantAId, name: `SupTr ${ctx.suffix}`, balance: 0 } }),
+      prisma.product.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          name: `PurTr Prod ${ctx.suffix}`,
+          sku: `PT-SKU-${randomUUID().slice(0, 8)}`,
+          price: 100,
+          cost: 40,
+          stockQuantity: 0,
+          isActive: true
+        }
+      }),
+      prisma.branch.create({
+        data: {
+          tenantId: ctx.tenantAId,
+          name: `Target Branch ${ctx.suffix}`,
+          code: `TB-${randomUUID().slice(0, 6)}`
+        }
+      })
+    ]);
+
+    const invoiceId = randomUUID();
+    const invoiceDate = new Date().toISOString();
+    const createRes = await pushPurchaseMutation(ctx, {
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      deviceId,
+      operation: "CREATE",
+      invoiceId,
+      payload: {
+        id: invoiceId,
+        type: "PURCHASE",
+        documentStatus: "POSTED",
+        invoiceNumber: `PUR-TR-${randomUUID().slice(0, 8)}`,
+        date: invoiceDate,
+        supplierId: supplier.id,
+        paymentStatus: "UNPAID",
+        paidAmount: 0,
+        totalAmount: 400,
+        items: [{ productId: product.id, qty: 10, unitPrice: 40, cost: 40, batchNumber: "B-TR-1" }]
+      }
+    });
+    expect(createRes.result?.status).toBe("SUCCESS");
+
+    // 1. Reject otherFees > 0 (fail-closed without schema column)
+    const feesRes = await pushPurchaseMutation(ctx, {
+      token: ctx.tokenA,
+      branchId: ctx.branchAId,
+      deviceId,
+      operation: "UPDATE",
+      invoiceId,
+      payload: {
+        id: invoiceId,
+        type: "PURCHASE",
+        documentStatus: "POSTED",
+        date: invoiceDate,
+        supplierId: supplier.id,
+        paymentMethod: "CREDIT",
+        otherFees: 25,
+        totalAmount: 425,
+        items: [{ productId: product.id, qty: 10, unitPrice: 40, cost: 40, batchNumber: "B-TR-1" }]
+      }
+    });
+    expect(feesRes.result?.status).toBe("REJECTED");
+    expect(feesRes.result?.errorCode).toBe("PURCHASE_UPDATE_OTHER_FEES_NOT_SUPPORTED");
+
+    // 2. Create real BranchTransfer + BranchTransferItem for the purchased batch -> must fail closed
+    const transfer = await prisma.branchTransfer.create({
+      data: {
+        tenantId: ctx.tenantAId,
+        transferNumber: `TR-${randomUUID().slice(0, 8)}`,
+        sourceBranchId: ctx.branchAId,
+        targetBranchId: targetBranch.id,
+        status: "IN_TRANSIT",
+        items: {
+          create: [
+            {
+              tenantId: ctx.tenantAId,
+              productId: product.id,
+              qty: 3,
+              batchNumber: "B-TR-1"
+            }
+          ]
+        }
+      }
+    });
+
+    try {
+      const transferUpdateRes = await pushPurchaseMutation(ctx, {
+        token: ctx.tokenA,
+        branchId: ctx.branchAId,
+        deviceId,
+        operation: "UPDATE",
+        invoiceId,
+        payload: {
+          id: invoiceId,
+          type: "PURCHASE",
+          documentStatus: "POSTED",
+          date: invoiceDate,
+          supplierId: supplier.id,
+          paymentMethod: "CREDIT",
+          totalAmount: 480,
+          items: [{ productId: product.id, qty: 12, unitPrice: 40, cost: 40, batchNumber: "B-TR-1" }]
+        }
+      });
+      expect(transferUpdateRes.result?.status).toBe("REJECTED");
+      expect(transferUpdateRes.result?.errorCode).toBe("PURCHASE_EDIT_DEPENDENCY_CONFLICT");
+    } finally {
+      await prisma.branchTransferItem.deleteMany({ where: { transferId: transfer.id } });
+      await prisma.branchTransfer.delete({ where: { id: transfer.id } });
+      await prisma.branch.delete({ where: { id: targetBranch.id } });
+    }
+  });
 }, { includeSyncRoutes: true });

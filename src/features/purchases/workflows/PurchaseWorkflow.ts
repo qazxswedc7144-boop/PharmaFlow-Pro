@@ -74,7 +74,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
 
   public tables = [
     'invoices', 'invoiceItems', 'products', 'inventoryTransactions',
-    'inventory_layers', 'fifo_consumption_log', 'warehouseStock',
+    'inventory_layers', 'fifo_consumption_log', 'branchTransfers', 'branchTransferItems', 'warehouseStock',
     'branchInventory',
     'medicineBatches', 'stock_movements', 'suppliers', 'journalEntries',
     'journalLines', 'accounts', 'financialTransactions', 'auditLogs',

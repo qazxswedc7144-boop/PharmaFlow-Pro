@@ -21,6 +21,7 @@ function makeBaseTx(overrides: Record<string, any> = {}) {
     paidAmount: new Prisma.Decimal(0),
     totalAmount: new Prisma.Decimal(500),
     branchId: "BRANCH-1",
+    createdAt: existingDate,
     updatedAt: existingUpdatedAt,
     ...(overrides.existingInvoice || {})
   };
@@ -32,7 +33,8 @@ function makeBaseTx(overrides: Record<string, any> = {}) {
       productId: "PROD-1",
       quantityInitial: 10,
       quantityRemaining: 10,
-      unitCost: new Prisma.Decimal(50)
+      unitCost: new Prisma.Decimal(50),
+      batch: { batchNumber: "B-ORIG" }
     }
   ];
 
@@ -57,6 +59,9 @@ function makeBaseTx(overrides: Record<string, any> = {}) {
       }
       if (text.includes('FROM "accounts"')) {
         return [{ id: "ACC-INV" }, { id: "ACC-AP" }];
+      }
+      if (text.includes('FROM "inventory_layers"')) {
+        return [{ id: "LAYER-1" }];
       }
       return [];
     }),
@@ -84,6 +89,9 @@ function makeBaseTx(overrides: Record<string, any> = {}) {
     inventoryMovement: {
       findMany: vi.fn(async () => overrides.linkedMovements ?? []),
       create: vi.fn(async () => ({ id: "MOV-REV-1" }))
+    },
+    branchTransferItem: {
+      findMany: vi.fn(async () => overrides.linkedTransferItems ?? [])
     },
     invoice: {
       findMany: vi.fn(async () => overrides.linkedReturnInvoices ?? []),
@@ -371,5 +379,68 @@ describe("PurchaseUpdateService (Wave 2C server fail-closed contract)", () => {
         tx: makeBaseTx().tx
       })
     ).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+  });
+
+  it("rejects update when a real BranchTransferItem references a purchased product/batch", async () => {
+    const { tx } = makeBaseTx({
+      linkedTransferItems: [
+        {
+          id: "BTI-1",
+          batchNumber: "B-ORIG",
+          createdAt: new Date("2026-12-21T00:00:00.000Z"),
+          transfer: { createdAt: new Date("2026-12-21T00:00:00.000Z") }
+        }
+      ]
+    });
+    await expect(
+      PurchaseUpdateService.execute({
+        mutation: makeMutation(),
+        tenantId: "TENANT-1",
+        branchId: "BRANCH-1",
+        userId: "USER-1",
+        deviceId: "DEV-1",
+        version: 1,
+        tx
+      })
+    ).rejects.toMatchObject({ code: "PURCHASE_EDIT_DEPENDENCY_CONFLICT" });
+  });
+
+  it("rejects update when otherFees > 0 because Invoice schema has no otherFees column", async () => {
+    const { tx } = makeBaseTx();
+    await expect(
+      PurchaseUpdateService.execute({
+        mutation: makeMutation({ otherFees: 25, totalAmount: 625 }),
+        tenantId: "TENANT-1",
+        branchId: "BRANCH-1",
+        userId: "USER-1",
+        deviceId: "DEV-1",
+        version: 1,
+        tx
+      })
+    ).rejects.toMatchObject({ code: "PURCHASE_UPDATE_OTHER_FEES_NOT_SUPPORTED" });
+  });
+
+  it("acquires locks in canonical order (accounts -> suppliers -> products -> inventory_layers FOR UPDATE)", async () => {
+    const { tx, queryRawCalls } = makeBaseTx();
+    await PurchaseUpdateService.execute({
+      mutation: makeMutation(),
+      tenantId: "TENANT-1",
+      branchId: "BRANCH-1",
+      userId: "USER-1",
+      userRole: "ADMIN",
+      deviceId: "DEV-1",
+      version: 1,
+      tx
+    });
+
+    const accountsIdx = queryRawCalls.findIndex((q) => q.includes('FROM "accounts"'));
+    const suppliersIdx = queryRawCalls.findIndex((q) => q.includes('FROM "suppliers"'));
+    const productsIdx = queryRawCalls.findIndex((q) => q.includes('FROM "products"'));
+    const layersIdx = queryRawCalls.findIndex((q) => q.includes('FROM "inventory_layers"'));
+
+    expect(accountsIdx).toBeGreaterThan(-1);
+    expect(suppliersIdx).toBeGreaterThan(accountsIdx);
+    expect(productsIdx).toBeGreaterThan(suppliersIdx);
+    expect(layersIdx).toBeGreaterThan(productsIdx);
   });
 });
