@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useUI } from '@/contexts/AppContext';
 import { useAuth } from '@/features/auth/hooks/useAuth';
 import { can, isPlatformOwnerUser } from '@/utils/permissions';
+import { useAuthStore } from '@/store/authStore';
 
 export function shouldShowSaaSPortalLink(profile: unknown): boolean {
   return isPlatformOwnerUser(profile);
@@ -58,6 +59,9 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
   const { resolvedTheme, setThemeMode } = useTheme();
   const { currency, setCurrency } = useUI();
   const { signOut, profile } = useAuth();
+  const hasPermission = useAuthStore(state => state.hasPermission);
+  useAuthStore(state => state.permissions);
+  useAuthStore(state => state.permissionsLoaded);
   const isDarkMode = resolvedTheme === 'dark';
 
   const handleNavClick = (view: string, params?: any) => {
@@ -222,15 +226,17 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ isOpen, onClose, onNav
               </AccordionSection>
 
               {/* 5️⃣ Smart Branch Analytics */}
-              <AccordionSection title="قسم تحليلات الفروع الذكية" icon={BarChart2}>
-                <button 
-                  onClick={() => handleNavClick('branch-reports')}
-                  className="w-full text-right text-xs font-bold text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 p-2.5 rounded-lg border border-gray-100 dark:border-gray-700/60 transition-colors flex items-center gap-2.5 cursor-pointer"
-                >
-                  <BarChart2 size={16} className="text-indigo-600 dark:text-indigo-400" />
-                  <span>تقارير وتحليلات الفروع</span>
-                </button>
-              </AccordionSection>
+              {hasPermission('reports.branch.view') && (
+                <AccordionSection title="قسم تحليلات الفروع الذكية" icon={BarChart2}>
+                  <button 
+                    onClick={() => handleNavClick('branch-reports')}
+                    className="w-full text-right text-xs font-bold text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 p-2.5 rounded-lg border border-gray-100 dark:border-gray-700/60 transition-colors flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <BarChart2 size={16} className="text-indigo-600 dark:text-indigo-400" />
+                    <span>تقارير وتحليلات الفروع</span>
+                  </button>
+                </AccordionSection>
+              )}
 
               {/* 5️⃣ Drug Transfers Section */}
               <AccordionSection title="قسم التحويل الدوائي بين الفروع" icon={ArrowRightLeft}>
