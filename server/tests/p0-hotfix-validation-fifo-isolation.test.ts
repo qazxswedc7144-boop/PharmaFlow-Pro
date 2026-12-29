@@ -1,4 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+vi.mock('@/services/saas/subscriptionEntitlementService', async () => {
+  const actual = await vi.importActual<any>('@/services/saas/subscriptionEntitlementService');
+  actual.SubscriptionEntitlementService.assertOperationAllowed = vi.fn().mockResolvedValue(undefined);
+  return actual;
+});
 import 'fake-indexeddb/auto';
 import { db } from '../../src/core/db';
 import { UnifiedBusinessWorkflowOrchestrator } from '../../src/services/orchestration/UnifiedBusinessWorkflowOrchestrator';
