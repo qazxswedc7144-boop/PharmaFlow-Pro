@@ -59,7 +59,7 @@ export const SubscriptionContactFooter: React.FC<SubscriptionContactFooterProps>
   systemVersion = "2.5.0",
   className = "",
 }) => {
-  const { whatsappUrl, phoneUrl, smsUrl } = buildSubscriptionContactLinks({
+  const { whatsappUrl, phoneUrl, smsUrl, displaySupportNumber } = buildSubscriptionContactLinks({
     supportNumber,
     tenantName,
     tenantId,

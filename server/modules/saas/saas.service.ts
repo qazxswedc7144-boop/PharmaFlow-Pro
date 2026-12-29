@@ -150,7 +150,7 @@ export class SaasService {
       });
       const previousEndDate = planDefinition.code === "TRIAL"
         ? null
-        : activeSubscriptions.reduce<Date | null>((latest, activeSubscription: any) => {
+        : activeSubscriptions.reduce((latest: Date | null, activeSubscription: any): Date | null => {
             if (activeSubscription.plan?.code !== planDefinition.code || !activeSubscription.endDate) {
               return latest;
             }
