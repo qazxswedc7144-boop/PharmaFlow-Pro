@@ -23,9 +23,11 @@ describe('invoice archive readable numbering', () => {
     expect(resolveArchiveInvoiceDisplayNumber({ id: 'SALE-SALE-legacy' }, 'SALE')).toBe('SALE-legacy');
   });
   it('keeps all five row actions visible on touch/small screens', () => {
-    const actionGroup = source.match(/<div className="flex justify-end gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-all">([\\s\\S]*?)<\\/div>/);
-    expect(actionGroup).not.toBeNull();
-    expect((actionGroup?.[1].match(/<button\\b/g) || []).length).toBe(5);
+    const actionGroupStart = source.indexOf('flex justify-end gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-all');
+    expect(actionGroupStart).toBeGreaterThanOrEqual(0);
+    const actionGroupEnd = source.indexOf('</div>', actionGroupStart);
+    const actionGroup = source.slice(actionGroupStart, actionGroupEnd);
+    expect((actionGroup.match(/<button\b/g) || []).length).toBe(5);
   });
 
 });
