@@ -21,6 +21,9 @@ vi.mock('../modules/inventory/services/fifo.service.js', () => ({
 }));
 
 const fakeTx: any = {
+  usageCounter: {
+    upsert: vi.fn().mockResolvedValue({ tenantId: 'tenant-A', transactionCount: 1 }),
+  },
   invoice: {
     findFirst: vi.fn(),
     update: vi.fn(),
