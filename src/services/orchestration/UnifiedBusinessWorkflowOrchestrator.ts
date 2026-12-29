@@ -13,6 +13,7 @@ import { useAuthStore } from '@/store/authStore';
 import { GlobalGuard } from '@/services/security/GlobalGuard';
 import { BackupService } from '@/services/backupService';
 import { SubscriptionEntitlementService, SubscriptionBlockadeError, getSubscriptionBlockMessage } from '@/services/saas/subscriptionEntitlementService';
+import { useUIStore } from '@/store/useUIStore';
 import { UsageMeterService } from '@/services/saas/usageMeterService';
 import { generateTransactionUuid } from '@/utils/uuid';
 import { normalizeSalesTechnicalId } from '@/features/sales/utils/salesInvoiceNumber';
@@ -237,6 +238,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     if (entitlement.serverVerified === true) {
       if (tenantId) this.lastVerifiedEntitlementByTenant.set(tenantId, entitlement);
       if (isConfirmedBlocked) {
+        useUIStore.getState().setTrialBlockedModalOpen(true);
         throw new SubscriptionBlockadeError(
           entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),
           entitlement
@@ -251,6 +253,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
       entitlement.blockReason === 'SUBSCRIPTION_UNAVAILABLE' && entitlement.serverVerified === false;
     if (!isTransientUnavailable) {
       if (isConfirmedBlocked || !entitlement.serverVerified) {
+        useUIStore.getState().setTrialBlockedModalOpen(true);
         throw new SubscriptionBlockadeError(
           entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),
           entitlement
@@ -275,6 +278,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
       lastVerified.blockReason === 'NO_ACTIVE_SUBSCRIPTION' ||
       lastVerified.blockReason === 'UNKNOWN_SUBSCRIPTION_PLAN'
     ) {
+      useUIStore.getState().setTrialBlockedModalOpen(true);
       throw new SubscriptionBlockadeError(
         lastVerified.enforcementReason || getSubscriptionBlockMessage(lastVerified, operationName),
         lastVerified
@@ -306,6 +310,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
       serverVerified: false,
       enforcementReason: `تم بلوغ الحد المحلي لخطة TRIAL (${localUsage}/${SubscriptionEntitlementService.DEFAULT_TRIAL_LIMIT}) أثناء تعذر الاتصال بالخادم.`
     };
+    useUIStore.getState().setTrialBlockedModalOpen(true);
     throw new SubscriptionBlockadeError(
       getSubscriptionBlockMessage(localTrialBlock, operationName),
       localTrialBlock
