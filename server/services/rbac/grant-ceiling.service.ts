@@ -33,7 +33,7 @@ const OWNER_SELF_OPERATIONAL_PERMISSION_ALLOWLIST = new Set<string>([
   "purchases.invoice.view","purchases.invoice.create","purchases.invoice.update","purchases.invoice.export",
   "inventory.product.view","inventory.product.create","inventory.product.update","inventory.batch.view","inventory.audit.view","inventory.transfer.create",
   "accounting.journal.view","accounting.account.view","accounting.voucher.view","accounting.voucher.create","accounting.voucher.update",
-  "reports.view","reports.export","reports.export.pdf","reports.export.excel","reports.financial.view","reports.inventory.view","reports.customer.view","reports.supplier.view","reports.aging.view",
+  "reports.view","reports.branch.view","reports.export","reports.export.pdf","reports.export.excel","reports.financial.view","reports.inventory.view","reports.customer.view","reports.supplier.view","reports.aging.view",
   "partners.view","partners.directory.view","partners.customer.view","partners.customer.create","partners.customer.update","partners.supplier.view","partners.supplier.create","partners.supplier.update","partners.partner.view","partners.partner.create","partners.partner.update"
 ]);
 const OWNER_RECOVERY_PERMISSION_KEYS = ["users.permissions.override","users.roles.manage"] as const;

@@ -1076,7 +1076,7 @@ function MainLayout() {
             )}
 
             {/* 4. قسم تحليلات الفروع الذكية */}
-            {(
+            {hasPermission('reports.branch.view') && (
               <div>
                 <p className="px-4 text-[11px] font-black text-slate-400 uppercase tracking-[2px] mb-3">
                   قسم تحليلات الفروع الذكية

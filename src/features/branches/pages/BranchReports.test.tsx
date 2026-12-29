@@ -2,7 +2,7 @@ import React from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   addToast: vi.fn(),
@@ -15,11 +15,19 @@ const mocks = vi.hoisted(() => ({
   }),
   exportToCSV: vi.fn(),
   exportToPDFFile: vi.fn(),
-  sharePdf: vi.fn()
+  sharePdf: vi.fn(),
+  permissions: new Set<string>()
 }));
 
 vi.mock('@/contexts/AppContext', () => ({
   useUI: () => ({ addToast: mocks.addToast, currency: 'ر.س' })
+}));
+vi.mock('@/store/authStore', () => ({
+  useAuthStore: (selector: (state: any) => unknown) => selector({
+    hasPermission: (permission: string) => mocks.permissions.has(permission),
+    permissions: [...mocks.permissions],
+    permissionsLoaded: true
+  })
 }));
 vi.mock('../services/BranchService', () => ({
   BranchService: {
@@ -52,10 +60,15 @@ import {
   BranchReports, BranchReportKpiCards, buildBranchReportExportMatrix,
   buildBranchReportExportRows, createBranchReportExportActions,
   getReportSectionVisibility, isLatestReportRequest, normalizeSectionFilter,
-  resolvePredictionBranchId
+  resolvePredictionBranchId, resolveBranchReportPermissions, createGuardedBranchReportExportActions
 } from './BranchReports';
 
 const source = readFileSync(resolve(process.cwd(), 'src/features/branches/pages/BranchReports.tsx'), 'utf8');
+
+beforeEach(() => {
+  mocks.permissions.clear();
+  vi.clearAllMocks();
+});
 
 describe('BranchReports server rendering and mobile layout', () => {
   it('server-renders the emerald hero and keeps the horizontal tab strip absent', () => {
@@ -151,9 +164,58 @@ describe('BranchReports menu interaction contracts', () => {
   it('binds the visible CSV, PDF, and share menu actions', () => {
     expect(source).toContain('handleExportCSV();');
     expect(source).toContain('handleExportPDF();');
-    expect(source).toContain('exportActions.sharePdf();');
+    expect(source).toContain('handleSharePDF();');
     expect(source).toContain('تصدير Excel (CSV)');
     expect(source).toContain('تصدير PDF');
     expect(source).toContain('مشاركة كملف PDF');
+  });
+});
+
+describe('BranchReports RBAC UI permission gates', () => {
+  it('denies CSV/PDF/share to a branch-report viewer and guards the action callbacks', () => {
+    mocks.permissions.add('reports.branch.view');
+    const hasPermission = (key: string) => mocks.permissions.has(key);
+    const visibility = resolveBranchReportPermissions(hasPermission);
+    const actions = { exportCsv: vi.fn(), exportPdf: vi.fn(), sharePdf: vi.fn() };
+    const guarded = createGuardedBranchReportExportActions(hasPermission, actions);
+
+    expect(visibility).toMatchObject({
+      canExportCsv: false, canExportPdf: false, canCompareBranches: false
+    });
+    expect(guarded.exportCsv()).toBe(false);
+    expect(guarded.exportPdf()).toBe(false);
+    expect(guarded.sharePdf()).toBe(false);
+    expect(actions.exportCsv).not.toHaveBeenCalled();
+    expect(actions.exportPdf).not.toHaveBeenCalled();
+    expect(actions.sharePdf).not.toHaveBeenCalled();
+    expect(source).toContain('{reportPermissions.canExportCsv && (');
+    expect(source).toContain('{reportPermissions.canExportPdf && (');
+  });
+
+  it('hides branch comparison without reports.financial.view', () => {
+    mocks.permissions.add('reports.branch.view');
+    expect(resolveBranchReportPermissions((key) => mocks.permissions.has(key)).canCompareBranches).toBe(false);
+    expect(source).toContain('onNavigate && reportPermissions.canCompareBranches && (');
+    expect(source).toContain("if (!hasPermission('reports.financial.view')) return;");
+  });
+
+  it('allows the explicitly granted CSV, PDF/share, and comparison actions', () => {
+    mocks.permissions.add('reports.export.excel');
+    mocks.permissions.add('reports.export.pdf');
+    mocks.permissions.add('reports.financial.view');
+    const hasPermission = (key: string) => mocks.permissions.has(key);
+    const visibility = resolveBranchReportPermissions(hasPermission);
+    const actions = { exportCsv: vi.fn(), exportPdf: vi.fn(), sharePdf: vi.fn() };
+    const guarded = createGuardedBranchReportExportActions(hasPermission, actions);
+
+    expect(visibility).toMatchObject({
+      canExportCsv: true, canExportPdf: true, canCompareBranches: true
+    });
+    expect(guarded.exportCsv()).toBe(true);
+    expect(guarded.exportPdf()).toBe(true);
+    expect(guarded.sharePdf()).toBe(true);
+    expect(actions.exportCsv).toHaveBeenCalledOnce();
+    expect(actions.exportPdf).toHaveBeenCalledOnce();
+    expect(actions.sharePdf).toHaveBeenCalledOnce();
   });
 });

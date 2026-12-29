@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { BranchService } from '../services/BranchService';
 import { Branch } from '@/types';
 import { useUI } from '@/contexts/AppContext';
+import { useAuthStore } from '@/store/authStore';
 import { ExportService } from '@/services/data/exportService';
 import { useReportPdfShare } from '@/features/reports/utils/reportPdfShare';
 import { 
@@ -89,6 +90,33 @@ export const createBranchReportExportActions = (args: {
   sharePdf: () => args.sharePdf()
 });
 
+export const resolveBranchReportPermissions = (hasPermission: (permission: string) => boolean) => ({
+  canExportCsv: hasPermission('reports.export') || hasPermission('reports.export.excel'),
+  canExportPdf: hasPermission('reports.export') || hasPermission('reports.export.pdf'),
+  canCompareBranches: hasPermission('reports.financial.view')
+});
+
+export const createGuardedBranchReportExportActions = (
+  hasPermission: (permission: string) => boolean,
+  actions: { exportCsv: () => unknown; exportPdf: () => unknown; sharePdf: () => unknown }
+) => ({
+  exportCsv: () => {
+    if (!hasPermission('reports.export') && !hasPermission('reports.export.excel')) return false;
+    actions.exportCsv();
+    return true;
+  },
+  exportPdf: () => {
+    if (!hasPermission('reports.export') && !hasPermission('reports.export.pdf')) return false;
+    actions.exportPdf();
+    return true;
+  },
+  sharePdf: () => {
+    if (!hasPermission('reports.export') && !hasPermission('reports.export.pdf')) return false;
+    actions.sharePdf();
+    return true;
+  }
+});
+
 export const BranchReportKpiCards: React.FC<{ metrics: BranchReportMetrics; currency: string }> = ({ metrics, currency }) => (
   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
     <div className="bg-white p-4 sm:p-5 rounded-[22px] border border-slate-100 shadow-sm">
@@ -131,6 +159,12 @@ export const resolvePredictionBranchId = (
 
 export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initialTab = 'ALL' }) => {
   const { addToast, currency } = useUI();
+  const hasPermission = useAuthStore(state => state.hasPermission);
+  const reportPermissions = {
+    canExportCsv: useAuthStore(state => state.hasPermission('reports.export') || state.hasPermission('reports.export.excel')),
+    canExportPdf: useAuthStore(state => state.hasPermission('reports.export') || state.hasPermission('reports.export.pdf')),
+    canCompareBranches: useAuthStore(state => state.hasPermission('reports.financial.view'))
+  };
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("ALL");
   const [activeSection, setActiveSection] = useState<ReportSectionFilter>(() => normalizeSectionFilter(initialTab));
@@ -294,8 +328,10 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
     reportTitle, currency, shareReportPDF
   ]);
 
-  const handleExportCSV = () => { void exportActions.exportCsv(); };
-  const handleExportPDF = () => { void exportActions.exportPdf(); };
+  const guardedExportActions = createGuardedBranchReportExportActions(hasPermission, exportActions);
+  const handleExportCSV = () => { void guardedExportActions.exportCsv(); };
+  const handleExportPDF = () => { void guardedExportActions.exportPdf(); };
+  const handleSharePDF = () => { void guardedExportActions.sharePdf(); };
 
   // These historical and per-branch series are not connected to verified source data yet.
   const chartSalesData: Array<{ name: string; 'المبيعات': number; 'الأرباح': number }> = [];
@@ -376,6 +412,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                 role="menu"
                 className="absolute left-0 top-full mt-2 w-52 max-w-[calc(100vw-2rem)] bg-white rounded-3xl shadow-2xl border border-slate-100 p-2 z-50"
               >
+                {reportPermissions.canExportCsv && (
                 <button
                   type="button"
                   role="menuitem"
@@ -388,6 +425,8 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                   <FileSpreadsheet size={16} className="shrink-0" />
                   <span>تصدير Excel (CSV)</span>
                 </button>
+                )}
+                {reportPermissions.canExportPdf && (
                 <button
                   type="button"
                   role="menuitem"
@@ -400,11 +439,13 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                   <FileDown size={16} className="shrink-0" />
                   <span>تصدير PDF</span>
                 </button>
+                )}
+                {reportPermissions.canExportPdf && (
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    exportActions.sharePdf();
+                    handleSharePDF();
                     setShowDropdown(false);
                   }}
                   className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-black text-slate-600 hover:bg-slate-50 hover:text-[#1E4D4D] transition-all"
@@ -412,6 +453,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                   <Share2 size={16} className="shrink-0" />
                   <span>مشاركة كملف PDF</span>
                 </button>
+                )}
 
                 <div className="my-1.5 border-t border-slate-100 pt-1.5">
                   <div className="px-3.5 py-1 text-[10px] font-bold text-slate-400">عرض الأقسام</div>
@@ -443,11 +485,12 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
                       )}
                     </button>
                   ))}
-                  {onNavigate && (
+                  {onNavigate && reportPermissions.canCompareBranches && (
                     <button
                       type="button"
                       role="menuitem"
                       onClick={() => {
+                        if (!hasPermission('reports.financial.view')) return;
                         setShowDropdown(false);
                         onNavigate('consolidation');
                       }}
