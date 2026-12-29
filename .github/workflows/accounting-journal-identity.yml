@@ -27,7 +27,7 @@ on:
       - 'server/modules/sync/device.service.ts'
       - 'server.ts'
       - 'serverless.ts'
-      - 'api/[...slug].ts'
+      - 'api/**'
       - 'server/security/productionEncryptionStartup.ts'
       - 'server/security/runtimeEnvironment.ts'
       - 'server/security/subscriptionPlan.ts'
@@ -40,7 +40,7 @@ on:
       - 'vercel.json'
       - 'tsconfig.json'
   push:
-    branches: [main, feat/p1-and-rbac-upgrade-20261210, fix/serverless-runtime-and-subscription-fail-closed]
+    branches: [main, feat/p1-and-rbac-upgrade-20261210]
     paths:
       - 'src/features/accounting/services/AccountingEngine.ts'
       - 'src/database/repositories/AccountingRepository.ts'
@@ -58,7 +58,7 @@ on:
       - 'server/tests/serverless-entrypoint.test.ts'
       - 'server.ts'
       - 'serverless.ts'
-      - 'api/[...slug].ts'
+      - 'api/**'
       - 'server/security/productionEncryptionStartup.ts'
       - 'server/security/runtimeEnvironment.ts'
       - 'server/security/subscriptionPlan.ts'
