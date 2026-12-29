@@ -213,7 +213,7 @@ export const ProductLedgerPage: React.FC<Props> = ({ product, onBack, can, addTo
             <table className="compact-ledger-table w-full table-auto border-collapse bg-white text-right text-[9.5px] sm:text-xs">
               <thead className="sticky top-0 z-10 border-b border-slate-200 bg-white text-slate-600">
                 <tr>
-                  {['البيان', 'التاريخ', 'الاسم', 'وارد', 'صرف', 'رصيد'].map((heading, index) => (
+                  {['البيان', 'التاريخ', 'الاسم', 'وارد', 'منصرف', 'رصيد'].map((heading, index) => (
                     <th key={heading} className={`px-0.5 sm:px-3 py-2 text-[9px] sm:text-xs font-bold leading-none whitespace-nowrap ${index >= 2 ? 'text-center' : 'text-right'} ${index === 5 ? 'border-r border-slate-100' : ''}`}>{heading}</th>
                   ))}
                 </tr>

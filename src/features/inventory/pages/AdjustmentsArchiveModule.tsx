@@ -1,6 +1,6 @@
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { AdjustmentRepository } from '@/database/repositories/AdjustmentRepository';
 import { useUI } from '@/contexts/AppContext';
 import { useAppStore } from '@/hooks/useAppStore';
@@ -23,6 +23,8 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
   const { setEditingInvoiceId } = useAppStore();
   const auth = useAuthStore();
   const [pendingDelete, setPendingDelete] = useState<InvoiceAdjustment | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const isDeletingRef = useRef(false);
   const deletePermissions = ['sales.invoice.delete', 'purchases.invoice.delete'];
   const hasExplicitDeny = (permission: string) => auth.permissions.some((entry) => {
     if (typeof entry !== 'string') return false;
@@ -87,10 +89,15 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
   };
 
   const handleDelete = async () => {
-    if (!pendingDelete) return;
+    if (!pendingDelete || isDeletingRef.current) return;
+    const identifier = pendingDelete.id || pendingDelete.AdjustmentID;
+    if (!identifier) {
+      addToast('تعذر حذف التعديل المالي: معرّف التعديل المالي غير موجود.', 'error');
+      return;
+    }
+    isDeletingRef.current = true;
+    setDeletingId(identifier);
     try {
-      const identifier = pendingDelete.id || pendingDelete.AdjustmentID;
-      if (!identifier) throw new Error('معرّف التعديل المالي غير موجود.');
       await AdjustmentRepository.delete(identifier);
       addToast("تم حذف التعديل بنجاح", "success");
       setPendingDelete(null);
@@ -98,6 +105,9 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'سبب غير معروف';
       addToast(`تعذر حذف التعديل المالي: ${message}`, 'error');
+    } finally {
+      isDeletingRef.current = false;
+      setDeletingId(null);
     }
   };
 
@@ -258,7 +268,7 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
                     </div>
                   </div>
                   <div className="w-2/12">
-                    <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all transform group-hover:translate-x-0 translate-x-4">
+                    <div className="flex justify-end gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-all transform sm:group-hover:translate-x-0 sm:translate-x-4">
                       <button 
                         onClick={(e) => { e.stopPropagation(); handleGoToInvoice(adj.InvoiceID); }}
                         className="w-9 h-9 bg-white border border-slate-100 rounded-xl text-blue-500 hover:bg-blue-500 hover:text-white hover:shadow-lg transition-all active:scale-90 flex items-center justify-center"
@@ -286,7 +296,7 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
 
       <Modal
         isOpen={!!pendingDelete}
-        onClose={() => setPendingDelete(null)}
+        onClose={() => { if (!isDeletingRef.current) setPendingDelete(null); }}
         title="تأكيد حذف التعديل المالي"
       >
         <div className="space-y-4 p-5 text-right" dir="rtl">
@@ -297,11 +307,11 @@ const AdjustmentsArchiveModule: React.FC<AdjustmentsArchiveModuleProps> = ({ onN
             المرجع: {pendingDelete?.InvoiceID || '—'}
           </p>
           <div className="flex gap-3">
-            <Button variant="secondary" className="flex-1" onClick={() => setPendingDelete(null)}>
+            <Button variant="secondary" className="flex-1" disabled={deletingId !== null} onClick={() => setPendingDelete(null)}>
               إلغاء
             </Button>
-            <Button variant="primary" className="flex-1" onClick={() => void handleDelete()}>
-              تأكيد الحذف
+            <Button variant="primary" className="flex-1" disabled={deletingId !== null} onClick={() => void handleDelete()}>
+              {deletingId ? 'جارٍ الحذف...' : 'تأكيد الحذف'}
             </Button>
           </div>
         </div>

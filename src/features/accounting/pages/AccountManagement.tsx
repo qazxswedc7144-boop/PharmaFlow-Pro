@@ -1,15 +1,40 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useUI } from '@/contexts/AppContext';
 import { db } from '@/core/db';
 import { Account, AccountType } from '@/types';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+
+export async function deleteAccountWithGuard(
+  accountId: string,
+  inFlightIds: Set<string>,
+  deleteAccount: (id: string) => Promise<unknown>,
+  reloadAccounts: () => Promise<unknown>,
+  onError: (error: unknown) => void
+): Promise<boolean> {
+  if (inFlightIds.has(accountId)) return false;
+  inFlightIds.add(accountId);
+  try {
+    await deleteAccount(accountId);
+    await reloadAccounts();
+    return true;
+  } catch (error) {
+    onError(error);
+    return false;
+  } finally {
+    inFlightIds.delete(accountId);
+  }
+}
 
 interface AccountManagementProps {
   onNavigate?: (view: string) => void;
 }
 
 const AccountManagement: React.FC<AccountManagementProps> = ({ onNavigate }) => {
+  const { addToast } = useUI();
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const deletingIdsRef = useRef(new Set<string>());
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Partial<Account> | null>(null);
 
@@ -43,6 +68,25 @@ const AccountManagement: React.FC<AccountManagementProps> = ({ onNavigate }) => 
     setAccounts(await db.getAccounts());
     setIsModalOpen(false);
     setEditingAccount(null);
+  };
+
+  const handleDelete = async (accountId: string) => {
+    if (deletingIdsRef.current.size > 0) return;
+    setDeletingId(accountId);
+    try {
+      await deleteAccountWithGuard(
+        accountId,
+        deletingIdsRef.current,
+        id => db.deleteAccount(id),
+        async () => { setAccounts(await db.getAccounts()); },
+        error => {
+          const message = error instanceof Error ? error.message : 'سبب غير معروف';
+          addToast(`تعذر حذف الحساب: ${message}`, 'error');
+        }
+      );
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const getTypeLabel = (type: AccountType) => {
@@ -115,10 +159,10 @@ const AccountManagement: React.FC<AccountManagementProps> = ({ onNavigate }) => 
                     <span className="text-[10px] font-bold text-slate-500">{account.isActive ? 'نشط' : 'معطل'}</span>
                   </td>
                   <td className="px-8 py-5">
-                    <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                       <button onClick={() => { setEditingAccount(account); setIsModalOpen(true); }} className="text-xs font-black text-blue-600 hover:underline">تعديل</button>
                       {!account.isSystem && (
-                        <button onClick={async () => { if(confirm('حذف الحساب؟')) { await db.deleteAccount(account.id); setAccounts(await db.getAccounts()); } }} className="text-xs font-black text-red-500 hover:underline">حذف</button>
+                        <button onClick={() => { if (confirm('حذف الحساب؟')) void handleDelete(account.id); }} disabled={deletingId !== null} aria-busy={deletingId === account.id} className="text-xs font-black text-red-500 hover:underline disabled:cursor-not-allowed disabled:opacity-50">{deletingId === account.id ? 'جارٍ الحذف...' : 'حذف'}</button>
                       )}
                     </div>
                   </td>
