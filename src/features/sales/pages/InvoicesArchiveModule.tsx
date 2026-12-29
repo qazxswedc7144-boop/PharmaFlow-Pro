@@ -1142,7 +1142,7 @@ const InvoicesArchiveModule: React.FC<InvoicesArchiveModuleProps> = ({
                     </div>
                   </div>
                   <div className="w-2/12">
-                    <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all">
+                    <div className="flex justify-end gap-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-all">
                       {inv.InvoiceStatus === 'POSTED' || inv.invoiceStatus === 'POSTED' ? (
                         <button onClick={(e) => handleUnpostAndEdit(e, inv)} className="w-9 h-9 bg-white border border-slate-100 rounded-xl flex items-center justify-center text-indigo-500 hover:text-indigo-600 shadow-sm" title="إلغاء الترحيل والتعديل"><Edit3 size={16} /></button>
                       ) : (
