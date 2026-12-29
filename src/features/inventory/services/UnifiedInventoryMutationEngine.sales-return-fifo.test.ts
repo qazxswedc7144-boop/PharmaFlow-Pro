@@ -178,10 +178,10 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
 
   it('restores original batch metadata from a tenant-matched FIFO layer when omitted by the return', async () => {
     const sale = makeSale('SALE-BATCH-METADATA', '2026-12-01T00:00:00.000Z');
-    const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'LAYER-BATCH-1', quantity_consumed: 4, unit_cost: 12.5 }], layers: [{ id: 'LAYER-BATCH-1', product_id: PRODUCT_ID, tenant_id: TENANT_ID, batch_number: 'BATCH-ORIGINAL', expiry_date: '2027-12-31' }] });
+    const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'LAYER-BATCH-1', quantity_consumed: 4, unit_cost: 12.5 }], layers: [{ id: 'LAYER-BATCH-1', product_id: PRODUCT_ID, tenant_id: TENANT_ID, batch_number: 'BATCH-ORIGINAL', expiry_date: '2000-01-01' }] });
     const { engine, mutationSpy } = prepareEngine();
     await engine.executeSalesReturn(makeCommand({ originalSaleId: sale.id, items: [{ productId: PRODUCT_ID, quantity: 4 }] }), tx);
-    expect(mutationSpy.mock.calls[0]?.[0] as any).toMatchObject({ batchNumber: 'BATCH-ORIGINAL', expiryDate: '2027-12-31', unitCost: 12.5 });
+    expect(mutationSpy.mock.calls[0]?.[0] as any).toMatchObject({ batchNumber: 'BATCH-ORIGINAL', expiryDate: '2000-01-01', unitCost: 12.5 });
   });
 
   it('uses a stable traceable return batch when source metadata is missing but tenant warehouse batches exist', async () => {

@@ -6,7 +6,7 @@ import { productApplicationWorkflow } from '@features/catalog/workflows/ProductA
 import { Package, Lock, TrendingUp, Box } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAppStore } from '@/hooks/useAppStore';
-import { normalizeToISODate, getExpiryStatus, formatDateDisplay } from '@/utils/expiryUtils';
+import { normalizeToISODate, formatDateDisplay } from '@/utils/expiryUtils';
 import { useToast } from '@/hooks/useToast';
 import { getItemEntryModalSessionKey, shouldInitializeItemEntryModal } from './itemEntryModalLifecycle';
 import { getProjectedAutocompleteStock } from '@features/inventory/utils/projectedAutocompleteStock';
@@ -354,9 +354,7 @@ export const ItemEntryModal: React.FC<ItemEntryModalProps> = ({
       if (currentRequestId !== requestIdRef.current) return;
       const activeLayers = Array.from(seenLayers.values()).filter((layer: any) => {
         const quantity = Number(layer.quantity_remaining ?? layer.quantityRemaining ?? layer.remaining_qty ?? layer.remainingQty ?? 0);
-        if (!Number.isFinite(quantity) || quantity <= 0) return false;
-        const expiry = layer.expiry_date || layer.expiryDate;
-        return mode !== 'sale' || !getExpiryStatus(expiry).isExpired;
+        return Number.isFinite(quantity) && quantity > 0;
       });
 
       const uniquePurchaseIds = mode === 'sale' && tenantId && branchId

@@ -270,44 +270,82 @@ describe("Phase 0B — FIFO & Expiry safety regression", () => {
     expect(logs.bulkAdd).not.toHaveBeenCalled();
   });
 
-  it("T-06: server depletion rejects when no non-expired batch is eligible", async () => {
+  it.each(["INVOICE", "PURCHASE_RETURN"])("T-06: server depletion accepts expired branch layers for %s and retains FEFO ordering", async (referenceType) => {
+    const expiredLayer = {
+      id: "LAYER-EXPIRED-SERVER",
+      batchId: "BATCH-EXPIRED-SERVER",
+      batchNumber: "BATCH-EXPIRED-SERVER",
+      quantityRemaining: 1,
+      unitCost: 12,
+      expiryDate: new Date("2000-01-01T00:00:00.000Z"),
+      createdAt: new Date("2026-01-01T00:00:00.000Z")
+    };
+    const batch = { id: "BATCH-EXPIRED-SERVER", batchNumber: "BATCH-EXPIRED-SERVER", stockQuantity: 1 };
     const tx = {
       $queryRaw: vi.fn()
         .mockResolvedValueOnce([{ id: PRODUCT, tenantId: TENANT, stockQuantity: 10, version: 0 }])
-        .mockResolvedValueOnce([]),
+        .mockResolvedValueOnce([expiredLayer]),
       branch: { findFirst: vi.fn().mockResolvedValue({ id: "BRANCH-0A", isActive: true }) },
       branchInventory: {
-        findUnique: vi.fn().mockResolvedValue({ stockQuantity: 10 }),
+        findUnique: vi.fn().mockResolvedValue({ stockQuantity: 1 }),
         update: vi.fn()
       },
       inventoryLayer: {
-        aggregate: vi.fn()
-          .mockResolvedValueOnce({ _sum: { quantityRemaining: 10 } })
-          .mockResolvedValueOnce({ _sum: { quantityRemaining: 0 } })
+        aggregate: vi.fn().mockResolvedValue({ _sum: { quantityRemaining: 1 } }),
+        update: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([])
       },
-      inventoryBatch: { update: vi.fn() },
+      inventoryBatch: {
+        findFirst: vi.fn().mockResolvedValue(batch),
+        update: vi.fn()
+      },
       inventoryMovement: { create: vi.fn() },
+      fifoConsumption: { create: vi.fn() },
       product: { update: vi.fn() },
     } as any;
 
-    await expect(FifoService.depleteStock(
+    const result = await FifoService.depleteStock(
       tx,
       PRODUCT,
       1,
       "SALE-T06",
-      "INVOICE",
+      referenceType,
       "Phase 0A expired batch test",
       TENANT,
       undefined,
       "BRANCH-0A",
-    )).rejects.toThrow(/FIFO_DEPLETION_MISMATCH|INSUFFICIENT_FIFO_STOCK/i);
+    );
 
+    expect(result.allocations).toEqual([expect.objectContaining({
+      layerId: "LAYER-EXPIRED-SERVER",
+      qtyAllocated: 1
+    })]);
     const batchQuery = tx.$queryRaw.mock.calls[1][0];
-    expect(batchQuery.sql).toContain('"expiryDate" IS NULL OR "expiryDate" > NOW()');
-    expect(batchQuery.sql).toContain('"expiryDate" ASC NULLS LAST');
-    expect(tx.inventoryBatch.update).not.toHaveBeenCalled();
-    expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
-    expect(tx.product.update).not.toHaveBeenCalled();
+    expect(batchQuery.sql).not.toContain('"expiryDate" IS NULL OR');
+    expect(batchQuery.sql).toContain('ORDER BY "expiryDate" ASC NULLS LAST, "createdAt" ASC, id ASC');
+    expect(tx.inventoryLayer.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "LAYER-EXPIRED-SERVER" },
+      data: { quantityRemaining: 0 }
+    }));
+    expect(tx.inventoryMovement.create).toHaveBeenCalledOnce();
+    expect(tx.fifoConsumption.create).toHaveBeenCalledOnce();
+  });
+
+  it("T-07: purchase-return stock-out consumes expired layers before later FEFO candidates", async () => {
+    const layers = makeFifoTable([
+      { id: "PUR-RETURN-EXPIRED", item_id: PRODUCT, quantity_initial: 2, quantity_remaining: 2, unit_cost: 10, expiry_date: "2000-01-01", created_at: "2026-01-01", tenantId: TENANT },
+      { id: "PUR-RETURN-VALID", item_id: PRODUCT, quantity_initial: 2, quantity_remaining: 2, unit_cost: 20, expiry_date: "2099-01-01", created_at: "2026-01-02", tenantId: TENANT },
+      { id: "PUR-RETURN-NULL", item_id: PRODUCT, quantity_initial: 2, quantity_remaining: 2, unit_cost: 30, expiry_date: null, created_at: "2026-01-03", tenantId: TENANT }
+    ]);
+    const logs = makeFifoTable([]);
+    const tx = { table: vi.fn((name: string) => name === "inventory_layers" ? layers : logs) };
+
+    await FIFOEngine.consumeFIFO("PURCHASE-RETURN-T07", PRODUCT, 1, TENANT, tx);
+
+    expect(logs.rows.map((row) => row.layer_id)).toEqual(["PUR-RETURN-EXPIRED"]);
+    expect(layers.rows.find((row) => row.id === "PUR-RETURN-EXPIRED")?.quantity_remaining).toBe(1);
+    expect(layers.rows.find((row) => row.id === "PUR-RETURN-VALID")?.quantity_remaining).toBe(2);
+    expect(layers.rows.find((row) => row.id === "PUR-RETURN-NULL")?.quantity_remaining).toBe(2);
   });
 });
 

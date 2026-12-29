@@ -1,6 +1,7 @@
 import { formatDateEN } from '@/utils/dateFormat';
 import { ProductLedgerPage } from '../components/ProductLedgerPage';
 import { computeProductFlowTotals, computeDigitalWarehouseColumnTotals } from '../utils/inventoryLedger';
+import { computeWarehouseStockByProduct } from '@features/inventory/utils/warehouseStockByProduct';
 import type { ProductFlowTotal } from '../utils/inventoryLedger';
 import { filterProductsForActiveBranch } from '../utils/inventoryProductScope';
 import { TokenProvider } from '@/services/auth/tokenProvider';
@@ -191,34 +192,18 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
       setFlowTotalsError('');
       try {
         if (!activeSession.isAuthenticated || !activeTenantId || !activeBranchId) throw new Error('تعذر التحقق من نطاق المؤسسة والفرع');
-        const [invoices, transactions, warehouseStocks, branchInventories] = await Promise.all([
+        const [invoices, transactions, warehouseStocks] = await Promise.all([
           db.invoices.toArray(),
           db.inventoryTransactions.toArray(),
-          db.warehouseStock.toArray(),
-          db.branchInventory.toArray()
+          db.warehouseStock.toArray()
         ]);
         const totals = computeProductFlowTotals(invoices as any[], transactions as any[], activeTenantId, activeBranchId);
         const columnTotals = computeDigitalWarehouseColumnTotals(invoices as any[], activeTenantId, activeBranchId);
-        const branchStock = new Map<string, number>();
-        const branchInventoryProductIds = new Set<string>();
-        for (const stock of branchInventories as any[]) {
-          if ((stock.branchId || stock.branch_id) !== activeBranchId) continue;
-          const rowTenantId = stock.tenantId || stock.tenant_id;
-          if (rowTenantId && rowTenantId !== activeTenantId) continue;
-          const productId = String(stock.productId || stock.product_id || '');
-          if (!productId) continue;
-          branchInventoryProductIds.add(productId);
-          const quantity = Number(stock.stockQuantity ?? stock.stock_quantity ?? stock.quantity ?? 0);
-          branchStock.set(productId, Number.isFinite(quantity) ? quantity : 0);
-        }
-        for (const stock of warehouseStocks as any[]) {
-          if ((stock.tenantId || stock.tenant_id) !== activeTenantId || (stock.branchId || stock.branch_id) !== activeBranchId) continue;
-          const productId = String(stock.productId || stock.product_id || '');
-          if (!productId || branchInventoryProductIds.has(productId)) continue;
-          const quantity = Number(stock.quantity ?? stock.Quantity ?? stock.stock ?? 0);
-          if (!Number.isFinite(quantity)) continue;
-          branchStock.set(productId, (branchStock.get(productId) || 0) + quantity);
-        }
+        const branchStock = computeWarehouseStockByProduct(
+          warehouseStocks as any[],
+          activeTenantId,
+          activeBranchId
+        );
         if (active) {
           setFlowTotals(totals);
           setDigitalWarehouseTotals(columnTotals);

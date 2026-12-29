@@ -73,6 +73,12 @@ describe('PR-06A ItemEntryModal and UnifiedModal contracts', () => {
     expect(itemModal).toContain('allowExpiryRefreshRef');
   });
 
+  it('keeps expired positive-quantity layers eligible in sale and return item intelligence', () => {
+    expect(itemModal).not.toContain('getExpiryStatus');
+    expect(itemModal).not.toContain('isExpired');
+    expect(itemModal).toContain('return Number.isFinite(quantity) && quantity > 0;');
+  });
+
   it('supports boolean save results and suppresses duplicate invoice-confirm success toasts', () => {
     expect(unifiedModal).toContain('Promise<void | boolean>');
     expect(unifiedModal).toContain('saveResult === false');
