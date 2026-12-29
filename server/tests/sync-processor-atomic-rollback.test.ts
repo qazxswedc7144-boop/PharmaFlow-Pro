@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   productFindFirst: vi.fn(),
   invoiceFindFirst: vi.fn(),
   invoiceCreate: vi.fn(),
+  invoiceUpdate: vi.fn(),
   invoiceItemCreateMany: vi.fn(),
 }));
 
@@ -103,12 +104,15 @@ describe("SyncProcessorService — atomic transaction abort and ACCOUNTING_PERIO
     mocks.getUserEffectivePermissions.mockResolvedValue(
       new Set([
         "sales.invoice.approve",
+        "sales.invoice.create",
+        "sales.invoice.update",
         "purchases.invoice.create",
         "accounting.voucher.create",
       ])
     );
     mocks.checkIdempotency.mockResolvedValue({ isDuplicate: false });
     mocks.logAudit.mockResolvedValue(undefined);
+    mocks.invoiceUpdate.mockResolvedValue({ id: "inv-sync-1" });
 
     const tx = {
       branch: {
@@ -117,6 +121,7 @@ describe("SyncProcessorService — atomic transaction abort and ACCOUNTING_PERIO
       invoice: {
         findFirst: mocks.invoiceFindFirst,
         create: mocks.invoiceCreate,
+        update: mocks.invoiceUpdate,
       },
       invoiceItem: {
         createMany: mocks.invoiceItemCreateMany,
@@ -309,4 +314,133 @@ describe("SyncProcessorService — atomic transaction abort and ACCOUNTING_PERIO
       errorCode: "ACCOUNTING_PERIOD_LOCKED",
     });
   });
+  const runInvoiceMutation = async (
+    entity: "INVOICE" | "SALE",
+    operation: "UPDATE" | "CREATE",
+    documentStatus: string | undefined,
+    status?: string
+  ) => {
+    const entityId = "inv-sync-1";
+    mocks.invoiceFindFirst.mockResolvedValue({
+      id: entityId,
+      tenantId,
+      branchId,
+      ...(documentStatus === undefined ? {} : { documentStatus }),
+      ...(status === undefined ? {} : { status }),
+    });
+    return SyncProcessorService.processBatch({
+      authenticatedTenantId: tenantId,
+      authenticatedUserId: userId,
+      authenticatedUserRole: "ADMIN",
+      envelope: {
+        tenantId,
+        branchId,
+        userId,
+        deviceId,
+        timestamp: Date.now(),
+        schemaVersion: 1,
+        clientVersion: "8.3.0",
+        mutations: [{
+          id: `mut-${entity.toLowerCase()}-${operation.toLowerCase()}`,
+          entity,
+          entityId,
+          operation,
+          payload: { id: entityId, documentStatus },
+          idempotencyKey: `idem-${entity.toLowerCase()}-${operation.toLowerCase()}`,
+          timestamp: Date.now(),
+          version: 1,
+        }],
+      },
+    });
+  };
+
+  it.each([
+    { entity: "SALE" as const, operation: "UPDATE" as const },
+    { entity: "SALE" as const, operation: "CREATE" as const },
+    { entity: "INVOICE" as const, operation: "UPDATE" as const },
+  ])("rejects $entity:$operation against a POSTED invoice before persistence", async ({ entity, operation }) => {
+    const response = await runInvoiceMutation(entity, operation, "POSTED", "CONFIRMED");
+
+    expect(response.results[0]).toMatchObject({
+      status: "REJECTED",
+      success: false,
+      errorCode: "POSTED_INVOICE_IMMUTABLE",
+    });
+    expect(mocks.invoiceUpdate).not.toHaveBeenCalled();
+    expect(mocks.invoiceCreate).not.toHaveBeenCalled();
+  });
+
+  it.each(["INVOICE", "SALE"] as const)(
+    "allows %s:UPDATE only when the existing invoice is explicitly DRAFT",
+    async (entity) => {
+      const response = await runInvoiceMutation(entity, "UPDATE", "DRAFT", "DRAFT");
+
+      expect(response.results[0]).toMatchObject({
+        status: "SUCCESS",
+        success: true,
+      });
+      expect(mocks.invoiceUpdate).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("keeps an invoice with missing documentStatus fail-closed in conflict evaluation", async () => {
+    const { SyncConflictService } = await import("../modules/sync/sync-conflict.service.js");
+    const result = SyncConflictService.evaluateConflict({
+      mutation: {
+        id: "mut-unknown-financial-state",
+        entity: "INVOICE",
+        operation: "UPDATE",
+        payload: {},
+      } as any,
+      existingServerRecord: { id: "inv-unknown", tenantId },
+      tenantId,
+    });
+
+    expect(result).toMatchObject({
+      hasConflict: true,
+      category: "IMMUTABLE_FINANCIAL_CONFLICT",
+    });
+  });
+
+  it.each(["INVOICE", "SALE"] as const)(
+    "does not classify an explicit %s DRAFT update as an immutable financial conflict",
+    async (entity) => {
+      const { SyncConflictService } = await import("../modules/sync/sync-conflict.service.js");
+      const result = SyncConflictService.evaluateConflict({
+        mutation: {
+          id: `mut-${entity.toLowerCase()}-draft-conflict-check`,
+          entity,
+          operation: "UPDATE",
+          payload: {},
+        } as any,
+        existingServerRecord: { id: "inv-draft", tenantId, documentStatus: "DRAFT", status: "DRAFT" },
+        tenantId,
+      });
+
+      expect(result.hasConflict).toBe(false);
+    }
+  );
+
+  it.each(["COMPLETED", "PAID"] as const)(
+    "keeps terminal status %s immutable even when documentStatus is DRAFT",
+    async (status) => {
+      const { SyncConflictService } = await import("../modules/sync/sync-conflict.service.js");
+      const result = SyncConflictService.evaluateConflict({
+        mutation: {
+          id: `mut-terminal-${status.toLowerCase()}`,
+          entity: "INVOICE",
+          operation: "UPDATE",
+          payload: {},
+        } as any,
+        existingServerRecord: { id: "inv-terminal", tenantId, documentStatus: "DRAFT", status },
+        tenantId,
+      });
+
+      expect(result).toMatchObject({
+        hasConflict: true,
+        category: "IMMUTABLE_FINANCIAL_CONFLICT",
+      });
+    }
+  );
+
 });

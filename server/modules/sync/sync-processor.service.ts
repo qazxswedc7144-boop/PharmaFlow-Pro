@@ -731,7 +731,7 @@ export class SyncProcessorService {
 
     if (operation === "UPDATE") {
       if (!existingAny) return { id: mutationId, mutationId, status: "REJECTED", success: false, errorCode: "ENTITY_NOT_FOUND", message: "السجل المطلوب تحديثه غير موجود." };
-      if (upperEntity === "INVOICE" && existingAny.documentStatus === "POSTED") {
+      if ((upperEntity === "INVOICE" || upperEntity === "SALE") && existingAny.documentStatus === "POSTED") {
         return { id: mutationId, mutationId, status: "REJECTED", success: false, errorCode: "POSTED_INVOICE_IMMUTABLE", message: "Cannot update posted invoice via raw sync" };
       }
 
@@ -746,7 +746,7 @@ export class SyncProcessorService {
     }
 
     if (existingAny) {
-      if (upperEntity === "INVOICE" && existingAny.documentStatus === "POSTED") {
+      if ((upperEntity === "INVOICE" || upperEntity === "SALE") && existingAny.documentStatus === "POSTED") {
         return { id: mutationId, mutationId, status: "REJECTED", success: false, errorCode: "POSTED_INVOICE_IMMUTABLE", message: "Cannot update posted invoice via raw sync" };
       }
 

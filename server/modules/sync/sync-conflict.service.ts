@@ -159,11 +159,19 @@ export class SyncConflictService {
     // 4. Category C: IMMUTABLE FINANCIAL TRANSACTIONS
     // Financial transactions once posted/committed CANNOT be mutated directly
     if (classification === "FINANCIAL_TRANSACTION" && existingServerRecord) {
+      // A raw UPDATE is allowed only for an explicitly marked draft.
+      // Missing/unknown documentStatus remains fail-closed, and terminal states
+      // (POSTED/COMPLETED/PAID) remain immutable even if another field says DRAFT.
+      const isExplicitDraftUpdate =
+        mutation.operation === "UPDATE" &&
+        existingServerRecord.documentStatus === "DRAFT" &&
+        existingServerRecord.status !== "COMPLETED" &&
+        existingServerRecord.status !== "PAID";
       const isCommitted =
         existingServerRecord.documentStatus === "POSTED" ||
         existingServerRecord.status === "COMPLETED" ||
         existingServerRecord.status === "PAID" ||
-        mutation.operation === "UPDATE" ||
+        (mutation.operation === "UPDATE" && !isExplicitDraftUpdate) ||
         mutation.operation === "DELETE";
 
       if (isCommitted && (mutation.operation === "UPDATE" || mutation.operation === "DELETE")) {
