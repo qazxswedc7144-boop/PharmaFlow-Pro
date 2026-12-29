@@ -45,6 +45,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
 }) => {
   const { addToast } = useUI();
   const [formData, setFormData] = useState<Partial<Branch>>({});
+  const [activeTab, setActiveTab] = useState<'basic' | 'operations'>('basic');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -61,8 +62,9 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
         isMain: !!branch.isMain,
         isActive: branch.isActive !== false,
       });
+      setActiveTab('basic');
     }
-  }, [branch]);
+  }, [branch, isOpen]);
 
   // Handle keyboard Escape
   useEffect(() => {
@@ -80,6 +82,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name?.trim() || !formData.code?.trim()) {
+      setActiveTab('basic');
       addToast('يرجى ملء اسم ورمز الفرع الإلزامي', 'warning');
       return;
     }
@@ -111,181 +114,238 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
+          className="bg-white rounded-[28px] p-4 sm:p-6 max-w-lg w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
         >
-          {/* Header */}
-          <div className="flex justify-between items-center pb-4 border-b border-slate-100 shrink-0">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
+          {/* Compact Single-Row Header */}
+          <div className="flex justify-between items-center gap-3 pb-3.5 border-b border-slate-100 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold shrink-0">
                 <Building2 size={20} />
               </div>
-              <div>
-                <h2 className="text-base sm:text-lg font-black text-slate-800">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-black text-slate-800 truncate">
                   {formData.id ? 'تعديل بيانات الفرع / المخزن' : 'إضافة فرع جديد للشبكة'}
                 </h2>
-                <p className="text-xs text-slate-400 font-medium mt-0.5">
-                  إدارة البيانات الأساسية، مسؤول الصيدلية، ومحددات الخصم
+                <p className="text-[11px] text-slate-400 font-medium truncate">
+                  PharmaFlow Pro • إدارة الفروع
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-all cursor-pointer"
+              aria-label="إغلاق"
+              className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-all cursor-pointer shrink-0"
             >
               <X size={18} />
             </button>
           </div>
 
-          {/* Form Content */}
-          <form onSubmit={handleSubmit} className="space-y-4 pt-4 overflow-y-auto px-1 flex-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Code */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <span>رمز الفرع الفريد</span>
-                  <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  disabled={!!formData.id}
-                  placeholder="مثال: BRH-NORTH"
-                  value={formData.code || ''}
-                  onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 disabled:opacity-60 uppercase"
-                />
-              </div>
+          {/* 2 Lightweight Top Tabs */}
+          <div
+            role="tablist"
+            aria-label="أقسام بيانات الفرع"
+            className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl mt-3.5 shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'basic'}
+              onClick={() => setActiveTab('basic')}
+              className={`py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeTab === 'basic'
+                  ? 'bg-white text-[#0c312d] shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              البيانات الأساسية
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'operations'}
+              onClick={() => setActiveTab('operations')}
+              className={`py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeTab === 'operations'
+                  ? 'bg-white text-[#0c312d] shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              التشغيل والخصم
+            </button>
+          </div>
 
-              {/* Name */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <span>اسم الفرع / الصيدلية</span>
-                  <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="مثال: فرع شمال الرياض - الياسمين"
-                  value={formData.name || ''}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+          {/* Form Content (Full-width fields per tab + Sticky Footer) */}
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 mt-3.5">
+            <div className="space-y-3 overflow-y-auto px-0.5 pb-2 flex-1">
+              {activeTab === 'basic' ? (
+                <>
+                  {/* Code */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <span>رمز الفرع الفريد</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!!formData.id}
+                      placeholder="مثال: BRH-NORTH"
+                      value={formData.code || ''}
+                      onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 disabled:opacity-60 uppercase"
+                    />
+                  </div>
 
-              {/* Pharmacist / Manager */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <UserCheck size={14} className="text-emerald-600" />
-                  <span>الصيدلي المسؤول / المدير</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="مثال: د. أحمد المنصوري"
-                  value={formData.managerName || ''}
-                  onChange={(e) => setFormData({ ...formData, managerName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+                  {/* Name */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <span>اسم الفرع / الصيدلية</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="مثال: فرع شمال الرياض - الياسمين"
+                      value={formData.name || ''}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
 
-              {/* Phone */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <Phone size={14} className="text-emerald-600" />
-                  <span>رقم الهاتف المباشر</span>
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  placeholder="+966 11 204 5678"
-                  value={formData.phone || ''}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 text-right"
-                />
-              </div>
+                  {/* Pharmacist / Manager */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <UserCheck size={14} className="text-emerald-600" />
+                      <span>الصيدلي المسؤول / المدير</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="مثال: د. أحمد المنصوري"
+                      value={formData.managerName || ''}
+                      onChange={(e) => setFormData({ ...formData, managerName: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
 
-              {/* Working Hours */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <Clock size={14} className="text-emerald-600" />
-                  <span>ساعات وسير العمل</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="مثال: 08:00 ص - 12:00 م أو 24 ساعة"
-                  value={formData.workingHours || ''}
-                  onChange={(e) => setFormData({ ...formData, workingHours: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+                  {/* Phone */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <Phone size={14} className="text-emerald-600" />
+                      <span>رقم الهاتف المباشر</span>
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      placeholder="+966 11 204 5678"
+                      value={formData.phone || ''}
+                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 text-right"
+                    />
+                  </div>
 
-              {/* Allowed Discount */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <Percent size={14} className="text-emerald-600" />
-                  <span>سقف الخصم المسموح للفرع (%)</span>
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={formData.allowedDiscount ?? 5}
-                  onChange={(e) => setFormData({ ...formData, allowedDiscount: parseFloat(e.target.value) || 0 })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+                  {/* Address */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <MapPin size={14} className="text-emerald-600" />
+                      <span>العنوان التفصيلي وموقع الفرع</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="المدينة، الحي، الشارع، المعلم المجاور"
+                      value={formData.location || formData.address || ''}
+                      onChange={(e) => setFormData({ ...formData, location: e.target.value, address: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Working Hours */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <Clock size={14} className="text-emerald-600" />
+                      <span>ساعات وسير العمل</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="مثال: 08:00 ص - 12:00 م أو 24 ساعة"
+                      value={formData.workingHours || ''}
+                      onChange={(e) => setFormData({ ...formData, workingHours: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
+
+                  {/* Allowed Discount */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <Percent size={14} className="text-emerald-600" />
+                      <span>سقف الخصم المسموح للفرع (%)</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={formData.allowedDiscount ?? 5}
+                      onChange={(e) => setFormData({ ...formData, allowedDiscount: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
+
+                  {/* Compact Toggle Switches: isMain and isActive */}
+                  <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-800 block">تعيين كفرع رئيسي للمؤسسة</span>
+                        <span className="text-[11px] text-slate-400 font-medium">يكون الفرع الرئيسي هو المستودع المركزي المرجعي الافتراضي.</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!!formData.isMain}
+                        onClick={() => setFormData({ ...formData, isMain: !formData.isMain })}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          formData.isMain ? 'bg-[#0c312d]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                            formData.isMain ? '-translate-x-6' : '-translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200/60">
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-800 block">الفرع نشط ويستقبل العمليات</span>
+                        <span className="text-[11px] text-slate-400 font-medium">تمكين عمليات البيع والشراء والمناقلة المخزنية للفرع.</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={formData.isActive !== false}
+                        onClick={() => setFormData({ ...formData, isActive: !(formData.isActive !== false) })}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          formData.isActive !== false ? 'bg-[#0c312d]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                            formData.isActive !== false ? '-translate-x-6' : '-translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* Address */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                <MapPin size={14} className="text-emerald-600" />
-                <span>العنوان التفصيلي وموقع الفرع</span>
-              </label>
-              <input
-                type="text"
-                placeholder="المدينة، الحي، الشارع، المعلم المجاور"
-                value={formData.location || formData.address || ''}
-                onChange={(e) => setFormData({ ...formData, location: e.target.value, address: e.target.value })}
-                className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-              />
-            </div>
-
-            {/* Checkboxes: isMain and isActive */}
-            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2.5">
-              <label className="flex items-center gap-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={!!formData.isMain}
-                  onChange={(e) => setFormData({ ...formData, isMain: e.target.checked })}
-                  className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 rounded border-slate-300 cursor-pointer"
-                />
-                <div>
-                  <span className="text-xs font-bold text-slate-800 block">تعيين كـ (الفرع الرئيسي للمؤسسة)</span>
-                  <span className="text-[11px] text-slate-400 font-medium">يكون الفرع الرئيسي هو المستودع المركزي المرجعي الافتراضي.</span>
-                </div>
-              </label>
-
-              <label className="flex items-center gap-3 cursor-pointer select-none pt-2 border-t border-slate-200/60">
-                <input
-                  type="checkbox"
-                  checked={formData.isActive !== false}
-                  onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                  className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 rounded border-slate-300 cursor-pointer"
-                />
-                <div>
-                  <span className="text-xs font-bold text-slate-800 block">الفرع نشط ويستقبل العمليات</span>
-                  <span className="text-[11px] text-slate-400 font-medium">تمكين عمليات البيع والشراء والمناقلة المخزنية للفرع.</span>
-                </div>
-              </label>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex gap-2.5 pt-2 shrink-0">
+            {/* Sticky Action Buttons Footer */}
+            <div className="flex gap-2.5 pt-3 mt-2 border-t border-slate-100 shrink-0">
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex-1 bg-[#0c312d] hover:bg-[#08221f] disabled:opacity-50 text-white font-bold text-xs py-3.5 rounded-2xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                className="flex-1 bg-[#0c312d] hover:bg-[#08221f] disabled:opacity-50 text-white font-bold text-xs py-3 rounded-2xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 active:scale-95"
               >
                 <CheckCircle2 size={16} />
                 <span>{isSubmitting ? 'جاري الحفظ...' : 'حفظ بيانات الفرع'}</span>
@@ -293,7 +353,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-5 py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-2xl transition-all cursor-pointer"
+                className="px-5 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-2xl transition-all cursor-pointer"
               >
                 إلغاء
               </button>

@@ -108,38 +108,36 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   return (
     <div className="space-y-4 sm:space-y-5 w-full pb-12 max-w-7xl mx-auto px-2 sm:px-4" dir="rtl">
       {/* 1. Header Banner */}
-      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[28px] p-5 sm:p-6 text-white shadow-xl relative overflow-hidden w-full">
+      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[24px] p-4 sm:p-5 text-white shadow-xl relative overflow-hidden w-full">
         {/* Background ambient lighting */}
         <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/10 rounded-full blur-2xl pointer-events-none" />
 
-        {/* Header Top Section: Title, Subtitle, Icon */}
-        <div className="flex justify-between items-start gap-3 sm:gap-4 mb-5 relative z-10">
-          <div className="flex items-start gap-3 flex-1">
+        {/* Header Top Section: Back -> Icon -> Single-line Title, followed by 2-line Description */}
+        <div className="mb-4 relative z-10">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             {onNavigate && (
               <ModuleBackButton 
                 onClick={() => onNavigate('dashboard')} 
                 variant="dark" 
               />
             )}
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl md:text-2xl font-black text-white tracking-tight">
-                  إدارة شبكة الفروع والمخازن
-                </h1>
-                <span className="hidden sm:inline-flex items-center gap-1 bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                  <ShieldCheck size={13} />
-                  <span>ERP Enterprise</span>
-                </span>
-              </div>
-              <p className="text-xs md:text-sm text-emerald-200/90 font-medium mt-1 leading-relaxed max-w-2xl">
-                إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية
-              </p>
+            <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
+              <Building2 size={18} />
+            </div>
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <h1 className="text-[15px] sm:text-xl md:text-2xl font-black text-white tracking-tight leading-tight whitespace-nowrap truncate">
+                إدارة شبكة الفروع والمخازن
+              </h1>
+              <span className="hidden sm:inline-flex items-center gap-1 bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold px-2.5 py-0.5 rounded-full shrink-0">
+                <ShieldCheck size={13} />
+                <span>ERP Enterprise</span>
+              </span>
             </div>
           </div>
-          <div className="w-11 h-11 sm:w-13 sm:h-13 bg-emerald-500/20 border border-emerald-500/30 rounded-2xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-            <Building2 size={24} />
-          </div>
+          <p className="text-[11px] sm:text-xs md:text-sm text-emerald-200/90 font-medium mt-2 leading-relaxed line-clamp-2 max-w-2xl">
+            إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية
+          </p>
         </div>
 
         {/* Action Controls Row */}
@@ -246,7 +244,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
       <div className="relative w-full">
         <input
           type="text"
-          placeholder="ابحث برمز الفرع، الاسم، الصيدلي المسؤول، العنوان أو الهاتف..."
+          placeholder="ابحث بالاسم أو الرمز أو المسؤول..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="w-full pl-4 pr-11 py-3 text-xs sm:text-sm bg-white border border-slate-200/90 rounded-2xl focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 text-slate-800 placeholder:text-slate-400 shadow-sm transition-all"
@@ -348,7 +346,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     {branch.phone && (
                       <div className="flex items-center gap-2">
                         <Phone size={14} className="text-slate-400 shrink-0" />
-                        <span dir="ltr" className="text-right font-medium text-slate-600">{branch.phone}</span>
+                        <span dir="ltr" className="font-medium text-slate-600">{branch.phone}</span>
                       </div>
                     )}
 
