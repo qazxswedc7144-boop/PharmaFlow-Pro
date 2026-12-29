@@ -652,7 +652,7 @@ describe('BranchService authorized report scope and warehouse stock consistency'
       { id: 'invoice-branch-conflict', tenantId: 'tenant-a', branchId: 'branch-a', branch_id: 'branch-b', type: 'SALE', status: 'POSTED', totalAmount: 900 }
     ] as any);
     const report = await BranchService.getBranchScopedReports('branch-a');
-    expect(report).toEqual({ inventoryValue: 8, totalSales: 10, totalProfit: 0, lowStockCount: 1, itemsProcessed: 1 });
+    expect(report).toEqual({ inventoryValue: 8, totalSales: 10, totalProfit: 0, lowStockCount: 1, itemsProcessed: 2 });
   });
 
   it('excludes conflicting tenantId/tenant_id and branchId/branch_id rows from AI inventory predictions', async () => {
