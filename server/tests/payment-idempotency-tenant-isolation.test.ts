@@ -3,6 +3,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@/services/saas/subscriptionEntitlementService', async () => {
   const actual = await vi.importActual<any>('@/services/saas/subscriptionEntitlementService');
   actual.SubscriptionEntitlementService.assertOperationAllowed = vi.fn().mockResolvedValue(undefined);
+  actual.SubscriptionEntitlementService.getAuthoritativeEntitlement = vi.fn().mockResolvedValue({
+    tenantId: 'TEST-TENANT-SUBSCRIPTION',
+    subscriptionStatus: 'ACTIVE',
+    plan: 'BUSINESS',
+    planName: 'Business',
+    trialLimit: 200,
+    currentUsage: 0,
+    remaining: 999999,
+    startsAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2100-01-01T00:00:00.000Z',
+    isTrial: false,
+    isWarning: false,
+    isBlocked: false,
+    allowedBranches: 100,
+    allowedUsers: 1000,
+    sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
+    serverVerified: true,
+    transactionLimit: -1
+  });
   return actual;
 });
 import { UnifiedBusinessWorkflowOrchestrator } from '@/services/orchestration/UnifiedBusinessWorkflowOrchestrator';

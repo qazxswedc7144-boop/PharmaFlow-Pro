@@ -212,6 +212,17 @@ export class UnifiedBusinessWorkflowOrchestrator {
     // Only server-verified state is authoritative. A last verified plan is retained
     // in memory solely to identify a TRIAL tenant during a temporary network outage.
     void isEdit;
+    const authUser = authService.getCurrentUser?.() || useAuthStore.getState().user;
+    const authState = useAuthStore.getState();
+    const trustedTenantId =
+      (authUser as any)?.tenantId ||
+      (authUser as any)?.tenant_id ||
+      authState.tenantId ||
+      null;
+    if (!trustedTenantId || ['default', 'default-tenant', 'main'].includes(trustedTenantId)) {
+      throw new Error(`FAIL_CLOSED: Trusted Tenant Context Required before subscription entitlement verification for ${operationName}.`);
+    }
+
     const entitlement = await SubscriptionEntitlementService.getAuthoritativeEntitlement();
     const tenantId = entitlement.tenantId;
     const isConfirmedBlocked =
@@ -236,7 +247,9 @@ export class UnifiedBusinessWorkflowOrchestrator {
 
     // The service's offline fallback reports a synthetic EXPIRED/TRIAL state.
     // Treat only the explicit unavailable + unverified pair as a transient outage.
-    if (entitlement.blockReason !== 'SUBSCRIPTION_UNAVAILABLE' || entitlement.serverVerified !== false) {
+    const isTransientUnavailable =
+      entitlement.blockReason === 'SUBSCRIPTION_UNAVAILABLE' && entitlement.serverVerified === false;
+    if (!isTransientUnavailable) {
       if (isConfirmedBlocked || entitlement.serverVerified !== true) {
         throw new SubscriptionBlockadeError(
           entitlement.enforcementReason || getSubscriptionBlockMessage(entitlement, operationName),

@@ -514,8 +514,28 @@ describe('TRIAL 200-operation guard at local workflow entry points', () => {
     ['supplier payment', () => UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({ amount: 1, partnerId: 'supplier-a' } as any)],
     ['customer receipt', () => UnifiedBusinessWorkflowOrchestrator.processCustomerReceipt({ amount: 1, partnerId: 'customer-a' } as any)],
   ])('blocks %s before entering its Dexie workflow when the entitlement is exhausted', async (_name, invoke) => {
-    const guard = vi.spyOn(SubscriptionEntitlementService, 'assertOperationAllowed')
-      .mockRejectedValueOnce(new Error('TRIAL_LIMIT_REACHED'));
+    const guard = vi.spyOn(SubscriptionEntitlementService, 'getAuthoritativeEntitlement')
+      .mockResolvedValueOnce({
+        tenantId,
+        subscriptionStatus: 'TRIAL',
+        plan: 'TRIAL',
+        planName: 'Trial',
+        trialLimit: 200,
+        currentUsage: 200,
+        remaining: 0,
+        startsAt: '2026-01-01T00:00:00.000Z',
+        expiresAt: '2100-01-01T00:00:00.000Z',
+        isTrial: true,
+        isWarning: false,
+        isBlocked: true,
+        blockReason: 'TRIAL_LIMIT_REACHED',
+        enforcementReason: 'TRIAL_LIMIT_REACHED',
+        allowedBranches: 1,
+        allowedUsers: 1,
+        sourceOfTruth: 'AUTHORITATIVE_TRANSACTION_LEDGER',
+        serverVerified: true,
+        transactionLimit: 200
+      } as any);
     await expect(invoke()).rejects.toThrow('TRIAL_LIMIT_REACHED');
     expect(guard).toHaveBeenCalledTimes(1);
   });
