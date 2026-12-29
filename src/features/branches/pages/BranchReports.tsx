@@ -236,21 +236,21 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
           <div className="absolute right-0 bottom-0 w-40 h-40 bg-teal-500/5 rounded-full blur-2xl" />
         </div>
 
-        <div className="mb-3 relative z-10">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {onNavigate && (
-              <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />
-            )}
-            <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-              <PieChartIcon size={18} />
-            </div>
-            <h1 className="text-base sm:text-xl font-bold text-white tracking-tight truncate">
+        <div className="flex items-center gap-2 sm:gap-2.5 mb-3 relative z-10 min-w-0">
+          {onNavigate && (
+            <ModuleBackButton onClick={() => onNavigate('dashboard')} variant="dark" />
+          )}
+          <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
+            <PieChartIcon size={18} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-base sm:text-xl font-bold text-white tracking-tight leading-tight truncate">
               تقارير وتحليلات الفروع
             </h1>
+            <p className="text-[10px] sm:text-xs text-emerald-200/90 font-medium mt-0.5 whitespace-nowrap truncate">
+              تقارير إحصائية، تقييم المخازن، وتنبيهات إعادة الطلب
+            </p>
           </div>
-          <p className="text-[11px] sm:text-xs text-emerald-200/90 font-medium mt-1.5 whitespace-nowrap truncate">
-            تقارير إحصائية، تقييم المخازن، وتنبيهات إعادة الطلب
-          </p>
         </div>
 
         {/* Single-row compact controls on mobile: select (right) -> refresh -> three-dots (far left in RTL) */}
