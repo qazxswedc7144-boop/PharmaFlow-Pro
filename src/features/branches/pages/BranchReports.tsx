@@ -238,7 +238,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
   return (
     <div className="px-[1px] pt-[1px] space-y-3 w-full" dir="rtl">
       {/* Compact Emerald Header Banner matching PharmaFlow Pro visual identity */}
-      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[22px] p-3.5 sm:p-4 text-white shadow-lg relative w-full">
+      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[22px] p-3.5 sm:p-4 text-white shadow-lg relative z-30 w-full">
         <div className="absolute inset-0 overflow-hidden rounded-[22px] pointer-events-none">
           <div className="absolute left-0 top-0 w-40 h-40 bg-emerald-500/5 rounded-full blur-3xl" />
           <div className="absolute right-0 bottom-0 w-40 h-40 bg-teal-500/5 rounded-full blur-2xl" />
@@ -262,7 +262,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
         </div>
 
         {/* Single-row compact controls on mobile: select (right) -> refresh -> three-dots (far left in RTL) */}
-        <div className="flex items-center gap-2 w-full md:w-auto flex-nowrap relative z-10">
+        <div className="flex items-center gap-2 w-full md:w-auto flex-nowrap relative z-20">
           <label htmlFor="branch-report-scope" className="hidden sm:inline text-xs font-bold text-emerald-200/90 shrink-0">نطاق التقرير:</label>
           <select
             id="branch-report-scope"
@@ -398,7 +398,7 @@ export const BranchReports: React.FC<BranchReportsProps> = ({ onNavigate, initia
           <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
         </div>
       ) : (
-        <div className="space-y-4 sm:space-y-6">
+        <div className="space-y-4 sm:space-y-6 relative z-0">
           {/* Metrics summary cards: 2x2 grid on mobile, 4 columns on desktop */}
           {showKpis && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
