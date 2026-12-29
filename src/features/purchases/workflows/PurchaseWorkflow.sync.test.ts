@@ -488,17 +488,21 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
   });
 
-  it('does not enqueue posted purchase edits through the CREATE contract', async () => {
+  it('enqueues posted purchase edits through the PURCHASE UPDATE contract (never CREATE)', async () => {
+    vi.spyOn(UnifiedInventoryMutationEngine.getInstance(), 'executeReversal').mockResolvedValue(undefined as any);
+    vi.spyOn(FinancialTransactionRepository, 'reverseTransactions').mockResolvedValue(undefined as any);
     await db.invoices.put({
       id: 'PUR-EDIT-OLD-001',
       tenantId: 'TENANT-PURCHASE-SYNC',
       branchId: 'BRANCH-PURCHASE-SYNC',
       invoiceNumber: 'PUR-EDIT-OLD-001',
       type: 'PURCHASE',
-      document_status: 'DRAFT',
+      document_status: 'POSTED',
       totalAmount: 100,
       partnerId: 'مورد نقدي',
-      isReturn: false
+      isReturn: false,
+      isSynced: true,
+      updatedAt: '2026-11-12T10:00:00.000Z'
     } as any);
 
     const engine = DistributedSyncEngine.getInstance();
@@ -514,9 +518,25 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
       )
     );
 
-    expect(enqueue).not.toHaveBeenCalled();
-    expect(await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
-    expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith(
+      'UPDATE',
+      expect.objectContaining({
+        id: 'PUR-LOCAL-001',
+        tenantId: 'TENANT-PURCHASE-SYNC',
+        branchId: 'BRANCH-PURCHASE-SYNC',
+        expectedUpdatedAt: '2026-11-12T10:00:00.000Z'
+      }),
+      'PURCHASE',
+      ctx.idempotencyKey,
+      { tenantId: 'TENANT-PURCHASE-SYNC', branchId: 'BRANCH-PURCHASE-SYNC' }
+    );
+    const queueRow = await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    const outboxRow = await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    expect(queueRow?.operationType).toBe('UPDATE');
+    expect(queueRow?.entityType).toBe('PURCHASE');
+    expect(outboxRow?.operation).toBe('UPDATE');
+    expect(outboxRow?.entityType).toBe('PURCHASE');
   });
 
   it('enqueues purchase returns as a separate PURCHASE_RETURN/CREATE mutation in the same Dexie transaction', async () => {

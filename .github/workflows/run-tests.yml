@@ -132,6 +132,8 @@ jobs:
           src/services/transactions/PeriodLockEngine.test.ts
           src/features/catalog/workflows/ProductApplicationWorkflow.test.ts
           src/features/purchases/workflows/PurchaseWorkflow.sync.test.ts
+          src/features/purchases/workflows/PurchaseWorkflow.update.test.ts
+          server/tests/purchase-update.unit.test.ts
           src/features/purchases/workflows/PurchaseWorkflow.numbering.test.ts
           src/core/workflow/syncContract.test.ts
           src/core/workflow/workflowContext.test.ts
@@ -394,6 +396,13 @@ jobs:
       - name: Run PostgreSQL HTTP Return Sync integration tests
         if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/return-sync.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: "--max-old-space-size=5120"
+
+      # Purchase edit sync acceptance (Wave 2C): real PostgreSQL + production Sync HTTP router.
+      - name: Run PostgreSQL HTTP Purchase Update integration tests
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
+        run: npx vitest run server/tests/purchase-update.integration.test.ts --reporter=verbose --maxWorkers=1
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 

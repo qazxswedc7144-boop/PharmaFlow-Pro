@@ -74,7 +74,7 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
 
   public tables = [
     'invoices', 'invoiceItems', 'products', 'inventoryTransactions',
-    'inventory_layers', 'fifo_consumption_log', 'warehouseStock',
+    'inventory_layers', 'fifo_consumption_log', 'branchTransfers', 'branchTransferItems', 'warehouseStock',
     'branchInventory',
     'medicineBatches', 'stock_movements', 'suppliers', 'journalEntries',
     'journalLines', 'accounts', 'financialTransactions', 'auditLogs',
@@ -423,6 +423,15 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
     // 0.5 Handle Reversals for Edits
     if (input.isEdit && input.id) {
       const existing = await db.invoices.get(input.id);
+      if (
+        existing &&
+        (existing.document_status === 'LOCKED' ||
+          (existing as any).documentStatus === 'LOCKED' ||
+          existing.status === 'CANCELLED' ||
+          (existing as any).isLocked === true)
+      ) {
+        throw new Error('PURCHASE_INVOICE_LOCKED: لا يمكن تعديل فاتورة مقفلة أو ملغاة.');
+      }
 
       const isActuallyPosted =
         existing &&
@@ -975,16 +984,28 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
       purchase: savedDoc
     };
 
-    // A posted purchase or purchase return is paired with its own CREATE mutation
-    // inside this same Dexie transaction. Edits remain outside this CREATE contract.
-    if (finalStatus === 'POSTED' && !input.isEdit) {
+    // A posted purchase (CREATE or UPDATE) or purchase return (CREATE) is paired
+    // with its durable sync mutation inside this same Dexie transaction.
+    if (finalStatus === 'POSTED' && (!input.isEdit || !isReturn)) {
       if (!tx || typeof tx.table !== 'function') {
         throw new Error(
           'PURCHASE_SYNC_TRANSACTION_REQUIRED: Posted purchase sync must be written inside the domain transaction.'
         );
       }
 
+      const wasPreviouslyPosted = Boolean(
+        existingPurchase &&
+          (existingPurchase.document_status === 'POSTED' ||
+            (existingPurchase as any).documentStatus === 'POSTED' ||
+            (existingPurchase as any).invoiceStatus === 'POSTED')
+      );
+      const syncOperation = input.isEdit && !isReturn && wasPreviouslyPosted ? 'UPDATE' : this.syncContract.operation;
       const syncEntityType = isReturn ? 'PURCHASE_RETURN' : this.syncContract.entityType;
+      const expectedUpdatedAt =
+        input.isEdit && existingPurchase
+          ? ((existingPurchase as any).serverUpdatedAt ||
+              ((existingPurchase as any).isSynced ? (existingPurchase as any).updatedAt : undefined))
+          : undefined;
       const returnSubtotalAmount = Number((savedDoc as any).subtotal ?? (savedDoc as any).subTotal ??
         purchaseItems.reduce((sum: number, item: any) =>
           sum + Number(item.quantity ?? item.qty ?? 0) * Number(item.unitPrice ?? item.price ?? 0) - Number(item.discount ?? item.discount_val ?? 0), 0));
@@ -1038,11 +1059,12 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
             // V-30B nested result envelope intact while adding its canonical identity.
             id: refId,
             tenantId: ctx.tenantId,
-            branchId: ctx.branchId
+            branchId: ctx.branchId,
+            ...(expectedUpdatedAt ? { expectedUpdatedAt } : {})
           };
 
       const enqueueResult = await DistributedSyncEngine.getInstance().enqueueWithinTransaction(
-        this.syncContract.operation,
+        syncOperation,
         syncPayload,
         syncEntityType,
         ctx.idempotencyKey,
@@ -1073,11 +1095,11 @@ export class PurchaseWorkflow implements BusinessWorkflow<PurchaseWorkflowInput,
         !outboxRow ||
         queueRow.entityType !== syncEntityType ||
         queueRow.payload?.id !== refId ||
-        queueRow.operationType !== this.syncContract.operation ||
+        queueRow.operationType !== syncOperation ||
         queueRow.tenantId !== ctx.tenantId ||
         queueRow.branchId !== ctx.branchId ||
         outboxRow.entityType !== syncEntityType ||
-        outboxRow.operation !== this.syncContract.operation ||
+        outboxRow.operation !== syncOperation ||
         outboxRow.tenantId !== ctx.tenantId ||
         outboxRow.branchId !== ctx.branchId ||
         outboxRow.payload?.id !== refId

@@ -247,11 +247,124 @@ export class FIFOEngine {
   static async removePurchaseLayer(reference_id: string, tx?: any): Promise<void> {
     if (tx && typeof tx.table !== 'function') throw new Error('INVALID_FIFO_TRANSACTION');
     const inventoryLayers = tx ? tx.table('inventory_layers') : db.inventory_layers;
+    const consumptionLogTable = tx ? tx.table('fifo_consumption_log') : db.fifo_consumption_log;
     const layers = await inventoryLayers
       .filter((l: any) => l.reference_id === reference_id || l.purchase_id === reference_id)
       .toArray();
 
+    for (const layer of layers) {
+      const initialQty = Number(layer.quantity_initial ?? layer.quantity ?? 0);
+      const remainingQty = Number(layer.quantity_remaining ?? 0);
+      if (remainingQty < initialQty) {
+        throw new Error(
+          'FIFO_LAYER_CONSUMED: لا يمكن تعديل أو حذف فاتورة الشراء لأن كمية من طبقاتها استُهلكت بالفعل.'
+        );
+      }
+    }
+
     const layerIds = layers.map((l: any) => l.id).filter(Boolean);
+    if (layerIds.length > 0 && consumptionLogTable) {
+      const layerIdSet = new Set(layerIds);
+      const linkedConsumptions = await consumptionLogTable
+        .filter((log: any) => layerIdSet.has(log.layer_id))
+        .toArray();
+      if (linkedConsumptions.length > 0) {
+        throw new Error(
+          'FIFO_LAYER_CONSUMED: لا يمكن تعديل أو حذف فاتورة الشراء لوجود سجلات استهلاك FIFO مرتبطة بها.'
+        );
+      }
+    }
+
+    const getOptionalTable = (name: string) => {
+      if (tx && typeof tx.table === 'function') {
+        if (Array.isArray(tx.storeNames) && !tx.storeNames.includes(name)) return null;
+        try { return tx.table(name); } catch { return null; }
+      }
+      return (db as any)[name] ?? null;
+    };
+
+    // Fail-closed if a posted purchase return or transfer references this purchase invoice.
+    const invoicesTable = getOptionalTable('invoices');
+    if (invoicesTable && typeof invoicesTable.filter === 'function') {
+      const linkedReturns = await invoicesTable
+        .filter((inv: any) =>
+          inv &&
+          inv.id !== reference_id &&
+          (inv.originalPurchaseId === reference_id || inv.original_purchase_id === reference_id) &&
+          (inv.isReturn === true || inv.type === 'RETURN_PURCHASE' || inv.invoiceType === 'PURCHASE_RETURN') &&
+          inv.status !== 'CANCELLED'
+        )
+        .toArray();
+      if (linkedReturns.length > 0) {
+        throw new Error(
+          'FIFO_LAYER_DEPENDENCY_CONFLICT: لا يمكن تعديل أو حذف فاتورة الشراء لوجود مرتجع مشتريات مرتبط بها.'
+        );
+      }
+    }
+
+    const movementsTable = getOptionalTable('stock_movements');
+    if (movementsTable && typeof movementsTable.filter === 'function') {
+      const linkedTransfers = await movementsTable
+        .filter((m: any) =>
+          m &&
+          (m.reference_id === reference_id || m.referenceId === reference_id) &&
+          ['TRANSFER', 'BRANCH_TRANSFER', 'STOCK_TRANSFER', 'RETURN_PURCHASE', 'PURCHASE_RETURN'].includes(
+            String(m.referenceType || m.reference_type || m.type || '').toUpperCase()
+          )
+        )
+        .toArray();
+      if (linkedTransfers.length > 0) {
+        throw new Error(
+          'FIFO_LAYER_DEPENDENCY_CONFLICT: لا يمكن تعديل أو حذف فاتورة الشراء لوجود حركات تحويل أو مرتجع مرتبطة بها.'
+        );
+      }
+    }
+
+    const branchTransfersTable = getOptionalTable('branchTransfers');
+    const branchTransferItemsTable = getOptionalTable('branchTransferItems');
+    if (layers.length > 0 && branchTransfersTable && branchTransferItemsTable && typeof branchTransferItemsTable.filter === 'function') {
+      const layerProductIds = new Set(layers.map((l: any) => l.item_id || l.productId).filter(Boolean));
+      const layerBatchNumbers = new Set(layers.map((l: any) => String(l.batch_number || l.batchNumber || '').trim()).filter(Boolean));
+      const layerBranchIds = new Set(layers.map((l: any) => l.branchId || l.branch_id).filter(Boolean));
+      const earliestLayerTime = layers.reduce((min: number, l: any) => {
+        const ts = l.created_at || l.createdAt ? new Date(l.created_at || l.createdAt).getTime() : 0;
+        return Number.isFinite(ts) && ts > 0 && (min === 0 || ts < min) ? ts : min;
+      }, 0);
+
+      const candidateItems = await branchTransferItemsTable
+        .filter((item: any) => item && layerProductIds.has(item.productId || item.product_id))
+        .toArray();
+
+      if (candidateItems.length > 0) {
+        const transferIds = new Set(candidateItems.map((i: any) => i.transferId || i.transfer_id).filter(Boolean));
+        const activeTransfers = await branchTransfersTable
+          .filter((tr: any) =>
+            tr &&
+            transferIds.has(tr.id) &&
+            String(tr.status || '').toUpperCase() !== 'CANCELLED' &&
+            (layerBranchIds.size === 0 || !tr.sourceBranchId || layerBranchIds.has(tr.sourceBranchId))
+          )
+          .toArray();
+        const activeTransferMap = new Map(activeTransfers.map((tr: any) => [tr.id, tr]));
+
+        const hasMatchingTransfer = candidateItems.some((item: any) => {
+          const tr: any = activeTransferMap.get(item.transferId || item.transfer_id);
+          if (!tr) return false;
+          const itemBatch = String(item.batchNumber || item.batch_number || '').trim();
+          if (itemBatch && layerBatchNumbers.size > 0 && layerBatchNumbers.has(itemBatch)) return true;
+          const trTime = tr.createdAt || item.createdAt ? new Date(tr.createdAt || item.createdAt).getTime() : 0;
+          if (!itemBatch && (earliestLayerTime === 0 || trTime >= earliestLayerTime)) return true;
+          return false;
+        });
+
+        if (hasMatchingTransfer) {
+          throw new Error(
+            'FIFO_LAYER_DEPENDENCY_CONFLICT: لا يمكن تعديل أو حذف فاتورة الشراء لوجود تحويل مخزني مرتبط بأصنافها.'
+          );
+        }
+      }
+    }
+
     if (layerIds.length > 0) {
       await inventoryLayers.bulkDelete(layerIds);
     }
