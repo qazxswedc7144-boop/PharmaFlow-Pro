@@ -12,8 +12,37 @@ describe("production encryption startup guard", () => {
     );
   });
 
-  it("does not impose a new key length or entropy rule on an existing key", () => {
-    expect(() => assertProductionEncryptionKey({ NODE_ENV: "production", ENCRYPTION_KEY: "existing-compatible-key" } as NodeJS.ProcessEnv)).not.toThrow();
+  it("preserves compatibility for an existing short key unless enforcement is explicitly enabled", () => {
+    expect(() => assertProductionEncryptionKey({
+      NODE_ENV: "production",
+      ENCRYPTION_KEY: "existing-compatible-key"
+    } as NodeJS.ProcessEnv)).not.toThrow();
+  });
+
+  it("rejects a new short key when minimum-length enforcement is enabled", () => {
+    expect(() => assertProductionEncryptionKey({
+      NODE_ENV: "production",
+      ENCRYPTION_KEY: "short-key",
+      ENCRYPTION_KEY_REQUIRE_MIN_LENGTH: "true"
+    } as NodeJS.ProcessEnv)).toThrow(
+      "FATAL: ENCRYPTION_KEY must be at least 32 UTF-8 bytes when minimum-length enforcement is enabled."
+    );
+  });
+
+  it("accepts a new key containing at least 32 UTF-8 bytes when enforcement is enabled", () => {
+    expect(() => assertProductionEncryptionKey({
+      NODE_ENV: "production",
+      ENCRYPTION_KEY: "a".repeat(32),
+      ENCRYPTION_KEY_REQUIRE_MIN_LENGTH: "true"
+    } as NodeJS.ProcessEnv)).not.toThrow();
+  });
+
+  it("measures UTF-8 bytes rather than JavaScript character count", () => {
+    expect(() => assertProductionEncryptionKey({
+      NODE_ENV: "production",
+      ENCRYPTION_KEY: "é".repeat(16),
+      ENCRYPTION_KEY_REQUIRE_MIN_LENGTH: "true"
+    } as NodeJS.ProcessEnv)).not.toThrow();
   });
 
   it("does not require a production key outside production", () => {
