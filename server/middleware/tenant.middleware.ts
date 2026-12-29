@@ -244,11 +244,10 @@ export async function tenantContextMiddleware(
 
   let tenantName = tenantRecord.name;
   let isActive = tenantRecord.isActive;
-  let subscriptionPlan = "ENTERPRISE";
+  const activeSub = tenantRecord.subscriptions?.[0];
+  const subscriptionPlan = activeSub?.plan?.code || null;
 
-  if (tenantRecord.subscriptions && tenantRecord.subscriptions.length > 0) {
-    const activeSub = tenantRecord.subscriptions[0];
-    subscriptionPlan = activeSub.plan?.code || "ENTERPRISE";
+  if (activeSub) {
 
     // Check if subscription has expired, preserving the existing 3-day grace period.
     if (activeSub.endDate && new Date(activeSub.endDate).getTime() < Date.now()) {

@@ -18,6 +18,7 @@ import { GrantCeilingService, GrantCeilingError } from "../services/rbac/grant-c
 
 import { verifyPasswordHash } from '../security/passwordHash.js';
 import { getJwtSecret, getJwtRefreshSecret } from "../security/jwtSecrets.js";
+import { fetchActiveSubscriptionPlan } from "../security/subscriptionPlan.js";
 import { loginAttemptGuard, releaseLoginAttempt, recordFailedLoginAttempt, LoginAttemptAuditError, LoginAttemptStoreError } from "../security/loginAttemptGuard.js";
 
 export const authRouter = Router();
@@ -630,11 +631,23 @@ authRouter.post("/login", validateRequestBody(LoginSchema), loginAttemptGuard, a
         return res.status(403).json({ error: "BRANCH_MEMBERSHIP_REQUIRED", message: "No active branch membership is assigned to this user." });
       }
     }
-    let subscriptionPlan = "ENTERPRISE";
+    let subscriptionPlan: string | null;
     try {
-      const sub = await prisma.tenantSubscription.findFirst({ where: { tenantId, isActive: true }, include: { plan: true }, orderBy: { endDate: "desc" } });
-      if (sub?.plan?.code) subscriptionPlan = sub.plan.code;
-    } catch {}
+      subscriptionPlan = await fetchActiveSubscriptionPlan(() =>
+        prisma.tenantSubscription.findFirst({
+          where: { tenantId, isActive: true },
+          include: { plan: true },
+          orderBy: { endDate: "desc" }
+        })
+      );
+    } catch (error) {
+      console.error("[AUTH] Active subscription lookup failed; login token issuance aborted.",
+        error instanceof Error ? error.name : "UnknownError");
+      return res.status(503).json({
+        error: "SUBSCRIPTION_CONTEXT_UNAVAILABLE",
+        message: "تعذر التحقق من خطة الاشتراك. يرجى المحاولة لاحقاً."
+      });
+    }
     const accessToken = jwt.sign(
       { userId: user.id, username: user.username, role: authenticatedRole, tenantId, branchId, subscriptionPlan, jti: crypto.randomUUID() },
       getJwtSecret(), { expiresIn: "4h" }

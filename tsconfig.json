@@ -44,5 +44,5 @@
     },
     "noEmit": true
   },
-  "include": ["src", "server.ts"]
+  "include": ["src", "server.ts", "serverless.ts"]
 }

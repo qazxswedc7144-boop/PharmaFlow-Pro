@@ -20,10 +20,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       console.log('[Vercel] Loading application bundle...');
       
       // ✅ الإصلاح الأهم: استخدام المسار المطلق لتجنب مشاكل Vercel
-      const bundlePath = path.join(process.cwd(), 'dist', 'server.cjs');
+      const bundlePath = path.join(process.cwd(), 'dist', 'serverless.cjs');
       const bundle = require(bundlePath);
       
-      cachedApp = bundle.buildApp({ logHttp: false });
+      cachedApp = await bundle.buildServerlessApp();
       console.log('[Vercel] Application loaded successfully');
     }
 

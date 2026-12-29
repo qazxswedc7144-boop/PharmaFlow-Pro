@@ -1,4 +1,5 @@
 import express from "express";
+import { randomUUID } from "node:crypto";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import securityRouter from "./routes/security.routes.js";
@@ -231,7 +232,7 @@ export function buildApp(options: BuildAppOptions = {}): express.Express {
       return res.status(403).json({ error: "TENANT_MISMATCH", message: "Forbidden: Request body tenantId does not match authenticated credential context." });
     }
 
-    return res.json({ status: "SUCCESS", syncId: `sync-tx-${Math.random().toString(36).substring(3, 11)}`, timestamp: new Date().toISOString(), tenantId: authenticatedTenantId });
+    return res.json({ status: "SUCCESS", syncId: `sync-tx-${randomUUID()}`, timestamp: new Date().toISOString(), tenantId: authenticatedTenantId });
   });
 
   // =========================================================================
