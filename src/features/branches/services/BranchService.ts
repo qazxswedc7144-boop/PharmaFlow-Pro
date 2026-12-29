@@ -12,6 +12,26 @@ import { TokenProvider } from "@/services/auth/tokenProvider";
 import { computeWarehouseStockByProduct } from "@/features/inventory/utils/warehouseStockByProduct";
 import { useAuthStore } from "@/store/authStore";
 
+type BranchScopeRecord = Record<string, unknown>;
+
+const readStrictScopeId = (
+  row: BranchScopeRecord,
+  camelKey: "tenantId" | "branchId",
+  snakeKey: "tenant_id" | "branch_id"
+): string => {
+  const values = [row[camelKey], row[snakeKey]]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map(value => value.trim());
+  if (values.length === 0 || new Set(values).size > 1) return "";
+  return values[0] || "";
+};
+
+const readStrictRowTenantId = (row: BranchScopeRecord): string =>
+  readStrictScopeId(row, "tenantId", "tenant_id");
+
+const readStrictRowBranchId = (row: BranchScopeRecord): string =>
+  readStrictScopeId(row, "branchId", "branch_id");
+
 export class BranchService {
   private static replicationListeners = new Set<(type: string, payload: any) => void>();
 
@@ -618,15 +638,14 @@ export class BranchService {
 
     const productById = new Map<string, any>();
     for (const product of allProducts) {
-      const tenantId = product.tenantId ?? (product as any).tenant_id;
+      const tenantId = readStrictRowTenantId(product);
       if (typeof tenantId === "string" && tenantId.trim() === activeTenantId) {
         productById.set(product.id, product);
       }
     }
 
     const tenantWarehouseRows = allWarehouseStock.filter(row => {
-      const tenantId = row.tenantId ?? (row as any).tenant_id;
-      return typeof tenantId === "string" && tenantId.trim() === activeTenantId;
+      return readStrictRowTenantId(row) === activeTenantId;
     });
     const stockByProduct = computeWarehouseStockByProduct(
       tenantWarehouseRows as unknown as Record<string, unknown>[],
@@ -637,8 +656,8 @@ export class BranchService {
     // branchInventory contributes reorder metadata only; its stockQuantity is never read.
     const reorderMetadataByProduct = new Map<string, { reorderPoint: number; reorderQuantity: number }>();
     for (const entry of allBranchInventory) {
-      const tenantId = entry.tenantId ?? (entry as any).tenant_id;
-      const entryBranchId = entry.branchId ?? (entry as any).branch_id;
+      const tenantId = readStrictRowTenantId(entry);
+      const entryBranchId = readStrictRowBranchId(entry);
       if (
         typeof tenantId !== "string" ||
         tenantId.trim() !== activeTenantId ||
@@ -733,15 +752,6 @@ export class BranchService {
       : [requestedBranchId];
     const allowedBranchSet = new Set(targetBranchIds);
 
-    const readRowTenantId = (row: any): string => {
-      const raw = row?.tenantId ?? row?.tenant_id ?? "";
-      return typeof raw === "string" ? raw.trim() : "";
-    };
-    const readRowBranchId = (row: any): string => {
-      const raw = row?.branchId ?? row?.branch_id ?? "";
-      return typeof raw === "string" ? raw.trim() : "";
-    };
-
     const [allProducts, allInvoices, allWarehouseStock, allBranchInventory] = await Promise.all([
       db.products.toArray(),
       db.invoices.toArray(),
@@ -749,15 +759,15 @@ export class BranchService {
       db.branchInventory.toArray()
     ]);
 
-    const products = allProducts.filter(product => readRowTenantId(product) === activeTenantId);
+    const products = allProducts.filter(product => readStrictRowTenantId(product) === activeTenantId);
     const productById = new Map<string, any>();
     for (const product of products) productById.set(product.id, product);
 
     // Read reorderPoint metadata only from the authorized tenant/branch records.
     const reorderPointMap = new Map<string, number>();
     for (const entry of allBranchInventory) {
-      if (readRowTenantId(entry) !== activeTenantId) continue;
-      const entryBranchId = readRowBranchId(entry);
+      if (readStrictRowTenantId(entry) !== activeTenantId) continue;
+      const entryBranchId = readStrictRowBranchId(entry);
       if (!allowedBranchSet.has(entryBranchId)) continue;
       const reorderPoint = Number((entry as any).reorderPoint);
       if (Number.isFinite(reorderPoint)) {
@@ -766,7 +776,7 @@ export class BranchService {
     }
 
     const tenantWarehouseRows = allWarehouseStock.filter(row =>
-      readRowTenantId(row) === activeTenantId && allowedBranchSet.has(readRowBranchId(row))
+      readStrictRowTenantId(row) === activeTenantId && allowedBranchSet.has(readStrictRowBranchId(row))
     );
 
     let inventoryValue = 0;
@@ -795,10 +805,10 @@ export class BranchService {
     let totalSales = 0;
     const totalProfit = 0;
     const targetInvoices = allInvoices.filter(invoice => {
-      if (readRowTenantId(invoice) !== activeTenantId) return false;
+      if (readStrictRowTenantId(invoice) !== activeTenantId) return false;
       if (invoice.status !== "POSTED") return false;
       if (invoice.type !== "SALE" && invoice.type !== "SALE_RETURN") return false;
-      return allowedBranchSet.has(readRowBranchId(invoice));
+      return allowedBranchSet.has(readStrictRowBranchId(invoice));
     });
 
     for (const invoice of targetInvoices) {
