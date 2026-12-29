@@ -27,7 +27,8 @@ describe('invoice archive readable numbering', () => {
     expect(actionGroupStart).toBeGreaterThanOrEqual(0);
     const actionGroupEnd = source.indexOf('</div>', actionGroupStart);
     const actionGroup = source.slice(actionGroupStart, actionGroupEnd);
-    expect((actionGroup.match(/<button\b/g) || []).length).toBe(5);
+    // Six JSX button nodes encode five actions because the edit action has mutually exclusive POSTED/non-POSTED branches.
+    expect((actionGroup.match(/<button\b/g) || []).length).toBe(6);
   });
 
 });
