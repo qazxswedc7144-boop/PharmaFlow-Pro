@@ -39,6 +39,8 @@ definePostgresHttpSuite("Phase 4B — PostgreSQL voucher allocation and reversal
       }
     });
     const paymentId = `P4-PAY-${suffix}`;
+    const counterBefore = await prisma.usageCounter.findUnique({ where: { tenantId: ctx.tenantAId } });
+    const usageBefore = counterBefore?.transactionCount || 0;
 
     try {
       const posted = await prisma.$transaction((tx) =>
@@ -70,6 +72,8 @@ definePostgresHttpSuite("Phase 4B — PostgreSQL voucher allocation and reversal
         })
       ]);
 
+      const counterAfterPost = await prisma.usageCounter.findUnique({ where: { tenantId: ctx.tenantAId } });
+      expect(counterAfterPost?.transactionCount).toBe(usageBefore + 1);
       expect(posted.allocationCount).toBe(1);
       expect(posted.allocatedAmount).toBe("40");
       expect(posted.unallocatedAmount).toBe("20");
@@ -109,6 +113,8 @@ definePostgresHttpSuite("Phase 4B — PostgreSQL voucher allocation and reversal
         prisma.journalEntry.findFirst({ where: { sourceId: paymentId, sourceType: "VOUCHER_REVERSAL", tenantId: ctx.tenantAId } }),
         prisma.account.findMany({ where: { tenantId: ctx.tenantAId, code: { in: ["101001", "201001"] } } })
       ]);
+      const counterAfterCancel = await prisma.usageCounter.findUnique({ where: { tenantId: ctx.tenantAId } });
+      expect(counterAfterCancel?.transactionCount).toBe(usageBefore + 1);
       expect(cancelled.reversedAllocations).toBe(1);
       expect(cancelledPayment?.status).toBe("CANCELLED");
       expect(reversedInvoice?.paymentStatus).toBe("UNPAID");
