@@ -677,5 +677,4 @@ describe('BranchService authorized report scope and warehouse stock consistency'
     expect(predictions.lowStockPredictions).toHaveLength(1);
     expect(predictions.autoReorders).toHaveLength(1);
   });
-  });
 });
