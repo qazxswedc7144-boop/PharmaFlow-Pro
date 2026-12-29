@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import { getTenantScopedPrisma } from "../database/tenantPrisma.js";
 import { tenantStorage } from "../context/tenantContext.js";
@@ -48,4 +50,16 @@ describe("Security Closure Patch 2 Regression Tests", () => {
       })
     ).rejects.toThrow(/SECURITY_VIOLATION/i);
   });
+  it("4. Firestore branch reads require admin access or a matching trusted tenant claim", () => {
+    const rules = readFileSync(resolve(process.cwd(), "firestore.rules"), "utf8");
+    expect(rules).toContain("allow get, list: if isValidId(branchId) && (");
+    expect(rules).toContain("isAdmin() || (");
+    expect(rules).toContain("request.auth.token.tenantId is string");
+    expect(rules).toContain("resource.data.tenantId == request.auth.token.tenantId");
+    expect(rules).not.toContain("allow get, list: if isVerifiedUser() && isValidId(branchId);");
+    // Keep the bootstrap-email fallback until all active admins are confirmed in /admins/{uid}.
+    expect(rules).toContain("request.auth.token.email == 'qazxswedc7144@gmail.com'");
+    expect(rules).toContain("exists(/databases/$(database)/documents/admins/$(request.auth.uid))");
+  });
+
 });
