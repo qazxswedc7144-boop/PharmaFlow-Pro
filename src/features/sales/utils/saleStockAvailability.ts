@@ -20,7 +20,8 @@ type MedicineBatchLike = {
 
 /**
  * Computes saleable stock using FIFO layer balance as the stock ceiling and
- * medicineBatches as the source of batch expiry/remaining quantities.
+ * medicineBatches as the source of remaining batch quantities. Expiry dates
+ * are FEFO ordering metadata, not an eligibility gate under Option 2.
  *
  * If no batch records exist, the product is treated as non-batched and its
  * layer balance is used. If batch records exist but none are valid for the

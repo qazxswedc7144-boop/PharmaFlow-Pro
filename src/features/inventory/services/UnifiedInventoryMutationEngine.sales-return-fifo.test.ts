@@ -201,6 +201,28 @@ describe('UnifiedInventoryMutationEngine sales-return FIFO provenance', () => {
     expect((mutationSpy.mock.calls[0]?.[0] as any).expiryDate).toBeUndefined();
   });
 
+  it('passes expired batch metadata through the purchase-return stock-out path', async () => {
+    const tx = makeTx();
+    const { engine, mutationSpy } = prepareEngine();
+
+    await engine.executePurchaseReturn(makeCommand({
+      items: [{
+        productId: PRODUCT_ID,
+        quantity: 2,
+        batchNumber: 'PURCHASE-RETURN-EXPIRED',
+        expiryDate: '2000-01-01'
+      }]
+    }), tx);
+
+    expect(mutationSpy).toHaveBeenCalledWith(expect.objectContaining({
+      delta: -2,
+      docType: 'PURCHASE_RETURN',
+      movementType: 'RETURN',
+      batchNumber: 'PURCHASE-RETURN-EXPIRED',
+      expiryDate: '2000-01-01'
+    }), tx);
+  });
+
   it('fails closed when the original FIFO layer belongs to another tenant', async () => {
     const sale = makeSale('SALE-FOREIGN-LAYER', '2026-12-01T00:00:00.000Z');
     const tx = makeTx({ explicitSale: sale, logs: [{ sale_id: sale.id, product_id: PRODUCT_ID, tenant_id: TENANT_ID, layer_id: 'FOREIGN-LAYER', quantity_consumed: 1, unit_cost: 6 }], layers: [{ id: 'FOREIGN-LAYER', product_id: PRODUCT_ID, tenant_id: 'TENANT-OTHER', batch_number: 'FOREIGN-BATCH' }] });
