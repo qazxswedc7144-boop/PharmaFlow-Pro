@@ -21,7 +21,7 @@
 7. [معمارية الأمان والتشفير (Security & Cryptographic Architecture)](#-معمارية-الأمان-والتشفير-security--cryptographic-architecture)
    - [خزينة الاعتمادات المركزية (Credential Vault)](#خزينة-الاعتمادات-المركزية-credential-vault)
    - [خدمة التشفير المعياري (CryptoService V2)](#خدمة-التشفير-المعياري-cryptoservice-v2)
-   - [تشفير AES-256-CBC والتحقق من النزاهة HMAC-SHA256](#تشفير-aes-256-cbc-والتحقق-من-النزاهة-hmac-sha256)
+   - [مسارات التشفير: الخادم AES-256-GCM والنسخ الاحتياطي](#مسارات-التشفير-الخادم-aes-256-gcm-والنسخ-الاحتياطي)
    - [خطة التعافي عند الكوارث (Disaster Recovery & Defense in Depth)](#خطة-التعافي-عند-الكوارث-disaster-recovery--defense-in-depth)
 8. [دليل التثبيت والتشغيل (Getting Started)](#-دليل-التثبيت-والتشغيل-getting-started)
 9. [دليل الاختبارات وضمان الجودة (Testing & Verification)](#-دليل-الاختبارات-وضمان-الجودة-testing--verification)
@@ -62,10 +62,10 @@
   - Local / Offline Storage: IndexedDB (`localforage` / Custom Repositories)
 
 ### 🔐 الأمان والتشفير (Security & Cryptography)
-- **Node.js Native Crypto**: `crypto.createCipheriv`, `crypto.createHmac`, `crypto.randomBytes`
-- **Encryption Algorithm**: AES-256-CBC مع Dynamic Random IV (16 Bytes)
-- **Integrity Authentication**: HMAC-SHA256 مع Constant-Time Verification (`crypto.timingSafeEqual`)
-- **Key Derivation & Protection**: Backend Environment Credential Vault (مفاتيح تشفير عاصمة غير مسربة للعميل)
+- **Server-side direct encryption (`EncryptionService`)**: `AES-256-GCM` بمفتاح 256-bit وIV عشوائي بطول 12 بايت، مع `authTag` للتحقق الموثّق من النزاهة.
+- **Server-side backup encryption (`encryptBackup`)**: `AES-256-GCM` بمفتاح مشتق عبر `PBKDF2-SHA256` (100,000 iterations)، وملح عشوائي بطول 16 بايت، وIV بطول 12 بايت؛ يُلحق `authTag` ذو 16 بايت بالنص المشفر داخل `encrypted_data`.
+- **Browser backup compatibility (`CryptoService`)**: مسار منفصل يستخدم `AES-256-CBC` مع `PBKDF2` وملح وIV بطول 16 بايت لكل منهما، و`HMAC-SHA256` في الإصدار V2، مع دعم فك تشفير أرشيفات V1 القديمة.
+- **Other signatures**: يُستخدم `HMAC-SHA256` أيضاً لتوقيعات مستقلة مثل توقيع الترخيص؛ لا يعني ذلك أن `EncryptionService` يستخدم HMAC بدلاً من GCM.
 
 ---
 
@@ -176,7 +176,7 @@ pharmaflow-pro/
 
 ### 5. نظام النسخ الاحتياطي والتعافي (Hybrid Backup & Disaster Recovery)
 - **النسخ الاحتياطي الهجين المشفر**: تصدير واستيراد قواعد البيانات بملفات مشفرة ذاتية التحقق.
-- **حماية تكامل البيانات (Integrity Verification)**: فحص بصمة الملفات وتوقيعات HMAC لمنع استيراد أي نسخ تالفة أو معدلة خارج النظام.
+- **حماية تكامل البيانات (Integrity Verification)**: يعتمد مسار النسخ الاحتياطي في الواجهة على `HMAC-SHA256` في `CryptoService V2` (مع دعم V1 القديم)، بينما يعتمد مسار `EncryptionService.encryptBackup` في الخادم على `AES-GCM authTag`. هذان مساران منفصلان ولا ينبغي الخلط بين تنسيقيهما.
 - **العمل في وضع الأمان (Safe Mode)**: وضع طوارئ يسمح بتشخيص واستعادة النظام عند حدوث أعطال في الشبكة أو البيانات.
 
 ---
@@ -195,39 +195,41 @@ pharmaflow-pro/
 
 ## 🔒 معمارية الأمان والتشفير (Security & Cryptographic Architecture)
 
-صُممت المنظومة الأمنية في PharmaFlow Pro وفق مبدأ **Defense-in-Depth (الدفاع في العمق)** لحماية أسرار وبيانات الصيدلية:
+تستخدم المنظومة مسارين تشفيريين منفصلين: تشفيراً خادمياً موثقاً باستخدام GCM، ومساراً متوافقاً مع أرشيفات النسخ الاحتياطي في المتصفح يستخدم CBC مع HMAC.
 
 ```text
- ┌──────────────────────────────────────────────────────────────────┐
- │                     BACKEND CREDENTIAL VAULT                     │
- │  • Isolated Key Management in Node.js process.env                │
- │  • Zero Key Leakage into Browser / Vite Client Bundles           │
- └────────────────────────────────┬─────────────────────────────────┘
-                                  │
- ┌────────────────────────────────▼─────────────────────────────────┐
- │                        CRYPTOSERVICE V2                          │
- │  ┌─────────────────────────────────────────────────────────────┐  │
- │  │ 1. AES-256-CBC Payload Encryption with CSPRNG 16-Byte IV   │  │
- │  ├─────────────────────────────────────────────────────────────┤  │
- │  │ 2. HMAC-SHA256 Payload Signature (Sign-Then-Encrypt-Payload)│  │
- │  ├─────────────────────────────────────────────────────────────┤  │
- │  │ 3. Constant-Time Verification (crypto.timingSafeEqual)     │  │
- │  └─────────────────────────────────────────────────────────────┘  │
- └──────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────┐
+│                    BACKEND CREDENTIAL VAULT                            │
+│  • Server-only ENCRYPTION_KEY; never exposed in Vite bundles            │
+└───────────────────────────────┬────────────────────────────────────────┘
+                                │
+┌───────────────────────────────▼────────────────────────────────────────┐
+│ SERVER: server/security/encryption.service.ts                           │
+│ • Direct payloads: AES-256-GCM | 12-byte IV | separate authTag          │
+│ • Backup helper: AES-256-GCM | PBKDF2-SHA256/100k | 16-byte salt        │
+│   12-byte IV | 16-byte authTag appended to encrypted_data               │
+└────────────────────────────────────────────────────────────────────────┘
+
+┌────────────────────────────────────────────────────────────────────────┐
+│ BROWSER BACKUP: src/services/security/CryptoService.ts                  │
+│ • V2: AES-256-CBC | PBKDF2/100k | 16-byte salt and IV | HMAC-SHA256     │
+│ • V1: legacy AES-256-CBC decryption compatibility                       │
+│ • Constant-time HMAC comparison for V2                                  │
+└────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### خزينة الاعتمادات المركزية (Credential Vault)
 - تُخزن كافة المفاتيح الحساسة (`ENCRYPTION_KEY`, `JWT_SECRET`, `DATABASE_URL`) في بيئة الخادم فقط.
 - يُحظر تصدير أي مفتاح تشفير عبر متغيرات الواجهة (`VITE_*`) لضمان عدم ظهوره في ملفات جافاسكريبت المجمعة.
 
-### خدمة التشفير المعياري (CryptoService V2)
-- توفر واجهة برمجية موحدة وآمنة لإجراء عمليات التشفير وفك التشفير للنسخ الاحتياطية والبيانات الحساسة.
-- تطبيق معالجة قوية للأخطاء تمنع تسريب تفاصيل الاستثناءات أو بنية المفاتيح في ردود الأخطاء.
+### خدمة التشفير الخادمية (`EncryptionService`)
+- تشفير النصوص المباشر: `AES-256-GCM` باستخدام مفتاح 256-bit مشتق من `ENCRYPTION_KEY` عبر SHA-256، وIV عشوائي بطول 12 بايت؛ تُعاد قيمة `authTag` منفصلة مع الحمولة، ويُستخدم `setAuthTag()` عند فك التشفير.
+- تشفير النسخ الاحتياطي في هذه الخدمة: `AES-256-GCM` بمفتاح 256-bit مشتق من كلمة المرور أو `ENCRYPTION_KEY` باستخدام `PBKDF2-SHA256` بعدد 100,000 تكرار، وملح 16 بايت وIV بطول 12 بايت. يُخزّن `encrypted_data` بصيغة ciphertext متبوعاً بـ `authTag` بطول 16 بايت.
 
-### تشفير AES-256-CBC والتحقق من النزاهة HMAC-SHA256
-- **المعايير**: استخدام خوارزمية التشفير المتماثل `AES-256-CBC` مع متجه تهيئة عشوائي جديد (IV) لكل عملية تشفير.
-- **تأكيد النزاهة**: احتساب توقيع `HMAC-SHA256` للبيانات والـ IV لمنع هجمات التعديل والتلاعب (Tampering Attacks).
-- **منع الهجمات التوقيتية**: فحص التوقيعات باستخدام `crypto.timingSafeEqual` للحماية ضد (Timing Attacks).
+### مسار النسخ الاحتياطي في المتصفح (`CryptoService V2`)
+- يستخدم `BackupService` مساراً مستقلاً: `AES-256-CBC` مع `PBKDF2` (100,000 تكرار افتراضياً)، وملح عشوائي 16 بايت وIV بطول 16 بايت.
+- يشتق V2 مفتاحي تشفير وتوثيق منفصلين، ويحسب `HMAC-SHA256` بصيغة Encrypt-then-MAC، ثم يتحقق منه بمقارنة ثابتة الزمن. يدعم `CryptoService` أيضاً فك تشفير تنسيق V1 القديم.
+- هذه التفاصيل تخص مسار `BackupService` في الواجهة ولا تصف `EncryptionService` الخادمية؛ أما HMAC في توقيعات الترخيص فهو استخدام مستقل.
 
 ### خطة التعافي عند الكوارث (Disaster Recovery & Defense in Depth)
 - عزل بيانات كل مستأجر/فرع، وتوفير نقاط استعادة فورية عند انقطاع الاتصال أو فشل الخادم.

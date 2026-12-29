@@ -49,6 +49,7 @@ coverage/
 # --------------------------------------------
 /cache/
 .vite/
+.vitest/
 .turbo/
 .parcel-cache/
 .eslintcache
@@ -94,6 +95,8 @@ desktop.ini
 
 # --------------------------------------------
 # Temporary files
+# Root-level Vitest output artifact
+test_output.txt
 # --------------------------------------------
 *.tmp
 *.temp
