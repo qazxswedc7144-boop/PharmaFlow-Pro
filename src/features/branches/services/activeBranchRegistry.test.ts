@@ -394,6 +394,66 @@ describe('branch report data integrity', () => {
     expect(predictions.demandForecasts).toEqual([]);
     expect(randomSpy).not.toHaveBeenCalled();
   });
+
+  it('scopes getBranchScopedReports by tenantId, reads quantities from warehouseStock, includes only POSTED sales, and deducts SALE_RETURN', async () => {
+    await db.products.clear();
+    await db.invoices.clear();
+    await db.warehouseStock.clear();
+    await db.branchInventory.clear();
+
+    await db.products.bulkPut([
+      { id: 'prod-1', tenantId: 'tenant-a', name: 'Amoxicillin', cost: 10, reorderPoint: 5 },
+      { id: 'prod-other', tenantId: 'tenant-b', name: 'Other Tenant Drug', cost: 100, reorderPoint: 5 }
+    ] as any);
+
+    await db.warehouseStock.bulkPut([
+      { id: 'ws-1', tenantId: 'tenant-a', branchId: 'branch-a', warehouseId: 'wh-1', productId: 'prod-1', quantity: 4 },
+      { id: 'ws-other', tenantId: 'tenant-b', branchId: 'branch-a', warehouseId: 'wh-2', productId: 'prod-other', quantity: 50 }
+    ] as any);
+
+    // Stale branchInventory quantity should NOT be used for stock valuation; only reorderPoint metadata applies.
+    await db.branchInventory.put({
+      id: 'bi-1',
+      tenantId: 'tenant-a',
+      branchId: 'branch-a',
+      productId: 'prod-1',
+      stockQuantity: 999,
+      reorderPoint: 5
+    } as any);
+
+    await db.invoices.bulkPut([
+      { id: 'inv-sale', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 500 },
+      { id: 'inv-return', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE_RETURN', status: 'POSTED', totalAmount: 120 },
+      { id: 'inv-draft', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'DRAFT', totalAmount: 900 },
+      { id: 'inv-cancelled', tenantId: 'tenant-a', branchId: 'branch-a', type: 'SALE', status: 'CANCELLED', totalAmount: 700 },
+      { id: 'inv-other-tenant', tenantId: 'tenant-b', branchId: 'branch-a', type: 'SALE', status: 'POSTED', totalAmount: 2000 }
+    ] as any);
+
+    const report = await BranchService.getBranchScopedReports('branch-a');
+
+    expect(report.inventoryValue).toBe(40);
+    expect(report.lowStockCount).toBe(1);
+    expect(report.itemsProcessed).toBe(1);
+    expect(report.totalSales).toBe(380);
+    expect(report.totalProfit).toBe(0);
+
+    const allReport = await BranchService.getBranchScopedReports('ALL');
+    expect(allReport.inventoryValue).toBe(40);
+    expect(allReport.totalSales).toBe(380);
+  });
+
+  it('fails closed with zeroed report metrics when tenantId is missing from the session', async () => {
+    TokenProvider.clearSession();
+    const report = await BranchService.getBranchScopedReports('ALL');
+
+    expect(report).toEqual({
+      inventoryValue: 0,
+      totalSales: 0,
+      totalProfit: 0,
+      lowStockCount: 0,
+      itemsProcessed: 0
+    });
+  });
 });
 
 describe('active branch offline session and membership enforcement (Phase 2)', () => {
