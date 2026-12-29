@@ -628,6 +628,7 @@ describe('BranchService authorized report scope and warehouse stock consistency'
     expect(allAuthorized.inventoryValue).toBe(2);
     expect(allAuthorized.totalSales).toBe(10);
     expect(allAuthorized.itemsProcessed).toBe(1);
+  });
 
   it('excludes conflicting tenantId/tenant_id and branchId/branch_id rows from branch reports', async () => {
     await db.products.bulkPut([
