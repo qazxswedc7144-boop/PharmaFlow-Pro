@@ -22,6 +22,20 @@ const readStrictScopeId = (row: object, camelKey: "tenantId" | "branchId", snake
 const readStrictRowTenantId = (row: object): string => readStrictScopeId(row, "tenantId", "tenant_id");
 const readStrictRowBranchId = (row: object): string => readStrictScopeId(row, "branchId", "branch_id");
 
+const readStrictWarehouseId = (row: object): string => {
+  const record = row as Record<string, unknown>;
+  const values = [record.warehouseId, record.warehouse_id]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map(value => value.trim());
+  return values.length === 0 || new Set(values).size > 1 ? "" : values[0] || "";
+};
+const isValidBatchExpiryDate = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + "T00:00:00.000Z");
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
+
 export class BranchService {
   private static getTrustedBranchScope(): { tenantId: string; branchIds: string[] } {
     const trusted = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
@@ -402,23 +416,76 @@ export class BranchService {
   /**
    * Get specific branch inventory stock lists
    */
-  static async getBranchInventory(branchId: string): Promise<any[]> {
-    const inventoryList = await db.branchInventory.where("branchId").equals(branchId).toArray();
-    const products = await db.products.toArray();
-    
-    // Map with product details
-    return inventoryList.map(inv => {
-      const prod = products.find(p => p.id === inv.productId);
-      return {
-        ...inv,
-        productName: prod ? prod.name : "منتج غير معروف",
-        barcode: prod ? prod.barcode : "-",
-        cost: prod ? parseFloat((prod.cost as any) || 0) : 0,
-        price: prod ? parseFloat((prod.price as any) || 0) : 0,
-      };
-    });
-  }
 
+  static async getBranchInventory(branchId: string): Promise<any[]> {
+    const scope = this.getTrustedBranchScope();
+    const branch = await this.requireAuthorizedBranch(branchId, scope);
+    const warehouseIds = new Set([readStrictWarehouseId(branch), "WH-" + branchId].filter(Boolean));
+    const [stockRows, batchRows, productRows, inventoryRows] = await Promise.all([
+      db.warehouseStock.filter(row => {
+        if (readStrictRowTenantId(row) !== scope.tenantId) return false;
+        const rowBranch = readStrictRowBranchId(row);
+        const rowWarehouse = readStrictWarehouseId(row);
+        if (rowBranch && rowBranch !== branchId) return false;
+        if (rowWarehouse && !warehouseIds.has(rowWarehouse)) return false;
+        return rowBranch === branchId || warehouseIds.has(rowWarehouse);
+      }).toArray(),
+      db.medicineBatches.filter(batch => {
+        if (readStrictRowTenantId(batch) !== scope.tenantId) return false;
+        const batchBranch = readStrictRowBranchId(batch);
+        const batchWarehouse = readStrictWarehouseId(batch);
+        if (batchBranch && batchBranch !== branchId) return false;
+        if (batchWarehouse && !warehouseIds.has(batchWarehouse)) return false;
+        return batchBranch === branchId || warehouseIds.has(batchWarehouse);
+      }).toArray(),
+      db.products.filter(product => readStrictRowTenantId(product) === scope.tenantId).toArray(),
+      db.branchInventory.filter(row =>
+        readStrictRowTenantId(row) === scope.tenantId && readStrictRowBranchId(row) === branchId
+      ).toArray()
+    ]);
+    const products = new Map(productRows.map(product => [product.id, product]));
+    const inventoryByProduct = new Map(inventoryRows.map(row => [row.productId, row]));
+    const stockByProduct = new Map<string, number>();
+    for (const row of stockRows) {
+      const qty = Number(row.quantity ?? 0);
+      if (Number.isFinite(qty) && qty >= 0) stockByProduct.set(row.productId, (stockByProduct.get(row.productId) || 0) + qty);
+    }
+    const batchesByProduct = new Map<string, Array<{ batch: any; availableQty: number }>>();
+    for (const batch of batchRows) {
+      const batchId = String(batch.id || "").trim();
+      const batchNumber = String(batch.batchNumber || "").trim();
+      const expiryDate = batch.expiryDate ?? (batch as any).expiry_date;
+      const availableQty = Number(batch.remainingQty ?? batch.quantity ?? batch.stockQuantity ?? 0);
+      if (!batchId || !batchNumber || batchNumber === "BATCH-AUTO" ||
+          !isValidBatchExpiryDate(expiryDate) || !Number.isFinite(availableQty) || availableQty <= 0 ||
+          !products.has(batch.productId)) continue;
+      const rows = batchesByProduct.get(batch.productId) || [];
+      rows.push({ batch, availableQty });
+      batchesByProduct.set(batch.productId, rows);
+    }
+    const result: any[] = [];
+    for (const [productId, productBatches] of batchesByProduct) {
+      const warehouseQty = stockByProduct.get(productId);
+      const batchQty = productBatches.reduce((sum, item) => sum + item.availableQty, 0);
+      if (warehouseQty === undefined || Math.abs(batchQty - warehouseQty) > 0.000001) continue;
+      const product = products.get(productId)!;
+      productBatches.sort((a, b) =>
+        String(a.batch.expiryDate ?? a.batch.expiry_date).localeCompare(String(b.batch.expiryDate ?? b.batch.expiry_date))
+      );
+      for (const entry of productBatches) {
+        const batch = entry.batch;
+        result.push({
+          ...(inventoryByProduct.get(productId) || {}),
+          productId, productName: product.name || "منتج غير معروف", barcode: product.barcode || "-",
+          cost: Number(product.cost ?? 0), price: Number(product.price ?? 0),
+          stockQuantity: entry.availableQty, branchStockQuantity: warehouseQty,
+          batchId: String(batch.id), batchNumber: String(batch.batchNumber),
+          expiryDate: String(batch.expiryDate ?? batch.expiry_date), availableQty: entry.availableQty
+        });
+      }
+    }
+    return result;
+  }
   /**
    * Saves or updates an item stock in specific branch inventory
    */
@@ -450,22 +517,66 @@ export class BranchService {
   /**
    * Initiate dynamic Stock Transference between Branches safely
    */
+
   static async createTransfer(
     sourceBranchId: string,
     targetBranchId: string,
-    items: { productId: string; qty: number; batchNumber?: string; expiryDate?: string }[],
+    items: { productId: string; qty: number; batchId?: string; batchNumber?: string; expiryDate?: string }[],
     reason: string,
     username: string
   ): Promise<string> {
+    const scope = this.getTrustedBranchScope();
+    const sourceBranch = await this.requireAuthorizedBranch(sourceBranchId, scope);
+    await this.requireAuthorizedBranch(targetBranchId, scope);
+    if (!Array.isArray(items) || items.length === 0) throw new Error("TRANSFER_ITEMS_REQUIRED");
+    const sourceWarehouseIds = new Set([readStrictWarehouseId(sourceBranch), "WH-" + sourceBranchId].filter(Boolean));
+    const validatedItems = [];
+    for (const item of items) {
+      const batchId = String(item?.batchId || "").trim();
+      const batchNumber = String(item?.batchNumber || "").trim();
+      if (!batchId || !item.productId || batchNumber === "BATCH-AUTO" || !isValidBatchExpiryDate(item.expiryDate)) {
+        throw new Error("FAIL_CLOSED: REAL_SOURCE_BATCH_REQUIRED");
+      }
+      const batch = await db.medicineBatches.get(batchId);
+      if (!batch || String(batch.id) !== batchId || readStrictRowTenantId(batch) !== scope.tenantId ||
+          batch.productId !== item.productId || String(batch.batchNumber || "").trim() !== batchNumber ||
+          String(batch.expiryDate ?? (batch as any).expiry_date ?? "") !== item.expiryDate) {
+        throw new Error("FAIL_CLOSED: SOURCE_BATCH_IDENTITY_MISMATCH");
+      }
+      const batchBranch = readStrictRowBranchId(batch);
+      const batchWarehouse = readStrictWarehouseId(batch);
+      if ((batchBranch && batchBranch !== sourceBranchId) ||
+          (batchWarehouse && !sourceWarehouseIds.has(batchWarehouse)) ||
+          (!batchBranch && !sourceWarehouseIds.has(batchWarehouse))) {
+        throw new Error("FAIL_CLOSED: SOURCE_BATCH_BRANCH_MISMATCH");
+      }
+      const availableQty = Number(batch.remainingQty ?? batch.quantity ?? batch.stockQuantity ?? 0);
+      const requestedQty = Number(item.qty);
+      if (!Number.isFinite(requestedQty) || requestedQty <= 0 || !Number.isFinite(availableQty) || requestedQty > availableQty) {
+        throw new Error("INSUFFICIENT_SOURCE_BATCH_QUANTITY");
+      }
+      const [product, sourceStock] = await Promise.all([
+        db.products.get(item.productId),
+        db.warehouseStock.filter(row => readStrictRowTenantId(row) === scope.tenantId &&
+          row.productId === item.productId &&
+          (!readStrictRowBranchId(row) || readStrictRowBranchId(row) === sourceBranchId) &&
+          (!readStrictWarehouseId(row) || sourceWarehouseIds.has(readStrictWarehouseId(row))) &&
+          (readStrictRowBranchId(row) === sourceBranchId || sourceWarehouseIds.has(readStrictWarehouseId(row)))).toArray()
+      ]);
+      const stockQty = sourceStock.reduce((sum, row) => sum + Number(row.quantity ?? 0), 0);
+      if (!product || readStrictRowTenantId(product) !== scope.tenantId ||
+          !Number.isFinite(stockQty) || requestedQty > stockQty) {
+        throw new Error("FAIL_CLOSED: SOURCE_WAREHOUSE_STOCK_UNVERIFIED");
+      }
+      validatedItems.push({ ...item, batchId, batchNumber, expiryDate: item.expiryDate });
+    }
     const res = await UnifiedBusinessWorkflowOrchestrator.processStockTransferCreate({
-      sourceBranchId,
-      targetBranchId,
-      notes: username ? `${reason} (${username})` : reason,
-      items
+      sourceBranchId, targetBranchId,
+      notes: username ? reason + " (" + username + ")" : reason,
+      items: validatedItems
     });
     return res.transferId;
   }
-
   /**
    * Retrieve all inter-branch stock transfers
    */
