@@ -12,8 +12,8 @@
 @layer base {
   html, body, #root {
     width: 100%;
-    min-height: 100vh;
-    overflow-x: hidden;
+    min-height: 100dvh;
+    margin: 0;
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
@@ -21,7 +21,7 @@
   body {
     @apply antialiased text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-950 font-medium;
     padding-top: env(safe-area-inset-top, 0px);
-    overscroll-behavior: none;
+    overflow-x: hidden;
   }
   input, select, textarea {
     font-size: 16px !important; /* Prevents auto-zoom on mobile focus */
@@ -180,11 +180,12 @@ html.dark .dashboard-stat-value {
     margin: 10mm;
   }
 
-  body, html {
+  body, html, #root {
     background: #ffffff !important;
     color: #000000 !important;
     overflow: visible !important;
     height: auto !important;
+    max-height: none !important;
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;

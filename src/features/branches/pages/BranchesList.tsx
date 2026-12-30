@@ -12,6 +12,7 @@ import { Branch, BranchMetrics } from '@/types';
 import { BranchService } from '../services/BranchService';
 import { useUI } from '@/contexts/AppContext';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+import { useAuthStore } from '@/store/authStore';
 import { 
   BranchFormModal, 
   BranchSettingsModal, 
@@ -25,11 +26,28 @@ interface BranchesListProps {
 
 export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   const { addToast, currency } = useUI();
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const authUser = useAuthStore((state) => state.user);
+  const tenantId = useAuthStore((state) => state.tenantId);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const canCreateBranch = permissionsLoaded && hasPermission('branches.create');
+  const canUpdateBranch = permissionsLoaded && hasPermission('branches.update');
+  const canViewBranchReports = permissionsLoaded && hasPermission('reports.branch.view');
+  const canCreateInventoryTransfer = permissionsLoaded && hasPermission('inventory.transfer.create');
+
+  const requirePermission = (permission: string): boolean => {
+    const auth = useAuthStore.getState();
+    if (auth.permissionsLoaded && auth.hasPermission(permission)) return true;
+    addToast('لا تملك الصلاحية اللازمة لتنفيذ هذا الإجراء', 'error');
+    return false;
+  };
   const [branches, setBranches] = useState<Branch[]>([]);
   const [metricsMap, setMetricsMap] = useState<Record<string, BranchMetrics>>({});
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Modal States
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -47,8 +65,14 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   const fetchBranchesData = useCallback(async (showToast = false) => {
     setIsRefreshing(true);
     try {
+      if (!permissionsLoaded || !isAuthenticated || !authUser || !tenantId || !BranchService.hasTrustedBranchReadScope()) {
+        setBranches([]);
+        setLoadError("تعذر عرض الفروع: لم يكتمل التحقق من جلسة المستخدم ونطاق المؤسسة والصلاحيات.");
+        return;
+      }
       const data = await BranchService.getBranches();
       setBranches(data);
+      setLoadError(null);
 
       const metrics = await BranchService.getAllBranchMetrics();
       setMetricsMap(metrics);
@@ -56,13 +80,15 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
       if (showToast) {
         addToast('تم تحديث بيانات الفروع والمؤشرات بنجاح', 'success');
       }
-    } catch {
-      addToast('خطأ أثناء جلب بيانات الفروع والمؤشرات', 'error');
+    } catch (error: any) {
+      setLoadError(typeof error?.message === "string" && error.message.trim()
+        ? error.message : "تعذر تحميل الفروع بسبب فشل التحقق من النطاق أو الاتصال بالخادم.");
+      addToast('تعذر تحميل بيانات الفروع؛ تحقق من الصلاحيات والاتصال بالخادم', 'error');
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [addToast]);
+  }, [addToast, permissionsLoaded, isAuthenticated, authUser, tenantId]);
 
   useEffect(() => {
     fetchBranchesData();
@@ -106,47 +132,46 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   }, [branches, metricsMap]);
 
   return (
-    <div className="space-y-4 sm:space-y-5 w-full pb-12 max-w-7xl mx-auto px-2 sm:px-4" dir="rtl">
+    <div className="space-y-4 sm:space-y-5 w-full pb-4 max-w-7xl mx-auto px-2 sm:px-4" dir="rtl">
       {/* 1. Header Banner */}
-      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[28px] p-5 sm:p-6 text-white shadow-xl relative overflow-hidden w-full">
+      <div className="bg-gradient-to-br from-[#0c312d] via-[#0f3834] to-[#08221f] rounded-[24px] p-4 sm:p-5 text-white shadow-xl relative overflow-hidden w-full">
         {/* Background ambient lighting */}
         <div className="absolute left-0 top-0 w-48 h-48 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute right-0 bottom-0 w-48 h-48 bg-teal-500/10 rounded-full blur-2xl pointer-events-none" />
 
-        {/* Header Top Section: Title, Subtitle, Icon */}
-        <div className="flex justify-between items-start gap-3 sm:gap-4 mb-5 relative z-10">
-          <div className="flex items-start gap-3 flex-1">
-            {onNavigate && (
-              <ModuleBackButton 
-                onClick={() => onNavigate('dashboard')} 
-                variant="dark" 
-              />
-            )}
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl md:text-2xl font-black text-white tracking-tight">
-                  إدارة شبكة الفروع والمخازن
-                </h1>
-                <span className="hidden sm:inline-flex items-center gap-1 bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                  <ShieldCheck size={13} />
-                  <span>ERP Enterprise</span>
-                </span>
-              </div>
-              <p className="text-xs md:text-sm text-emerald-200/90 font-medium mt-1 leading-relaxed max-w-2xl">
-                إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية
-              </p>
-            </div>
+        {/* Header Top Section: Back -> Icon -> Title + 2-line Description aligned directly under Title */}
+        <div className="flex items-start gap-2 sm:gap-2.5 mb-4 relative z-10 min-w-0">
+          {onNavigate && (
+            <ModuleBackButton 
+              onClick={() => onNavigate('dashboard')} 
+              variant="dark" 
+            />
+          )}
+          <div className="w-9 h-9 sm:w-10 sm:h-10 bg-emerald-500/20 border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
+            <Building2 size={18} />
           </div>
-          <div className="w-11 h-11 sm:w-13 sm:h-13 bg-emerald-500/20 border border-emerald-500/30 rounded-2xl flex items-center justify-center text-emerald-300 shrink-0 shadow-inner">
-            <Building2 size={24} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-[15px] sm:text-xl md:text-2xl font-black text-white tracking-tight leading-tight whitespace-nowrap truncate">
+                إدارة شبكة الفروع والمخازن
+              </h1>
+              <span className="hidden sm:inline-flex items-center gap-1 bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold px-2.5 py-0.5 rounded-full shrink-0">
+                <ShieldCheck size={13} />
+                <span>ERP Enterprise</span>
+              </span>
+            </div>
+            <p className="text-[11px] sm:text-xs md:text-sm text-emerald-200/90 font-medium mt-1.5 leading-relaxed line-clamp-2 max-w-2xl">
+              إدارة شاملة للمخازن والتحويلات البينية ومؤشرات الأداء مع عزل كامل للصلاحيات والمزامنة المحلية
+            </p>
           </div>
         </div>
 
         {/* Action Controls Row */}
         <div className="flex items-center gap-2.5 relative z-10">
-          <button
+          {canCreateBranch && <button
             type="button"
             onClick={() => {
+              if (!requirePermission('branches.create')) return;
               setEditingBranch({
                 code: '',
                 name: '',
@@ -165,8 +190,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
           >
             <Plus size={18} />
             <span>إضافة فرع جديد</span>
-          </button>
-
+          </button>}
           <button
             type="button"
             onClick={() => fetchBranchesData(true)}
@@ -177,10 +201,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
             <RotateCw size={17} className={isRefreshing ? 'animate-spin' : ''} />
           </button>
 
-          {onNavigate && (
+          {onNavigate && canViewBranchReports && (
             <button
               type="button"
-              onClick={() => onNavigate('branch-reports')}
+              onClick={() => {
+                if (!requirePermission('reports.branch.view')) return;
+                onNavigate('branch-reports');
+              }}
               className="hidden sm:flex items-center gap-2 bg-emerald-900/40 hover:bg-emerald-900/60 border border-emerald-700/50 text-emerald-200 font-bold text-xs px-4 py-3 rounded-2xl transition-all cursor-pointer"
             >
               <Activity size={16} />
@@ -246,7 +273,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
       <div className="relative w-full">
         <input
           type="text"
-          placeholder="ابحث برمز الفرع، الاسم، الصيدلي المسؤول، العنوان أو الهاتف..."
+          placeholder="ابحث بالاسم أو الرمز أو المسؤول..."
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="w-full pl-4 pr-11 py-3 text-xs sm:text-sm bg-white border border-slate-200/90 rounded-2xl focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/10 text-slate-800 placeholder:text-slate-400 shadow-sm transition-all"
@@ -259,6 +286,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
         <div className="flex flex-col items-center justify-center p-12 bg-white rounded-[28px] border border-slate-100 shadow-sm">
           <div className="w-9 h-9 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin mb-3" />
           <p className="text-xs text-slate-400 font-bold">جاري تحميل بيانات شبكة الفروع والمخازن...</p>
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="bg-rose-50 rounded-[28px] p-6 text-center border border-rose-200 shadow-sm">
+          <AlertTriangle className="mx-auto text-rose-600 mb-3" size={36} />
+          <h3 className="text-sm font-black text-rose-800">تعذر تحميل قائمة الفروع</h3>
+          <p className="text-xs text-rose-700 font-medium mt-2">{loadError}</p>
+          <button type="button" onClick={() => fetchBranchesData()} className="mt-4 px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold">إعادة المحاولة</button>
         </div>
       ) : filteredBranches.length === 0 ? (
         <div className="bg-white rounded-[28px] p-12 text-center border border-slate-100 shadow-sm">
@@ -348,7 +382,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     {branch.phone && (
                       <div className="flex items-center gap-2">
                         <Phone size={14} className="text-slate-400 shrink-0" />
-                        <span dir="ltr" className="text-right font-medium text-slate-600">{branch.phone}</span>
+                        <span dir="ltr" className="font-medium text-slate-600">{branch.phone}</span>
                       </div>
                     )}
 
@@ -388,9 +422,10 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                 {/* Card Bottom Actions Row */}
                 <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100">
                   {/* Transfer Action */}
-                  <button
+                  {canCreateInventoryTransfer && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('inventory.transfer.create')) return;
                       setTransferSourceBranchId(branch.id);
                       setIsTransferModalOpen(true);
                     }}
@@ -399,12 +434,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                   >
                     <ArrowLeftRight size={14} />
                     <span>تحويل</span>
-                  </button>
+                  </button>}
 
                   {/* Analytics Action */}
-                  <button
+                  {canViewBranchReports && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('reports.branch.view')) return;
                       setAnalyticsBranch(branch);
                       setIsAnalyticsModalOpen(true);
                     }}
@@ -412,12 +448,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     className="w-9 h-9 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95"
                   >
                     <Activity size={15} />
-                  </button>
+                  </button>}
 
                   {/* Settings Action */}
-                  <button
+                  {canUpdateBranch && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('branches.update')) return;
                       setSettingsBranch(branch);
                       setIsSettingsModalOpen(true);
                     }}
@@ -425,12 +462,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     className="w-9 h-9 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95"
                   >
                     <SlidersHorizontal size={15} />
-                  </button>
+                  </button>}
 
                   {/* Edit Action */}
-                  <button
+                  {canUpdateBranch && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('branches.update')) return;
                       setEditingBranch(branch);
                       setIsFormModalOpen(true);
                     }}
@@ -438,7 +476,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     className="w-9 h-9 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95"
                   >
                     <Edit2 size={15} />
-                  </button>
+                  </button>}
                 </div>
               </motion.div>
             );

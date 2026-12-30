@@ -45,6 +45,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
 }) => {
   const { addToast } = useUI();
   const [formData, setFormData] = useState<Partial<Branch>>({});
+  const [activeTab, setActiveTab] = useState<'basic' | 'operations'>('basic');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -61,8 +62,9 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
         isMain: !!branch.isMain,
         isActive: branch.isActive !== false,
       });
+      setActiveTab('basic');
     }
-  }, [branch]);
+  }, [branch, isOpen]);
 
   // Handle keyboard Escape
   useEffect(() => {
@@ -80,13 +82,17 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name?.trim() || !formData.code?.trim()) {
+      setActiveTab('basic');
       addToast('يرجى ملء اسم ورمز الفرع الإلزامي', 'warning');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      await BranchService.saveBranch(formData);
+      const savedBranchId = await BranchService.saveBranch(formData);
+      if (typeof savedBranchId !== "string" || !savedBranchId.trim()) {
+        throw new Error("لم يؤكد الخادم حفظ الفرع بمعرّف صالح.");
+      }
       addToast(formData.id ? 'تم تحديث بيانات الفرع بنجاح' : 'تم إنشاء الفرع الجديد بنجاح', 'success');
       onSuccess();
       onClose();
@@ -99,7 +105,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -111,181 +117,238 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
+          className="bg-white rounded-[28px] p-4 sm:p-6 max-w-lg w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col"
         >
-          {/* Header */}
-          <div className="flex justify-between items-center pb-4 border-b border-slate-100 shrink-0">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
+          {/* Compact Single-Row Header */}
+          <div className="flex justify-between items-center gap-3 pb-3.5 border-b border-slate-100 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold shrink-0">
                 <Building2 size={20} />
               </div>
-              <div>
-                <h2 className="text-base sm:text-lg font-black text-slate-800">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-black text-slate-800 truncate">
                   {formData.id ? 'تعديل بيانات الفرع / المخزن' : 'إضافة فرع جديد للشبكة'}
                 </h2>
-                <p className="text-xs text-slate-400 font-medium mt-0.5">
-                  إدارة البيانات الأساسية، مسؤول الصيدلية، ومحددات الخصم
+                <p className="text-[11px] text-slate-400 font-medium truncate">
+                  PharmaFlow Pro • إدارة الفروع
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-all cursor-pointer"
+              aria-label="إغلاق"
+              className="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-all cursor-pointer shrink-0"
             >
               <X size={18} />
             </button>
           </div>
 
-          {/* Form Content */}
-          <form onSubmit={handleSubmit} className="space-y-4 pt-4 overflow-y-auto px-1 flex-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Code */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <span>رمز الفرع الفريد</span>
-                  <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  disabled={!!formData.id}
-                  placeholder="مثال: BRH-NORTH"
-                  value={formData.code || ''}
-                  onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 disabled:opacity-60 uppercase"
-                />
-              </div>
+          {/* 2 Lightweight Top Tabs */}
+          <div
+            role="tablist"
+            aria-label="أقسام بيانات الفرع"
+            className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl mt-3.5 shrink-0"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'basic'}
+              onClick={() => setActiveTab('basic')}
+              className={`py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeTab === 'basic'
+                  ? 'bg-white text-[#0c312d] shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              البيانات الأساسية
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'operations'}
+              onClick={() => setActiveTab('operations')}
+              className={`py-2 px-3 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeTab === 'operations'
+                  ? 'bg-white text-[#0c312d] shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              التشغيل والخصم
+            </button>
+          </div>
 
-              {/* Name */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <span>اسم الفرع / الصيدلية</span>
-                  <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="مثال: فرع شمال الرياض - الياسمين"
-                  value={formData.name || ''}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+          {/* Form Content (Full-width fields per tab + Sticky Footer) */}
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col flex-1 min-h-0 mt-3.5">
+            <div className="space-y-3 overflow-y-auto px-0.5 pb-2 flex-1">
+              {activeTab === 'basic' ? (
+                <>
+                  {/* Code */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <span>رمز الفرع الفريد</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!!formData.id}
+                      placeholder="مثال: BRH-NORTH"
+                      value={formData.code || ''}
+                      onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 disabled:opacity-60 uppercase"
+                    />
+                  </div>
 
-              {/* Pharmacist / Manager */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <UserCheck size={14} className="text-emerald-600" />
-                  <span>الصيدلي المسؤول / المدير</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="مثال: د. أحمد المنصوري"
-                  value={formData.managerName || ''}
-                  onChange={(e) => setFormData({ ...formData, managerName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+                  {/* Name */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <span>اسم الفرع / الصيدلية</span>
+                      <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="مثال: فرع شمال الرياض - الياسمين"
+                      value={formData.name || ''}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
 
-              {/* Phone */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <Phone size={14} className="text-emerald-600" />
-                  <span>رقم الهاتف المباشر</span>
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  placeholder="+966 11 204 5678"
-                  value={formData.phone || ''}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 text-right"
-                />
-              </div>
+                  {/* Pharmacist / Manager */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <UserCheck size={14} className="text-emerald-600" />
+                      <span>الصيدلي المسؤول / المدير</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="مثال: د. أحمد المنصوري"
+                      value={formData.managerName || ''}
+                      onChange={(e) => setFormData({ ...formData, managerName: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
 
-              {/* Working Hours */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <Clock size={14} className="text-emerald-600" />
-                  <span>ساعات وسير العمل</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="مثال: 08:00 ص - 12:00 م أو 24 ساعة"
-                  value={formData.workingHours || ''}
-                  onChange={(e) => setFormData({ ...formData, workingHours: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+                  {/* Phone */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <Phone size={14} className="text-emerald-600" />
+                      <span>رقم الهاتف المباشر</span>
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      placeholder="+966 11 204 5678"
+                      value={formData.phone || ''}
+                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800 text-right"
+                    />
+                  </div>
 
-              {/* Allowed Discount */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <Percent size={14} className="text-emerald-600" />
-                  <span>سقف الخصم المسموح للفرع (%)</span>
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={formData.allowedDiscount ?? 5}
-                  onChange={(e) => setFormData({ ...formData, allowedDiscount: parseFloat(e.target.value) || 0 })}
-                  className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-                />
-              </div>
+                  {/* Address */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <MapPin size={14} className="text-emerald-600" />
+                      <span>العنوان التفصيلي وموقع الفرع</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="المدينة، الحي، الشارع، المعلم المجاور"
+                      value={formData.location || formData.address || ''}
+                      onChange={(e) => setFormData({ ...formData, location: e.target.value, address: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Working Hours */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <Clock size={14} className="text-emerald-600" />
+                      <span>ساعات وسير العمل</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="مثال: 08:00 ص - 12:00 م أو 24 ساعة"
+                      value={formData.workingHours || ''}
+                      onChange={(e) => setFormData({ ...formData, workingHours: e.target.value })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
+
+                  {/* Allowed Discount */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <Percent size={14} className="text-emerald-600" />
+                      <span>سقف الخصم المسموح للفرع (%)</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      value={formData.allowedDiscount ?? 5}
+                      onChange={(e) => setFormData({ ...formData, allowedDiscount: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
+                    />
+                  </div>
+
+                  {/* Compact Toggle Switches: isMain and isActive */}
+                  <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-800 block">تعيين كفرع رئيسي للمؤسسة</span>
+                        <span className="text-[11px] text-slate-400 font-medium">يكون الفرع الرئيسي هو المستودع المركزي المرجعي الافتراضي.</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!!formData.isMain}
+                        onClick={() => setFormData({ ...formData, isMain: !formData.isMain })}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          formData.isMain ? 'bg-[#0c312d]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                            formData.isMain ? '-translate-x-6' : '-translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200/60">
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-slate-800 block">الفرع نشط ويستقبل العمليات</span>
+                        <span className="text-[11px] text-slate-400 font-medium">تمكين عمليات البيع والشراء والمناقلة المخزنية للفرع.</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={formData.isActive !== false}
+                        onClick={() => setFormData({ ...formData, isActive: !(formData.isActive !== false) })}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                          formData.isActive !== false ? 'bg-[#0c312d]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                            formData.isActive !== false ? '-translate-x-6' : '-translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* Address */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                <MapPin size={14} className="text-emerald-600" />
-                <span>العنوان التفصيلي وموقع الفرع</span>
-              </label>
-              <input
-                type="text"
-                placeholder="المدينة، الحي، الشارع، المعلم المجاور"
-                value={formData.location || formData.address || ''}
-                onChange={(e) => setFormData({ ...formData, location: e.target.value, address: e.target.value })}
-                className="w-full px-3.5 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-600 text-slate-800"
-              />
-            </div>
-
-            {/* Checkboxes: isMain and isActive */}
-            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2.5">
-              <label className="flex items-center gap-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={!!formData.isMain}
-                  onChange={(e) => setFormData({ ...formData, isMain: e.target.checked })}
-                  className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 rounded border-slate-300 cursor-pointer"
-                />
-                <div>
-                  <span className="text-xs font-bold text-slate-800 block">تعيين كـ (الفرع الرئيسي للمؤسسة)</span>
-                  <span className="text-[11px] text-slate-400 font-medium">يكون الفرع الرئيسي هو المستودع المركزي المرجعي الافتراضي.</span>
-                </div>
-              </label>
-
-              <label className="flex items-center gap-3 cursor-pointer select-none pt-2 border-t border-slate-200/60">
-                <input
-                  type="checkbox"
-                  checked={formData.isActive !== false}
-                  onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                  className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 rounded border-slate-300 cursor-pointer"
-                />
-                <div>
-                  <span className="text-xs font-bold text-slate-800 block">الفرع نشط ويستقبل العمليات</span>
-                  <span className="text-[11px] text-slate-400 font-medium">تمكين عمليات البيع والشراء والمناقلة المخزنية للفرع.</span>
-                </div>
-              </label>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex gap-2.5 pt-2 shrink-0">
+            {/* Sticky Action Buttons Footer */}
+            <div className="flex gap-2.5 pt-3 mt-2 border-t border-slate-100 shrink-0">
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex-1 bg-[#0c312d] hover:bg-[#08221f] disabled:opacity-50 text-white font-bold text-xs py-3.5 rounded-2xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+                className="flex-1 bg-[#0c312d] hover:bg-[#08221f] disabled:opacity-50 text-white font-bold text-xs py-3 rounded-2xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 active:scale-95"
               >
                 <CheckCircle2 size={16} />
                 <span>{isSubmitting ? 'جاري الحفظ...' : 'حفظ بيانات الفرع'}</span>
@@ -293,7 +356,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="px-5 py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-2xl transition-all cursor-pointer"
+                className="px-5 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-2xl transition-all cursor-pointer"
               >
                 إلغاء
               </button>
@@ -324,6 +387,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
   const [settings, setSettings] = useState<BranchSettings | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (branch && isOpen) {
@@ -333,10 +397,15 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
 
   const loadSettings = async (branchId: string) => {
     setIsLoading(true);
+    setError(null);
+    setSettings(null);
     try {
       const data = await BranchService.getBranchSettings(branchId);
       setSettings(data);
-    } catch {
+    } catch (loadError) {
+      setError(loadError instanceof Error && loadError.message
+        ? loadError.message
+        : 'تعذر التحقق من صلاحية الوصول إلى إعدادات هذا الفرع.');
       addToast('فشل تحميل إعدادات الفرع', 'error');
     } finally {
       setIsLoading(false);
@@ -362,7 +431,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -374,7 +443,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-md w-full relative z-10 shadow-2xl border border-slate-100 my-auto"
+          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-md w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto"
         >
           <div className="flex justify-between items-center pb-4 border-b border-slate-100">
             <div className="flex items-center gap-3">
@@ -397,12 +466,20 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
             </button>
           </div>
 
-          {isLoading || !settings ? (
+          {isLoading ? (
             <div className="py-10 text-center">
               <div className="w-8 h-8 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
               <p className="text-xs text-slate-400 font-bold">جاري قراءة إعدادات الفرع...</p>
             </div>
-          ) : (
+          ) : error ? (
+            <div role="alert" className="py-8 text-center space-y-3">
+              <p className="text-sm font-bold text-rose-700">تعذر تحميل إعدادات الفرع</p>
+              <p className="text-xs text-slate-500 break-words">{error}</p>
+              <button type="button" onClick={() => loadSettings(branch.id)} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                إعادة المحاولة
+              </button>
+            </div>
+          ) : settings ? (
             <form onSubmit={handleSave} className="space-y-4 pt-4">
               <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
                 <label className="flex items-start gap-3 cursor-pointer">
@@ -457,6 +534,13 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
                 </button>
               </div>
             </form>
+          ) : (
+            <div role="alert" className="py-8 text-center text-xs text-rose-700">
+              لا تتوفر إعدادات قابلة للعرض لهذا الفرع.
+              <button type="button" onClick={() => loadSettings(branch.id)} className="block mx-auto mt-3 px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">
+                إعادة المحاولة
+              </button>
+            </div>
           )}
         </motion.div>
       </div>
@@ -482,9 +566,18 @@ interface TransferItemDraft {
   barcode?: string;
   quantity: number;
   availableStock: number;
-  batchNumber?: string;
-  expiryDate?: string;
+  batchId: string;
+  batchNumber: string;
+  expiryDate: string;
 }
+
+const isValidTransferBatchExpiryDate = (value: unknown): boolean => {
+  const normalized = String(value ?? '').trim();
+  const datePart = normalized.slice(0, 10);
+  if (datePart.length !== 10 || datePart[4] !== '-' || datePart[7] !== '-' || !Number.isFinite(Date.parse(normalized))) return false;
+  const [year, month, day] = datePart.split('-');
+  return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).toISOString().slice(0, 10) === datePart;
+};
 
 export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   isOpen,
@@ -506,7 +599,6 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   const [productQuery, setProductQuery] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<any | null>(null);
   const [transferQty, setTransferQty] = useState(1);
-  const [batchNum, setBatchNum] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -549,11 +641,16 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   // Filtered products for instant offline autocomplete
   const searchResults = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
-    if (!q) return sourceInventory.slice(0, 15);
-    return sourceInventory.filter(item => 
-      (item.productName || '').toLowerCase().includes(q) ||
-      (item.barcode || '').toLowerCase().includes(q)
-    ).slice(0, 20);
+    return sourceInventory.filter(item => {
+      const hasRealBatch = !!String(item?.batchId || '').trim() &&
+        !!String(item?.batchNumber || '').trim() &&
+        isValidTransferBatchExpiryDate(item?.expiryDate) &&
+        Number(item?.availableQty ?? item?.stockQuantity ?? 0) > 0;
+      const matchesQuery = !q ||
+        (item.productName || '').toLowerCase().includes(q) ||
+        (item.barcode || '').toLowerCase().includes(q);
+      return hasRealBatch && matchesQuery;
+    }).slice(0, q ? 20 : 15);
   }, [productQuery, sourceInventory]);
 
   // Click outside to close dropdown
@@ -568,65 +665,60 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   }, []);
 
   const handleSelectProduct = (prod: any) => {
+    if (!String(prod?.batchId || '').trim() || !String(prod?.batchNumber || '').trim() || !isValidTransferBatchExpiryDate(prod?.expiryDate)) {
+      addToast('لا يمكن اختيار صنف دون دفعة مصدر حقيقية وصالحة', 'error');
+      return;
+    }
     setSelectedProduct(prod);
     setProductQuery(prod.productName);
     setIsDropdownOpen(false);
     setTransferQty(1);
-    setBatchNum(prod.batchNumber || 'BATCH-AUTO');
   };
 
   const handleAddItem = () => {
     if (!selectedProduct) {
-      addToast('يرجى اختيار الدواء من القائمة أولاً', 'warning');
+      addToast('يرجى اختيار الدواء والدفعة من القائمة أولاً', 'warning');
       return;
     }
-    if (transferQty <= 0) {
-      addToast('الكمية المحولة يجب أن تكون أكبر من الصفر', 'warning');
+    const batchId = String(selectedProduct.batchId || '').trim();
+    const batchNumber = String(selectedProduct.batchNumber || '').trim();
+    const expiryDate = String(selectedProduct.expiryDate || '').trim();
+    const available = Number(selectedProduct.availableQty ?? selectedProduct.stockQuantity ?? 0);
+    if (!batchId || !batchNumber || !isValidTransferBatchExpiryDate(expiryDate)) {
+      addToast('الدفعة المصدر غير صالحة؛ أعد اختيار دفعة حقيقية', 'error');
       return;
     }
-
-    const available = selectedProduct.stockQuantity || 0;
-    const existingIndex = items.findIndex(i => i.productId === selectedProduct.productId);
+    if (!Number.isFinite(available) || available <= 0 || transferQty <= 0) {
+      addToast('لا توجد كمية صالحة متاحة في الدفعة المحددة', 'warning');
+      return;
+    }
+    const existingIndex = items.findIndex(i => i.productId === selectedProduct.productId && i.batchId === batchId);
     const existingItem = existingIndex >= 0 ? items[existingIndex] : undefined;
-    const alreadySelectedQty = existingItem ? existingItem.quantity : 0;
-    const totalQty = alreadySelectedQty + transferQty;
-
+    const totalQty = (existingItem?.quantity || 0) + transferQty;
     if (totalQty > available) {
-      addToast(`الكمية المطلوبة (${totalQty}) تتجاوز الرصيد المتوفر بالفرع (${available})`, 'error');
+      addToast(`الكمية المطلوبة (${totalQty}) تتجاوز رصيد الدفعة المتاح (${available})`, 'error');
       return;
     }
-
     if (existingIndex >= 0 && existingItem) {
       const updated = [...items];
-      updated[existingIndex] = {
-        ...existingItem,
-        quantity: totalQty
-      };
+      updated[existingIndex] = { ...existingItem, quantity: totalQty };
       setItems(updated);
     } else {
-      setItems([
-        ...items,
-        {
-          productId: selectedProduct.productId,
-          name: selectedProduct.productName,
-          barcode: selectedProduct.barcode,
-          quantity: transferQty,
-          availableStock: available,
-          batchNumber: batchNum.trim() || 'BATCH-AUTO',
-          expiryDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        }
-      ]);
+      setItems([...items, {
+        productId: selectedProduct.productId,
+        name: selectedProduct.productName,
+        barcode: selectedProduct.barcode,
+        quantity: transferQty,
+        availableStock: available,
+        batchId,
+        batchNumber,
+        expiryDate,
+      }]);
     }
-
     setSelectedProduct(null);
     setProductQuery('');
     setTransferQty(1);
-    setBatchNum('');
-    addToast('تمت إضافة الصنف إلى مسودة المناقلة', 'info');
-  };
-
-  const handleRemoveItem = (productId: string) => {
-    setItems(items.filter(i => i.productId !== productId));
+    addToast('تمت إضافة الصنف والدفعة إلى مسودة المناقلة', 'info');
   };
 
   const handleSubmitTransfer = async () => {
@@ -648,9 +740,13 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
       const user = authService.getCurrentUser();
       const username = user?.User_Name || user?.User_Email || 'مستخدم النظام';
 
+      if (items.some(item => !item.batchId || !item.batchNumber || !isValidTransferBatchExpiryDate(item.expiryDate))) {
+        throw new Error('لا يمكن إرسال مناقلة تحتوي على صنف دون دفعة مصدر حقيقية وصالحة');
+      }
       const transferItems = items.map(item => ({
         productId: item.productId,
         qty: item.quantity,
+        batchId: item.batchId,
         batchNumber: item.batchNumber,
         expiryDate: item.expiryDate
       }));
@@ -677,7 +773,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -689,7 +785,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-2xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
+          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-2xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col"
         >
           {/* Header */}
           <div className="flex justify-between items-center pb-4 border-b border-slate-100 shrink-0">
@@ -781,17 +877,18 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
                       ) : (
                         searchResults.map(item => (
                           <button
-                            key={item.productId}
+                            key={`${item.productId}:${item.batchId}`}
                             type="button"
                             onClick={() => handleSelectProduct(item)}
                             className="w-full text-right p-2.5 hover:bg-emerald-50 transition-colors flex justify-between items-center text-xs cursor-pointer"
                           >
                             <div>
                               <span className="font-bold text-slate-800 block">{item.productName}</span>
-                              <span className="text-[10px] text-slate-400">باركود: {item.barcode || '-'}</span>
+                              <span className="text-[10px] text-slate-400 block">باركود: {item.barcode || '-'}</span>
+                              <span className="text-[10px] text-slate-500 block">الدفعة: {item.batchNumber} • الصلاحية: {item.expiryDate}</span>
                             </div>
                             <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md text-[11px]">
-                              متاح: {item.stockQuantity}
+                              متاح: {item.availableQty ?? item.stockQuantity ?? 0}
                             </span>
                           </button>
                         ))
@@ -805,7 +902,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
                   <input
                     type="number"
                     min={1}
-                    max={selectedProduct ? selectedProduct.stockQuantity : 9999}
+                    max={selectedProduct ? (selectedProduct.availableQty ?? selectedProduct.stockQuantity ?? 0) : 0}
                     placeholder="الكمية"
                     value={transferQty}
                     onChange={(e) => setTransferQty(Math.max(1, parseInt(e.target.value) || 1))}
@@ -830,7 +927,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
               {selectedProduct && (
                 <div className="text-[11px] text-slate-600 font-bold pt-1 flex items-center gap-2">
                   <CheckCircle2 size={13} className="text-emerald-600" />
-                  <span>المحدد: {selectedProduct.productName} (الرصيد المتاح: {selectedProduct.stockQuantity} عبوة)</span>
+                  <span>المحدد: {selectedProduct.productName} • الدفعة {selectedProduct.batchNumber} • الصلاحية {selectedProduct.expiryDate} (المتاح: {selectedProduct.availableQty ?? selectedProduct.stockQuantity ?? 0} عبوة)</span>
                 </div>
               )}
             </div>
@@ -852,16 +949,16 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
               ) : (
                 <div className="max-h-36 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100">
                   {items.map(item => (
-                    <div key={item.productId} className="p-2.5 bg-white flex justify-between items-center text-xs">
+                    <div key={`${item.productId}:${item.batchId}`} className="p-2.5 bg-white flex justify-between items-center text-xs">
                       <div>
                         <span className="font-bold text-slate-800 block">{item.name}</span>
-                        <span className="text-[10px] text-slate-400">متاح: {item.availableStock}</span>
+                        <span className="text-[10px] text-slate-400 block">دفعة: {item.batchNumber} • الصلاحية: {item.expiryDate} • المتاح: {item.availableStock}</span>
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="font-black text-emerald-700">{item.quantity} عبوة</span>
                         <button
                           type="button"
-                          onClick={() => handleRemoveItem(item.productId)}
+                          onClick={() => setItems(current => current.filter(i => !(i.productId === item.productId && i.batchId === item.batchId)))}
                           className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                         >
                           <Trash2 size={14} />
@@ -890,7 +987,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
               <button
                 type="button"
                 onClick={handleSubmitTransfer}
-                disabled={isSubmitting || items.length === 0 || srcBranch === targetBranch}
+                disabled={isSubmitting || items.length === 0 || srcBranch === targetBranch || items.some(item => !item.batchId || !item.batchNumber || !isValidTransferBatchExpiryDate(item.expiryDate))}
                 className="flex-1 bg-[#0c312d] hover:bg-[#08221f] disabled:opacity-50 text-white font-bold text-xs py-3.5 rounded-2xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 active:scale-95"
               >
                 <Send size={16} />
@@ -954,7 +1051,7 @@ export const BranchAnalyticsModal: React.FC<BranchAnalyticsModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -966,7 +1063,7 @@ export const BranchAnalyticsModal: React.FC<BranchAnalyticsModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
+          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col"
         >
           {/* Header */}
           <div className="flex justify-between items-center pb-4 border-b border-slate-100 shrink-0">

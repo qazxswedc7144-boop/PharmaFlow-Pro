@@ -331,7 +331,7 @@ describe('branch report data integrity', () => {
       id: 'branch-a', tenantId: 'tenant-a', isActive: true,
       verifiedUserIds: ['user-a'], verifiedForUserId: 'user-a'
     } as any);
-    vi.spyOn(unifiedTransport, 'put').mockResolvedValue({ success: true, data: { id: 'branch-a' } } as any);
+    vi.spyOn(unifiedTransport, 'put').mockResolvedValue({ success: true, data: { id: 'branch-a', tenantId: 'tenant-a' } } as any);
     vi.spyOn(AuditService, 'log').mockResolvedValue(undefined as any);
     vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
 
@@ -349,7 +349,7 @@ describe('branch report data integrity', () => {
     vi.stubGlobal('navigator', { onLine: true });
     vi.spyOn(unifiedTransport, 'post').mockResolvedValue({
       success: true,
-      data: { id: 'branch-new' }
+      data: { id: 'branch-new', tenantId: 'tenant-a' }
     } as any);
     vi.spyOn(AuditService, 'log').mockResolvedValue(undefined as any);
     vi.spyOn(ProjectionEventBus, 'publish').mockResolvedValue(undefined as any);
