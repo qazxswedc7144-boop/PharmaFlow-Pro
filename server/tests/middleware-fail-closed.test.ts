@@ -235,7 +235,8 @@ describe("P0 middleware fail-closed behavior", () => {
     expect(mocks.branchFindFirst).not.toHaveBeenCalled();
   });
 
-  it.each(["POST", "PUT"])("still rejects an ordinary branch user submitting a cross-branch body.branchId on %s", async (method) => {
+  it.each(["POST", "PUT"])("keeps an ordinary actor's session branch fixed while passing body.branchId as a destination on %s", async (method) => {
+    makeTenantAvailable();
     const token = makeToken({ userId: "staff-A", username: "staff", role: "PHARMACIST", tenantId: "tenant-A", branchId: "branch-main" });
     const requestPath = method === "POST"
       ? "/api/organization/users"
@@ -252,13 +253,12 @@ describe("P0 middleware fail-closed behavior", () => {
 
     await tenantContextMiddleware(req, res, next);
 
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      error: "BRANCH_CONTEXT_MISMATCH",
-      errorCode: "BRANCH_ACCESS_DENIED",
-      message: expect.stringContaining("سياق الفرع")
-    }));
-    expect(next).not.toHaveBeenCalled();
+    // body.branchId is only a destination here. The downstream route still
+    // returns 403 when canAssignUserToBranch denies this ordinary actor.
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-main" });
+    expect(mocks.branchFindFirst).not.toHaveBeenCalled();
   });
 
   it.each(["x-branch-id", "branch-id"])("still rejects an ordinary user's spoofed %s header on employee-management endpoints", async (headerName) => {
