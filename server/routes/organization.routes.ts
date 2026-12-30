@@ -938,7 +938,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
       if (isSelfTarget && permission === "users.permissions.override") continue;
       if (permission === "users.branch.assign") {
         if (!(await AuthorizationService.canAssignUserToBranch(userContext, tenantId))) {
-          return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission: permission, message: "لا تملك الصلاحية اللازمة لتعديل أحد حقول الموظف." });
+          return res.status(403).json({ success: false, error: "BRANCH_ACCESS_DENIED", requiredPermission: permission, message: "لا تملك صلاحية نقل أو إدارة موظف ضمن فرع آخر." });
         }
         continue;
       }
