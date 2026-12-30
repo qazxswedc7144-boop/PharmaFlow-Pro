@@ -8,11 +8,13 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Public multi-tenant signup", (
     const tenantIds: string[] = [];
     const userIds: string[] = [];
     const branchIds: string[] = [];
+    const signupUsernames: string[] = [];
 
     try {
       const password = "SignupStrongPass123";
       const usernameA = `signup_a_${ctx.suffix}`;
       const usernameB = `signup_b_${ctx.suffix}`;
+      signupUsernames.push(usernameA, usernameB);
       const signupA = await request(ctx, "/api/auth/public-signup", {
         method: "POST",
         body: { pharmacyName: `CI Pharmacy A ${ctx.suffix}`, username: usernameA, password },
@@ -124,6 +126,9 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Public multi-tenant signup", (
       expect(await SaasService.checkSubscriptionLimit(membershipA.tenantId, userA.id)).toMatchObject({
         allowed: true, current: 199, limit: 200, status: "WARNING",
       });
+      expect(await SaasService.getSubscriptionStatus(membershipA.tenantId, branchA.id)).toMatchObject({
+        allowed: true, isBlocked: false, isWarning: true, expiresAt: null,
+      });
       await prisma.usageCounter.update({
         where: { tenantId: membershipA.tenantId },
         data: { transactionCount: 200 },
@@ -134,6 +139,19 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Public multi-tenant signup", (
       const readAtLimit = await request(ctx, "/api/invoices", { token: tokenA });
       expect(readAtLimit.status, JSON.stringify(readAtLimit.body)).toBe(200);
     } finally {
+      // Resolve any partially-created signup graph too, so a failed second signup cannot leak fixtures.
+      if (signupUsernames.length) {
+        const foundUsers = await prisma.user.findMany({ where: { username: { in: signupUsernames } }, select: { id: true } });
+        userIds.push(...foundUsers.map((user: any) => user.id).filter((id: string) => !userIds.includes(id)));
+      }
+      if (userIds.length) {
+        const foundMemberships = await prisma.tenantUser.findMany({ where: { userId: { in: userIds } }, select: { tenantId: true } });
+        tenantIds.push(...foundMemberships.map((membership: any) => membership.tenantId).filter((id: string) => !tenantIds.includes(id)));
+      }
+      if (tenantIds.length) {
+        const foundBranches = await prisma.branch.findMany({ where: { tenantId: { in: tenantIds } }, select: { id: true } });
+        branchIds.push(...foundBranches.map((branch: any) => branch.id).filter((id: string) => !branchIds.includes(id)));
+      }
       if (tenantIds.length || userIds.length) {
         await prisma.$transaction(async (tx) => {
           await tx.auditLog.deleteMany({ where: { OR: [{ tenantId: { in: tenantIds } }, { userId: { in: userIds } }] } });

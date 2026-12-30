@@ -279,7 +279,7 @@ describe("SaaS subscription plan catalog and provisioning", () => {
   it("blocks trial mutations at the configured 200-operation limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
-      endDate: new Date(Date.now() + 86400000),
+      endDate: new Date(Date.now() - 86400000),
       plan: { code: "TRIAL", transactionLimit: 200 },
     });
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 200 });
