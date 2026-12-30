@@ -244,6 +244,19 @@ describe("Organization user routes tenant isolation", () => {
       expect(mocks.userUpdateMany).not.toHaveBeenCalled();
     });
 
+    it("reactivates only the membership in the current tenant and never changes the global User", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/status`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ isActive: true })
+      });
+      expect(response.status).toBe(200);
+      expect(mocks.tenantUserUpdateMany).toHaveBeenCalledWith({
+        where: { userId: "user-a-2", tenantId: "TENANT-A" }, data: { isActive: true }
+      });
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
+
     it("deactivates only the membership in the current tenant", async () => {
       const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/deactivate`, { method: "POST" });
       expect(response.status).toBe(200);
