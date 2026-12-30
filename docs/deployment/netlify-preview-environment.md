@@ -7,7 +7,7 @@
 - The preview hostname must match `PREVIEW_DATABASE_HOST` and must not match `PRODUCTION_DATABASE_HOST`.
 - Preview JWT and encryption secrets are separate from production secrets.
 - No migration, seed, bootstrap, or database write is run by the build command or function bootstrap.
-- The build command `npm run build:vercel` runs `prisma generate` and creates the frontend/serverless bundles; it does not run Prisma migrations.
+- The build command runs `npm run build:vercel` and then re-bundles `serverless.ts` with local/backend dependencies bundled while keeping `@prisma/client` and `pg` external for runtime packaging. `build:vercel` runs `prisma generate`; neither command runs Prisma migrations or seeds.
 - Netlify Functions are request-scoped serverless executions. Persistent WebSocket upgrades, in-memory connection registries, heartbeats, and long-lived replication sessions are not supported by this adapter. Preview acceptance must cover HTTP REST endpoints and REST Sync only. Do not treat this as validation of WebSocket replication.
 
 ## Netlify UI environment variable names
