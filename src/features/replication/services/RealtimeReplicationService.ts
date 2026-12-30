@@ -24,7 +24,7 @@ class RealtimeReplicationService {
     };
   }
 
-  static connect(_branchId: string = "BRH-MAIN-001") {
+  static connect(branchId: string = "BRH-MAIN-001") {
 
     if (!this.isServiceEventBound) {
       this.isServiceEventBound = true;
