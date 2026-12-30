@@ -136,26 +136,22 @@ export async function tenantContextMiddleware(
   }
 
   const requestedHeaderBranchIds = requestedHeaderBranchResults.flatMap((result) => result.values);
+  const requestPath = (req.originalUrl || req.url || req.path || "").split("?")[0] || "";
+  const isSyncPushRequest = requestPath.endsWith("/api/v1/sync/push");
+
   // On these two organization user-management endpoints, body.branchId is a
   // destination assignment target, not the actor's active request context.
   // Keep branch headers authoritative and validated below; the route must
   // authorize the destination with canAssignUserToBranch and an active,
   // tenant-scoped Branch lookup before writing membership.
   const isOrganizationUserBranchTarget =
-    (req.method === "POST" && /\/api\/organization\/users\/?$/.test(requestPath)) ||
-    (req.method === "PUT" && /\/api\/organization\/users\/[^/]+\/manage\/?$/.test(requestPath));
+    (req.method === "POST" && /\\/api\\/organization\\/users\\/?$/.test(requestPath)) ||
+    (req.method === "PUT" && /\\/api\\/organization\\/users\\/[^/]+\\/manage\\/?$/.test(requestPath));
   const requestedBodyBranchIds = !isOrganizationUserBranchTarget && typeof req.body?.branchId === "string"
     ? [req.body.branchId.trim()].filter(Boolean)
     : [];
   const uniqueHeaderBranchIds = [...new Set(requestedHeaderBranchIds)];
   const uniqueBodyBranchIds = [...new Set(requestedBodyBranchIds)];
-  const requestPath = (req.originalUrl || req.url || req.path || "").split("?")[0] || "";
-  const isSyncPushRequest = requestPath.endsWith("/api/v1/sync/push");
-
-  if (uniqueHeaderBranchIds.length > 1 || uniqueBodyBranchIds.length > 1) {
-    rejectBranchContext();
-    return;
-  }
 
   const requestedHeaderBranchId = uniqueHeaderBranchIds[0];
   const requestedBodyBranchId = uniqueBodyBranchIds[0];
