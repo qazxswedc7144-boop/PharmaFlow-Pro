@@ -713,7 +713,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
             .map(item => [item.key, item.override as 'ALLOW' | 'DENY']));
           if (!cancelled) {
             setTenantPermissions(safeCatalog); setPermissionBreakdown(rows);
-            setDraftOverrides(Object.fromEntries(safeCatalog.map(item => [item.key, item.override || 'INHERIT'])));
+            setDraftOverrides(Object.fromEntries(rows.map(item => [item.key, item.override || 'INHERIT'])));
             initialOverridesRef.current = initial;
             setModulesPermissions(mapServerEffectivePermissionsToModules(rows.filter(item => item.effective).map(item => item.key)));
             setPermissionsLoadedFromServer(true); setPermissionsLoadError(null); setPermissionsLoading(false);
