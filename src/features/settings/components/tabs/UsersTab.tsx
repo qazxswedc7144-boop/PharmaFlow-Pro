@@ -743,6 +743,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     });
   };
 
+  const handleOverrideChange = (permissionKey: string, effect: UserOverrideState) => {
+    setDraftOverrides(previous => ({ ...previous, [permissionKey]: effect }));
+  };
+
   const handleSelectUserPermissions = (user: any) => {
     if (!getAuthorizedTenantSession(user)) return;
     setSelectedUser(user);
@@ -1151,6 +1155,26 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     }
   };
 
+  const handleReactivateUser = async (user: any) => {
+    if (!user?.id || !getAuthorizedTenantSession(user)) return;
+    if (String(user.id) === String(currentUserId || '')) {
+      useUIStore.getState().addToast('لا يمكن إعادة تفعيل عضوية الحساب ذاتياً.', 'error');
+      return;
+    }
+    try {
+      const response = await unifiedTransport.put<any>(
+        '/api/organization/users/' + encodeURIComponent(user.id) + '/status',
+        { isActive: true },
+        { timeoutMs: 30000, retries: 0 }
+      );
+      if (response?.success === false) throw new Error(response?.error || 'تعذر إعادة تفعيل العضوية.');
+      await db.users.update(user.id, { status: 'active' });
+      useUIStore.getState().addToast('تمت إعادة تفعيل عضوية المستخدم في المؤسسة الحالية.', 'success');
+    } catch (error: any) {
+      useUIStore.getState().addToast('فشلت إعادة التفعيل: ' + (error?.message || 'خطأ غير معروف'), 'error');
+    }
+  };
+
   const authSnapshot = useAuthStore.getState();
   const isServerAuthoritativePermissions = Boolean(
     authSnapshot.isAuthenticated && authSnapshot.token && selectedUser?.isServerUser !== false
@@ -1197,18 +1221,21 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
         if (!targetBranchId || !selectedUser.username) {
           throw new Error('تعذر تحديد فرع أو اسم المستخدم لحفظ الصلاحيات على الخادم.');
         }
-        const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
-        const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
+        const changes = tenantPermissions
+          .filter(permission => (draftOverrides[permission.key] || 'INHERIT') !==
+            (initialOverridesRef.current[permission.key] || 'INHERIT'))
+          .map(permission => ({ permissionKey: permission.key, effect: draftOverrides[permission.key] || 'INHERIT' }));
+        if (changes.length === 0) {
+          useUIStore.getState().addToast('لا توجد تغييرات جديدة لحفظها.', 'info');
+          return;
+        }
         await savePermissionsWithFeedback(
-          () => unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
-            username: selectedUser.username,
-            isActive: selectedUser.status !== 'inactive',
-            roleIds: [roleId],
-            branchId: targetBranchId,
-            overrides
-          }),
+          () => unifiedTransport.post<any>(
+            '/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/overrides/batch',
+            { changes }
+          ),
           () => {
-            useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+            useUIStore.getState().addToast('تم حفظ استثناءات الصلاحيات المحددة بنجاح.', 'success');
             setActiveView('users');
           },
           addSaveFailureToast
