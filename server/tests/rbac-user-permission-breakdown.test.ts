@@ -59,7 +59,8 @@ vi.mock("../services/rbac/authorization.service.js", () => ({
 vi.mock("../services/rbac/grant-ceiling.service.js", () => ({
   GrantCeilingService: {
     assertNoPrivilegeGainAboveActor: vi.fn(),
-    assertLastActiveOwnerRecoveryPermissions: vi.fn()
+    assertLastActiveOwnerRecoveryPermissions: vi.fn(),
+    assertActorCanManageTarget: vi.fn()
   },
   GrantCeilingError: class GrantCeilingError extends Error {
     statusCode: number; code: string;
