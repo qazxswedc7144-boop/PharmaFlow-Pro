@@ -39,9 +39,10 @@ describe("Netlify preview runtime isolation", () => {
 
   it("rejects a preview URL that points at the production database host", () => {
     const env = previewEnvironment({
-      PREVIEW_DATABASE_URL: "postgresql://user:secret@db.production-project.supabase.co:5432/postgres",
-      PREVIEW_DIRECT_URL: "postgresql://user:secret@db.production-project.supabase.co:5432/postgres",
-      PREVIEW_DATABASE_HOST: "db.production-project.supabase.co",
+      PREVIEW_DATABASE_URL: "postgresql://user:secret@db.lvxjgmrustmytfhkdzvr.supabase.co:5432/postgres",
+      PREVIEW_DIRECT_URL: "postgresql://user:secret@db.lvxjgmrustmytfhkdzvr.supabase.co:5432/postgres",
+      PREVIEW_DATABASE_HOST: "db.lvxjgmrustmytfhkdzvr.supabase.co",
+      PRODUCTION_DATABASE_HOST: "db.some-other-host.supabase.co",
     });
 
     expect(() => configurePreviewRuntime(env)).toThrow(/production database access is denied/);
