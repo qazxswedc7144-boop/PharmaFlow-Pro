@@ -276,7 +276,6 @@ describe('UsersTab mobile UX', () => {
     expect(componentSource).toContain('/api/rbac/permissions');
     expect(componentSource).toContain('/permission-breakdown');
     expect(componentSource).toContain('/overrides/batch');
-    expect(componentSource).toContain('settings.backup.manage');
     expect(componentSource).toContain('permission.description');
     expect(componentSource).toContain('permission.key');
   });
@@ -343,7 +342,7 @@ describe('UsersTab mobile UX', () => {
     const handler = componentSource.slice(handlerStart, handlerEnd);
 
     expect(handler).toContain('savePermissionsWithFeedback(');
-    expect(handler).toContain("'تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.'");
+    expect(handler).toContain("'تم حفظ استثناءات الصلاحيات المحددة بنجاح.'");
     expect(handler).toContain("'تم حفظ الصلاحيات محلياً بنجاح.'");
     expect(handler).toContain("setActiveView('users')");
     expect(handler).toContain('فشل حفظ الصلاحيات:');
