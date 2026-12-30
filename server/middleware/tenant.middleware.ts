@@ -125,7 +125,8 @@ export async function tenantContextMiddleware(
   const rejectBranchContext = () => {
     res.status(403).json({
       error: "BRANCH_CONTEXT_MISMATCH",
-      errorCode: "BRANCH_ACCESS_DENIED"
+      errorCode: "BRANCH_ACCESS_DENIED",
+      message: "تم رفض الطلب لأن سياق الفرع لا يطابق الفرع الموثق أو لأن الوصول إلى الفرع غير مصرح به."
     });
   };
 
@@ -135,7 +136,15 @@ export async function tenantContextMiddleware(
   }
 
   const requestedHeaderBranchIds = requestedHeaderBranchResults.flatMap((result) => result.values);
-  const requestedBodyBranchIds = typeof req.body?.branchId === "string"
+  // On these two organization user-management endpoints, body.branchId is a
+  // destination assignment target, not the actor's active request context.
+  // Keep branch headers authoritative and validated below; the route must
+  // authorize the destination with canAssignUserToBranch and an active,
+  // tenant-scoped Branch lookup before writing membership.
+  const isOrganizationUserBranchTarget =
+    (req.method === "POST" && /\/api\/organization\/users\/?$/.test(requestPath)) ||
+    (req.method === "PUT" && /\/api\/organization\/users\/[^/]+\/manage\/?$/.test(requestPath));
+  const requestedBodyBranchIds = !isOrganizationUserBranchTarget && typeof req.body?.branchId === "string"
     ? [req.body.branchId.trim()].filter(Boolean)
     : [];
   const uniqueHeaderBranchIds = [...new Set(requestedHeaderBranchIds)];
