@@ -179,6 +179,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
             <Plus size={18} />
             <span>إضافة فرع جديد</span>
           </button>}
+          <button
             type="button"
             onClick={() => fetchBranchesData(true)}
             disabled={isRefreshing}
