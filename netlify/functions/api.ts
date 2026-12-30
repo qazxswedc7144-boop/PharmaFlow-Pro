@@ -45,6 +45,10 @@ export function configurePreviewRuntime(env: NodeJS.ProcessEnv = process.env): v
   const previewDirectUrl = env.PREVIEW_DIRECT_URL?.trim();
   const previewHost = env.PREVIEW_DATABASE_HOST?.trim().toLowerCase();
   const productionHost = env.PRODUCTION_DATABASE_HOST?.trim().toLowerCase();
+  const knownProductionHosts = new Set([
+    "db.lvxjgmrustmytfhkdzvr.supabase.co",
+    productionHost,
+  ]);
   const previewJwtSecret = env.PREVIEW_JWT_SECRET?.trim() ?? "";
   const previewRefreshSecret = env.PREVIEW_JWT_REFRESH_SECRET?.trim() ?? "";
   const previewEncryptionKey = env.PREVIEW_ENCRYPTION_KEY?.trim() ?? "";
@@ -79,8 +83,8 @@ export function configurePreviewRuntime(env: NodeJS.ProcessEnv = process.env): v
     !allowedProtocols.has(directUrl.protocol) ||
     databaseHost !== previewHost ||
     directHost !== previewHost ||
-    databaseHost === productionHost ||
-    directHost === productionHost
+    knownProductionHosts.has(databaseHost) ||
+    knownProductionHosts.has(directHost)
   ) {
     throw new Error("Preview database host validation failed; production database access is denied.");
   }
