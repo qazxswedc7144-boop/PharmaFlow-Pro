@@ -290,7 +290,7 @@ describe("Organization user branch assignment", () => {
   it("evaluates a non-elevated actor's assignment permission at tenant scope", async () => {
     const actual = await vi.importActual<typeof import("../services/rbac/authorization.service.js")>("../services/rbac/authorization.service.js");
     mocks.userFindUnique.mockResolvedValue({ role: "ADMIN", isActive: true });
-    mocks.tenantUserFindUnique.mockResolvedValue({ role: "PHARMACIST", isActive: true });
+    mocks.tenantUserFindUnique.mockResolvedValue({ role: "STAFF", isActive: true });
     mocks.tenantUserCount.mockResolvedValue(1);
     const canSpy = vi.spyOn(actual.AuthorizationService, "can").mockResolvedValue(true);
     const allowed = await actual.AuthorizationService.canAssignUserToBranch(
