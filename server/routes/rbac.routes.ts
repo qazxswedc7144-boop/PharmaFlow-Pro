@@ -557,7 +557,7 @@ router.get("/users/:id/permission-breakdown", requirePermission("users.permissio
     ]);
     const tenantPermissions = PermissionService.getTenantPermissions();
     const validKeys = new Set(tenantPermissions.map(({ key }) => key));
-    const scopedBindings = bindings.filter(binding => !branchId || !binding.branchId || binding.branchId === branchId);
+    const scopedBindings = bindings.filter(binding => !binding.branchId || binding.branchId === branchId);
     const roleGrants = new Map<string, string[]>();
     for (const binding of scopedBindings) {
       const role = await RoleService.getRoleById(binding.roleId, tenantId);
