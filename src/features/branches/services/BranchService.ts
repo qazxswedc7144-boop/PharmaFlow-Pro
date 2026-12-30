@@ -452,10 +452,11 @@ export class BranchService {
     }
     const batchesByProduct = new Map<string, Array<{ batch: any; availableQty: number }>>();
     for (const batch of batchRows) {
-      const batchId = String(batch.id || "").trim();
-      const batchNumber = String(batch.batchNumber || "").trim();
-      const expiryDate = batch.expiryDate ?? (batch as any).expiry_date;
-      const availableQty = Number(batch.remainingQty ?? batch.quantity ?? batch.stockQuantity ?? 0);
+      const batchRecord = batch as any;
+      const batchId = String(batchRecord.id || "").trim();
+      const batchNumber = String(batchRecord.batchNumber || "").trim();
+      const expiryDate = batchRecord.expiryDate ?? batchRecord.expiry_date;
+      const availableQty = Number(batchRecord.remainingQty ?? batchRecord.quantity ?? batchRecord.stockQuantity ?? 0);
       if (!batchId || !batchNumber || batchNumber === "BATCH-AUTO" ||
           !isValidBatchExpiryDate(expiryDate) || !Number.isFinite(availableQty) || availableQty <= 0 ||
           !products.has(batch.productId)) continue;
@@ -479,8 +480,8 @@ export class BranchService {
           productId, productName: product.name || "منتج غير معروف", barcode: product.barcode || "-",
           cost: Number(product.cost ?? 0), price: Number(product.price ?? 0),
           stockQuantity: entry.availableQty, branchStockQuantity: warehouseQty,
-          batchId: String(batch.id), batchNumber: String(batch.batchNumber),
-          expiryDate: String(batch.expiryDate ?? batch.expiry_date), availableQty: entry.availableQty
+          batchId: String((batch as any).id), batchNumber: String((batch as any).batchNumber),
+          expiryDate: String((batch as any).expiryDate ?? (batch as any).expiry_date), availableQty: entry.availableQty
         });
       }
     }
@@ -538,9 +539,10 @@ export class BranchService {
         throw new Error("FAIL_CLOSED: REAL_SOURCE_BATCH_REQUIRED");
       }
       const batch = await db.medicineBatches.get(batchId);
-      if (!batch || String(batch.id) !== batchId || readStrictRowTenantId(batch) !== scope.tenantId ||
-          batch.productId !== item.productId || String(batch.batchNumber || "").trim() !== batchNumber ||
-          String(batch.expiryDate ?? (batch as any).expiry_date ?? "") !== item.expiryDate) {
+      const batchRecord = batch as any;
+      if (!batchRecord || String(batchRecord.id) !== batchId || readStrictRowTenantId(batchRecord) !== scope.tenantId ||
+          batchRecord.productId !== item.productId || String(batchRecord.batchNumber || "").trim() !== batchNumber ||
+          String(batchRecord.expiryDate ?? batchRecord.expiry_date ?? "") !== item.expiryDate) {
         throw new Error("FAIL_CLOSED: SOURCE_BATCH_IDENTITY_MISMATCH");
       }
       const batchBranch = readStrictRowBranchId(batch);
@@ -550,7 +552,7 @@ export class BranchService {
           (!batchBranch && !sourceWarehouseIds.has(batchWarehouse))) {
         throw new Error("FAIL_CLOSED: SOURCE_BATCH_BRANCH_MISMATCH");
       }
-      const availableQty = Number(batch.remainingQty ?? batch.quantity ?? batch.stockQuantity ?? 0);
+      const availableQty = Number(batchRecord.remainingQty ?? batchRecord.quantity ?? batchRecord.stockQuantity ?? 0);
       const requestedQty = Number(item.qty);
       if (!Number.isFinite(requestedQty) || requestedQty <= 0 || !Number.isFinite(availableQty) || requestedQty > availableQty) {
         throw new Error("INSUFFICIENT_SOURCE_BATCH_QUANTITY");
