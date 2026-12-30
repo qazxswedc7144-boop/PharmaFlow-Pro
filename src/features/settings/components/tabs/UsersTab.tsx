@@ -1172,7 +1172,12 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
         { timeoutMs: 30000, retries: 0 }
       );
       if (response?.success === false) throw new Error(response?.error || 'تعذر إعادة تفعيل العضوية.');
-      await db.users.update(user.id, { status: 'active' });
+      try {
+        await db.users.update(user.id, { status: 'active' });
+      } catch (localError) {
+        useUIStore.getState().addToast(USERS_TAB_LOCAL_SYNC_WARNING, 'warning');
+        return;
+      }
       useUIStore.getState().addToast('تمت إعادة تفعيل عضوية المستخدم في المؤسسة الحالية.', 'success');
     } catch (error: any) {
       useUIStore.getState().addToast('فشلت إعادة التفعيل: ' + (error?.message || 'خطأ غير معروف'), 'error');
@@ -1311,7 +1316,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               className="h-4 w-4 accent-emerald-700" />
             إظهار المستخدمين غير النشطين
           </label>
-          {shouldShowFirstUserAddButton(users.length) ? (
+          {shouldShowFirstUserAddButton(allUsers.length) ? (
             <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white px-5 py-12 text-center">
               <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#1E4D4D]/10 text-[#1E4D4D]">
                 <Users className="h-9 w-9" />
@@ -1321,6 +1326,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               <button onClick={handleOpenAddModal} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#1E4D4D] px-5 py-3 text-sm font-bold text-white shadow-lg shadow-[#1E4D4D]/20 transition hover:bg-[#163d3d]">
                 <Plus className="h-4 w-4" /> إضافة أول مستخدم
               </button>
+            </div>
+          ) : users.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-600">
+              لا توجد حسابات نشطة ظاهرة حالياً. فعّل خيار إظهار المستخدمين غير النشطين لمراجعة العضويات وإعادة تفعيلها.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
@@ -1372,7 +1381,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               ))}
             </div>
           )}
-          {shouldShowFloatingAddButton(users.length) && (
+          {shouldShowFloatingAddButton(allUsers.length) && (
             <button type="button" onClick={handleOpenAddModal} aria-label="إضافة مستخدم" title="إضافة مستخدم" className="fixed bottom-6 left-6 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[#1E4D4D] text-white shadow-xl shadow-[#1E4D4D]/30 transition hover:scale-105 hover:bg-[#163d3d] focus:outline-none focus:ring-4 focus:ring-emerald-200">
               <Plus className="h-7 w-7" />
             </button>
