@@ -1412,8 +1412,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
                     {tenantPermissions.filter(permission => permission.module === moduleName).map(permission => {
                       const row = permissionBreakdown.find(item => item.key === permission.key);
                       const override = draftOverrides[permission.key] || 'INHERIT';
-                      const sourceLabel = override === 'DENY' ? 'منع فردي' : override === 'ALLOW' ? 'سماح فردي' :
-                        row?.grantedByRoles?.length ? 'موروثة من الدور' : 'غير ممنوحة من الدور';
+                      const sourceLabel = row?.source === 'DENY' ? 'منع فردي' : row?.source === 'ALLOW' ? 'سماح فردي' :
+                        row?.source === 'ROLE' ? 'موروثة من الدور' : 'غير ممنوحة من الدور';
                       return (
                         <div key={permission.key} className="grid grid-cols-1 gap-2 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-4">
                           <div className="min-w-0">
