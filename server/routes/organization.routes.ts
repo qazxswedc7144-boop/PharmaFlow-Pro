@@ -1170,7 +1170,7 @@ router.put("/users/:id/branch", requirePermission("users.branch.assign"), async 
  * PUT /api/organization/users/:id/status
  * Toggle user active/deactivated
  */
-router.put("/users/:id/status", requirePermission("users.update"), async (req, res: Response) => {
+router.put("/users/:id/status", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
@@ -1181,6 +1181,11 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
     if (typeof isActive !== "boolean") return res.status(400).json({ success: false, error: "حالة التفعيل غير صالحة" });
     if (isActive && authReq.user?.userId === id) {
       return res.status(403).json({ success: false, code: "SELF_ESCALATION_FORBIDDEN", error: "لا يمكن إعادة تفعيل عضوية الحساب ذاتياً." });
+    }
+    const requiredPermission = isActive ? "users.update" : "users.delete";
+    const actorBranchId = typeof authReq.user?.branchId === "string" ? authReq.user.branchId : null;
+    if (!(await AuthorizationService.can(authReq.user, requiredPermission, { tenantId, branchId: actorBranchId }))) {
+      return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission });
     }
     if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
     const updateResult = await (prisma as any).$transaction(async (tx: any) => {
