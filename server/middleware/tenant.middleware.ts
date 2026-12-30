@@ -153,6 +153,11 @@ export async function tenantContextMiddleware(
   const uniqueHeaderBranchIds = [...new Set(requestedHeaderBranchIds)];
   const uniqueBodyBranchIds = [...new Set(requestedBodyBranchIds)];
 
+  if (uniqueHeaderBranchIds.length > 1 || uniqueBodyBranchIds.length > 1) {
+    rejectBranchContext();
+    return;
+  }
+
   const requestedHeaderBranchId = uniqueHeaderBranchIds[0];
   const requestedBodyBranchId = uniqueBodyBranchIds[0];
   const headerBodyConflict = Boolean(
