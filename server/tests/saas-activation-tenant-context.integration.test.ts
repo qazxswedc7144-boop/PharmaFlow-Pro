@@ -58,6 +58,7 @@ describe("POST /api/saas/activate-subscription tenant-context integration", () =
     });
     app.use("/api", tenantContextMiddleware);
     app.use("/api/saas", saasRouter);
+    app.post("/api/invoices", (_req, res) => res.status(204).end());
     return app.listen(0);
   }
 
@@ -122,6 +123,28 @@ describe("POST /api/saas/activate-subscription tenant-context integration", () =
     expect(body.message).toBe("هذا الإجراء مخصص لمالك المنصة السحابية الموثّق فقط.");
     expect(mocks.activateSubscription).not.toHaveBeenCalled();
     expect(mocks.isPlatformOwner).not.toHaveBeenCalled();
+  });
+
+  it("does not permit the body tenant override on any other API route", async () => {
+    const response = await fetch(`${baseUrl}/api/invoices`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tenantId: "TENANT-TARGET" }),
+    });
+    const body = await response.json();
+    expect(response.status).toBe(403);
+    expect(body.error).toBe("TENANT_CONTEXT_MISMATCH");
+    expect(mocks.activateSubscription).not.toHaveBeenCalled();
+  });
+
+  it("keeps tenant headers authoritative even for a verified PLATFORM_OWNER activation", async () => {
+    const response = await fetch(`${baseUrl}/api/saas/activate-subscription`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tenant-id": "TENANT-TARGET" },
+      body: JSON.stringify({ tenantId: "TENANT-TARGET", planCode: "BUSINESS", durationMonths: 12 }),
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.activateSubscription).not.toHaveBeenCalled();
   });
 
   it("rejects a forged PLATFORM_OWNER role when the database check fails", async () => {
