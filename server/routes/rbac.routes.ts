@@ -401,6 +401,98 @@ router.delete("/users/:id/overrides/:permissionKey",async(req,res:Response)=>{
 });
 
 /**
+ * POST /api/rbac/users/:id/overrides/batch
+ * Apply only explicitly changed per-user overrides atomically.
+ * INHERIT removes the individual override; it never creates a DENY.
+ */
+router.post("/users/:id/overrides/batch", async (req, res: Response) => {
+  try {
+    const authReq = req as AuthenticatedRequest;
+    const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
+    const { id } = req.params;
+    const changes = req.body?.changes;
+    if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
+    if (!id || !Array.isArray(changes)) return res.status(400).json({ success: false, error: "قائمة تغييرات الاستثناءات غير صالحة" });
+    if (authReq.user?.userId === id) {
+      throw new GrantCeilingError(403, "SELF_ESCALATION_FORBIDDEN", "Users cannot change their own permission overrides.");
+    }
+    if (!hasReadyDatabase() || typeof (prisma as any).$transaction !== "function") {
+      return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة لحفظ استثناءات الصلاحيات" });
+    }
+    const tenantPermissions = PermissionService.getTenantPermissions();
+    const allowedKeys = new Set(tenantPermissions.map(({ key }) => key));
+    const normalized = new Map<string, "ALLOW" | "DENY" | "INHERIT">();
+    for (const item of changes) {
+      const permissionKey = item?.permissionKey;
+      const effect = item?.effect;
+      if (typeof permissionKey !== "string" || !allowedKeys.has(permissionKey) ||
+          permissionKey === "*" || permissionKey.startsWith("platform.") ||
+          permissionKey === "system.admin_reset" ||
+          !["ALLOW", "DENY", "INHERIT"].includes(effect) ||
+          normalized.has(permissionKey)) {
+        return res.status(400).json({ success: false, error: "تتضمن تغييرات الاستثناءات مفتاحاً غير معتمد أو حالة غير صالحة أو مكررة" });
+      }
+      normalized.set(permissionKey, effect);
+    }
+    if (normalized.size === 0) return res.json({ success: true, data: { changed: [] }, message: "لا توجد تغييرات لحفظها" });
+
+    await assertCanManageUserOverrides(authReq.user, id, tenantId);
+    const auditChanges: Array<{ permissionKey: string; previous: string | null; next: string }> = [];
+    await (prisma as any).$transaction(async (tx: any) => {
+      const branchId = await targetGuard(tx, authReq.user, id, tenantId);
+      const before = await effectiveInTx(tenantId, id, branchId, tx);
+      const current = await RoleService.getUserPermissionOverrides(tenantId, id, tx);
+      const currentMap = new Map<string, "ALLOW" | "DENY">(
+        current.filter((entry: any) => allowedKeys.has(entry.permissionKey) &&
+          (entry.effect === "ALLOW" || entry.effect === "DENY"))
+          .map((entry: any) => [entry.permissionKey, entry.effect])
+      );
+
+      for (const [permissionKey, effect] of normalized) {
+        const previous = currentMap.get(permissionKey) || null;
+        if (previous === effect || (effect === "INHERIT" && previous === null)) continue;
+        if (effect === "INHERIT") {
+          await RoleService.removeUserPermissionOverride(tenantId, id, permissionKey, tx);
+          currentMap.delete(permissionKey);
+        } else {
+          await RoleService.setUserPermissionOverride(tenantId, id, permissionKey, effect, tx);
+          currentMap.set(permissionKey, effect);
+        }
+        auditChanges.push({ permissionKey, previous, next: effect });
+      }
+
+      if (auditChanges.length === 0) return;
+      const after = await effectiveInTx(tenantId, id, branchId, tx);
+      await GrantCeilingService.assertNoPrivilegeGainAboveActor(
+        authReq.user as any, id, tenantId, before, after, authReq.user?.branchId || null, tx
+      );
+      await GrantCeilingService.assertLastActiveOwnerRecoveryPermissions(tenantId, id, after, tx);
+      await recordRbacAuditLog({
+        tenantId,
+        branchId,
+        userId: authReq.user?.userId || null,
+        action: "UPDATE",
+        entity: "UserPermissionOverride",
+        entityId: id,
+        before: { effectivePermissions: [...before], overrides: current.map((entry: any) => ({ permissionKey: entry.permissionKey, effect: entry.effect })) },
+        after: { effectivePermissions: [...after], changes: auditChanges },
+        ipAddress: req.ip || null
+      }, tx);
+    }, { isolationLevel: "Serializable" });
+
+    if (auditChanges.length > 0) PermissionService.invalidateUserCache(tenantId, id);
+    return res.json({
+      success: true,
+      data: { changed: auditChanges },
+      message: "تم حفظ تغييرات استثناءات المستخدم بصورة ذرية"
+    });
+  } catch (error: any) {
+    if (sendGrantError(error, res)) return;
+    return res.status(error?.statusCode || 500).json({ success: false, code: error?.code || error?.message, error: error?.message || "تعذر حفظ استثناءات الصلاحيات" });
+  }
+});
+
+/**
  * GET /api/rbac/users/:id/permission-breakdown
  * Explain every tenant permission: role grants, individual override and final result.
  */
@@ -439,7 +531,7 @@ router.post("/users/:id/restore-defaults",async(req,res:Response)=>{
  }catch(e:any){if(sendGrantError(e,res))return;return res.status(e.statusCode||500).json({success:false,code:e.code||e.message,error:e.message});}
 });
 
-router.get("/users/:id/permission-breakdown", requirePermission("users.roles.manage"), async (req, res: Response) => {
+router.get("/users/:id/permission-breakdown", requirePermission("users.permissions.override"), async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
