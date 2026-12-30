@@ -703,7 +703,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
             throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
           }
           const breakdownByKey = new Map<string, PermissionBreakdownRow>(
-            rawBreakdown.map((item: any) => [item.key, item as PermissionBreakdownRow])
+            rawBreakdown.map((item: any) => [item.key, item as PermissionBreakdownRow] as [string, PermissionBreakdownRow])
           );
           if (breakdownByKey.size !== safeCatalog.length || safeCatalog.some(item => !breakdownByKey.has(item.key))) {
             throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
