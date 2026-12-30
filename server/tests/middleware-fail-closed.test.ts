@@ -285,16 +285,43 @@ describe("P0 middleware fail-closed behavior", () => {
     expect(mocks.branchFindFirst).not.toHaveBeenCalled();
   });
 
-  it.each(["POST", "PUT"])("rejects foreign tenant context on employee-management %s even when body.branchId is a destination", async (method) => {
+  it.each(["POST", "PUT"])("rejects foreign tenant header or body context on employee-management %s even when body.branchId is a destination", async (method) => {
     const token = makeToken({ userId: "admin-A", username: "admin", role: "TENANT_ADMIN", tenantId: "tenant-A", branchId: "branch-main" });
     const requestPath = method === "POST"
       ? "/api/organization/users"
       : "/api/organization/users/user-target/manage";
+    const requests = [
+      {
+        method, originalUrl: requestPath, url: requestPath,
+        headers: { authorization: `Bearer ${token}`, "x-tenant-id": "tenant-B" },
+        body: { branchId: "branch-taiz" }
+      },
+      {
+        method, originalUrl: requestPath, url: requestPath,
+        headers: { authorization: `Bearer ${token}` },
+        body: { branchId: "branch-taiz", tenantId: "tenant-B" }
+      }
+    ];
+
+    for (const req of requests) {
+      const res = makeResponse();
+      const next = vi.fn();
+      await tenantContextMiddleware(req as any, res, next);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ error: "TENANT_CONTEXT_MISMATCH" });
+      expect(next).not.toHaveBeenCalled();
+    }
+    expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
+  });
+
+  it.each(["x-branch-id", "branch-id"])("keeps %s tenant validation for an elevated actor instead of treating the header as a destination", async (headerName) => {
+    const token = makeToken({ userId: "admin-A", username: "admin", role: "TENANT_ADMIN", tenantId: "tenant-A", branchId: "branch-main" });
+    mocks.branchFindFirst.mockResolvedValue(null);
     const req: any = {
-      method,
-      originalUrl: requestPath,
-      url: requestPath,
-      headers: { authorization: `Bearer ${token}`, "x-tenant-id": "tenant-B" },
+      method: "POST",
+      originalUrl: "/api/organization/users",
+      url: "/api/organization/users",
+      headers: { authorization: `Bearer ${token}`, [headerName]: "branch-from-tenant-B" },
       body: { branchId: "branch-taiz" }
     };
     const res = makeResponse();
@@ -302,10 +329,17 @@ describe("P0 middleware fail-closed behavior", () => {
 
     await tenantContextMiddleware(req, res, next);
 
+    expect(mocks.branchFindFirst).toHaveBeenCalledWith({
+      where: { id: "branch-from-tenant-B", tenantId: "tenant-A", isActive: true },
+      select: { id: true }
+    });
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(res.json).toHaveBeenCalledWith({ error: "TENANT_CONTEXT_MISMATCH" });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      error: "BRANCH_CONTEXT_MISMATCH",
+      errorCode: "BRANCH_ACCESS_DENIED",
+      message: expect.any(String)
+    }));
     expect(next).not.toHaveBeenCalled();
-    expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
   });
 
   it("accepts duplicate x-branch-id values for an active branch in the same tenant", async () => {
