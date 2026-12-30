@@ -293,6 +293,15 @@ jobs:
         if: always()
         run: npm run build
 
+      - name: Netlify Preview Serverless Bundle
+        if: always()
+        run: >-
+          npm run build:vercel &&
+          npx esbuild serverless.ts --bundle --platform=node --format=cjs
+          --packages=bundle --external:@prisma/client --external:pg
+          --outfile=dist/serverless.cjs --sourcemap &&
+          test -s dist/serverless.cjs
+
   postgres-integration:
     name: PostgreSQL + HTTP Integration
     runs-on: ubuntu-latest
