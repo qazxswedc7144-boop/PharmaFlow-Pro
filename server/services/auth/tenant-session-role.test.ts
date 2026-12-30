@@ -11,3 +11,13 @@ describe("tenant role resolution — default deny", () => {
     expect(resolveAuthenticatedRole("ADMIN", "UNASSIGNED", 1)).toBe("NO_ACCESS");
   });
 });
+
+describe("tenant owner membership role isolation", () => {
+  it("uses TenantUser OWNER without promoting the global platform role", () => {
+    expect(resolveAuthenticatedRole("TENANT_ADMIN", "OWNER", 1)).toBe("OWNER");
+  });
+  it("rejects platform roles stored as tenant membership roles", () => {
+    expect(resolveAuthenticatedRole("TENANT_ADMIN", "PLATFORM_OWNER", 1)).toBeNull();
+    expect(resolveAuthenticatedRole("TENANT_ADMIN", "SUPER_ADMIN", 1)).toBeNull();
+  });
+});

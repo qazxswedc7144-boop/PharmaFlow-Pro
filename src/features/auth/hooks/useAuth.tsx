@@ -22,7 +22,8 @@ interface AuthContextType {
   accessToken: string | null;
   refreshTokenState: string | null;
   loading: boolean;
-  login: (username: string, password: string) => Promise<{ user: User; accessToken: string }>;
+  login: (username: string, password: string, options?: { allowOfflineFallback?: boolean }) => Promise<{ user: User; accessToken: string }>;
+  signup: (input: { pharmacyName: string; username: string; password: string; website?: string }) => Promise<{ user: User; accessToken: string }>;
   logout: () => Promise<void>;
   refreshToken: () => Promise<string>;
   signInWithEmail: () => Promise<{ data: { user: null }; error: null }>;
@@ -301,7 +302,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [logout]);
 
-  const login = useCallback(async (username: string, password: string) => {
+  const login = useCallback(async (username: string, password: string, options: { allowOfflineFallback?: boolean } = {}) => {
     const previousTenantId = TokenProvider.getCurrentSession().tenantId || useAuthStore.getState().tenantId;
     TokenProvider.clearSession();
     appLockService.clearPasswordCredential();
@@ -346,7 +347,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         /network error|failed to fetch|fetch failed|econn|etimedout|timeout/i.test(networkMessage)
       );
 
-      if (isNetworkFailure) {
+      if (isNetworkFailure && options.allowOfflineFallback !== false) {
         try {
           // Local PBKDF2 credentials are an offline-only fallback. They are never
           // sent to the API and cannot be used as an online bearer credential.
@@ -422,6 +423,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const signup = useCallback(async (input: { pharmacyName: string; username: string; password: string; website?: string }) => {
+    try {
+      await unifiedTransport.post('/api/auth/public-signup', input);
+    } catch (err: any) {
+      const message = err?.response?.data?.message || err?.message || 'تعذر إنشاء حساب الصيدلية.';
+      throw new Error(message);
+    }
+    // Establish the normal JWT + RefreshToken session through the existing login path.
+    return login(input.username, input.password, { allowOfflineFallback: false });
+  }, [login]);
+
   const signInWithEmail = useCallback(async () => {
     return { data: { user: null }, error: null };
   }, []);
@@ -482,6 +494,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshTokenState,
         loading,
         login,
+        signup,
         logout,
         refreshToken,
         signInWithEmail,
