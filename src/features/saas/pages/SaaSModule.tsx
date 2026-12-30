@@ -6,7 +6,6 @@ import {
   getSaaSProductionVisibility,
   getPlatformOwnerTenantSubscriptionSummary,
   getTenantSubscriptionDisplay,
-  getTenantHistoryModalTitle,
   normalizeSubscriptionDurationInput,
   parseSubscriptionDurationMonths,
   resolveSaaSActiveTab,
