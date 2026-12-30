@@ -63,7 +63,8 @@ vi.mock("../database/prisma.js", () => ({
         findFirst: mocks.tenantUserFindFirst,
         count: mocks.tenantUserCount,
         updateMany: mocks.tenantUserUpdateMany
-      }
+      },
+      auditLog: { create: mocks.auditLogCreate }
     }),
     user: {
       findMany: mocks.userFindMany,
