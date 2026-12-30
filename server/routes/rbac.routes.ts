@@ -540,7 +540,16 @@ router.get("/users/:id/permission-breakdown", requirePermission("users.permissio
     if (!userId) return res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
     const targetRole = await resolveTenantTargetRole(tenantId, userId);
     if (targetRole === undefined) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
-    const branchId = typeof req.query.branchId === "string" && req.query.branchId.trim() ? req.query.branchId.trim() : null;
+    const requestedBranchId = typeof req.query.branchId === "string" && req.query.branchId.trim() ? req.query.branchId.trim() : null;
+    const branchAssignment = await (prisma as any).branchUser.findFirst({
+      where: { tenantId, userId, branch: { tenantId, isActive: true } },
+      orderBy: { isDefault: "desc" },
+      select: { branchId: true }
+    });
+    const branchId = branchAssignment?.branchId || null;
+    if (requestedBranchId && requestedBranchId !== branchId) {
+      return res.status(403).json({ success: false, error: "BRANCH_CONTEXT_MISMATCH" });
+    }
     const [bindings, overrides, effective] = await Promise.all([
       RoleService.getUserRoles(tenantId, userId),
       RoleService.getUserPermissionOverrides(tenantId, userId),
