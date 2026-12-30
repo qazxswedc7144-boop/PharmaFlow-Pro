@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   tenantUserCreate: vi.fn(),
   branchUserCreate: vi.fn(),
   transaction: vi.fn(),
-  getTenantPlanLimits: vi.fn()
+  getTenantPlanLimits: vi.fn(),
+  canAssignUserToBranch: vi.fn()
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -53,6 +54,7 @@ vi.mock("../modules/saas/saas.service.js", () => ({
 vi.mock("bcryptjs", () => ({ default: { hash: vi.fn().mockResolvedValue("hashed-password") } }));
 vi.mock("../services/rbac/role.service.js", () => ({ RoleService: {} }));
 vi.mock("../services/rbac/permission.service.js", () => ({ PermissionService: { invalidateUserCache: vi.fn() } }));
+vi.mock("../services/rbac/authorization.service.js", () => ({ AuthorizationService: { canAssignUserToBranch: mocks.canAssignUserToBranch } }));
 
 
 import organizationRouter from "../routes/organization.routes.js";
@@ -72,6 +74,7 @@ describe("Tenant branch management API", () => {
     vi.clearAllMocks();
     mocks.isConnected.mockReturnValue(true);
     mocks.getTenantPlanLimits.mockResolvedValue({ allowed: true, planCode: "BUSINESS", maxBranches: 5, maxUsers: 15 });
+    mocks.canAssignUserToBranch.mockResolvedValue(true);
     mocks.branchCount.mockResolvedValue(1);
     mocks.userCount.mockResolvedValue(1);
     mocks.userCreate.mockResolvedValue({ id: "user-created", username: "staff", role: "CASHIER", createdAt: new Date() });
@@ -149,6 +152,22 @@ describe("Tenant branch management API", () => {
     expect(response.status).toBe(403);
     expect(body.error).toContain("الحد الأقصى للفروع");
     expect(mocks.branchCreate).not.toHaveBeenCalled();
+  });
+
+  it("validates a newly assigned employee branch against the trusted tenant and active status", async () => {
+    const response = await fetch(`${baseUrl}/api/organization/users`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "new-employee", password: "valid-password", role: "CASHIER", branchId: "branch-a" })
+    });
+    expect(response.status).toBe(201);
+    expect(mocks.branchFindFirst).toHaveBeenCalledWith({
+      where: { id: "branch-a", tenantId: "TENANT-A", isActive: true },
+      select: { id: true }
+    });
+    expect(mocks.branchUserCreate).toHaveBeenCalledWith({
+      data: { tenantId: "TENANT-A", branchId: "branch-a", userId: "user-created", isDefault: true }
+    });
   });
 
   it("rejects user creation when the tenant has reached the canonical plan limit", async () => {

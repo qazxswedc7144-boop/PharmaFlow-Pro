@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => {
     actorRole: "TENANT_ADMIN",
     actorBranchId: "branch-admin" as string | undefined,
     can: vi.fn(),
+    canAssignUserToBranch: vi.fn(),
     auditLogFindMany: vi.fn(),
     auditLogCreate: vi.fn(),
     getTenantPlanLimits: vi.fn(async () => ({ allowed: true, maxUsers: -1, planCode: "TEST" }))
@@ -98,7 +99,7 @@ vi.mock("../services/rbac/permission.service.js", () => ({
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
-  AuthorizationService: { can: mocks.can }
+  AuthorizationService: { can: mocks.can, canAssignUserToBranch: mocks.canAssignUserToBranch }
 }));
 vi.mock("../modules/saas/saas.service.js", () => ({
   SaasService: { getTenantPlanLimits: mocks.getTenantPlanLimits }
@@ -124,6 +125,7 @@ describe("POST /api/organization/users timeout and error handling", () => {
     vi.clearAllMocks();
     mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
     mocks.can.mockResolvedValue(true);
+    mocks.canAssignUserToBranch.mockResolvedValue(true);
     mocks.getTenantPlanLimits.mockResolvedValue({ allowed: true, maxUsers: -1, planCode: "TEST" });
     server = appListen();
     await new Promise<void>((resolve) => server!.once("listening", resolve));
@@ -278,6 +280,7 @@ describe("PUT /api/organization/users/:id/manage", () => {
     mocks.actorRole = "TENANT_ADMIN";
     mocks.actorBranchId = "branch-admin";
     mocks.can.mockResolvedValue(true);
+    mocks.canAssignUserToBranch.mockResolvedValue(true);
     mocks.tx.permission.upsert.mockResolvedValue({ id: "permission-sales-view" });
     mocks.auditLogFindMany.mockResolvedValue([]);
     mocks.auditLogCreate.mockResolvedValue({ id: "audit-1" });
@@ -312,8 +315,9 @@ describe("PUT /api/organization/users/:id/manage", () => {
 
     expect(response.status, JSON.stringify(body)).toBe(200);
     expect(mocks.can.mock.calls.map(call => call[1])).toEqual([
-      "users.update", "users.delete", "users.branch.assign", "users.roles.manage", "users.permissions.override"
+      "users.update", "users.delete", "users.roles.manage", "users.permissions.override"
     ]);
+    expect(mocks.canAssignUserToBranch).toHaveBeenCalledWith(expect.objectContaining({ userId: "admin-a" }), "TENANT-A");
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.tx.user.updateMany).toHaveBeenCalledWith({
       where: { id: "employee-1", tenantUsers: { some: { tenantId: "TENANT-A" } } },
@@ -435,6 +439,7 @@ describe("PUT /api/organization/users/:id/manage", () => {
 
   it("never permits PLATFORM_OWNER or unknown OWNER roles through tenant user creation", async () => {
     mocks.can.mockResolvedValue(true);
+    mocks.canAssignUserToBranch.mockResolvedValue(true);
     for (const role of ["PLATFORM_OWNER", "OWNER"]) {
       const response = await fetch(`${baseUrl}/api/organization/users`, {
         method: "POST",

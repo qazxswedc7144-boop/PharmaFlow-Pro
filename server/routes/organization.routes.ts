@@ -691,15 +691,9 @@ router.post("/users", requirePermission("users.create"), async (req, res: Respon
       res.status(400).json({ success: false, error: "يجب تعيين الموظف إلى فرع واحد" });
       return;
     }
-    const postActorRole = String(authReq.user?.role || "").toUpperCase();
-    const postIsTenantWide = ELEVATED_TENANT_ROLES.has(postActorRole) || postActorRole === "OWNER" || postActorRole === "PLATFORM_OWNER";
     const postSessionBranchId = typeof authReq.user?.branchId === "string" && authReq.user.branchId.trim() ? authReq.user.branchId.trim() : null;
-    if (!postIsTenantWide && (!postSessionBranchId || branchId !== postSessionBranchId)) {
-      const canAssignTargetBranch = await AuthorizationService.can(
-        authReq.user,
-        "users.branch.assign",
-        { tenantId, branchId }
-      );
+    if (!postSessionBranchId || branchId !== postSessionBranchId) {
+      const canAssignTargetBranch = await AuthorizationService.canAssignUserToBranch(authReq.user, tenantId);
       if (!canAssignTargetBranch) {
         res.status(403).json({ success: false, error: "BRANCH_ACCESS_DENIED", message: "لا تملك صلاحية تعيين موظف على فرع آخر." });
         return;
@@ -939,16 +933,15 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     if (branchChanged) permissionChecks.push("users.branch.assign");
     if (roleChanged) permissionChecks.push("users.roles.manage");
     if (overrideChanged) permissionChecks.push("users.permissions.override");
-    const actorRole = String(userContext?.role || "").toUpperCase();
-    const isTenantWide = ELEVATED_TENANT_ROLES.has(actorRole) || actorRole === "PLATFORM_OWNER";
-    const actorBranchId = typeof userContext?.branchId === "string" && userContext.branchId.trim() ? userContext.branchId.trim() : null;
-    if (!isTenantWide && !isSelfTarget && (!actorBranchId || branchId !== actorBranchId)) {
-      const allowed = await AuthorizationService.can(userContext, "users.branch.assign", { tenantId, branchId });
-      if (!allowed) return res.status(403).json({ success: false, error: "BRANCH_ACCESS_DENIED", requiredPermission: "users.branch.assign", message: "لا تملك صلاحية نقل أو إدارة موظف ضمن فرع آخر." });
-    }
     for (const permission of permissionChecks) {
       if (isSelfTarget && permission === "users.permissions.override") continue;
-      const scopeBranchId = permission === "users.branch.assign" ? branchId : (userContext?.branchId || null);
+      if (permission === "users.branch.assign") {
+        if (!(await AuthorizationService.canAssignUserToBranch(userContext, tenantId))) {
+          return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission: permission, message: "لا تملك الصلاحية اللازمة لتعديل أحد حقول الموظف." });
+        }
+        continue;
+      }
+      const scopeBranchId = userContext?.branchId || null;
       if (!(await AuthorizationService.can(userContext, permission, { tenantId, branchId: scopeBranchId }))) {
         return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission: permission, message: "لا تملك الصلاحية اللازمة لتعديل أحد حقول الموظف." });
       }

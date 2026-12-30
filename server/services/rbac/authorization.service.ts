@@ -31,6 +31,49 @@ function dateVersion(value: unknown): string {
 }
 
 export class AuthorizationService {
+  /**
+   * Resolve the actor's tenant role from the active database membership.
+   * The JWT role is intentionally not used as the source of authority.
+   */
+  static async getTrustedTenantRole(tenantId: string, userId: string): Promise<string> {
+    if (!tenantId || !userId) throw new Error('AUTHORIZATION_CONTEXT_REQUIRED');
+    const [user, membership, activeMembershipCount] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { role: true, isActive: true } }),
+      prisma.tenantUser.findUnique({
+        where: { tenantId_userId: { tenantId, userId } },
+        select: { role: true, isActive: true }
+      }),
+      prisma.tenantUser.count({ where: { userId, isActive: true, tenant: { isActive: true } } })
+    ]);
+    if (!user || user.isActive !== true) throw new Error('AUTHORIZATION_USER_INVALID_OR_INACTIVE');
+    if (!membership) throw new Error('TENANT_MEMBERSHIP_REQUIRED');
+    if (membership.isActive !== true) throw new Error('TENANT_MEMBERSHIP_INACTIVE');
+    const role = resolveAuthenticatedRole(normalizeRole(user.role), normalizeRole(membership.role), activeMembershipCount);
+    if (!role) throw new Error('TENANT_ROLE_INVALID');
+    return normalizeRole(role);
+  }
+
+  static async hasExplicitTenantPermissionDeny(tenantId: string, userId: string, permissionKey: string): Promise<boolean> {
+    const overrides = await prisma.userPermissionOverride.findMany({
+      where: { tenantId, userId, effect: 'DENY' },
+      include: { permission: true }
+    });
+    return overrides.some((record: any) => record.permission?.key === permissionKey);
+  }
+
+  /**
+   * Tenant-level branch assignment avoids requiring BranchUser membership in
+   * the destination branch. Explicit DENY overrides remain authoritative.
+   */
+  static async canAssignUserToBranch(user: UserIdentityContext | undefined | null, tenantId: string): Promise<boolean> {
+    if (!user?.userId || !tenantId || (user.tenantId && user.tenantId !== tenantId)) return false;
+    const actorRole = await this.getTrustedTenantRole(tenantId, user.userId);
+    if (['OWNER', 'TENANT_ADMIN', 'ADMIN'].includes(actorRole)) {
+      return !(await this.hasExplicitTenantPermissionDeny(tenantId, user.userId, 'users.branch.assign'));
+    }
+    return this.can(user, 'users.branch.assign', { tenantId, branchId: null });
+  }
+
   static async getUserEffectivePermissions(
     tenantId: string,
     userId: string,

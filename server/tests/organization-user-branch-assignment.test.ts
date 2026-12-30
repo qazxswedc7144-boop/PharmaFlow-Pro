@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   isConnected: vi.fn(),
   branchFindFirst: vi.fn(),
   userCount: vi.fn(),
+  userFindUnique: vi.fn(),
+  tenantUserFindUnique: vi.fn(),
+  tenantUserCount: vi.fn(),
+  userPermissionOverrideFindMany: vi.fn(),
   getTenantPlanLimits: vi.fn(),
   userCreate: vi.fn(),
   userFindFirst: vi.fn(),
@@ -21,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   actorRole: "TENANT_ADMIN",
   actorBranchId: undefined as string | undefined,
   can: vi.fn(),
+  canAssignUserToBranch: vi.fn(),
   auditLogFindMany: vi.fn(),
   auditLogCreate: vi.fn()
 }));
@@ -44,11 +49,12 @@ vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: mocks.isConnected,
     $transaction: mocks.transaction,
-    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, delete: mocks.userDelete, count: mocks.userCount },
+    user: { create: mocks.userCreate, findFirst: mocks.userFindFirst, findUnique: mocks.userFindUnique, delete: mocks.userDelete, count: mocks.userCount },
     branch: { findFirst: mocks.branchFindFirst },
-    tenantUser: { create: mocks.tenantUserCreate },
+    tenantUser: { create: mocks.tenantUserCreate, findUnique: mocks.tenantUserFindUnique, count: mocks.tenantUserCount },
     branchUser: { create: mocks.branchUserCreate, deleteMany: mocks.branchUserDeleteMany },
-    auditLog: { findMany: mocks.auditLogFindMany, create: mocks.auditLogCreate }
+    auditLog: { findMany: mocks.auditLogFindMany, create: mocks.auditLogCreate },
+    userPermissionOverride: { findMany: mocks.userPermissionOverrideFindMany }
   }
 }));
 vi.mock("../modules/saas/saas.service.js", () => ({
@@ -61,7 +67,7 @@ vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: { invalidateUserCache: mocks.invalidateUserCache }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
-  AuthorizationService: { can: mocks.can }
+  AuthorizationService: { can: mocks.can, canAssignUserToBranch: mocks.canAssignUserToBranch }
 }));
 
 import organizationRouter from "../routes/organization.routes.js";
@@ -83,6 +89,11 @@ describe("Organization user branch assignment", () => {
     mocks.actorRole = "TENANT_ADMIN";
     mocks.actorBranchId = undefined;
     mocks.can.mockResolvedValue(true);
+    mocks.canAssignUserToBranch.mockResolvedValue(true);
+    mocks.userFindUnique.mockResolvedValue({ role: "TENANT_ADMIN", isActive: true });
+    mocks.tenantUserFindUnique.mockResolvedValue({ role: "TENANT_ADMIN", isActive: true });
+    mocks.tenantUserCount.mockResolvedValue(1);
+    mocks.userPermissionOverrideFindMany.mockResolvedValue([]);
     mocks.branchFindFirst.mockResolvedValue({ id: "branch-a-1" });
     mocks.userCount.mockResolvedValue(0);
     mocks.getTenantPlanLimits.mockResolvedValue({ allowed: true, planCode: "BASIC", maxBranches: 1, maxUsers: 3 });
@@ -92,7 +103,7 @@ describe("Organization user branch assignment", () => {
     mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback({
       user: { create: mocks.userCreate, count: mocks.userCount },
       branch: { findFirst: mocks.branchFindFirst },
-      tenantUser: { create: mocks.tenantUserCreate },
+      tenantUser: { create: mocks.tenantUserCreate, findUnique: mocks.tenantUserFindUnique, count: mocks.tenantUserCount },
       branchUser: { create: mocks.branchUserCreate, deleteMany: mocks.branchUserDeleteMany },
       auditLog: { findMany: mocks.auditLogFindMany, create: mocks.auditLogCreate }
     }));
@@ -129,6 +140,7 @@ describe("Organization user branch assignment", () => {
 
     expect(response.status).toBe(201);
     expect(body.data.id).toBe("db-user-uuid-1");
+    expect(mocks.canAssignUserToBranch).toHaveBeenCalledWith(expect.objectContaining({ userId: "admin-a" }), "TENANT-A");
     const createArgs = mocks.userCreate.mock.calls[0][0];
     expect(createArgs.data.passwordHash).not.toBe("secure_placeholder_hash");
     expect(await bcrypt.compare("Passw0rd!", createArgs.data.passwordHash)).toBe(true);
@@ -241,7 +253,7 @@ describe("Organization user branch assignment", () => {
   it("blocks a non-admin without a session branchId from creating a user in a target branch without users.branch.assign", async () => {
     mocks.actorRole = "PHARMACIST";
     mocks.actorBranchId = undefined;
-    mocks.can.mockResolvedValueOnce(false);
+    mocks.canAssignUserToBranch.mockResolvedValueOnce(false);
     const response = await fetch(`${baseUrl}/api/organization/users`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -255,17 +267,47 @@ describe("Organization user branch assignment", () => {
     const body = await response.json() as any;
     expect(response.status).toBe(403);
     expect(body.error).toBe("BRANCH_ACCESS_DENIED");
-    expect(mocks.can).toHaveBeenCalledWith(expect.objectContaining({ role: "PHARMACIST" }), "users.branch.assign", {
-      tenantId: "TENANT-A",
-      branchId: "branch-a-1"
-    });
+    expect(mocks.canAssignUserToBranch).toHaveBeenCalledWith(expect.objectContaining({ role: "PHARMACIST" }), "TENANT-A");
     expect(mocks.userCreate).not.toHaveBeenCalled();
+  });
+
+  it("denies an elevated actor when an explicit tenant DENY override exists", async () => {
+    const actual = await vi.importActual<typeof import("../services/rbac/authorization.service.js")>("../services/rbac/authorization.service.js");
+    mocks.userFindUnique.mockResolvedValue({ role: "ADMIN", isActive: true });
+    mocks.tenantUserFindUnique.mockResolvedValue({ role: "OWNER", isActive: true });
+    mocks.tenantUserCount.mockResolvedValue(1);
+    mocks.userPermissionOverrideFindMany.mockResolvedValue([{ effect: "DENY", permission: { key: "users.branch.assign" } }]);
+    const allowed = await actual.AuthorizationService.canAssignUserToBranch(
+      { userId: "admin-a", tenantId: "TENANT-A" } as any, "TENANT-A"
+    );
+    expect(allowed).toBe(false);
+    expect(mocks.userPermissionOverrideFindMany).toHaveBeenCalledWith({
+      where: { tenantId: "TENANT-A", userId: "admin-a", effect: "DENY" },
+      include: { permission: true }
+    });
+  });
+
+  it("evaluates a non-elevated actor's assignment permission at tenant scope", async () => {
+    const actual = await vi.importActual<typeof import("../services/rbac/authorization.service.js")>("../services/rbac/authorization.service.js");
+    mocks.userFindUnique.mockResolvedValue({ role: "ADMIN", isActive: true });
+    mocks.tenantUserFindUnique.mockResolvedValue({ role: "PHARMACIST", isActive: true });
+    mocks.tenantUserCount.mockResolvedValue(1);
+    const canSpy = vi.spyOn(actual.AuthorizationService, "can").mockResolvedValue(true);
+    const allowed = await actual.AuthorizationService.canAssignUserToBranch(
+      { userId: "admin-a", tenantId: "TENANT-A", role: "STAFF" } as any, "TENANT-A"
+    );
+    expect(allowed).toBe(true);
+    expect(canSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "admin-a" }), "users.branch.assign",
+      { tenantId: "TENANT-A", branchId: null }
+    );
+    canSpy.mockRestore();
   });
 
   it("blocks a non-admin bound to branch-a-1 from creating a user in branch-a-2 without target-branch permission", async () => {
     mocks.actorRole = "PHARMACIST";
     mocks.actorBranchId = "branch-a-1";
-    mocks.can.mockResolvedValueOnce(false);
+    mocks.canAssignUserToBranch.mockResolvedValueOnce(false);
     const response = await fetch(`${baseUrl}/api/organization/users`, {
       method: "POST",
       headers: { "content-type": "application/json" },
