@@ -259,6 +259,7 @@ describe("Organization user routes tenant isolation", () => {
     });
 
     it("reactivates only the membership in the current tenant and never changes the global User", async () => {
+      usersStore.find(user => user.id === "user-a-2")!.isActive = false;
       const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/status`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -272,6 +273,7 @@ describe("Organization user routes tenant isolation", () => {
       expect(mocks.auditLogCreate).toHaveBeenCalledWith(expect.objectContaining({
         data: expect.objectContaining({
           tenantId: "TENANT-A", entity: "TenantUser", entityId: "user-a-2",
+          before: JSON.stringify({ isActive: false }),
           after: JSON.stringify({ isActive: true, action: "REACTIVATE" })
         })
       }));
