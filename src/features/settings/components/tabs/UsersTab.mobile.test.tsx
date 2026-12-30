@@ -254,8 +254,9 @@ describe('UsersTab mobile UX', () => {
     expect(componentSource).not.toContain('(النظام والأمان)');
     expect(componentSource).not.toContain('المعطلون (');
     expect(componentSource).not.toContain('مستخدم)');
-    expect(componentSource).not.toContain('showInactiveUsers');
-    expect(componentSource).toContain('filterVisibleUsers(allUsers, false)');
+    expect(componentSource).toContain('showInactiveUsers');
+    expect(componentSource).toContain('إظهار المستخدمين غير النشطين');
+    expect(componentSource).toContain('filterVisibleUsers(allUsers, showInactiveUsers)');
     expect(componentSource).toMatch(/onInternalViewChange\?\.\(\s*activeView !== 'users'/);
     expect(headerSource).toContain('<IconComponent size={20}');
     expect(headerSource).toContain('activeSectionHasInternalView && onBackFromActiveSection');
@@ -264,6 +265,28 @@ describe('UsersTab mobile UX', () => {
     expect(settingsModuleSource).toContain('if (isSettingsInternalViewHistoryState(window.history.state)) {');
     expect(settingsModuleSource).toContain('window.history.back();');
     expect(settingsModuleSource).toContain('usersTabBackRef.current?.();');
+  });
+
+  it('renders server catalog actions with explicit INHERIT, ALLOW and DENY states', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(componentSource).toContain("value={override}");
+    expect(componentSource).toContain('<option value="INHERIT">وراثة من الدور</option>');
+    expect(componentSource).toContain('<option value="ALLOW">سماح فردي</option>');
+    expect(componentSource).toContain('<option value="DENY">منع فردي</option>');
+    expect(componentSource).toContain('/api/rbac/permissions');
+    expect(componentSource).toContain('/permission-breakdown');
+    expect(componentSource).toContain('/overrides/batch');
+    expect(componentSource).toContain('settings.backup.manage');
+    expect(componentSource).toContain('permission.description');
+    expect(componentSource).toContain('permission.key');
+  });
+
+  it('keeps the permission list scrollable beyond the fixed save bar and safe area', () => {
+    const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(componentSource).toContain('pb-[calc(9rem+env(safe-area-inset-bottom,0px))]');
+    expect(componentSource).toContain("bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))'");
+    expect(componentSource).toContain('pointer-events-none fixed inset-x-0 z-50');
+    expect(componentSource).toContain('pointer-events-auto rounded-2xl');
   });
 
   it('keeps the permission save action fixed above the mobile safe area with one 96px content clearance', () => {
