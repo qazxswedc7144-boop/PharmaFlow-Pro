@@ -196,10 +196,115 @@ describe("P0 middleware fail-closed behavior", () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(res.json).toHaveBeenCalledWith({
         error: "BRANCH_CONTEXT_MISMATCH",
-        errorCode: "BRANCH_ACCESS_DENIED"
+        errorCode: "BRANCH_ACCESS_DENIED",
+        message: "تم رفض الطلب لأن سياق الفرع لا يطابق الفرع الموثق أو لأن الوصول إلى الفرع غير مصرح به."
       });
       expect(next).not.toHaveBeenCalled();
     }
+    expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
+  });
+
+  it.each(["POST", "PUT"])("allows TENANT_ADMIN to pass a destination body.branchId through tenant middleware on %s without changing the actor branch context", async (method) => {
+    makeTenantAvailable();
+    const token = makeToken({ userId: "admin-A", username: "admin", role: "TENANT_ADMIN", tenantId: "tenant-A", branchId: "branch-main" });
+    const requestPath = method === "POST"
+      ? "/api/organization/users"
+      : "/api/organization/users/user-target/manage";
+    const req: any = {
+      method,
+      originalUrl: requestPath,
+      url: requestPath,
+      headers: { authorization: `Bearer ${token}` },
+      body: { branchId: "branch-taiz" }
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.tenantContext).toMatchObject({
+      tenantId: "tenant-A",
+      branchId: "branch-main",
+      userId: "admin-A",
+      role: "TENANT_ADMIN"
+    });
+    // The destination is deliberately not promoted to the actor's tenant context;
+    // organization.routes.ts remains responsible for its authorization and DB validation.
+    expect(mocks.branchFindFirst).not.toHaveBeenCalled();
+  });
+
+  it.each(["POST", "PUT"])("still rejects an ordinary branch user submitting a cross-branch body.branchId on %s", async (method) => {
+    const token = makeToken({ userId: "staff-A", username: "staff", role: "PHARMACIST", tenantId: "tenant-A", branchId: "branch-main" });
+    const requestPath = method === "POST"
+      ? "/api/organization/users"
+      : "/api/organization/users/user-target/manage";
+    const req: any = {
+      method,
+      originalUrl: requestPath,
+      url: requestPath,
+      headers: { authorization: `Bearer ${token}` },
+      body: { branchId: "branch-taiz" }
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      error: "BRANCH_CONTEXT_MISMATCH",
+      errorCode: "BRANCH_ACCESS_DENIED",
+      message: expect.stringContaining("سياق الفرع")
+    }));
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it.each(["x-branch-id", "branch-id"])("still rejects an ordinary user's spoofed %s header on employee-management endpoints", async (headerName) => {
+    const token = makeToken({ userId: "staff-A", username: "staff", role: "PHARMACIST", tenantId: "tenant-A", branchId: "branch-main" });
+    const req: any = {
+      method: "POST",
+      originalUrl: "/api/organization/users",
+      url: "/api/organization/users",
+      headers: { authorization: `Bearer ${token}`, [headerName]: "branch-taiz" },
+      body: { branchId: "branch-taiz" }
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      error: "BRANCH_CONTEXT_MISMATCH",
+      errorCode: "BRANCH_ACCESS_DENIED",
+      message: expect.any(String)
+    }));
+    expect(next).not.toHaveBeenCalled();
+    expect(mocks.branchFindFirst).not.toHaveBeenCalled();
+  });
+
+  it.each(["POST", "PUT"])("rejects foreign tenant context on employee-management %s even when body.branchId is a destination", async (method) => {
+    const token = makeToken({ userId: "admin-A", username: "admin", role: "TENANT_ADMIN", tenantId: "tenant-A", branchId: "branch-main" });
+    const requestPath = method === "POST"
+      ? "/api/organization/users"
+      : "/api/organization/users/user-target/manage";
+    const req: any = {
+      method,
+      originalUrl: requestPath,
+      url: requestPath,
+      headers: { authorization: `Bearer ${token}`, "x-tenant-id": "tenant-B" },
+      body: { branchId: "branch-taiz" }
+    };
+    const res = makeResponse();
+    const next = vi.fn();
+
+    await tenantContextMiddleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({ error: "TENANT_CONTEXT_MISMATCH" });
+    expect(next).not.toHaveBeenCalled();
     expect(mocks.tenantFindUnique).not.toHaveBeenCalled();
   });
 
@@ -238,7 +343,8 @@ describe("P0 middleware fail-closed behavior", () => {
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith({
       error: "BRANCH_CONTEXT_MISMATCH",
-      errorCode: "BRANCH_ACCESS_DENIED"
+      errorCode: "BRANCH_ACCESS_DENIED",
+      message: "تم رفض الطلب لأن سياق الفرع لا يطابق الفرع الموثق أو لأن الوصول إلى الفرع غير مصرح به."
     });
     expect(next).not.toHaveBeenCalled();
     expect(mocks.branchFindFirst).not.toHaveBeenCalled();
@@ -258,7 +364,8 @@ describe("P0 middleware fail-closed behavior", () => {
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith({
       error: "BRANCH_CONTEXT_MISMATCH",
-      errorCode: "BRANCH_ACCESS_DENIED"
+      errorCode: "BRANCH_ACCESS_DENIED",
+      message: "تم رفض الطلب لأن سياق الفرع لا يطابق الفرع الموثق أو لأن الوصول إلى الفرع غير مصرح به."
     });
     expect(next).not.toHaveBeenCalled();
   });
