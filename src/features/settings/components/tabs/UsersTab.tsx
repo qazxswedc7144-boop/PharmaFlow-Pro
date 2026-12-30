@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Users, UserPlus, Edit3, Trash2, X, Eye, EyeOff,
   KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
@@ -13,6 +13,15 @@ import { hashLocalPassword } from '@features/auth/services/localPasswordService'
 import SafeMovementReportUI, { type CashReportHeaderActions } from './SafeMovementReportUI';
 
 export type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
+type TenantPermission = { key: string; module: string; action: string; description: string };
+type PermissionBreakdownRow = TenantPermission & { grantedByRoles: string[]; override: 'ALLOW' | 'DENY' | null; effective: boolean; source: string };
+type UserOverrideState = 'ALLOW' | 'DENY' | 'INHERIT';
+const PERMISSION_MODULE_LABELS: Record<string, string> = {
+  sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'المحاسبة',
+  reports: 'التقارير', archive: 'الأرشيف', settings: 'الإعدادات', users: 'المستخدمون',
+  organization: 'المؤسسة', branches: 'الفروع', partners: 'العملاء والموردون',
+  vouchers: 'السندات المالية', sync: 'المزامنة', api: 'واجهات الربط'
+};
 export interface OrganizationBranchOption {
   id: string;
   code: string;
@@ -472,7 +481,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     // Query the tenant index directly; never load other tenants' staff into memory.
     return db.users.where('tenantId').equals(activeTenantId).toArray();
   }, [activeTenantId]) || [];
-  const users = useMemo(() => filterVisibleUsers(allUsers, false), [allUsers]);
+  const [showInactiveUsers, setShowInactiveUsers] = useState(false);
+  const users = useMemo(() => filterVisibleUsers(allUsers, showInactiveUsers), [allUsers, showInactiveUsers]);
   const [orphanedRecordsCount, setOrphanedRecordsCount] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -642,6 +652,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     branchId: '', branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
   });
   const [modulesPermissions, setModulesPermissions] = useState<Record<string, PermissionSet>>(EMPTY_PERMISSIONS);
+  const [tenantPermissions, setTenantPermissions] = useState<TenantPermission[]>([]);
+  const [permissionBreakdown, setPermissionBreakdown] = useState<PermissionBreakdownRow[]>([]);
+  const [draftOverrides, setDraftOverrides] = useState<Record<string, UserOverrideState>>({});
+  const initialOverridesRef = useRef<Record<string, 'ALLOW' | 'DENY'>>({});
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
   const [permissionsLoadedFromServer, setPermissionsLoadedFromServer] = useState(false);
@@ -650,74 +664,75 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
   useEffect(() => {
     let cancelled = false;
     if (!selectedUser) {
-      setPermissionsLoading(false);
-      setPermissionsLoadError(null);
-      setPermissionsLoadedFromServer(false);
+      setPermissionsLoading(false); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
+      setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
       return () => { cancelled = true; };
     }
-
     if (!activeTenantId || !selectedUser.tenantId || selectedUser.tenantId !== activeTenantId) {
-      setSelectedUser(null);
-      setActiveView('users');
-      setPermissionsLoading(false);
-      setPermissionsLoadError(null);
-      setPermissionsLoadedFromServer(false);
+      setSelectedUser(null); setActiveView('users'); setPermissionsLoading(false); setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false); setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({});
+      initialOverridesRef.current = {};
       return () => { cancelled = true; };
     }
-
     (async () => {
       const authState = useAuthStore.getState();
       const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
       const isServerUser = selectedUser.isServerUser !== false;
       const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || '';
-
       if (hasServerAuth && isServerUser && selectedUser.id) {
-        setPermissionsLoading(true);
-        setPermissionsLoadError(null);
-        setPermissionsLoadedFromServer(false);
-        setModulesPermissions(EMPTY_PERMISSIONS);
+        setPermissionsLoading(true); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
+        setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
         try {
-          const query = targetBranchId ? `?branchId=${encodeURIComponent(targetBranchId)}` : '';
-          const res = await unifiedTransport.get<any>(
-            `/api/rbac/users/${encodeURIComponent(selectedUser.id)}/effective-permissions${query}`
+          const query = targetBranchId ? '?branchId=' + encodeURIComponent(targetBranchId) : '';
+          const [catalogResponse, breakdownResponse] = await Promise.all([
+            unifiedTransport.get<any>('/api/rbac/permissions'),
+            unifiedTransport.get<any>('/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/permission-breakdown' + query)
+          ]);
+          const rawCatalog = catalogResponse?.data?.permissions;
+          const rawBreakdown = breakdownResponse?.data?.permissionBreakdown;
+          if (!Array.isArray(rawCatalog) || !Array.isArray(rawBreakdown)) throw new Error('تعذر تحميل كتالوج الصلاحيات أو تفصيلها من الخادم.');
+          const safeCatalog = rawCatalog.filter((item: any) => item && typeof item.key === 'string' &&
+            typeof item.module === 'string' && typeof item.action === 'string' && typeof item.description === 'string' &&
+            item.key !== '*' && !item.key.startsWith('platform.') && item.key !== 'system.admin_reset') as TenantPermission[];
+          const catalogKeys = safeCatalog.map(item => item.key);
+          if (new Set(catalogKeys).size !== catalogKeys.length) throw new Error('رفض كتالوج الصلاحيات لاحتوائه على مفاتيح مكررة.');
+          const breakdownByKey = new Map<string, PermissionBreakdownRow>(
+            rawBreakdown.filter((item: any) => item && typeof item.key === 'string' && catalogKeys.includes(item.key) &&
+              item.key !== '*' && !item.key.startsWith('platform.') && item.key !== 'system.admin_reset')
+              .map((item: any) => [item.key, item as PermissionBreakdownRow])
           );
-          const parsed = resolveServerEffectivePermissionsPayload(res);
-          if (!parsed.ok) {
-            throw new Error('استجابة صلاحيات غير صالحة من الخادم.');
+          if (breakdownByKey.size !== safeCatalog.length || safeCatalog.some(item => !breakdownByKey.has(item.key))) {
+            throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
           }
+          const rows = safeCatalog.map(item => breakdownByKey.get(item.key)!);
+          const initial = Object.fromEntries(rows.filter(item => item.override === 'ALLOW' || item.override === 'DENY')
+            .map(item => [item.key, item.override as 'ALLOW' | 'DENY']));
           if (!cancelled) {
-            // Empty array from server is authoritative; never fall back to local Dexie cache.
-            setModulesPermissions(mapServerEffectivePermissionsToModules(parsed.keys));
-            setPermissionsLoadedFromServer(true);
-            setPermissionsLoadError(null);
-            setPermissionsLoading(false);
+            setTenantPermissions(safeCatalog); setPermissionBreakdown(rows);
+            setDraftOverrides(Object.fromEntries(safeCatalog.map(item => [item.key, item.override || 'INHERIT'])));
+            initialOverridesRef.current = initial;
+            setModulesPermissions(mapServerEffectivePermissionsToModules(rows.filter(item => item.effective).map(item => item.key)));
+            setPermissionsLoadedFromServer(true); setPermissionsLoadError(null); setPermissionsLoading(false);
           }
         } catch (err: any) {
-          console.warn('[UsersTab] Failed to load server effective permissions (Fail-Closed, no local fallback):', err);
+          console.warn('[UsersTab] Failed to load tenant permission catalog and breakdown (Fail-Closed):', err);
           if (!cancelled) {
-            setModulesPermissions(EMPTY_PERMISSIONS);
-            setPermissionsLoadedFromServer(false);
-            setPermissionsLoadError(
-              err?.message || 'تعذر تحميل الصلاحيات الحالية من الخادم. تم تعطيل الحفظ لمنع الكتابة فوق صلاحيات الخادم ببيانات قديمة.'
-            );
+            setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
+            setModulesPermissions(EMPTY_PERMISSIONS); setPermissionsLoadedFromServer(false);
+            setPermissionsLoadError(err?.message || 'تعذر تحميل كتالوج الصلاحيات من الخادم. تم تعطيل الحفظ.');
             setPermissionsLoading(false);
           }
         }
         return;
       }
-
-      setPermissionsLoading(true);
-      setPermissionsLoadError(null);
-      setPermissionsLoadedFromServer(false);
-      const perms = await db.userPermissions
-        .where('[tenantId+userId]').equals([activeTenantId, selectedUser.id])
-        .first();
+      setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
+      setPermissionsLoading(true); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
+      const perms = await db.userPermissions.where('[tenantId+userId]').equals([activeTenantId, selectedUser.id]).first();
       if (!cancelled) {
         setModulesPermissions({ ...EMPTY_PERMISSIONS, ...(perms?.permissions || {}) });
         setPermissionsLoading(false);
       }
     })();
-
     return () => { cancelled = true; };
   }, [selectedUser, activeTenantId, permissionsReloadNonce]);
 
