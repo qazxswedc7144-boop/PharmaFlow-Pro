@@ -26,7 +26,8 @@ const mocks = vi.hoisted(() => ({
   getUserPermissionOverrides: vi.fn(),
   invalidateUserCache: vi.fn(),
   auditLogFindMany: vi.fn(),
-  auditLogCreate: vi.fn()
+  auditLogCreate: vi.fn(),
+  authorizationCan: vi.fn()
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -85,6 +86,9 @@ vi.mock("../services/rbac/permission.service.js", () => ({
     invalidateUserCache: mocks.invalidateUserCache
   }
 }));
+vi.mock("../services/rbac/authorization.service.js", () => ({
+  AuthorizationService: { can: mocks.authorizationCan }
+}));
 
 import organizationRouter from "../routes/organization.routes.js";
 
@@ -120,6 +124,7 @@ describe("Organization user routes tenant isolation", () => {
     vi.clearAllMocks();
     mocks.activeTenantId = "TENANT-A";
     mocks.isConnected.mockReturnValue(true);
+    mocks.authorizationCan.mockResolvedValue(true);
 
     const now = new Date("2026-01-15T10:00:00.000Z");
     usersStore = [
@@ -255,6 +260,46 @@ describe("Organization user routes tenant isolation", () => {
         where: { userId: "user-a-2", tenantId: "TENANT-A" }, data: { isActive: true }
       });
       expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("requires users.update to reactivate a tenant membership", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/status`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ isActive: true })
+      });
+      expect(response.status).toBe(200);
+      expect(mocks.authorizationCan).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "admin-tenant-a" }),
+        "users.update",
+        { tenantId: "TENANT-A", branchId: null }
+      );
+      expect(mocks.tenantUserUpdateMany).toHaveBeenCalledWith({
+        where: { userId: "user-a-2", tenantId: "TENANT-A" }, data: { isActive: true }
+      });
+      expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("requires users.delete to deactivate through the status route", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/status`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ isActive: false })
+      });
+      expect(response.status).toBe(200);
+      expect(mocks.authorizationCan).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "admin-tenant-a" }),
+        "users.delete",
+        { tenantId: "TENANT-A", branchId: null }
+      );
+    });
+
+    it("rejects self-reactivation before touching membership state", async () => {
+      usersStore[0]!.id = "admin-tenant-a";
+      const response = await fetch(`${baseUrl}/api/organization/users/admin-tenant-a/status`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ isActive: true })
+      });
+      expect(response.status).toBe(403);
+      expect(mocks.tenantUserUpdateMany).not.toHaveBeenCalled();
     });
 
     it("deactivates only the membership in the current tenant", async () => {
