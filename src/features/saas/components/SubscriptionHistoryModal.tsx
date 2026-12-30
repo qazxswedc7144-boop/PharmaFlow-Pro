@@ -1,4 +1,3 @@
-import React from 'react';
 import { formatSaaSDate, getTenantHistoryModalTitle } from '../pages/saasLifecycle';
 
 export interface SubscriptionHistoryEntry {
