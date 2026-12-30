@@ -154,8 +154,11 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       data: { tenantId: "tenant-preview-test", transactionCount: 0 },
     });
     expect(mocks.licenseCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ tenantId: "tenant-preview-test", isActive: true }),
+      data: expect.objectContaining({ tenantId: "tenant-preview-test", isActive: true, expiresAt: expect.any(Date) }),
     });
+    const trialEndDate = mocks.tenantSubscriptionCreate.mock.calls[0][0].data.endDate as Date;
+    expect(trialEndDate.getUTCFullYear()).toBe(9999);
+    expect(mocks.licenseCreate.mock.calls[0][0].data.expiresAt).toEqual(trialEndDate);
   });
 
   it("exempts an active PLATFORM_OWNER even when the tenant has no subscription", async () => {
@@ -252,6 +255,19 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       allowed: true,
       expiresAt: null,
     });
+  });
+
+  it("creates independent tenant-scoped provisioning graphs for two self-service signups", async () => {
+    let tenantSequence = 0;
+    mocks.tenantCreate.mockImplementation(async ({ data }: any) => ({ id: `tenant-${++tenantSequence}`, name: data.name }));
+    mocks.branchCreate.mockImplementation(async ({ data }: any) => ({ id: `branch-${tenantSequence}`, code: data.code, name: data.name }));
+    await SaasService.registerTenantWorkflow({ username: "owner_a", passwordHash: "hash-a", tenantName: "صيدلية A", branchName: "صيدلية A", planCode: "TRIAL" }, { tenantMembershipRole: "OWNER" });
+    await SaasService.registerTenantWorkflow({ username: "owner_b", passwordHash: "hash-b", tenantName: "صيدلية B", branchName: "صيدلية B", planCode: "TRIAL" }, { tenantMembershipRole: "OWNER" });
+    const accountTenantIds = mocks.accountCreate.mock.calls.map(([args]: any[]) => args.data.tenantId);
+    expect(new Set(accountTenantIds)).toEqual(new Set(["tenant-1", "tenant-2"]));
+    expect(mocks.usageCounterCreate.mock.calls.map(([args]: any[]) => args.data.tenantId)).toEqual(["tenant-1", "tenant-2"]);
+    expect(mocks.branchUserCreate.mock.calls.map(([args]: any[]) => args.data.tenantId)).toEqual(["tenant-1", "tenant-2"]);
+    expect(mocks.tenantSubscriptionCreate.mock.calls.map(([args]: any[]) => args.data.tenantId)).toEqual(["tenant-1", "tenant-2"]);
   });
 
   it("provisions an OWNER membership without promoting the global User role", async () => {
