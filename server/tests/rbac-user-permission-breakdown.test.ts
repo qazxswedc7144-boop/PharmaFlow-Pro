@@ -22,24 +22,51 @@ vi.mock("../middleware/tenant.middleware.js", () => ({
   }
 }));
 vi.mock("../middleware/permission.middleware.js", () => ({
-  requirePermission: () => (_req: any, _res: any, next: () => void) => next()
+  requirePermission: (permission: string) => async (req: any, res: any, next: () => void) => {
+    const allowed = await mocks.can(req.user, permission, { tenantId: req.user?.tenantId, branchId: req.user?.branchId || null });
+    if (!allowed) return res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+    next();
+  }
 }));
-vi.mock("../database/prisma.js", () => ({ prisma: { isConnected: () => true, tenantUser: { findFirst: mocks.targetMembership, count: mocks.activeMembershipCount }, user: { findFirst: mocks.targetUser } } }));
+vi.mock("../database/prisma.js", () => ({
+  prisma: {
+    isConnected: () => true,
+    $transaction: mocks.transaction,
+    tenantUser: { findFirst: mocks.targetMembership, count: mocks.activeMembershipCount },
+    user: { findFirst: mocks.targetUser }
+  }
+}));
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: {
     getTenantPermissions: mocks.getTenantPermissions,
-    getSystemRolePermissions: vi.fn(() => [])
+    getSystemRolePermissions: vi.fn(() => []),
+    invalidateUserCache: mocks.invalidateUserCache
   }
 }));
 vi.mock("../services/rbac/role.service.js", () => ({
   RoleService: {
     getUserRoles: mocks.getUserRoles,
     getRoleById: mocks.getRoleById,
-    getUserPermissionOverrides: mocks.getUserPermissionOverrides
+    getUserPermissionOverrides: mocks.getUserPermissionOverrides,
+    setUserPermissionOverride: mocks.setOverride,
+    removeUserPermissionOverride: mocks.removeOverride
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: { getUserEffectivePermissions: mocks.getEffective, can: mocks.can }
+}));
+vi.mock("../services/rbac/grant-ceiling.service.js", () => ({
+  GrantCeilingService: {
+    assertNoPrivilegeGainAboveActor: vi.fn(),
+    assertLastActiveOwnerRecoveryPermissions: vi.fn()
+  },
+  GrantCeilingError: class GrantCeilingError extends Error {
+    statusCode: number; code: string;
+    constructor(statusCode: number, code: string, message: string) { super(message); this.statusCode = statusCode; this.code = code; }
+  }
+}));
+vi.mock("../services/rbac/rbac-audit.helper.js", () => ({
+  recordRbacAuditLog: mocks.audit
 }));
 
 import rbacRouter from "../routes/rbac.routes.js";
@@ -78,6 +105,13 @@ describe("RBAC user permission breakdown", () => {
     ]);
     mocks.getEffective.mockResolvedValue(new Set(["purchases.invoice.view"]));
     mocks.can.mockResolvedValue(true);
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
+    mocks.tx.user.findFirst.mockResolvedValue({ id: "employee-1", tenantUsers: [{ role: "CASHIER", isActive: true }] });
+    mocks.tx.tenantUser.findUnique.mockResolvedValue({ role: "CASHIER", isActive: true });
+    mocks.tx.branchUser.findFirst.mockResolvedValue({ branchId: "branch-a" });
+    mocks.setOverride.mockResolvedValue(undefined);
+    mocks.removeOverride.mockResolvedValue(undefined);
+    mocks.audit.mockResolvedValue(undefined);
     mocks.targetMembership.mockResolvedValue({ role: "CASHIER" });
     mocks.targetUser.mockResolvedValue({ role: "CASHIER", isActive: true });
     mocks.activeMembershipCount.mockResolvedValue(1);
@@ -110,6 +144,48 @@ describe("RBAC user permission breakdown", () => {
     expect(rows.some((p: any) => p.key.startsWith("platform.") || p.key === "system.admin_reset")).toBe(false);
     expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "CASHIER", "branch-a");
   });
+  it("requires users.permissions.override, not users.view or users.roles.manage, to read the editable breakdown", async () => {
+    mocks.can.mockResolvedValueOnce(false);
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/permission-breakdown`);
+    expect(response.status).toBe(403);
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "admin-a" }),
+      "users.permissions.override",
+      expect.any(Object)
+    );
+  });
+
+  it("applies only requested ALLOW, DENY and INHERIT changes in one serializable transaction", async () => {
+    mocks.getUserPermissionOverrides.mockResolvedValue([
+      { permissionKey: "sales.invoice.view", effect: "DENY" },
+      { permissionKey: "purchases.invoice.view", effect: "ALLOW" }
+    ]);
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [
+        { permissionKey: "sales.invoice.view", effect: "ALLOW" },
+        { permissionKey: "purchases.invoice.view", effect: "INHERIT" }
+      ] })
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    expect(mocks.setOverride).toHaveBeenCalledWith("TENANT-A", "employee-1", "sales.invoice.view", "ALLOW", mocks.tx);
+    expect(mocks.removeOverride).toHaveBeenCalledWith("TENANT-A", "employee-1", "purchases.invoice.view", mocks.tx);
+    expect(mocks.invalidateUserCache).toHaveBeenCalledWith("TENANT-A", "employee-1");
+    expect(mocks.audit).toHaveBeenCalled();
+  });
+
+  it("rejects non-catalog and platform permission keys before opening a transaction", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [{ permissionKey: "platform.users.manage", effect: "ALLOW" }] })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it("uses the target user's resolved tenant role for effective-permissions, never the ADMIN requester role", async () => {
     const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/effective-permissions`);
     expect(response.status).toBe(200);
