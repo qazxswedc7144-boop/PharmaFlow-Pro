@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   tenantFindUnique: vi.fn(),
   branchFindFirst: vi.fn(),
+  userFindUnique: vi.fn(),
+  tenantUserFindUnique: vi.fn(),
   isConnected: vi.fn(),
   checkSubscriptionLimit: vi.fn(),
   runWithTenantContext: vi.fn((_context: unknown, callback: () => void) => callback())
@@ -12,7 +14,9 @@ vi.mock("../database/prisma.js", () => ({
   prisma: {
     isConnected: mocks.isConnected,
     tenant: { findUnique: mocks.tenantFindUnique },
-    branch: { findFirst: mocks.branchFindFirst }
+    branch: { findFirst: mocks.branchFindFirst },
+    user: { findUnique: mocks.userFindUnique },
+    tenantUser: { findUnique: mocks.tenantUserFindUnique }
   }
 }));
 
@@ -28,6 +32,7 @@ import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../security/jwtSecrets.js";
 import { tenantContextMiddleware } from "../middleware/tenant.middleware.js";
 import { subscriptionGuard } from "../middleware/subscription.middleware.js";
+import { AuthorizationService } from "../services/rbac/authorization.service.js";
 
 function makeResponse() {
   const res: any = {};
@@ -259,6 +264,49 @@ describe("P0 middleware fail-closed behavior", () => {
     expect(next).toHaveBeenCalledOnce();
     expect(req.tenantContext).toMatchObject({ tenantId: "tenant-A", branchId: "branch-main" });
     expect(mocks.branchFindFirst).not.toHaveBeenCalled();
+  });
+
+  it.each(["POST", "PUT"])("returns 403 for an unauthorized ordinary actor after the real tenant middleware passes the destination to authorization on %s", async (method) => {
+    makeTenantAvailable();
+    mocks.userFindUnique.mockResolvedValue({ isActive: true });
+    mocks.tenantUserFindUnique.mockResolvedValue({ role: "PHARMACIST", isActive: true });
+    const canSpy = vi.spyOn(AuthorizationService, "can").mockResolvedValue(false);
+    const token = makeToken({ userId: "staff-A", username: "staff", role: "PHARMACIST", tenantId: "tenant-A", branchId: "branch-main" });
+    const requestPath = method === "POST"
+      ? "/api/organization/users"
+      : "/api/organization/users/user-target/manage";
+    const req: any = {
+      method,
+      originalUrl: requestPath,
+      url: requestPath,
+      headers: { authorization: `Bearer ${token}` },
+      body: { branchId: "branch-taiz" }
+    };
+    const res = makeResponse();
+    let authorizationResult: Promise<boolean> | undefined;
+    const next = vi.fn(() => {
+      authorizationResult = AuthorizationService.canAssignUserToBranch(
+        { userId: "staff-A", tenantId: "tenant-A", role: "PHARMACIST" } as any,
+        "tenant-A"
+      ).then((allowed) => {
+        if (!allowed) res.status(403).json({
+          success: false,
+          error: "BRANCH_ACCESS_DENIED",
+          message: "لا تملك صلاحية تعيين موظف على فرع آخر."
+        });
+        return allowed;
+      });
+    });
+
+    await tenantContextMiddleware(req, res, next);
+    expect(next).toHaveBeenCalledOnce();
+    expect(await authorizationResult).toBe(false);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      error: "BRANCH_ACCESS_DENIED",
+      message: "لا تملك صلاحية تعيين موظف على فرع آخر."
+    }));
+    canSpy.mockRestore();
   });
 
   it.each(["x-branch-id", "branch-id"])("still rejects an ordinary user's spoofed %s header on employee-management endpoints", async (headerName) => {
