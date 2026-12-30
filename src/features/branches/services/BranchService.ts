@@ -53,6 +53,32 @@ export class BranchService {
         branch.isActive === false || (branch as any).is_active === false) throw new Error("FAIL_CLOSED: BRANCH_TENANT_OWNERSHIP_UNVERIFIED");
     return branch;
   }
+  /**
+   * Explicit branch managers may administer settings for any active branch in their
+   * trusted tenant. This is separate from operational activeBranchIds.
+   */
+  private static async requireBranchSettingsAccess(branchId: string): Promise<any> {
+    const requested = typeof branchId === "string" ? branchId.trim() : "";
+    const authState = useAuthStore.getState();
+    const canManageSettings = authState.permissionsLoaded === true &&
+      authState.hasPermission("branches.update");
+    if (!canManageSettings) {
+      const scope = this.getTrustedBranchScope();
+      return this.requireAuthorizedBranch(requested, scope);
+    }
+    const trusted = resolveTrustedSessionScope({ requireAuth: true, requireBranch: false });
+    if (!requested || isForbiddenBranchId(requested)) {
+      throw new Error("FAIL_CLOSED: BRANCH_NOT_AUTHORIZED");
+    }
+    const branch = await db.branches.get(requested);
+    if (!branch || String(branch.id) !== requested ||
+        readStrictRowTenantId(branch) !== trusted.tenantId ||
+        branch.isActive === false || (branch as any).is_active === false) {
+      throw new Error("FAIL_CLOSED: BRANCH_TENANT_OWNERSHIP_UNVERIFIED");
+    }
+    return branch;
+  }
+
   static async isBranchAuthorizedForCurrentSession(branchId: string): Promise<boolean> {
     try { await this.requireAuthorizedBranch(branchId); return true; } catch { return false; }
   }
@@ -437,23 +463,26 @@ export class BranchService {
    * Retrieves specific branch settings or creates standard ones
    */
   static async getBranchSettings(branchId: string): Promise<BranchSettings> {
-    const scope = this.getTrustedBranchScope();
-    await this.requireAuthorizedBranch(branchId, scope);
-    const settings = await db.branchSettings.where("branchId").equals(branchId).first();
+    const branch = await this.requireBranchSettingsAccess(branchId);
+    const requestedBranchId = String(branch.id);
+    const settings = await db.branchSettings.where("branchId").equals(requestedBranchId).first();
     if (settings) return settings;
     const created: BranchSettings = {
-      id: "SET-" + Date.now(), branchId, minStockLevelAlert: true, autoReorderTargetDays: 30,
+      id: "SET-" + Date.now(), branchId: requestedBranchId, minStockLevelAlert: true, autoReorderTargetDays: 30,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
     };
     await db.branchSettings.add(created);
     return created;
   }
   static async saveBranchSettings(settings: BranchSettings): Promise<void> {
-    const scope = this.getTrustedBranchScope();
-    await this.requireAuthorizedBranch(settings?.branchId, scope);
+    if (!settings || typeof settings.id !== "string" || !settings.id.trim()) {
+      throw new Error("FAIL_CLOSED: BRANCH_SETTINGS_ID_REQUIRED");
+    }
+    const branch = await this.requireBranchSettingsAccess(settings.branchId);
+    const branchId = String(branch.id);
     const existing = await db.branchSettings.get(settings.id);
-    if (existing && existing.branchId !== settings.branchId) throw new Error("FAIL_CLOSED: BRANCH_SETTINGS_ID_COLLISION");
-    const safeSettings = { ...settings, updatedAt: new Date().toISOString() };
+    if (existing && existing.branchId !== branchId) throw new Error("FAIL_CLOSED: BRANCH_SETTINGS_ID_COLLISION");
+    const safeSettings = { ...settings, branchId, updatedAt: new Date().toISOString() };
     await db.branchSettings.put(safeSettings);
     await AuditService.log({ action: "EDIT", module: "SETTINGS", transactionUuid: safeSettings.id, recordId: safeSettings.id, after: safeSettings });
     await ProjectionEventBus.publish("BRANCH_SETTINGS_UPDATED", safeSettings.branchId, { settings: safeSettings });

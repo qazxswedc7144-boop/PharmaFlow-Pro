@@ -387,6 +387,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
   const [settings, setSettings] = useState<BranchSettings | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (branch && isOpen) {
@@ -396,10 +397,15 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
 
   const loadSettings = async (branchId: string) => {
     setIsLoading(true);
+    setError(null);
+    setSettings(null);
     try {
       const data = await BranchService.getBranchSettings(branchId);
       setSettings(data);
-    } catch {
+    } catch (loadError) {
+      setError(loadError instanceof Error && loadError.message
+        ? loadError.message
+        : 'تعذر التحقق من صلاحية الوصول إلى إعدادات هذا الفرع.');
       addToast('فشل تحميل إعدادات الفرع', 'error');
     } finally {
       setIsLoading(false);
@@ -460,12 +466,20 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
             </button>
           </div>
 
-          {isLoading || !settings ? (
+          {isLoading ? (
             <div className="py-10 text-center">
               <div className="w-8 h-8 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
               <p className="text-xs text-slate-400 font-bold">جاري قراءة إعدادات الفرع...</p>
             </div>
-          ) : (
+          ) : error ? (
+            <div role="alert" className="py-8 text-center space-y-3">
+              <p className="text-sm font-bold text-rose-700">تعذر تحميل إعدادات الفرع</p>
+              <p className="text-xs text-slate-500 break-words">{error}</p>
+              <button type="button" onClick={() => loadSettings(branch.id)} className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+                إعادة المحاولة
+              </button>
+            </div>
+          ) : settings ? (
             <form onSubmit={handleSave} className="space-y-4 pt-4">
               <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
                 <label className="flex items-start gap-3 cursor-pointer">
@@ -520,6 +534,13 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
                 </button>
               </div>
             </form>
+          ) : (
+            <div role="alert" className="py-8 text-center text-xs text-rose-700">
+              لا تتوفر إعدادات قابلة للعرض لهذا الفرع.
+              <button type="button" onClick={() => loadSettings(branch.id)} className="block mx-auto mt-3 px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold">
+                إعادة المحاولة
+              </button>
+            </div>
           )}
         </motion.div>
       </div>

@@ -152,4 +152,29 @@ describe('BranchService fail-closed tenant and branch isolation', () => {
     await expect(BranchService.getBranches()).resolves.toEqual([]);
   });
 
+
+  it('allows branches.update manager to read and save settings for a same-tenant active branch outside activeBranchIds', async () => {
+    await setSession('tenant-a', 'a-1', ['a-1']);
+    useAuthStore.getState().setServerPermissions(['branches.update'], true);
+    await db.branches.bulkPut([makeBranch('a-1', 'tenant-a'), makeBranch('a-new', 'tenant-a')]);
+    const initial = makeSettings('settings-a-new', 'a-new');
+    await db.branchSettings.put(initial as any);
+    await expect(BranchService.getBranchSettings('a-new')).resolves.toMatchObject({ id: 'settings-a-new', branchId: 'a-new' });
+    await BranchService.saveBranchSettings({ ...initial, minStockLevelAlert: false, autoReorderTargetDays: 45 } as any);
+    await expect(db.branchSettings.get('settings-a-new')).resolves.toMatchObject({ branchId: 'a-new', minStockLevelAlert: false, autoReorderTargetDays: 45 });
+    expect(useAuthStore.getState().activeBranchIds).toEqual(['a-1']);
+  });
+
+  it('fails closed when branches.update manager reads or saves settings for another tenant branch', async () => {
+    await setSession('tenant-a', 'a-1', ['a-1']);
+    useAuthStore.getState().setServerPermissions(['branches.update'], true);
+    await db.branches.bulkPut([makeBranch('a-1', 'tenant-a'), makeBranch('foreign-branch', 'tenant-b')]);
+    const foreignSettings = makeSettings('settings-foreign', 'foreign-branch');
+    await db.branchSettings.put(foreignSettings as any);
+    await expect(BranchService.getBranchSettings('foreign-branch')).rejects.toThrow(/BRANCH_TENANT_OWNERSHIP_UNVERIFIED/);
+    await expect(BranchService.saveBranchSettings(foreignSettings as any)).rejects.toThrow(/BRANCH_TENANT_OWNERSHIP_UNVERIFIED/);
+    await expect(db.branchSettings.get('settings-foreign')).resolves.toMatchObject({ branchId: 'foreign-branch', minStockLevelAlert: true });
+    expect(useAuthStore.getState().activeBranchIds).toEqual(['a-1']);
+  });
+
 });
