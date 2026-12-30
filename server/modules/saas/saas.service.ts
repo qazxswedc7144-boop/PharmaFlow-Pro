@@ -255,9 +255,10 @@ export class SaasService {
           where: { tenantId: input.tenantId, isActive: true },
           data: { isActive: false },
         });
+        const effectiveEndDate = latestSubscription.plan?.code === "TRIAL" ? TRIAL_END_DATE : latestSubscription.endDate;
         const subscription = await tx.tenantSubscription.update({
           where: { id: latestSubscription.id },
-          data: { isActive: true },
+          data: { isActive: true, endDate: effectiveEndDate },
         });
         await tx.license.updateMany({
           where: { tenantId: input.tenantId, isActive: true },
@@ -270,13 +271,13 @@ export class SaasService {
         const license = existingLicense
           ? await tx.license.update({
               where: { id: existingLicense.id },
-              data: { isActive: true, expiresAt: latestSubscription.endDate },
+              data: { isActive: true, expiresAt: effectiveEndDate },
             })
           : await tx.license.create({
               data: {
                 tenantId: input.tenantId,
                 licenseKey: `LIC-${input.tenantId.slice(0, 4).toUpperCase()}-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`,
-                expiresAt: latestSubscription.endDate,
+                expiresAt: effectiveEndDate,
                 isActive: true,
               },
             });

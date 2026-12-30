@@ -525,6 +525,19 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("reactivates an old TRIAL by restoring its non-expiring subscription and license dates", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      id: "trial-old", endDate: new Date("2020-01-01T00:00:00.000Z"), isActive: false, plan: { code: "TRIAL" },
+    });
+    mocks.licenseFindFirst.mockResolvedValue({ id: "trial-license" });
+    await expect(SaasService.setTenantSubscriptionActive({ tenantId: "tenant-preview-test", isActive: true }))
+      .resolves.toMatchObject({ tenantId: "tenant-preview-test", isActive: true });
+    const subscriptionUpdate = mocks.tenantSubscriptionUpdate.mock.calls.at(-1)?.[0];
+    const licenseUpdate = mocks.licenseUpdate.mock.calls.at(-1)?.[0];
+    expect(subscriptionUpdate.data.endDate.getUTCFullYear()).toBe(9999);
+    expect(licenseUpdate.data.expiresAt.getUTCFullYear()).toBe(9999);
+  });
+
   it("rejects missing tenants, missing subscriptions and expired reactivation", async () => {
     mocks.tenantFindUnique.mockResolvedValueOnce(null);
     await expect(SaasService.setTenantSubscriptionActive({ tenantId: "missing", isActive: false }))
