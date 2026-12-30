@@ -101,6 +101,14 @@ describe("public multi-tenant self-service signup", () => {
     expect(mocks.registerTenantWorkflow).not.toHaveBeenCalled();
   });
 
+  it("returns Arabic 409 when the unique username constraint wins a concurrent signup race", async () => {
+    mocks.registerTenantWorkflow.mockRejectedValueOnce({ code: "P2002", meta: { target: ["username"] } });
+    const response = await signup(validBody("race_user"), "198.51.100.35");
+    const body = await response.json();
+    expect(response.status).toBe(409);
+    expect(body.message).toContain("اسم المستخدم مستخدم بالفعل");
+  });
+
   it("uses the honeypot to avoid provisioning automated submissions", async () => {
     const response = await signup({ ...validBody("bot_user"), website: "filled-by-bot" }, "198.51.100.34");
     expect(response.status).toBe(202);

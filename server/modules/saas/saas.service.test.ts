@@ -347,6 +347,17 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("does not apply date expiry to TRIAL branch/user entitlement limits", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      endDate: new Date(Date.now() - 86400000),
+      plan: { code: "TRIAL", transactionLimit: 200 },
+    });
+    await expect(SaasService.getTenantPlanLimits("tenant-preview-test")).resolves.toMatchObject({
+      allowed: true, planCode: "TRIAL", maxBranches: 1, maxUsers: 1,
+    });
+  });
+
   it("fails closed when the stored subscription plan code is unknown", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
