@@ -42,7 +42,7 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Public multi-tenant signup", (
       expect(userB.role).toBe("TENANT_ADMIN");
       expect(membershipA.tenantId).not.toBe(membershipB.tenantId);
 
-      const [branchA, branchB, usageA, usageB, cashA, cashB, subscriptionA, subscriptionB, branchUserA, branchUserB] = await Promise.all([
+      const [branchA, branchB, usageA, usageB, cashA, cashB, subscriptionA, subscriptionB] = await Promise.all([
         prisma.branch.findFirstOrThrow({ where: { tenantId: membershipA.tenantId, isActive: true } }),
         prisma.branch.findFirstOrThrow({ where: { tenantId: membershipB.tenantId, isActive: true } }),
         prisma.usageCounter.findUniqueOrThrow({ where: { tenantId: membershipA.tenantId } }),
@@ -51,6 +51,8 @@ definePostgresHttpSuite("Real PostgreSQL HTTP — Public multi-tenant signup", (
         prisma.account.findFirstOrThrow({ where: { tenantId: membershipB.tenantId, code: { startsWith: "1001-" } } }),
         prisma.tenantSubscription.findFirstOrThrow({ where: { tenantId: membershipA.tenantId, isActive: true }, include: { plan: true } }),
         prisma.tenantSubscription.findFirstOrThrow({ where: { tenantId: membershipB.tenantId, isActive: true }, include: { plan: true } }),
+      ]);
+      const [branchUserA, branchUserB] = await Promise.all([
         prisma.branchUser.findFirstOrThrow({ where: { tenantId: membershipA.tenantId, branchId: branchA.id, userId: userA.id } }),
         prisma.branchUser.findFirstOrThrow({ where: { tenantId: membershipB.tenantId, branchId: branchB.id, userId: userB.id } }),
       ]);
