@@ -1,0 +1,41 @@
+[build]
+  command = "npm run build:vercel"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[context.deploy-preview]
+  # Preview-only runtime configuration is supplied in the Netlify UI.
+
+[context.branch-deploy]
+  # Preview-only runtime configuration is supplied in the Netlify UI.
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = [
+    "express",
+    "serverless-http",
+    "@prisma/client",
+    "pg"
+  ]
+  included_files = [
+    "dist/serverless.cjs",
+    "node_modules/.prisma/client/**",
+    "node_modules/@prisma/client/**",
+    "node_modules/@prisma/engines/**"
+  ]
+
+# Keep /api requests ahead of the SPA fallback. The extra /api segment is
+# retained after Netlify's function basePath is removed by serverless-http.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
