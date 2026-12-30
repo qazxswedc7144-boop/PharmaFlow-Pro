@@ -37,21 +37,17 @@ export class AuthorizationService {
    */
   static async getTrustedTenantRole(tenantId: string, userId: string): Promise<string> {
     if (!tenantId || !userId) throw new Error('AUTHORIZATION_CONTEXT_REQUIRED');
-    const [user, membership, activeMembershipCount] = await Promise.all([
-      prisma.user.findUnique({ where: { id: userId }, select: { role: true, isActive: true } }),
+    const [user, membership] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { isActive: true } }),
       prisma.tenantUser.findUnique({
         where: { tenantId_userId: { tenantId, userId } },
         select: { role: true, isActive: true }
-      }),
-      prisma.tenantUser.count({ where: { userId, isActive: true, tenant: { isActive: true } } })
+      })
     ]);
     if (!user || user.isActive !== true) throw new Error('AUTHORIZATION_USER_INVALID_OR_INACTIVE');
     if (!membership) throw new Error('TENANT_MEMBERSHIP_REQUIRED');
     if (membership.isActive !== true) throw new Error('TENANT_MEMBERSHIP_INACTIVE');
-    const resolvedRole = resolveAuthenticatedRole(normalizeRole(user.role), normalizeRole(membership.role), activeMembershipCount);
-    const tenantRole = PLATFORM_ROLES.has(normalizeRole(resolvedRole))
-      ? normalizeRole(membership.role)
-      : normalizeRole(resolvedRole);
+    const tenantRole = normalizeRole(membership.role);
     if (!tenantRole || PLATFORM_ROLES.has(tenantRole)) throw new Error('TENANT_ROLE_INVALID');
     return tenantRole;
   }
