@@ -31,6 +31,9 @@ export async function subscriptionGuard(req: AuthenticatedRequest, res: Response
     /^\/(?:api\/)?v1\/auth\/(?:login|refresh|logout)$/,
     /^\/(?:api\/)?saas\/(?:register-tenant|seed-plans|activate-subscription|subscription-status(?:\/[^/]+)?)$/,
     /^\/(?:api\/)?platform\/tenants\/[^/]+\/plan$/,
+    // These POST endpoints only render/export reports or clear report caches;
+    // they do not post financial/operational transactions and remain available at TRIAL cap.
+    /^\/(?:api\/)?reports\/(?:export|cache\/clear)$/,
   ];
   if (exemptPathPatterns.some((pattern) => pattern.test(normalizedPath))) {
     return next();
