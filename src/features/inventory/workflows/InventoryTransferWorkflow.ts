@@ -15,6 +15,7 @@ export interface InventoryTransferInput {
   items: Array<{
     productId: string;
     qty: number;
+    batchId?: string;
     batchNumber?: string;
     expiryDate?: string;
   }>;
@@ -36,7 +37,7 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
     operation: 'CREATE',
     buildPayload: (result) => result as Record<string, unknown>
   };
-  public requiredPermissions = ['inventory.transfer', 'inventory.manage'];
+  public requiredPermissions = ['inventory.transfer.create'];
   public tables = [
     'branchTransfers', 'branchTransferItems', 'branchInventory', 'branches',
     'products', 'warehouseStock', 'inventoryTransactions', 'inventory_layers',
@@ -113,6 +114,7 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
         productId: item.productId,
         qty: item.qty,
         receivedQty: shouldAutoExecute ? item.qty : 0,
+        batchId: item.batchId ?? '',
         batchNumber: item.batchNumber ?? '',
         expiryDate: item.expiryDate ?? '',
         createdAt: now
@@ -148,6 +150,7 @@ export class InventoryTransferWorkflow implements BusinessWorkflow<InventoryTran
           toWarehouseId: tgtWarehouse,
           productId: item.productId,
           quantity: item.qty,
+          batchId: item.batchId,
           batchNumber: item.batchNumber,
           expiryDate: item.expiryDate,
           userId: ctx.userId || 'system',

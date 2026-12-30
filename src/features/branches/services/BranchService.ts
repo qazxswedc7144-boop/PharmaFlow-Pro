@@ -10,29 +10,52 @@ import { ProjectionEventBus } from "@/services/system/ProjectionEventBus";
 import { unifiedTransport } from "@/shared/network/transport/unifiedTransport";
 import { TokenProvider } from "@/services/auth/tokenProvider";
 import { computeWarehouseStockByProduct } from "@/features/inventory/utils/warehouseStockByProduct";
-import { useAuthStore } from "@/store/authStore";
+import { resolveTrustedSessionScope, isForbiddenBranchId } from "@/core/security/trustedScope";
 
-type BranchScopeRecord = Record<string, unknown>;
 
-const readStrictScopeId = (
-  row: BranchScopeRecord,
-  camelKey: "tenantId" | "branchId",
-  snakeKey: "tenant_id" | "branch_id"
-): string => {
-  const values = [row[camelKey], row[snakeKey]]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map(value => value.trim());
+const readStrictScopeId = (row: object, camelKey: "tenantId" | "branchId", snakeKey: "tenant_id" | "branch_id"): string => {
+  const record = row as Record<string, unknown>;
+  const values = [record[camelKey], record[snakeKey]].filter((value): value is string => typeof value === "string" && value.trim().length > 0).map(value => value.trim());
   if (values.length === 0 || new Set(values).size > 1) return "";
   return values[0] || "";
 };
+const readStrictRowTenantId = (row: object): string => readStrictScopeId(row, "tenantId", "tenant_id");
+const readStrictRowBranchId = (row: object): string => readStrictScopeId(row, "branchId", "branch_id");
 
-const readStrictRowTenantId = (row: BranchScopeRecord): string =>
-  readStrictScopeId(row, "tenantId", "tenant_id");
+const readStrictWarehouseId = (row: object): string => {
+  const record = row as Record<string, unknown>;
+  const values = [record.warehouseId, record.warehouse_id]
+    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    .map(value => value.trim());
+  return values.length === 0 || new Set(values).size > 1 ? "" : values[0] || "";
+};
+const isValidBatchExpiryDate = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + "T00:00:00.000Z");
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
 
-const readStrictRowBranchId = (row: BranchScopeRecord): string =>
-  readStrictScopeId(row, "branchId", "branch_id");
 
 export class BranchService {
+  private static getTrustedBranchScope(): { tenantId: string; branchIds: string[] } {
+    const trusted = resolveTrustedSessionScope({ requireAuth: true, requireBranch: true });
+    const candidates = trusted.branchContextLoaded ? trusted.activeBranchIds : [trusted.branchId];
+    const branchIds = [...new Set(candidates.map(id => String(id || "").trim()).filter(id => id && !isForbiddenBranchId(id)))];
+    if (!branchIds.length || !branchIds.includes(trusted.branchId)) throw new Error("FAIL_CLOSED: AUTHORIZED_BRANCH_SCOPE_REQUIRED");
+    return { tenantId: trusted.tenantId, branchIds };
+  }
+  private static async requireAuthorizedBranch(branchId: string, scope = this.getTrustedBranchScope()): Promise<any> {
+    const requested = typeof branchId === "string" ? branchId.trim() : "";
+    if (!requested || !scope.branchIds.includes(requested) || isForbiddenBranchId(requested)) throw new Error("FAIL_CLOSED: BRANCH_NOT_AUTHORIZED");
+    const branch = await db.branches.get(requested);
+    if (!branch || readStrictRowTenantId(branch) !== scope.tenantId || String(branch.id) !== requested ||
+        branch.isActive === false || (branch as any).is_active === false) throw new Error("FAIL_CLOSED: BRANCH_TENANT_OWNERSHIP_UNVERIFIED");
+    return branch;
+  }
+  static async isBranchAuthorizedForCurrentSession(branchId: string): Promise<boolean> {
+    try { await this.requireAuthorizedBranch(branchId); return true; } catch { return false; }
+  }
+
   private static replicationListeners = new Set<(type: string, payload: any) => void>();
 
   static registerReplicationListener(listener: (type: string, payload: any) => void) {
@@ -192,116 +215,77 @@ export class BranchService {
    * Retrieves all branches
    */
   static async getBranches(): Promise<Branch[]> {
-    const isOnline = typeof navigator !== "undefined" && navigator.onLine;
-    if (isOnline) {
+    let scope: { tenantId: string; branchIds: string[] };
+    try { scope = this.getTrustedBranchScope(); } catch { return []; }
+    const authorized = new Set(scope.branchIds);
+    const cached = await db.branches.filter(branch => readStrictRowTenantId(branch) === scope.tenantId && authorized.has(branch.id)).toArray();
+    if (typeof navigator !== "undefined" && navigator.onLine) {
       const response = await unifiedTransport.get<any>("/api/organization/branches");
-      if (!response?.success || !Array.isArray(response.data)) {
-        throw new Error("تعذر تحميل الفروع المعتمدة من الخادم");
-      }
-
-      const cached = await db.branches.toArray();
-      const branches = response.data.map((remote: any) => {
+      if (!response?.success || !Array.isArray(response.data)) throw new Error("تعذر تحميل الفروع المعتمدة من الخادم");
+      const branches = response.data.filter((remote: any) => readStrictRowTenantId(remote) === scope.tenantId && authorized.has(String(remote.id || "").trim())).map((remote: any) => {
         const local = cached.find(item => item.id === remote.id);
-        // Membership proofs are local trust metadata owned exclusively by activeBranchRegistry.
-        const {
-          verifiedUserIds: _remoteVerifiedUserIds,
-          verifiedForUserId: _remoteVerifiedForUserId,
-          ...trustedRemote
-        } = remote;
-        return {
-          ...local,
-          ...trustedRemote,
-          ...(Array.isArray((local as any)?.verifiedUserIds)
-            ? { verifiedUserIds: (local as any).verifiedUserIds }
-            : {}),
-          ...((local as any)?.verifiedForUserId
-            ? { verifiedForUserId: (local as any).verifiedForUserId }
-            : {}),
-          address: remote.location || local?.address || "",
-          managerName: local?.managerName || "",
-          workingHours: local?.workingHours || "08:00 ص - 12:00 م",
-          allowedDiscount: local?.allowedDiscount ?? 5,
-          isMain: local?.isMain ?? false,
-          status: local?.status || "ONLINE",
-          createdAt: local?.createdAt || new Date().toISOString(),
+        const { verifiedUserIds: _remoteUsers, verifiedForUserId: _remoteUser, ...trustedRemote } = remote;
+        return { ...local, ...trustedRemote,
+          ...(Array.isArray((local as any)?.verifiedUserIds) ? { verifiedUserIds: (local as any).verifiedUserIds } : {}),
+          ...((local as any)?.verifiedForUserId ? { verifiedForUserId: (local as any).verifiedForUserId } : {}),
+          tenantId: scope.tenantId, address: remote.location || local?.address || "",
+          managerName: local?.managerName || "", workingHours: local?.workingHours || "08:00 ص - 12:00 م",
+          allowedDiscount: local?.allowedDiscount ?? 5, isMain: local?.isMain ?? false,
+          status: local?.status || "ONLINE", createdAt: local?.createdAt || new Date().toISOString(),
           updatedAt: new Date().toISOString()
         } as Branch;
       });
-      if (branches.length > 0) await db.branches.bulkPut(branches);
+      if (branches.length) await db.branches.bulkPut(branches);
       return branches;
     }
-
-    // Offline reads use only the last server-synchronized Dexie cache.
-    // Never seed demo branches into a real tenant's branch list.
-    return db.branches.toArray();
+    return cached;
   }
 
   /**
    * Retrieves real calculated metrics for all branches in single pass
    */
   static async getAllBranchMetrics(): Promise<Record<string, BranchMetrics>> {
+    let scope: { tenantId: string; branchIds: string[] };
+    try { scope = this.getTrustedBranchScope(); } catch { return {}; }
     const branches = await this.getBranches();
-    const branchInvs = await db.branchInventory.toArray();
-    const products = await db.products.toArray();
-    const invoices = await db.invoices.toArray();
-
-    // Map products cost
-    const productCostMap = new Map<string, number>();
-    products.forEach(p => {
-      productCostMap.set(p.id, parseFloat((p.cost as any) || 0));
-    });
-
-    // Start of today in local date
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayTimestamp = today.getTime();
-
+    const allowed = new Set(scope.branchIds);
+    const [products, invoicesRaw, warehouseRows, reorderRaw] = await Promise.all([
+      db.products.filter(product => readStrictRowTenantId(product) === scope.tenantId).toArray(),
+      db.invoices.filter(invoice => readStrictRowTenantId(invoice) === scope.tenantId && allowed.has(readStrictRowBranchId(invoice))).toArray(),
+      db.warehouseStock.filter(row => readStrictRowTenantId(row) === scope.tenantId && allowed.has(readStrictRowBranchId(row))).toArray(),
+      db.branchInventory.filter(row => readStrictRowTenantId(row) === scope.tenantId && allowed.has(readStrictRowBranchId(row))).toArray()
+    ]);
+    const productCost = new Map<string, number>(products.map(product => [product.id, Number(product.cost ?? 0)] as const));
+    const reorderPoints = new Map<string, number>();
+    for (const row of reorderRaw) {
+      const branchId = readStrictRowBranchId(row);
+      const value = Number(row.reorderPoint ?? 0);
+      if (Number.isFinite(value) && value >= 0) reorderPoints.set(branchId + "::" + row.productId, value);
+    }
+    const today = new Date(); today.setHours(0, 0, 0, 0);
     const metricsMap: Record<string, BranchMetrics> = {};
-
-    for (const b of branches) {
-      const invsForBranch = branchInvs.filter(i => i.branchId === b.id);
-      
-      let invValue = 0;
-      let lowStock = 0;
-
-      for (const item of invsForBranch) {
-        const unitCost = productCostMap.get(item.productId) || 0;
-        invValue += (item.stockQuantity || 0) * unitCost;
-        if ((item.stockQuantity || 0) <= (item.reorderPoint || 0)) {
-          lowStock++;
-        }
+    for (const branch of branches) {
+      if (!allowed.has(branch.id) || readStrictRowTenantId(branch) !== scope.tenantId) continue;
+      const stockByProduct = computeWarehouseStockByProduct(warehouseRows as unknown as Record<string, unknown>[], scope.tenantId, branch.id);
+      let inventoryValue = 0, lowStockCount = 0;
+      for (const [productId, quantity] of stockByProduct) {
+        const cost = productCost.get(productId);
+        if (cost !== undefined && Number.isFinite(cost)) inventoryValue += quantity * cost;
+        if (quantity <= (reorderPoints.get(branch.id + "::" + productId) ?? 0)) lowStockCount++;
       }
-
-      // Today's invoices for this branch
-      const todayInvoices = invoices.filter(inv => {
-        if (inv.type !== "SALE" || inv.status === "CANCELLED") return false;
-        const invTime = new Date(inv.date || inv.createdAt || inv.created_at || '').getTime();
-        const isToday = !isNaN(invTime) && invTime >= todayTimestamp;
-        if (!isToday) return false;
-        // If invoice has branchId, match exactly; otherwise if it is main branch, include
-        return inv.branchId === b.id || (!inv.branchId && (b.isMain || b.code === "BRH-MAIN"));
+      const todayInvoices = invoicesRaw.filter(invoice => {
+        if (readStrictRowTenantId(invoice) !== scope.tenantId || readStrictRowBranchId(invoice) !== branch.id) return false;
+        if (invoice.type !== "SALE" || invoice.status === "CANCELLED") return false;
+        const timestamp = new Date(invoice.date || invoice.createdAt || invoice.created_at || "").getTime();
+        return Number.isFinite(timestamp) && timestamp >= today.getTime();
       });
-
-      const todaySalesTotal = todayInvoices.reduce((acc, inv) => {
-        return acc + parseFloat((inv.totalAmount as any) || (inv.total as any) || 0);
-      }, 0);
-
-      const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-      const status: 'ONLINE' | 'OFFLINE' | 'SYNCING' | 'DEGRADED' = !isOnline 
-        ? 'OFFLINE' 
-        : (b.status || 'ONLINE');
-
-      metricsMap[b.id] = {
-        branchId: b.id,
-        salesToday: parseFloat(todaySalesTotal.toFixed(2)),
-        salesTodayCount: todayInvoices.length,
-        inventoryValue: parseFloat(invValue.toFixed(2)),
-        lowStockCount: lowStock,
-        totalProductsCount: invsForBranch.length,
-        syncStatus: status,
+      const salesToday = todayInvoices.reduce((sum, invoice) => sum + Number(invoice.totalAmount ?? invoice.total ?? 0), 0);
+      metricsMap[branch.id] = {
+        branchId: branch.id, salesToday: Number(salesToday.toFixed(2)), salesTodayCount: todayInvoices.length,
+        inventoryValue: Number(inventoryValue.toFixed(2)), lowStockCount, totalProductsCount: stockByProduct.size,
+        syncStatus: typeof navigator !== "undefined" && !navigator.onLine ? "OFFLINE" : (branch.status || "ONLINE")
       };
     }
-
     return metricsMap;
   }
 
@@ -406,162 +390,235 @@ export class BranchService {
    * Retrieves specific branch settings or creates standard ones
    */
   static async getBranchSettings(branchId: string): Promise<BranchSettings> {
-    let settings = await db.branchSettings.where("branchId").equals(branchId).first();
-    if (!settings) {
-      settings = {
-        id: `SET-${Date.now()}`,
-        branchId,
-        minStockLevelAlert: true,
-        autoReorderTargetDays: 30,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      await db.branchSettings.add(settings);
-    }
-    return settings;
+    const scope = this.getTrustedBranchScope();
+    await this.requireAuthorizedBranch(branchId, scope);
+    const settings = await db.branchSettings.where("branchId").equals(branchId).first();
+    if (settings) return settings;
+    const created: BranchSettings = {
+      id: "SET-" + Date.now(), branchId, minStockLevelAlert: true, autoReorderTargetDays: 30,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+    };
+    await db.branchSettings.add(created);
+    return created;
   }
-
-  /**
-   * Updates specific branch settings
-   */
   static async saveBranchSettings(settings: BranchSettings): Promise<void> {
-    settings.updatedAt = new Date().toISOString();
-    await db.branchSettings.put(settings);
-
-    await AuditService.log({
-      action: 'EDIT',
-      module: 'SETTINGS',
-      transactionUuid: settings.id,
-      recordId: settings.id,
-      after: settings
-    });
-
-    await ProjectionEventBus.publish('BRANCH_SETTINGS_UPDATED', settings.branchId, { settings });
-    this.triggerReplication("BranchSettingsUpdated", settings);
+    const scope = this.getTrustedBranchScope();
+    await this.requireAuthorizedBranch(settings?.branchId, scope);
+    const existing = await db.branchSettings.get(settings.id);
+    if (existing && existing.branchId !== settings.branchId) throw new Error("FAIL_CLOSED: BRANCH_SETTINGS_ID_COLLISION");
+    const safeSettings = { ...settings, updatedAt: new Date().toISOString() };
+    await db.branchSettings.put(safeSettings);
+    await AuditService.log({ action: "EDIT", module: "SETTINGS", transactionUuid: safeSettings.id, recordId: safeSettings.id, after: safeSettings });
+    await ProjectionEventBus.publish("BRANCH_SETTINGS_UPDATED", safeSettings.branchId, { settings: safeSettings });
+    this.triggerReplication("BranchSettingsUpdated", safeSettings);
   }
 
   /**
    * Get specific branch inventory stock lists
    */
-  static async getBranchInventory(branchId: string): Promise<any[]> {
-    const inventoryList = await db.branchInventory.where("branchId").equals(branchId).toArray();
-    const products = await db.products.toArray();
-    
-    // Map with product details
-    return inventoryList.map(inv => {
-      const prod = products.find(p => p.id === inv.productId);
-      return {
-        ...inv,
-        productName: prod ? prod.name : "منتج غير معروف",
-        barcode: prod ? prod.barcode : "-",
-        cost: prod ? parseFloat((prod.cost as any) || 0) : 0,
-        price: prod ? parseFloat((prod.price as any) || 0) : 0,
-      };
-    });
-  }
 
+  static async getBranchInventory(branchId: string): Promise<any[]> {
+    const scope = this.getTrustedBranchScope();
+    const branch = await this.requireAuthorizedBranch(branchId, scope);
+    const warehouseIds = new Set([readStrictWarehouseId(branch), "WH-" + branchId].filter(Boolean));
+    const [stockRows, batchRows, productRows, inventoryRows] = await Promise.all([
+      db.warehouseStock.filter(row => {
+        if (readStrictRowTenantId(row) !== scope.tenantId) return false;
+        const rowBranch = readStrictRowBranchId(row);
+        const rowWarehouse = readStrictWarehouseId(row);
+        if (rowBranch && rowBranch !== branchId) return false;
+        if (rowWarehouse && !warehouseIds.has(rowWarehouse)) return false;
+        return rowBranch === branchId || warehouseIds.has(rowWarehouse);
+      }).toArray(),
+      db.medicineBatches.filter(batch => {
+        if (readStrictRowTenantId(batch) !== scope.tenantId) return false;
+        const batchBranch = readStrictRowBranchId(batch);
+        const batchWarehouse = readStrictWarehouseId(batch);
+        if (batchBranch && batchBranch !== branchId) return false;
+        if (batchWarehouse && !warehouseIds.has(batchWarehouse)) return false;
+        return batchBranch === branchId || warehouseIds.has(batchWarehouse);
+      }).toArray(),
+      db.products.filter(product => readStrictRowTenantId(product) === scope.tenantId).toArray(),
+      db.branchInventory.filter(row =>
+        readStrictRowTenantId(row) === scope.tenantId && readStrictRowBranchId(row) === branchId
+      ).toArray()
+    ]);
+    const products = new Map<string, any>(productRows.map(product => [product.id, product] as const));
+    const inventoryByProduct = new Map(inventoryRows.map(row => [row.productId, row]));
+    const stockByProduct = new Map<string, number>();
+    for (const row of stockRows) {
+      const qty = Number(row.quantity ?? 0);
+      if (Number.isFinite(qty) && qty >= 0) stockByProduct.set(row.productId, (stockByProduct.get(row.productId) || 0) + qty);
+    }
+    const batchesByProduct = new Map<string, Array<{ batch: any; availableQty: number }>>();
+    for (const batch of batchRows) {
+      const batchRecord = batch as any;
+      const batchId = String(batchRecord.id || "").trim();
+      const batchNumber = String(batchRecord.batchNumber || "").trim();
+      const expiryDate = batchRecord.expiryDate ?? batchRecord.expiry_date;
+      const availableQty = Number(batchRecord.remainingQty ?? batchRecord.quantity ?? batchRecord.stockQuantity ?? 0);
+      if (!batchId || !batchNumber || batchNumber === "BATCH-AUTO" ||
+          !isValidBatchExpiryDate(expiryDate) || !Number.isFinite(availableQty) || availableQty <= 0 ||
+          !products.has(batch.productId)) continue;
+      const rows = batchesByProduct.get(batch.productId) || [];
+      rows.push({ batch, availableQty });
+      batchesByProduct.set(batch.productId, rows);
+    }
+    const result: any[] = [];
+    for (const [productId, productBatches] of batchesByProduct) {
+      const warehouseQty = stockByProduct.get(productId);
+      const batchQty = productBatches.reduce((sum, item) => sum + item.availableQty, 0);
+      if (warehouseQty === undefined || Math.abs(batchQty - warehouseQty) > 0.000001) continue;
+      const product = products.get(productId)!;
+      productBatches.sort((a, b) =>
+        String(a.batch.expiryDate ?? a.batch.expiry_date).localeCompare(String(b.batch.expiryDate ?? b.batch.expiry_date))
+      );
+      for (const entry of productBatches) {
+        const batch = entry.batch;
+        result.push({
+          ...(inventoryByProduct.get(productId) || {}),
+          productId, productName: product.name || "منتج غير معروف", barcode: product.barcode || "-",
+          cost: Number(product.cost ?? 0), price: Number(product.price ?? 0),
+          stockQuantity: entry.availableQty, branchStockQuantity: warehouseQty,
+          batchId: String((batch as any).id), batchNumber: String((batch as any).batchNumber),
+          expiryDate: String((batch as any).expiryDate ?? (batch as any).expiry_date), availableQty: entry.availableQty
+        });
+      }
+    }
+    return result;
+  }
   /**
    * Saves or updates an item stock in specific branch inventory
    */
   static async updateBranchStock(branchId: string, productId: string, changeQty: number): Promise<void> {
-    let invRecord = await db.branchInventory
-      .where("[branchId+productId]")
-      .equals([branchId, productId])
-      .first();
-
+    const scope = this.getTrustedBranchScope();
+    await this.requireAuthorizedBranch(branchId, scope);
+    if (!productId || !Number.isFinite(Number(changeQty)) || Number(changeQty) === 0) throw new Error("INVALID_INVENTORY_UPDATE: productId and a finite non-zero quantity are required.");
+    const delta = Number(changeQty);
+    const invRecord = await db.branchInventory.where("[branchId+productId]").equals([branchId, productId]).first();
+    if (invRecord && (readStrictRowTenantId(invRecord) !== scope.tenantId || readStrictRowBranchId(invRecord) !== branchId)) throw new Error("FAIL_CLOSED: BRANCH_INVENTORY_SCOPE_MISMATCH");
+    const currentQuantity = invRecord ? Number(invRecord.stockQuantity || 0) : 0;
+    const nextQuantity = currentQuantity + delta;
+    if (!Number.isFinite(nextQuantity) || nextQuantity < 0) {
+      console.error("[BRANCH_SERVICE] NEGATIVE_STOCK_CONFLICT", { tenantId: scope.tenantId, branchId, productId, currentQuantity, changeQty: delta });
+      throw new Error("NEGATIVE_STOCK_CONFLICT: Inventory update would produce a negative branch balance.");
+    }
     const now = new Date().toISOString();
     if (!invRecord) {
-      invRecord = {
-        id: `INV-${Date.now()}-${productId}`,
-        branchId,
-        productId,
-        stockQuantity: Math.max(0, changeQty),
-        reorderPoint: 10,
-        reorderQuantity: 50,
-        createdAt: now,
-        updatedAt: now,
-      };
-      await db.branchInventory.add(invRecord);
+      await db.branchInventory.add({
+        id: "INV-" + Date.now() + "-" + productId, tenantId: scope.tenantId, branchId, productId,
+        stockQuantity: nextQuantity, reorderPoint: 10, reorderQuantity: 50, createdAt: now, updatedAt: now
+      } as any);
     } else {
-      invRecord.stockQuantity = Math.max(0, invRecord.stockQuantity + changeQty);
-      invRecord.updatedAt = now;
-      await db.branchInventory.put(invRecord);
+      await db.branchInventory.put({ ...invRecord, tenantId: scope.tenantId, stockQuantity: nextQuantity, updatedAt: now } as any);
     }
-
-    this.triggerReplication("InventoryUpdated", {
-      productId,
-      qty: changeQty,
-      branchId,
-    });
+    this.triggerReplication("InventoryUpdated", { productId, qty: delta, branchId });
   }
 
   /**
    * Initiate dynamic Stock Transference between Branches safely
    */
+
   static async createTransfer(
     sourceBranchId: string,
     targetBranchId: string,
-    items: { productId: string; qty: number; batchNumber?: string; expiryDate?: string }[],
+    items: { productId: string; qty: number; batchId?: string; batchNumber?: string; expiryDate?: string }[],
     reason: string,
     username: string
   ): Promise<string> {
+    const scope = this.getTrustedBranchScope();
+    const sourceBranch = await this.requireAuthorizedBranch(sourceBranchId, scope);
+    const targetBranch = await this.requireAuthorizedBranch(targetBranchId, scope);
+    const sourceWarehouseId = readStrictWarehouseId(sourceBranch) || "WH-" + sourceBranchId;
+    const targetWarehouseId = readStrictWarehouseId(targetBranch) || "WH-" + targetBranchId;
+    if (!Array.isArray(items) || items.length === 0) throw new Error("TRANSFER_ITEMS_REQUIRED");
+    const sourceWarehouseIds = new Set([readStrictWarehouseId(sourceBranch), "WH-" + sourceBranchId].filter(Boolean));
+    const validatedItems: Array<{ productId: string; qty: number; batchId: string; batchNumber: string; expiryDate: string }> = [];
+    for (const item of items) {
+      const batchId = String(item?.batchId || "").trim();
+      const batchNumber = String(item?.batchNumber || "").trim();
+      if (!batchId || !item.productId || batchNumber === "BATCH-AUTO" || !isValidBatchExpiryDate(item.expiryDate)) {
+        throw new Error("FAIL_CLOSED: REAL_SOURCE_BATCH_REQUIRED");
+      }
+      const batch = await db.medicineBatches.get(batchId);
+      const batchRecord = batch as any;
+      if (!batchRecord || String(batchRecord.id) !== batchId || readStrictRowTenantId(batchRecord) !== scope.tenantId ||
+          batchRecord.productId !== item.productId || String(batchRecord.batchNumber || "").trim() !== batchNumber ||
+          String(batchRecord.expiryDate ?? batchRecord.expiry_date ?? "") !== item.expiryDate) {
+        throw new Error("FAIL_CLOSED: SOURCE_BATCH_IDENTITY_MISMATCH");
+      }
+      const batchBranch = readStrictRowBranchId(batch);
+      const batchWarehouse = readStrictWarehouseId(batch);
+      if ((batchBranch && batchBranch !== sourceBranchId) ||
+          (batchWarehouse && !sourceWarehouseIds.has(batchWarehouse)) ||
+          (!batchBranch && !sourceWarehouseIds.has(batchWarehouse))) {
+        throw new Error("FAIL_CLOSED: SOURCE_BATCH_BRANCH_MISMATCH");
+      }
+      const availableQty = Number(batchRecord.remainingQty ?? batchRecord.quantity ?? batchRecord.stockQuantity ?? 0);
+      const requestedQty = Number(item.qty);
+      if (!Number.isFinite(requestedQty) || requestedQty <= 0 || !Number.isFinite(availableQty) || requestedQty > availableQty) {
+        throw new Error("INSUFFICIENT_SOURCE_BATCH_QUANTITY");
+      }
+      const [product, sourceStock] = await Promise.all([
+        db.products.get(item.productId),
+        db.warehouseStock.filter(row => readStrictRowTenantId(row) === scope.tenantId &&
+          row.productId === item.productId &&
+          (!readStrictRowBranchId(row) || readStrictRowBranchId(row) === sourceBranchId) &&
+          (!readStrictWarehouseId(row) || sourceWarehouseIds.has(readStrictWarehouseId(row))) &&
+          (readStrictRowBranchId(row) === sourceBranchId || sourceWarehouseIds.has(readStrictWarehouseId(row)))).toArray()
+      ]);
+      const stockQty = sourceStock.reduce((sum, row) => sum + Number(row.quantity ?? 0), 0);
+      if (!product || readStrictRowTenantId(product) !== scope.tenantId ||
+          !Number.isFinite(stockQty) || requestedQty > stockQty) {
+        throw new Error("FAIL_CLOSED: SOURCE_WAREHOUSE_STOCK_UNVERIFIED");
+      }
+      validatedItems.push({ ...item, batchId, batchNumber, expiryDate: item.expiryDate });
+    }
     const res = await UnifiedBusinessWorkflowOrchestrator.processStockTransferCreate({
-      sourceBranchId,
-      targetBranchId,
-      notes: username ? `${reason} (${username})` : reason,
-      items
+      sourceBranchId, targetBranchId, sourceWarehouseId, targetWarehouseId,
+      notes: username ? reason + " (" + username + ")" : reason,
+      items: validatedItems
     });
     return res.transferId;
   }
-
   /**
    * Retrieve all inter-branch stock transfers
    */
   static async getTransfers(): Promise<any[]> {
-    const list = await db.branchTransfers.toArray();
-    const branches = await db.branches.toArray();
-    
-    return list.map(item => {
-      const src = branches.find(b => b.id === item.sourceBranchId);
-      const dst = branches.find(b => b.id === item.targetBranchId);
-      return {
-        ...item,
-        sourceName: src ? src.name : "فرع المصدر",
-        targetName: dst ? dst.name : "فرع الوجهة",
-      };
-    });
+    let scope: { tenantId: string; branchIds: string[] };
+    try { scope = this.getTrustedBranchScope(); } catch { return []; }
+    const authorized = new Set(scope.branchIds);
+    const [records, branchRows] = await Promise.all([
+      db.branchTransfers.filter(item => readStrictRowTenantId(item) === scope.tenantId &&
+        authorized.has(String(item.sourceBranchId || "")) && authorized.has(String(item.targetBranchId || ""))).toArray(),
+      db.branches.filter(branch => readStrictRowTenantId(branch) === scope.tenantId && authorized.has(branch.id)).toArray()
+    ]);
+    return records
+      .map(item => {
+        const src = branchRows.find(branch => branch.id === item.sourceBranchId);
+        const dst = branchRows.find(branch => branch.id === item.targetBranchId);
+        if (!src || !dst) return null;
+        return { ...item, sourceName: src.name, targetName: dst.name };
+      }).filter(Boolean);
   }
-
-  /**
-   * Fetch specific Transfer and its structured items
-   */
   static async getTransferDetails(transferId: string): Promise<{ transfer: any; items: any[] }> {
+    const scope = this.getTrustedBranchScope();
     const rawTransfer = await db.branchTransfers.get(transferId);
-    if (!rawTransfer) throw new Error("لم يتم العثور على طلب النقل");
-
-    const branches = await db.branches.toArray();
-    const src = branches.find(b => b.id === rawTransfer.sourceBranchId);
-    const dst = branches.find(b => b.id === rawTransfer.targetBranchId);
-
-    const transfer = {
-      ...rawTransfer,
-      sourceName: src ? src.name : "فرع المصدر",
-      targetName: dst ? dst.name : "فرع الوجهة",
-    };
-
-    const rawItems = await db.branchTransferItems.where("transferId").equals(transferId).toArray();
-    const products = await db.products.toArray();
-
+    if (!rawTransfer || readStrictRowTenantId(rawTransfer) !== scope.tenantId ||
+        !scope.branchIds.includes(String(rawTransfer.sourceBranchId || "")) ||
+        !scope.branchIds.includes(String(rawTransfer.targetBranchId || ""))) throw new Error("FAIL_CLOSED: TRANSFER_NOT_FOUND_OR_NOT_AUTHORIZED");
+    const [src, dst] = await Promise.all([
+      this.requireAuthorizedBranch(rawTransfer.sourceBranchId, scope), this.requireAuthorizedBranch(rawTransfer.targetBranchId, scope)
+    ]);
+    const [rawItems, productRows] = await Promise.all([
+      db.branchTransferItems.where("transferId").equals(transferId).toArray(), db.products.toArray()
+    ]);
+    const products = productRows.filter(product => readStrictRowTenantId(product) === scope.tenantId);
     const items = rawItems.map(item => {
-      const prod = products.find(p => p.id === item.productId);
-      return {
-        ...item,
-        productName: prod ? prod.name : "منتج غير معروف",
-        barcode: prod ? prod.barcode : "-",
-      };
+      const product = products.find(candidate => candidate.id === item.productId);
+      return { ...item, productName: product ? product.name : "منتج غير معروف", barcode: product ? product.barcode : "-" };
     });
-
-    return { transfer, items };
+    return { transfer: { ...rawTransfer, sourceName: src.name, targetName: dst.name }, items };
   }
 
   /**
@@ -585,27 +642,10 @@ export class BranchService {
    * AI INVENTORY FOUNDATION GENERATORS
    * Forecasts demand, pre-allocates, and highlights low stock alerts mathematically
    */
-  private static getAuthorizedBranchIds(sessionBranchId?: string | null): string[] {
-    const authState = useAuthStore.getState();
-    if (authState.branchContextLoaded) {
-      return [...new Set(
-        (authState.activeBranchIds || [])
-          .filter((id): id is string => typeof id === "string")
-          .map(id => id.trim())
-          .filter(id => Boolean(id) && id !== "*" && id !== "ALL")
-      )];
-    }
-
-    const fallbackBranchId = typeof sessionBranchId === "string" ? sessionBranchId.trim() : "";
-    return fallbackBranchId && fallbackBranchId !== "*" && fallbackBranchId !== "ALL"
-      ? [fallbackBranchId]
-      : [];
+  private static getAuthorizedBranchIds(_sessionBranchId?: string | null): string[] {
+    try { return this.getTrustedBranchScope().branchIds; } catch { return []; }
   }
-
-  static getAuthorizedBranchIdsForCurrentSession(): string[] {
-    const session = TokenProvider.getCurrentSession();
-    return this.getAuthorizedBranchIds(session?.branchId);
-  }
+  static getAuthorizedBranchIdsForCurrentSession(): string[] { return this.getAuthorizedBranchIds(); }
 
   /**
    * AI INVENTORY FOUNDATION GENERATORS

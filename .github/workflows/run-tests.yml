@@ -42,6 +42,9 @@ jobs:
       - name: Run Atomicity, Tenant Isolation, and Sync Lifecycle Tests
         run: >-
           npx vitest run --reporter=verbose
+          src/features/branches/services/BranchService.scope-realtime.test.ts
+          src/features/branches/services/BranchService.batch-fefo.test.ts
+          src/features/inventory/workflows/InventoryTransferWorkflow.batch-propagation.test.ts
           src/features/branches/pages/branches-ui-final-hardening.test.ts
           server/tests/fifo-tenant-boundary.test.ts
           server/tests/p0-02-tenant-autolink.test.ts

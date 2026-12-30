@@ -1,0 +1,91 @@
+// @vitest-environment node
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '@/core/db';
+import { TokenProvider } from '@/services/auth/tokenProvider';
+import { useAuthStore } from '@/store/authStore';
+import { BranchService } from './BranchService';
+import { RealtimeReplicationService } from '@/features/replication/services/RealtimeReplicationService';
+vi.mock('@/services/system/AuditService', () => ({ AuditService: { log: vi.fn() } }));
+vi.mock('@/services/system/ProjectionEventBus', () => ({ ProjectionEventBus: { publish: vi.fn() } }));
+vi.mock('@/services/orchestration/UnifiedBusinessWorkflowOrchestrator', () => ({ UnifiedBusinessWorkflowOrchestrator: {} }));
+vi.mock('@/services/firebase', () => ({ rtdb: null }));
+vi.mock('firebase/database', () => ({ ref: vi.fn(), onChildAdded: vi.fn(), onValue: vi.fn(), off: vi.fn() }));
+vi.mock('@features/sync/SyncEngine', () => ({ SyncEngine: { init: vi.fn(), drainQueue: vi.fn(), enqueue: vi.fn() } }));
+vi.mock('@/services/config/configurationService', () => ({ configurationService: { getSync: vi.fn(() => '0'), set: vi.fn() } }));
+const makeBranch = (id: string, tenantId: string) => ({ id, tenantId, code: id, name: id, isActive: true });
+const makeSettings = (id: string, branchId: string) => ({ id, branchId, minStockLevelAlert: true, autoReorderTargetDays: 20, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
+const makeTransfer = (id: string, tenantId: string, sourceBranchId: string, targetBranchId: string) => ({ id, tenantId, sourceBranchId, targetBranchId, status: 'PENDING', createdAt: '2026-01-01' });
+async function setSession(tenantId: string, branchId: string, activeBranchIds = [branchId]) {
+  TokenProvider.setSession({ id: 'user-1', tenantId, branchId } as any, 'access-token', 'refresh-token');
+  useAuthStore.getState().setActiveBranches(activeBranchIds, true);
+}
+async function clearTables() {
+  for (const tenantId of ['tenant-a', 'tenant-b', 'tenant-test-cleanup']) {
+    await setSession(tenantId, `${tenantId}-cleanup`);
+    await Promise.all([db.branches.clear(), db.branchSettings.clear(), db.branchTransfers.clear(), db.branchTransferItems.clear(),
+      db.branchInventory.clear(), db.warehouseStock.clear(), db.products.clear(), db.invoices.clear()]);
+  }
+}
+afterEach(async () => {
+  vi.restoreAllMocks(); vi.unstubAllGlobals(); await clearTables(); useAuthStore.getState().logout();
+});
+describe('BranchService fail-closed tenant and branch isolation', () => {
+  beforeEach(clearTables);
+  it('filters offline branches and transfers after tenant switch and ignores branches outside authorized scope', async () => {
+    await setSession('tenant-a', 'a-1');
+    await db.branches.bulkPut([makeBranch('a-1', 'tenant-a'), { id: 'legacy', name: 'unknown', isActive: true } as any]);
+    await db.branchTransfers.put(makeTransfer('ta', 'tenant-a', 'a-1', 'a-1') as any);
+    await db.branchSettings.put(makeSettings('settings-a1', 'a-1') as any);
+    await setSession('tenant-b', 'b-1');
+    await db.branches.put(makeBranch('b-1', 'tenant-b') as any);
+    await db.branchTransfers.put(makeTransfer('tb', 'tenant-b', 'b-1', 'b-1') as any);
+    await db.branchSettings.put(makeSettings('settings-b1', 'b-1') as any);
+    await expect(BranchService.getBranches()).resolves.toMatchObject([{ id: 'b-1', tenantId: 'tenant-b' }]);
+    await expect(BranchService.getTransfers()).resolves.toMatchObject([{ id: 'tb', tenantId: 'tenant-b' }]);
+    await expect(BranchService.getBranchSettings('b-1')).resolves.toMatchObject({ id: 'settings-b1', branchId: 'b-1' });
+    await expect(BranchService.getBranchSettings('a-1')).rejects.toThrow(/BRANCH_NOT_AUTHORIZED/);
+  });
+  it('rejects settings reads and writes and transfer details for another branch', async () => {
+    await setSession('tenant-a', 'a-1');
+    await db.branches.bulkPut([makeBranch('a-1', 'tenant-a'), makeBranch('a-2', 'tenant-a')]);
+    await db.branchSettings.put(makeSettings('settings-a2', 'a-2') as any);
+    await db.branchTransfers.put(makeTransfer('transfer-a2', 'tenant-a', 'a-2', 'a-2') as any);
+    await expect(BranchService.getBranchSettings('a-2')).rejects.toThrow(/BRANCH_NOT_AUTHORIZED/);
+    await expect(BranchService.saveBranchSettings(makeSettings('settings-a2', 'a-2') as any)).rejects.toThrow(/BRANCH_NOT_AUTHORIZED/);
+    await expect(BranchService.getTransferDetails('transfer-a2')).rejects.toThrow(/TRANSFER_NOT_FOUND_OR_NOT_AUTHORIZED/);
+  });
+  it('uses only tenant and branch scoped warehouseStock and ignores invoices without branchId', async () => {
+    await setSession('tenant-a', 'a-1');
+    await db.branches.put(makeBranch('a-1', 'tenant-a') as any);
+    await db.products.put({ id: 'p1', tenantId: 'tenant-a', cost: 4 } as any);
+    await db.warehouseStock.bulkPut([
+      { id: 'w1', tenantId: 'tenant-a', branchId: 'a-1', productId: 'p1', quantity: 3 },
+      { id: 'w3', tenantId: 'tenant-a', branchId: 'other', productId: 'p1', quantity: 100 }
+    ] as any);
+    await db.branchInventory.put({ id: 'bi1', tenantId: 'tenant-a', branchId: 'a-1', productId: 'p1', stockQuantity: 999, reorderPoint: 5 } as any);
+    await db.invoices.put({ id: 'sale-no-branch', tenantId: 'tenant-a', type: 'SALE', status: 'POSTED', date: new Date().toISOString(), totalAmount: 1000 } as any);
+    await setSession('tenant-b', 'b-1');
+    await db.products.put({ id: 'p2', tenantId: 'tenant-b', cost: 900 } as any);
+    await db.warehouseStock.put({ id: 'w2', tenantId: 'tenant-b', branchId: 'a-1', productId: 'p2', quantity: 50 } as any);
+    await db.invoices.put({ id: 'sale-other-tenant', tenantId: 'tenant-b', branchId: 'a-1', type: 'SALE', status: 'POSTED', date: new Date().toISOString(), totalAmount: 900 } as any);
+    await setSession('tenant-a', 'a-1');
+    const metrics = await BranchService.getAllBranchMetrics();
+    expect(metrics['a-1']).toMatchObject({ inventoryValue: 12, lowStockCount: 1, totalProductsCount: 1, salesToday: 0, salesTodayCount: 0 });
+  });
+  it('rejects negative stock changes without clamping the balance to zero', async () => {
+    await setSession('tenant-a', 'a-1');
+    await db.branches.put(makeBranch('a-1', 'tenant-a') as any);
+    await db.branchInventory.put({ id: 'bi1', tenantId: 'tenant-a', branchId: 'a-1', productId: 'p1', stockQuantity: 2, reorderPoint: 0 } as any);
+    await expect(BranchService.updateBranchStock('a-1', 'p1', -3)).rejects.toThrow(/NEGATIVE_STOCK_CONFLICT/);
+    await expect(db.branchInventory.get('bi1')).resolves.toMatchObject({ stockQuantity: 2 });
+  });
+  it('rejects InventoryUpdated events without explicit branchId or outside authorized branch scope', async () => {
+    await setSession('tenant-a', 'a-1');
+    await db.branches.put(makeBranch('a-1', 'tenant-a') as any);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await (RealtimeReplicationService as any).handleIncomingReplicationEvent({ id: 'event-missing-branch', mutationId: 'event-missing-branch', type: 'InventoryUpdated', payload: { productId: 'p1', qty: 1 } });
+    await (RealtimeReplicationService as any).handleIncomingReplicationEvent({ id: 'event-other-branch', mutationId: 'event-other-branch', type: 'InventoryUpdated', payload: { productId: 'p1', qty: 1, branchId: 'a-2' } });
+    expect(warn).toHaveBeenCalledTimes(2); expect(await db.branchInventory.count()).toBe(0);
+  });
+});

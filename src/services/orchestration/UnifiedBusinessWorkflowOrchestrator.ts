@@ -143,8 +143,10 @@ export interface WorkflowStockAdjustmentParams {
 export interface WorkflowStockTransferCreateParams {
   sourceBranchId: string;
   targetBranchId: string;
+  sourceWarehouseId?: string;
+  targetWarehouseId?: string;
   notes?: string;
-  items: Array<{ productId: string; qty: number; batchNumber?: string; expiryDate?: string }>;
+  items: Array<{ productId: string; qty: number; batchId?: string; batchNumber?: string; expiryDate?: string }>;
   transactionUuid?: string;
 }
 
@@ -660,6 +662,8 @@ export class UnifiedBusinessWorkflowOrchestrator {
       {
         sourceBranchId: params.sourceBranchId,
         targetBranchId: params.targetBranchId,
+        sourceWarehouseId: params.sourceWarehouseId,
+        targetWarehouseId: params.targetWarehouseId,
         notes: params.notes,
         items: params.items
       },
