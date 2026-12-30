@@ -1,12 +1,12 @@
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 import React, { useState, useEffect } from 'react';
 import {
-  calculateTenantSubscriptionDaysRemaining,
-  getTenantSubscriptionStatus,
   matchesTenantSubscriptionFilter,
   formatSaaSDate,
   getSaaSProductionVisibility,
   getPlatformOwnerTenantSubscriptionSummary,
+  getTenantSubscriptionDisplay,
+  getTenantHistoryModalTitle,
   normalizeSubscriptionDurationInput,
   parseSubscriptionDurationMonths,
   resolveSaaSActiveTab,
@@ -103,6 +103,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
   const [isActivatingSubscription, setIsActivatingSubscription] = useState(false);
   const [subscriptionFilter, setSubscriptionFilter] = useState<TenantSubscriptionFilter>('all');
   const [selectedHistoryTenantId, setSelectedHistoryTenantId] = useState<string | null>(null);
+  const [selectedHistoryTenantName, setSelectedHistoryTenantName] = useState<string>('');
   const [subscriptionHistory, setSubscriptionHistory] = useState<any[]>([]);
   const [isLoadingSubscriptionHistory, setIsLoadingSubscriptionHistory] = useState(false);
   const [subscriptionHistoryError, setSubscriptionHistoryError] = useState('');
@@ -256,8 +257,9 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
     }
   };
 
-  const fetchTenantSubscriptionHistory = async (targetTenantId: string) => {
+  const fetchTenantSubscriptionHistory = async (targetTenantId: string, targetTenantName: string) => {
     setSelectedHistoryTenantId(targetTenantId);
+    setSelectedHistoryTenantName(targetTenantName);
     setIsLoadingSubscriptionHistory(true);
     setSubscriptionHistoryError('');
     setSubscriptionHistory([]);
@@ -296,7 +298,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
       NotificationService.success(response.message || `تم ${actionLabel} الاشتراك من الخادم.`);
       await fetchPlatformMetrics();
       if (selectedHistoryTenantId === tenant.id) {
-        await fetchTenantSubscriptionHistory(tenant.id);
+        await fetchTenantSubscriptionHistory(tenant.id, tenant.name);
       }
     } catch (error: any) {
       const message = error?.response?.data?.message || error?.data?.message || error?.message || 'فشل تحديث حالة الاشتراك.';
@@ -524,7 +526,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
     { value: 'ended', label: 'منتهي أو موقوف' },
   ];
   const filteredTenantRows = tenantRows.filter((tenant: any) =>
-    matchesTenantSubscriptionFilter({ isActive: tenant.isActive === true, endDate: tenant.endDate }, subscriptionFilter)
+    matchesTenantSubscriptionFilter({ isActive: tenant.isActive === true, planCode: tenant.planCode, endDate: tenant.endDate }, subscriptionFilter)
   );
   const platformOwnerTenantSummary = getPlatformOwnerTenantSubscriptionSummary(
     subLimitData?.isPlatformOwnerExempt === true,
@@ -954,22 +956,35 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                     <div className="text-center py-10 text-slate-400 text-xs">لا توجد مؤسسات تطابق عامل التصفية المحدد.</div>
                   ) : (
                     filteredTenantRows.map((tenant: any) => {
-                      const status = getTenantSubscriptionStatus({
-                        isActive: tenant.isActive === true,
-                        endDate: tenant.endDate,
-                      });
-                      const daysRemaining = calculateTenantSubscriptionDaysRemaining(tenant.endDate);
-                      const isExpired = !tenant.endDate || new Date(tenant.endDate).getTime() <= Date.now();
                       const usage = platformMetrics?.usageStats?.find((item: any) => item.tenantId === tenant.id)?.transactions;
+                      const subscriptionDisplay = getTenantSubscriptionDisplay({
+                        isActive: tenant.isActive === true,
+                        planCode: tenant.planCode,
+                        planName: tenant.planName,
+                        endDate: tenant.endDate,
+                      }, usage);
+                      const status = subscriptionDisplay.status;
+                      const isExpired = !subscriptionDisplay.isTrial && (!tenant.endDate || new Date(tenant.endDate).getTime() <= Date.now());
                       const cannotReactivate = tenant.isActive !== true && isExpired;
                       return (
                         <article key={tenant.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-gray-700/40 space-y-3">
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="min-w-0 space-y-1">
-                              <strong className="block break-words text-xs font-black text-slate-800 dark:text-slate-100">{tenant.name}</strong>
-                              <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                                {tenant.planName || 'لا توجد خطة مسجلة'} · {typeof usage === 'number' ? `${usage} حركة` : 'الاستخدام غير متاح'}
+                              <strong className="block break-words text-sm font-black text-slate-800 dark:text-slate-100">{tenant.name}</strong>
+                              <span className="block text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                                الباقة: {subscriptionDisplay.planName}
                               </span>
+                              {subscriptionDisplay.isTrial ? (
+                                <div className="space-y-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+                                  <span className="block">بدون انتهاء زمني</span>
+                                  <span className="block">{subscriptionDisplay.usageLabel}</span>
+                                </div>
+                              ) : (
+                                <div className="space-y-1 text-xs font-bold text-slate-600 dark:text-slate-300">
+                                  <span className="block">تاريخ الانتهاء: {subscriptionDisplay.endDateLabel}</span>
+                                  <span className="block">{subscriptionDisplay.daysRemainingLabel}</span>
+                                </div>
+                              )}
                             </div>
                             <div className="flex flex-col items-end gap-1">
                               <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black ${status === 'active'
@@ -978,12 +993,6 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                                   ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300'
                                   : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
                                 {status === 'active' ? 'نشط' : status === 'expired' ? 'منتهي' : 'موقوف'}
-                              </span>
-                              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                                {status === 'active' && daysRemaining !== null ? `متبقي ${daysRemaining} يوماً` : status === 'expired' ? 'انتهت المدة' : 'الاشتراك موقوف'}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {tenant.endDate ? formatSaaSDate(tenant.endDate) : 'لا يوجد تاريخ انتهاء'}
                               </span>
                             </div>
                           </div>
@@ -1000,7 +1009,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void fetchTenantSubscriptionHistory(tenant.id)}
+                              onClick={() => void fetchTenantSubscriptionHistory(tenant.id, tenant.name)}
                               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-black text-slate-700 hover:border-indigo-400 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
                             >
                               عرض السجل التاريخي
@@ -1013,15 +1022,24 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                 </div>
 
                 {selectedHistoryTenantId && (
-                  <section className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900 dark:bg-indigo-950/20">
-                    <div className="mb-3 flex items-center justify-between gap-2">
-                      <h4 className="text-xs font-black text-indigo-800 dark:text-indigo-200">السجل التاريخي للاشتراكات</h4>
+                  <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-black/60 p-4" role="presentation">
+                    <section
+                      role="dialog"
+                      aria-modal="true"
+                      aria-labelledby="saas-subscription-history-title"
+                      className="w-full max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-xl border border-indigo-200 bg-white p-4 shadow-2xl dark:border-indigo-900 dark:bg-gray-900"
+                    >
+                    <div className="mb-3 flex items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-700">
+                      <h4 id="saas-subscription-history-title" className="text-sm font-black text-indigo-800 dark:text-indigo-200">
+                        {getTenantHistoryModalTitle(selectedHistoryTenantName)}
+                      </h4>
                       <button
                         type="button"
-                        onClick={() => { setSelectedHistoryTenantId(null); setSubscriptionHistory([]); setSubscriptionHistoryError(''); }}
-                        className="rounded-lg px-2 py-1 text-[10px] font-bold text-slate-500 hover:bg-white dark:hover:bg-slate-800"
+                        aria-label="إغلاق السجل التاريخي"
+                        onClick={() => { setSelectedHistoryTenantId(null); setSelectedHistoryTenantName(''); setSubscriptionHistory([]); setSubscriptionHistoryError(''); }}
+                        className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
                       >
-                        إغلاق
+                        إغلاق ✕
                       </button>
                     </div>
                     {isLoadingSubscriptionHistory ? (
@@ -1050,7 +1068,8 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                         ))}
                       </div>
                     )}
-                  </section>
+                    </section>
+                  </div>
                 )}
 
                 <div className="pt-3 border-t border-slate-100 dark:border-gray-700/60 flex justify-between items-center text-[10px] text-slate-400 font-bold">
