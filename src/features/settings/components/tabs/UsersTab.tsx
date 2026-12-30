@@ -678,7 +678,6 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
       const authState = useAuthStore.getState();
       const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
       const isServerUser = selectedUser.isServerUser !== false;
-      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || '';
       if (hasServerAuth && isServerUser && selectedUser.id) {
         setPermissionsLoading(true); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
         setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
