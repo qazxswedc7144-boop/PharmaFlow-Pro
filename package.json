@@ -73,6 +73,7 @@
     "react-window": "1.8.10",
     "read-excel-file": "^9.3.10",
     "recharts": "^3.8.1",
+    "serverless-http": "4.0.0",
     "tailwindcss": "^4.2.4",
     "tesseract.js": "^7.0.0",
     "tsx": "^4.21.0",

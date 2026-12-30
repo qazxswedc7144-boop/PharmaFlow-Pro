@@ -3,7 +3,7 @@ name: Run Tests
 
 on:
   push:
-    branches: [ main, review/iam-001-clean-main-20261205, feat/iam-unified-permissions-20261206, feat/p1-and-rbac-upgrade-20261210, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state, fix/smart-import-fail-closed-scope ]
+    branches: [ main, review/iam-001-clean-main-20261205, feat/iam-unified-permissions-20261206, feat/p1-and-rbac-upgrade-20261210, fix/tenant-isolation-phase2-hardening, fix/auth-security-phase1, security/business-logic-financial-integrity-phase1, fix/sales-save-performance-idempotency, fix/sales-save-failure-state, fix/smart-import-fail-closed-scope, feat/netlify-full-preview-and-vercel-main-only ]
   pull_request:
     branches: [ main, review/iam-001-clean-main-20261205, fix/sync-outbox-ownership-phase3 ]
   workflow_dispatch:
@@ -281,6 +281,7 @@ jobs:
           server/security/runtimeEnvironment.test.ts
           server/security/subscriptionPlan.test.ts
           server/tests/serverless-entrypoint.test.ts
+          server/tests/netlify-preview-entrypoint.test.ts
         env:
           NODE_ENV: test
 
@@ -291,6 +292,15 @@ jobs:
       - name: Production Build
         if: always()
         run: npm run build
+
+      - name: Netlify Preview Serverless Bundle
+        if: always()
+        run: >-
+          npm run build:vercel &&
+          npx esbuild serverless.ts --bundle --platform=node --format=cjs
+          --packages=bundle --external:@prisma/client --external:pg
+          --outfile=dist/serverless.cjs --sourcemap &&
+          test -s dist/serverless.cjs
 
   postgres-integration:
     name: PostgreSQL + HTTP Integration
