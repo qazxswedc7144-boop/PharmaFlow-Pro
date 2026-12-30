@@ -474,7 +474,7 @@ router.post("/users/:id/overrides/batch", async (req, res: Response) => {
         action: "UPDATE",
         entity: "UserPermissionOverride",
         entityId: id,
-        before: { effectivePermissions: [...before], overrides: current.map((entry: any) => ({ permissionKey: entry.permissionKey, effect: entry.effect })) },
+        before: { effectivePermissions: [...before], overrides: current.filter((entry: any) => allowedKeys.has(entry.permissionKey)).map((entry: any) => ({ permissionKey: entry.permissionKey, effect: entry.effect })) },
         after: { effectivePermissions: [...after], changes: auditChanges },
         ipAddress: req.ip || null
       }, tx);
