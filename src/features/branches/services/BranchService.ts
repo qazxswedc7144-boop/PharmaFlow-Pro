@@ -443,7 +443,7 @@ export class BranchService {
         readStrictRowTenantId(row) === scope.tenantId && readStrictRowBranchId(row) === branchId
       ).toArray()
     ]);
-    const products = new Map(productRows.map(product => [product.id, product]));
+    const products = new Map<string, any>(productRows.map(product => [product.id, product] as const));
     const inventoryByProduct = new Map(inventoryRows.map(row => [row.productId, row]));
     const stockByProduct = new Map<string, number>();
     for (const row of stockRows) {
@@ -531,7 +531,7 @@ export class BranchService {
     await this.requireAuthorizedBranch(targetBranchId, scope);
     if (!Array.isArray(items) || items.length === 0) throw new Error("TRANSFER_ITEMS_REQUIRED");
     const sourceWarehouseIds = new Set([readStrictWarehouseId(sourceBranch), "WH-" + sourceBranchId].filter(Boolean));
-    const validatedItems = [];
+    const validatedItems: Array<{ productId: string; qty: number; batchId: string; batchNumber: string; expiryDate: string }> = [];
     for (const item of items) {
       const batchId = String(item?.batchId || "").trim();
       const batchNumber = String(item?.batchNumber || "").trim();

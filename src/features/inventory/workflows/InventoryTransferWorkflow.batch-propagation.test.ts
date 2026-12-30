@@ -2,9 +2,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  executeTransfer: vi.fn(async () => ({ sourceResult: { success: true }, targetResult: { success: true } })),
-  putTransfer: vi.fn(async () => undefined),
-  addTransferItems: vi.fn(async () => undefined)
+  executeTransfer: vi.fn(async (..._args: any[]) => ({ sourceResult: { success: true }, targetResult: { success: true } })),
+  putTransfer: vi.fn(async (..._args: any[]) => undefined),
+  addTransferItems: vi.fn(async (..._args: any[]) => undefined)
 }));
 vi.mock('@/core/db', () => ({
   db: {

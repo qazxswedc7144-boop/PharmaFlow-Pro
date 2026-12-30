@@ -6,7 +6,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { BranchService } from './BranchService';
 
-const mocks = vi.hoisted(() => ({ create: vi.fn(async () => ({ success: true, transferId: 'transfer-batch-test' })) }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(async (..._args: any[]) => ({ success: true, transferId: 'transfer-batch-test' })) }));
 vi.mock('@/services/orchestration/UnifiedBusinessWorkflowOrchestrator', () => ({
   UnifiedBusinessWorkflowOrchestrator: { processStockTransferCreate: (...args: any[]) => mocks.create(...args) }
 }));
