@@ -255,10 +255,11 @@ export class SaasService {
           where: { tenantId: input.tenantId, isActive: true },
           data: { isActive: false },
         });
-        const effectiveEndDate = latestSubscription.plan?.code === "TRIAL" ? TRIAL_END_DATE : latestSubscription.endDate;
+        const isTrialSubscription = latestSubscription.plan?.code === "TRIAL";
+        const effectiveEndDate = isTrialSubscription ? TRIAL_END_DATE : latestSubscription.endDate;
         const subscription = await tx.tenantSubscription.update({
           where: { id: latestSubscription.id },
-          data: { isActive: true, endDate: effectiveEndDate },
+          data: { isActive: true, ...(isTrialSubscription ? { endDate: TRIAL_END_DATE } : {}) },
         });
         await tx.license.updateMany({
           where: { tenantId: input.tenantId, isActive: true },
