@@ -1196,21 +1196,24 @@ router.put("/users/:id/status", async (req, res: Response) => {
         if (await isLastActiveTenantOwner(tenantId, id, tx)) throw new Error("LAST_ACTIVE_OWNER_PROTECTED");
         if (await isLastActiveTenantAdmin(tenantId, id, tx)) throw new Error("LAST_ACTIVE_ADMIN_PROTECTED");
       }
-      return tx.tenantUser.updateMany({ where: { userId: id, tenantId }, data: { isActive } });
+      const updated = await tx.tenantUser.updateMany({ where: { userId: id, tenantId }, data: { isActive } });
+      if (updated?.count) {
+        await recordRbacAuditLog({
+          tenantId,
+          branchId: authReq.user?.branchId || null,
+          userId: authReq.user?.userId || null,
+          action: "UPDATE",
+          entity: "TenantUser",
+          entityId: id,
+          before: { isActive: membership.isActive },
+          after: { isActive, action: isActive ? "REACTIVATE" : "DEACTIVATE" },
+          ipAddress: req.ip || null
+        }, tx);
+      }
+      return updated;
     }, { isolationLevel: "Serializable" });
     if (!updateResult || updateResult.count === 0) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
     PermissionService.invalidateUserCache(tenantId, id);
-    await recordRbacAuditLog({
-      tenantId,
-      branchId: authReq.user?.branchId || null,
-      userId: authReq.user?.userId || null,
-      action: "UPDATE",
-      entity: "TenantUser",
-      entityId: id,
-      before: { isActive: !isActive },
-      after: { isActive, action: isActive ? "REACTIVATE" : "DEACTIVATE" },
-      ipAddress: req.ip || null
-    });
     return res.json({ success: true, message: isActive ? "تم تفعيل عضوية المستخدم في المؤسسة بنجاح" : "تم تعطيل عضوية المستخدم في المؤسسة", data: { id, isActive } });
   } catch (error: any) {
     if (sendGrantCeilingError(error, res)) return;
