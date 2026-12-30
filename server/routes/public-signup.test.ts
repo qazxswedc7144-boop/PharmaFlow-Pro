@@ -19,7 +19,7 @@ vi.mock("bcryptjs", () => ({ default: { hash: mocks.bcryptHash } }));
 import { authRouter } from "./auth.routes.js";
 
 describe("public multi-tenant self-service signup", () => {
-  let server: ReturnType<ReturnType<typeof express>[ "listen" ]> | undefined;
+  let server: any;
   let baseUrl = "";
 
   beforeEach(async () => {

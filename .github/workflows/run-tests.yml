@@ -395,6 +395,12 @@ jobs:
         env:
           NODE_OPTIONS: "--max-old-space-size=5120"
 
+      - name: Run PostgreSQL HTTP Public Tenant Signup integration tests
+        if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
+        run: npx vitest run server/tests/public-signup.postgres.integration.test.ts --reporter=verbose --maxWorkers=1
+        env:
+          NODE_OPTIONS: "--max-old-space-size=5120"
+
       - name: Run PostgreSQL HTTP Sync integration tests
         if: ${{ !cancelled() && steps.verify_schema.outcome == 'success' }}
         run: npx vitest run server/tests/sync.integration.test.ts --reporter=verbose --maxWorkers=1
