@@ -269,6 +269,12 @@ describe("Organization user routes tenant isolation", () => {
         where: { userId: "user-a-2", tenantId: "TENANT-A" }, data: { isActive: true }
       });
       expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+      expect(mocks.auditLogCreate).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          tenantId: "TENANT-A", entity: "TenantUser", entityId: "user-a-2",
+          after: JSON.stringify({ isActive: true, action: "REACTIVATE" })
+        })
+      }));
     });
 
     it("requires users.update to reactivate a tenant membership", async () => {
@@ -299,6 +305,35 @@ describe("Organization user routes tenant isolation", () => {
         "users.delete",
         { tenantId: "TENANT-A", branchId: null }
       );
+    });
+
+    it("denies reactivation when users.update is missing", async () => {
+      mocks.authorizationCan.mockResolvedValueOnce(false);
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/status`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ isActive: true })
+      });
+      expect(response.status).toBe(403);
+      expect(mocks.tenantUserUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("denies status-based deactivation when users.delete is missing", async () => {
+      mocks.authorizationCan.mockResolvedValueOnce(false);
+      const response = await fetch(`${baseUrl}/api/organization/users/user-a-2/status`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ isActive: false })
+      });
+      expect(response.status).toBe(403);
+      expect(mocks.tenantUserUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("rejects reactivation for a membership outside the active tenant", async () => {
+      const response = await fetch(`${baseUrl}/api/organization/users/user-b-1/status`, {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ isActive: true })
+      });
+      expect(response.status).toBe(404);
+      expect(mocks.tenantUserUpdateMany).not.toHaveBeenCalled();
     });
 
     it("rejects self-reactivation before touching membership state", async () => {
