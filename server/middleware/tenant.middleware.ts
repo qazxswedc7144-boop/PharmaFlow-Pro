@@ -145,8 +145,8 @@ export async function tenantContextMiddleware(
   // authorize the destination with canAssignUserToBranch and an active,
   // tenant-scoped Branch lookup before writing membership.
   const isOrganizationUserBranchTarget =
-    (req.method === "POST" && /\\/api\\/organization\\/users\\/?$/.test(requestPath)) ||
-    (req.method === "PUT" && /\\/api\\/organization\\/users\\/[^/]+\\/manage\\/?$/.test(requestPath));
+    (req.method === "POST" && /\/api\/organization\/users\/?$/.test(requestPath)) ||
+    (req.method === "PUT" && /\/api\/organization\/users\/[^/]+\/manage\/?$/.test(requestPath));
   const requestedBodyBranchIds = !isOrganizationUserBranchTarget && typeof req.body?.branchId === "string"
     ? [req.body.branchId.trim()].filter(Boolean)
     : [];
