@@ -33,7 +33,8 @@ vi.mock("../database/prisma.js", () => ({
     isConnected: () => true,
     $transaction: mocks.transaction,
     tenantUser: { findFirst: mocks.targetMembership, count: mocks.activeMembershipCount },
-    user: { findFirst: mocks.targetUser }
+    user: { findFirst: mocks.targetUser },
+    branchUser: { findFirst: mocks.branchAssignment }
   }
 }));
 vi.mock("../services/rbac/permission.service.js", () => ({
@@ -109,6 +110,7 @@ describe("RBAC user permission breakdown", () => {
     mocks.tx.user.findFirst.mockResolvedValue({ id: "employee-1", tenantUsers: [{ role: "CASHIER", isActive: true }] });
     mocks.tx.tenantUser.findUnique.mockResolvedValue({ role: "CASHIER", isActive: true });
     mocks.tx.branchUser.findFirst.mockResolvedValue({ branchId: "branch-a" });
+    mocks.branchAssignment.mockResolvedValue({ branchId: "branch-a" });
     mocks.setOverride.mockResolvedValue(undefined);
     mocks.removeOverride.mockResolvedValue(undefined);
     mocks.audit.mockResolvedValue(undefined);
@@ -184,6 +186,12 @@ describe("RBAC user permission breakdown", () => {
     });
     expect(response.status).toBe(400);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects a caller-supplied branch that differs from the target user's trusted branch", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/permission-breakdown?branchId=branch-foreign`);
+    expect(response.status).toBe(403);
+    expect(mocks.getEffective).not.toHaveBeenCalled();
   });
 
   it("uses the target user's resolved tenant role for effective-permissions, never the ADMIN requester role", async () => {
