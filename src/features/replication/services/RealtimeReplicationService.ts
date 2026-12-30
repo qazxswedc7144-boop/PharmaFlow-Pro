@@ -11,7 +11,6 @@ export type ClientReplicationEventHandler = (event: Record<string, unknown>) => 
 
 class RealtimeReplicationService {
   private static handlers: Set<ClientReplicationEventHandler> = new Set();
-  private static activeBranchId: string = "BRH-MAIN-001";
   private static isServiceEventBound = false;
   private static replicationRef: DatabaseReference | null = null;
   private static connectedRef: DatabaseReference | null = null;
@@ -25,8 +24,7 @@ class RealtimeReplicationService {
     };
   }
 
-  static connect(branchId: string = "BRH-MAIN-001") {
-    this.activeBranchId = branchId;
+  static connect(_branchId: string = "BRH-MAIN-001") {
 
     if (!this.isServiceEventBound) {
       this.isServiceEventBound = true;

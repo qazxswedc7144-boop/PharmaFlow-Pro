@@ -13,14 +13,14 @@ import { computeWarehouseStockByProduct } from "@/features/inventory/utils/wareh
 import { resolveTrustedSessionScope, isForbiddenBranchId } from "@/core/security/trustedScope";
 
 
-type BranchScopeRecord = Record<string, unknown>;
-const readStrictScopeId = (row: BranchScopeRecord, camelKey: "tenantId" | "branchId", snakeKey: "tenant_id" | "branch_id"): string => {
-  const values = [row[camelKey], row[snakeKey]].filter((value): value is string => typeof value === "string" && value.trim().length > 0).map(value => value.trim());
+const readStrictScopeId = (row: object, camelKey: "tenantId" | "branchId", snakeKey: "tenant_id" | "branch_id"): string => {
+  const record = row as Record<string, unknown>;
+  const values = [record[camelKey], record[snakeKey]].filter((value): value is string => typeof value === "string" && value.trim().length > 0).map(value => value.trim());
   if (values.length === 0 || new Set(values).size > 1) return "";
   return values[0] || "";
 };
-const readStrictRowTenantId = (row: BranchScopeRecord): string => readStrictScopeId(row, "tenantId", "tenant_id");
-const readStrictRowBranchId = (row: BranchScopeRecord): string => readStrictScopeId(row, "branchId", "branch_id");
+const readStrictRowTenantId = (row: object): string => readStrictScopeId(row, "tenantId", "tenant_id");
+const readStrictRowBranchId = (row: object): string => readStrictScopeId(row, "branchId", "branch_id");
 
 export class BranchService {
   private static getTrustedBranchScope(): { tenantId: string; branchIds: string[] } {
@@ -241,7 +241,7 @@ export class BranchService {
       db.warehouseStock.filter(row => readStrictRowTenantId(row) === scope.tenantId && allowed.has(readStrictRowBranchId(row))).toArray(),
       db.branchInventory.filter(row => readStrictRowTenantId(row) === scope.tenantId && allowed.has(readStrictRowBranchId(row))).toArray()
     ]);
-    const productCost = new Map(products.map(product => [product.id, Number(product.cost ?? 0)]));
+    const productCost = new Map<string, number>(products.map(product => [product.id, Number(product.cost ?? 0)] as const));
     const reorderPoints = new Map<string, number>();
     for (const row of reorderRaw) {
       const branchId = readStrictRowBranchId(row);
@@ -480,8 +480,8 @@ export class BranchService {
     ]);
     return records
       .map(item => {
-        const src = branches.find(branch => branch.id === item.sourceBranchId);
-        const dst = branches.find(branch => branch.id === item.targetBranchId);
+        const src = branchRows.find(branch => branch.id === item.sourceBranchId);
+        const dst = branchRows.find(branch => branch.id === item.targetBranchId);
         if (!src || !dst) return null;
         return { ...item, sourceName: src.name, targetName: dst.name };
       }).filter(Boolean);
