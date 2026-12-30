@@ -125,13 +125,23 @@ class RealtimeReplicationService {
 
       try {
         switch (type) {
-          case "InventoryUpdated":
-            if (payload.productId && payload.qty) {
-              await db.transaction('rw', db.branchInventory, async () => {
-                await BranchService.updateBranchStock(payload.branchId || this.activeBranchId, payload.productId, payload.qty);
+          case "InventoryUpdated": {
+            const branchId = typeof payload?.branchId === "string" ? payload.branchId.trim() : "";
+            if (!branchId) {
+              console.warn("[REPLICATION_CLIENT] Rejected InventoryUpdated event: explicit branchId is required.", { eventId });
+              break;
+            }
+            if (!(await BranchService.isBranchAuthorizedForCurrentSession(branchId))) {
+              console.warn("[REPLICATION_CLIENT] Rejected InventoryUpdated event outside the trusted tenant/branch scope.", { eventId, branchId });
+              break;
+            }
+            if (payload.productId && Number.isFinite(Number(payload.qty)) && Number(payload.qty) !== 0) {
+              await db.transaction("rw", db.branchInventory, db.branches, async () => {
+                await BranchService.updateBranchStock(branchId, payload.productId, Number(payload.qty));
               });
             }
             break;
+          }
 
           case "TransferCreated":
             if (payload.transfer && payload.items) {
