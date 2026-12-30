@@ -439,7 +439,7 @@ describe('UsersTab mobile UX', () => {
     const headerSync = componentSource.slice(headerSyncStart, headerSyncEnd);
     expect(headerSync).toContain('onInternalViewChange?.(');
     expect(headerSync).toContain('onCashReportActionsChange?.(null)');
-    expect(componentSource).toContain('<section className="relative space-y-2">');
+    expect(componentSource).toContain('<section className="relative space-y-2 pb-[calc(9rem+env(safe-area-inset-bottom,0px))]">');
     expect(componentSource).toContain('absolute inset-x-0 top-2 z-20 flex justify-center');
     expect(componentSource).toContain('pointer-events-none');
     expect(componentSource).toContain('role="status"');
