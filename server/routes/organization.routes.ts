@@ -923,6 +923,7 @@ router.put("/users/:id/manage", async (req, res: Response) => {
     const currentBranchIds = (target.branchUsers || []).map((item: any) => item.branchId);
     const branchChanged = currentBranchId !== branchId || currentBranchIds.length !== 1;
     const userContext = authReq.user as any;
+    const actorBranchId = typeof userContext?.branchId === "string" && userContext.branchId.trim() ? userContext.branchId.trim() : null;
     const isSelfTarget = userContext?.userId === id;
     if (isSelfTarget && (profileChanged || statusChanged || branchChanged || roleChanged)) {
       throw new GrantCeilingError(403, "SELF_ESCALATION_FORBIDDEN", "Self-service permission changes cannot modify profile, status, branch, or role.");
