@@ -552,7 +552,7 @@ describe("PUT /api/organization/users/:id/manage", () => {
   it("blocks a non-admin without a session branchId from managing a user in a target branch without users.branch.assign", async () => {
     mocks.actorRole = "PHARMACIST";
     mocks.actorBranchId = undefined;
-    mocks.can.mockResolvedValueOnce(false);
+    mocks.canAssignUserToBranch.mockResolvedValueOnce(false);
     const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -566,17 +566,14 @@ describe("PUT /api/organization/users/:id/manage", () => {
     const body = await response.json() as any;
     expect(response.status).toBe(403);
     expect(body.error).toBe("BRANCH_ACCESS_DENIED");
-    expect(mocks.can).toHaveBeenCalledWith(expect.objectContaining({ role: "PHARMACIST" }), "users.branch.assign", {
-      tenantId: "TENANT-A",
-      branchId: "branch-new"
-    });
+    expect(mocks.canAssignUserToBranch).toHaveBeenCalledWith(expect.objectContaining({ role: "PHARMACIST" }), "TENANT-A");
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
   it("blocks a non-admin bound to branch-old from managing a user into branch-new without target-branch permission", async () => {
     mocks.actorRole = "PHARMACIST";
     mocks.actorBranchId = "branch-old";
-    mocks.can.mockResolvedValueOnce(false);
+    mocks.canAssignUserToBranch.mockResolvedValueOnce(false);
     const response = await fetch(`${baseUrl}/api/organization/users/employee-1/manage`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -590,6 +587,7 @@ describe("PUT /api/organization/users/:id/manage", () => {
     const body = await response.json() as any;
     expect(response.status).toBe(403);
     expect(body.error).toBe("BRANCH_ACCESS_DENIED");
+    expect(mocks.canAssignUserToBranch).toHaveBeenCalledWith(expect.objectContaining({ role: "PHARMACIST" }), "TENANT-A");
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
