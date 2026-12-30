@@ -532,8 +532,8 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     mocks.licenseFindFirst.mockResolvedValue({ id: "trial-license" });
     await expect(SaasService.setTenantSubscriptionActive({ tenantId: "tenant-preview-test", isActive: true }))
       .resolves.toMatchObject({ tenantId: "tenant-preview-test", isActive: true });
-    const subscriptionUpdate = mocks.tenantSubscriptionUpdate.mock.calls.at(-1)?.[0];
-    const licenseUpdate = mocks.licenseUpdate.mock.calls.at(-1)?.[0];
+    const subscriptionUpdate = mocks.tenantSubscriptionUpdate.mock.calls[mocks.tenantSubscriptionUpdate.mock.calls.length - 1]?.[0];
+    const licenseUpdate = mocks.licenseUpdate.mock.calls[mocks.licenseUpdate.mock.calls.length - 1]?.[0];
     expect(subscriptionUpdate.data.endDate.getUTCFullYear()).toBe(9999);
     expect(licenseUpdate.data.expiresAt.getUTCFullYear()).toBe(9999);
   });
