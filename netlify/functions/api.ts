@@ -119,7 +119,7 @@ export const handler = async (
       const app = await bundle.buildServerlessApp();
       cachedHandler = serverless(app as never, {
         basePath: FUNCTION_BASE_PATH,
-      }) as ServerlessHandler;
+      }) as unknown as ServerlessHandler;
     }
 
     return await cachedHandler(event, context);
