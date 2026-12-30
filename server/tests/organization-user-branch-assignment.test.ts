@@ -271,6 +271,27 @@ describe("Organization user branch assignment", () => {
     expect(mocks.userCreate).not.toHaveBeenCalled();
   });
 
+  it.each(["OWNER", "TENANT_ADMIN", "ADMIN"])("allows trusted %s membership to assign across branches without destination BranchUser membership", async (role) => {
+    const actual = await vi.importActual<typeof import("../services/rbac/authorization.service.js")>("../services/rbac/authorization.service.js");
+    mocks.userFindUnique.mockResolvedValue({ isActive: true });
+    mocks.tenantUserFindUnique.mockResolvedValue({ role, isActive: true });
+    mocks.userPermissionOverrideFindMany.mockResolvedValue([]);
+    const canSpy = vi.spyOn(actual.AuthorizationService, "can");
+
+    const allowed = await actual.AuthorizationService.canAssignUserToBranch(
+      { userId: "admin-a", tenantId: "TENANT-A", role: "STAFF" } as any,
+      "TENANT-A"
+    );
+
+    expect(allowed).toBe(true);
+    expect(canSpy).not.toHaveBeenCalled();
+    expect(mocks.userPermissionOverrideFindMany).toHaveBeenCalledWith({
+      where: { tenantId: "TENANT-A", userId: "admin-a", effect: "DENY" },
+      include: { permission: true }
+    });
+    canSpy.mockRestore();
+  });
+
   it("denies an elevated actor when an explicit tenant DENY override exists", async () => {
     const actual = await vi.importActual<typeof import("../services/rbac/authorization.service.js")>("../services/rbac/authorization.service.js");
     mocks.userFindUnique.mockResolvedValue({ role: "ADMIN", isActive: true });
