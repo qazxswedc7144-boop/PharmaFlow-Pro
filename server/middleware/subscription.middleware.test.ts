@@ -27,6 +27,8 @@ describe("subscriptionGuard HTTP mutation coverage", () => {
     app.post("/api/malicious/auth/login", subscriptionGuard, (_req, res) => res.json({ success: true }));
     app.post("/api/malicious/saas/activate-subscription", subscriptionGuard, (_req, res) => res.json({ success: true }));
     app.post("/api/saas/activate-subscription", subscriptionGuard, (_req, res) => res.json({ success: true }));
+    app.post("/api/reports/export", subscriptionGuard, (_req, res) => res.json({ success: true }));
+    app.post("/api/reports/cache/clear", subscriptionGuard, (_req, res) => res.json({ success: true }));
     return app.listen(0);
   }
 
@@ -74,6 +76,15 @@ describe("subscriptionGuard HTTP mutation coverage", () => {
     expect(await response.json()).toEqual({ success: true });
     expect(mocks.checkSubscriptionLimit).not.toHaveBeenCalled();
   });
+
+  it.each(["/api/reports/export", "/api/reports/cache/clear"])(
+    "keeps read-only report operation %s available when TRIAL usage is exhausted", async (path) => {
+      const response = await fetch(`${baseUrl}${path}`, { method: "POST" });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ success: true });
+      expect(mocks.checkSubscriptionLimit).not.toHaveBeenCalled();
+    },
+  );
 
   it("allows PATCH only when the server confirms the subscription is valid", async () => {
     mocks.checkSubscriptionLimit.mockResolvedValueOnce({ allowed: true, current: 179, limit: 200 });

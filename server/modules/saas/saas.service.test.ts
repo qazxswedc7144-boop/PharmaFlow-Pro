@@ -154,8 +154,11 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       data: { tenantId: "tenant-preview-test", transactionCount: 0 },
     });
     expect(mocks.licenseCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ tenantId: "tenant-preview-test", isActive: true }),
+      data: expect.objectContaining({ tenantId: "tenant-preview-test", isActive: true, expiresAt: expect.any(Date) }),
     });
+    const trialEndDate = mocks.tenantSubscriptionCreate.mock.calls[0][0].data.endDate as Date;
+    expect(trialEndDate.getUTCFullYear()).toBe(9999);
+    expect(mocks.licenseCreate.mock.calls[0][0].data.expiresAt).toEqual(trialEndDate);
   });
 
   it("exempts an active PLATFORM_OWNER even when the tenant has no subscription", async () => {
@@ -180,6 +183,12 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       allowed: true, limit: -1, status: "ACTIVE", blockReason: null,
     });
     expect(mocks.subscriptionFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("allows an expired-by-date TRIAL below 200 operations because trial is usage-bound", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({ isActive: true, endDate: new Date(Date.now() - 86400000), plan: { code: "TRIAL", transactionLimit: 200 } });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 199 });
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({ allowed: true, current: 199, limit: 200, status: "WARNING", blockReason: null });
   });
 
   it("allows an active trial below 200 operations and reports the canonical limit", async () => {
@@ -248,10 +257,29 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("creates independent tenant-scoped provisioning graphs for two self-service signups", async () => {
+    let tenantSequence = 0;
+    mocks.tenantCreate.mockImplementation(async ({ data }: any) => ({ id: `tenant-${++tenantSequence}`, name: data.name }));
+    mocks.branchCreate.mockImplementation(async ({ data }: any) => ({ id: `branch-${tenantSequence}`, code: data.code, name: data.name }));
+    await SaasService.registerTenantWorkflow({ username: "owner_a", passwordHash: "hash-a", tenantName: "صيدلية A", branchName: "صيدلية A", planCode: "TRIAL" }, { tenantMembershipRole: "OWNER" });
+    await SaasService.registerTenantWorkflow({ username: "owner_b", passwordHash: "hash-b", tenantName: "صيدلية B", branchName: "صيدلية B", planCode: "TRIAL" }, { tenantMembershipRole: "OWNER" });
+    const accountTenantIds = mocks.accountCreate.mock.calls.map(([args]: any[]) => args.data.tenantId);
+    expect(new Set(accountTenantIds)).toEqual(new Set(["tenant-1", "tenant-2"]));
+    expect(mocks.usageCounterCreate.mock.calls.map(([args]: any[]) => args.data.tenantId)).toEqual(["tenant-1", "tenant-2"]);
+    expect(mocks.branchUserCreate.mock.calls.map(([args]: any[]) => args.data.tenantId)).toEqual(["tenant-1", "tenant-2"]);
+    expect(mocks.tenantSubscriptionCreate.mock.calls.map(([args]: any[]) => args.data.tenantId)).toEqual(["tenant-1", "tenant-2"]);
+  });
+
+  it("provisions an OWNER membership without promoting the global User role", async () => {
+    await SaasService.registerTenantWorkflow({ username: "public_owner", passwordHash: "test-hash", tenantName: "صيدلية عامة", branchName: "صيدلية عامة", planCode: "TRIAL" }, { tenantMembershipRole: "OWNER" });
+    expect(mocks.userCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "TENANT_ADMIN" }) });
+    expect(mocks.tenantUserCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "OWNER" }) });
+  });
+
   it("blocks trial mutations at the configured 200-operation limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
-      endDate: new Date(Date.now() + 86400000),
+      endDate: new Date(Date.now() - 86400000),
       plan: { code: "TRIAL", transactionLimit: 200 },
     });
     mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 200 });
@@ -289,8 +317,8 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       isActive: true, startDate: new Date(Date.now() - 86400000),
       endDate: new Date(Date.now() - 1000), plan: { code: "TRIAL", transactionLimit: 200 },
     });
-    const expired = await SaasService.getSubscriptionStatus("tenant-preview-test");
-    expect(expired).toMatchObject({ currentUsage: 0, transactionLimit: 200, isBlocked: true, blockReason: "SUBSCRIPTION_EXPIRED" });
+    const expiredTrial = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(expiredTrial).toMatchObject({ currentUsage: 0, transactionLimit: 200, isBlocked: false, allowed: true, blockReason: null, expiresAt: null });
 
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true, startDate: new Date(Date.now() - 86400000),
@@ -316,6 +344,17 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
     await expect(SaasService.getTenantPlanLimits("tenant-preview-test")).resolves.toMatchObject({
       allowed: true, planCode: "BUSINESS", maxBranches: 5, maxUsers: 15,
+    });
+  });
+
+  it("does not apply date expiry to TRIAL branch/user entitlement limits", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      isActive: true,
+      endDate: new Date(Date.now() - 86400000),
+      plan: { code: "TRIAL", transactionLimit: 200 },
+    });
+    await expect(SaasService.getTenantPlanLimits("tenant-preview-test")).resolves.toMatchObject({
+      allowed: true, planCode: "TRIAL", maxBranches: 1, maxUsers: 1,
     });
   });
 
@@ -484,6 +523,19 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     expect(mocks.licenseUpdate).toHaveBeenCalledWith({
       where: { id: "license-1" }, data: { isActive: true, expiresAt: endDate },
     });
+  });
+
+  it("reactivates an old TRIAL by restoring its non-expiring subscription and license dates", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({
+      id: "trial-old", endDate: new Date("2020-01-01T00:00:00.000Z"), isActive: false, plan: { code: "TRIAL" },
+    });
+    mocks.licenseFindFirst.mockResolvedValue({ id: "trial-license" });
+    await expect(SaasService.setTenantSubscriptionActive({ tenantId: "tenant-preview-test", isActive: true }))
+      .resolves.toMatchObject({ tenantId: "tenant-preview-test", isActive: true });
+    const subscriptionUpdate = mocks.tenantSubscriptionUpdate.mock.calls[mocks.tenantSubscriptionUpdate.mock.calls.length - 1]?.[0];
+    const licenseUpdate = mocks.licenseUpdate.mock.calls[mocks.licenseUpdate.mock.calls.length - 1]?.[0];
+    expect(subscriptionUpdate.data.endDate.getUTCFullYear()).toBe(9999);
+    expect(licenseUpdate.data.expiresAt.getUTCFullYear()).toBe(9999);
   });
 
   it("rejects missing tenants, missing subscriptions and expired reactivation", async () => {
