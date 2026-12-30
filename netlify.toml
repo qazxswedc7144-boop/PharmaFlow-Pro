@@ -1,5 +1,5 @@
 [build]
-  command = "npm run build:vercel"
+  command = "npm run build:vercel && npx esbuild serverless.ts --bundle --platform=node --format=cjs --packages=bundle --external:@prisma/client --external:pg --outfile=dist/serverless.cjs --sourcemap"
   publish = "dist"
   functions = "netlify/functions"
 
@@ -15,7 +15,6 @@
 [functions]
   node_bundler = "esbuild"
   external_node_modules = [
-    "express",
     "serverless-http",
     "@prisma/client",
     "pg"
