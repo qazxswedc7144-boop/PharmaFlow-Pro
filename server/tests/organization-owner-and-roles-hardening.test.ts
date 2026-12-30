@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
   overrides: [] as Array<{ permissionKey: string; effect: string }>, auditLogs: [] as any[], commits: 0
 }));
 const mocks = vi.hoisted(() => ({
-  transaction: vi.fn(), can: vi.fn(), getUserRoles: vi.fn(), getUserPermissionOverrides: vi.fn(),
+  transaction: vi.fn(), can: vi.fn(), canAssignUserToBranch: vi.fn(), getUserRoles: vi.fn(), getUserPermissionOverrides: vi.fn(),
   getRoleById: vi.fn(), assignUserRoles: vi.fn(), invalidateUserCache: vi.fn(),
   getTenantPermissions: vi.fn(), audit: vi.fn()
 }));
@@ -56,7 +56,7 @@ vi.mock("../services/rbac/role.service.js", () => ({
     getRoleById: mocks.getRoleById, assignUserRoles: mocks.assignUserRoles }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
-  AuthorizationService: { can: mocks.can,
+  AuthorizationService: { can: mocks.can, canAssignUserToBranch: mocks.canAssignUserToBranch,
     getUserEffectivePermissions: async (_tenantId: string, _userId: string, _role: any, _branchId: any, options: any) => new Set(options.tx.data.targetPermissions) }
 }));
 vi.mock("../services/rbac/grant-ceiling.service.js", () => ({
@@ -116,6 +116,7 @@ describe("organization OWNER and grant-ceiling hardening", () => {
     state.targetPermissions = ["sales.invoice.view"]; state.baseTargetPermissions = ["sales.invoice.view"]; state.actorPermissions = ["sales.invoice.view"];
     state.currentRoleIds = ["role-old"]; state.activeOwnerCount = 1; state.activeElevatedCount = 1; state.commits = 0; state.overrides = []; state.auditLogs = [];
     mocks.can.mockResolvedValue(true);
+    mocks.canAssignUserToBranch.mockResolvedValue(true);
     mocks.getTenantPermissions.mockReturnValue([
       { key: "sales.invoice.view" }, { key: "sales.invoice.create" }, { key: "sales.invoice.delete" },
       { key: "accounting.periods.manage" }, { key: "users.permissions.override" }, { key: "users.roles.manage" }
