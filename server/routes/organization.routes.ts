@@ -1170,7 +1170,7 @@ router.put("/users/:id/branch", requirePermission("users.branch.assign"), async 
  * PUT /api/organization/users/:id/status
  * Toggle user active/deactivated
  */
-router.put("/users/:id/status", requirePermission("users.update"), async (req, res: Response) => {
+router.put("/users/:id/status", async (req, res: Response) => {
   try {
     const authReq = req as AuthenticatedRequest;
     const tenantId = (authReq.user?.tenantId || (req as any).tenantId) as string | undefined;
@@ -1179,6 +1179,14 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
     if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
     if (!id) return res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
     if (typeof isActive !== "boolean") return res.status(400).json({ success: false, error: "حالة التفعيل غير صالحة" });
+    if (isActive && authReq.user?.userId === id) {
+      return res.status(403).json({ success: false, code: "SELF_ESCALATION_FORBIDDEN", error: "لا يمكن إعادة تفعيل عضوية الحساب ذاتياً." });
+    }
+    const requiredPermission = isActive ? "users.update" : "users.delete";
+    const actorBranchId = typeof authReq.user?.branchId === "string" ? authReq.user.branchId : null;
+    if (!(await AuthorizationService.can(authReq.user, requiredPermission, { tenantId, branchId: actorBranchId }))) {
+      return res.status(403).json({ success: false, error: "PERMISSION_DENIED", requiredPermission });
+    }
     if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
     const updateResult = await (prisma as any).$transaction(async (tx: any) => {
       const membership = await tx.tenantUser.findFirst({ where: { tenantId, userId: id }, select: { role: true, isActive: true } });
@@ -1188,7 +1196,21 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
         if (await isLastActiveTenantOwner(tenantId, id, tx)) throw new Error("LAST_ACTIVE_OWNER_PROTECTED");
         if (await isLastActiveTenantAdmin(tenantId, id, tx)) throw new Error("LAST_ACTIVE_ADMIN_PROTECTED");
       }
-      return tx.tenantUser.updateMany({ where: { userId: id, tenantId }, data: { isActive } });
+      const updated = await tx.tenantUser.updateMany({ where: { userId: id, tenantId }, data: { isActive } });
+      if (updated?.count) {
+        await recordRbacAuditLog({
+          tenantId,
+          branchId: authReq.user?.branchId || null,
+          userId: authReq.user?.userId || null,
+          action: "UPDATE",
+          entity: "TenantUser",
+          entityId: id,
+          before: { isActive: membership.isActive },
+          after: { isActive, action: isActive ? "REACTIVATE" : "DEACTIVATE" },
+          ipAddress: req.ip || null
+        }, tx);
+      }
+      return updated;
     }, { isolationLevel: "Serializable" });
     if (!updateResult || updateResult.count === 0) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
     PermissionService.invalidateUserCache(tenantId, id);

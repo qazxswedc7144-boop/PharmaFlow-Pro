@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Users, UserPlus, Edit3, Trash2, X, Eye, EyeOff,
   KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
@@ -13,6 +13,15 @@ import { hashLocalPassword } from '@features/auth/services/localPasswordService'
 import SafeMovementReportUI, { type CashReportHeaderActions } from './SafeMovementReportUI';
 
 export type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete: boolean };
+type TenantPermission = { key: string; module: string; action: string; description: string };
+type PermissionBreakdownRow = TenantPermission & { grantedByRoles: string[]; override: 'ALLOW' | 'DENY' | null; effective: boolean; source: string };
+type UserOverrideState = 'ALLOW' | 'DENY' | 'INHERIT';
+const PERMISSION_MODULE_LABELS: Record<string, string> = {
+  sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'المحاسبة',
+  reports: 'التقارير', archive: 'الأرشيف', system: 'النظام', settings: 'الإعدادات', users: 'المستخدمون',
+  organization: 'المؤسسة', branches: 'الفروع', partners: 'العملاء والموردون',
+  vouchers: 'السندات المالية', sync: 'المزامنة', api: 'واجهات الربط'
+};
 export interface OrganizationBranchOption {
   id: string;
   code: string;
@@ -472,7 +481,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     // Query the tenant index directly; never load other tenants' staff into memory.
     return db.users.where('tenantId').equals(activeTenantId).toArray();
   }, [activeTenantId]) || [];
-  const users = useMemo(() => filterVisibleUsers(allUsers, false), [allUsers]);
+  const [showInactiveUsers, setShowInactiveUsers] = useState(false);
+  const users = useMemo(() => filterVisibleUsers(allUsers, showInactiveUsers), [allUsers, showInactiveUsers]);
   const [orphanedRecordsCount, setOrphanedRecordsCount] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -642,6 +652,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     branchId: '', branch: 'الفرع الرئيسي', status: 'active', cashboxId: 'cashbox-main'
   });
   const [modulesPermissions, setModulesPermissions] = useState<Record<string, PermissionSet>>(EMPTY_PERMISSIONS);
+  const [tenantPermissions, setTenantPermissions] = useState<TenantPermission[]>([]);
+  const [permissionBreakdown, setPermissionBreakdown] = useState<PermissionBreakdownRow[]>([]);
+  const [draftOverrides, setDraftOverrides] = useState<Record<string, UserOverrideState>>({});
+  const initialOverridesRef = useRef<Record<string, 'ALLOW' | 'DENY'>>({});
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
   const [permissionsLoadedFromServer, setPermissionsLoadedFromServer] = useState(false);
@@ -650,74 +664,82 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
   useEffect(() => {
     let cancelled = false;
     if (!selectedUser) {
-      setPermissionsLoading(false);
-      setPermissionsLoadError(null);
-      setPermissionsLoadedFromServer(false);
+      setPermissionsLoading(false); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
+      setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
       return () => { cancelled = true; };
     }
-
     if (!activeTenantId || !selectedUser.tenantId || selectedUser.tenantId !== activeTenantId) {
-      setSelectedUser(null);
-      setActiveView('users');
-      setPermissionsLoading(false);
-      setPermissionsLoadError(null);
-      setPermissionsLoadedFromServer(false);
+      setSelectedUser(null); setActiveView('users'); setPermissionsLoading(false); setPermissionsLoadError(null);
+      setPermissionsLoadedFromServer(false); setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({});
+      initialOverridesRef.current = {};
       return () => { cancelled = true; };
     }
-
     (async () => {
       const authState = useAuthStore.getState();
       const hasServerAuth = Boolean(authState.isAuthenticated && authState.token);
       const isServerUser = selectedUser.isServerUser !== false;
-      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || '';
-
       if (hasServerAuth && isServerUser && selectedUser.id) {
-        setPermissionsLoading(true);
-        setPermissionsLoadError(null);
-        setPermissionsLoadedFromServer(false);
-        setModulesPermissions(EMPTY_PERMISSIONS);
+        setPermissionsLoading(true); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
+        setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
         try {
-          const query = targetBranchId ? `?branchId=${encodeURIComponent(targetBranchId)}` : '';
-          const res = await unifiedTransport.get<any>(
-            `/api/rbac/users/${encodeURIComponent(selectedUser.id)}/effective-permissions${query}`
-          );
-          const parsed = resolveServerEffectivePermissionsPayload(res);
-          if (!parsed.ok) {
-            throw new Error('استجابة صلاحيات غير صالحة من الخادم.');
+          const [catalogResponse, breakdownResponse] = await Promise.all([
+            unifiedTransport.get<any>('/api/rbac/permissions'),
+            unifiedTransport.get<any>('/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/permission-breakdown')
+          ]);
+          const rawCatalog = catalogResponse?.data?.permissions;
+          const rawBreakdown = breakdownResponse?.data?.permissionBreakdown;
+          if (!Array.isArray(rawCatalog) || !Array.isArray(rawBreakdown)) throw new Error('تعذر تحميل كتالوج الصلاحيات أو تفصيلها من الخادم.');
+          if (rawCatalog.some((item: any) => !item || typeof item.key !== 'string' ||
+            typeof item.module !== 'string' || typeof item.action !== 'string' || typeof item.description !== 'string' ||
+            item.key === '*' || item.key.startsWith('platform.') || item.key === 'system.admin_reset')) {
+            throw new Error('رفض كتالوج الخادم لاحتوائه على صلاحية غير معتمدة أو بيانات غير مكتملة.');
           }
+          const safeCatalog = rawCatalog as TenantPermission[];
+          const catalogKeys = safeCatalog.map(item => item.key);
+          if (new Set(catalogKeys).size !== catalogKeys.length) throw new Error('رفض كتالوج الصلاحيات لاحتوائه على مفاتيح مكررة.');
+          if (rawBreakdown.length !== safeCatalog.length || rawBreakdown.some((item: any) =>
+            !item || typeof item.key !== 'string' || !catalogKeys.includes(item.key) ||
+            item.key === '*' || item.key.startsWith('platform.') || item.key === 'system.admin_reset' ||
+            !Array.isArray(item.grantedByRoles) || item.grantedByRoles.some((role: any) => typeof role !== 'string') ||
+            typeof item.effective !== 'boolean' || ![null, 'ALLOW', 'DENY'].includes(item.override) ||
+            typeof item.source !== 'string')) {
+            throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
+          }
+          const breakdownByKey = new Map<string, PermissionBreakdownRow>(
+            rawBreakdown.map((item: any) => [item.key, item as PermissionBreakdownRow] as [string, PermissionBreakdownRow])
+          );
+          if (breakdownByKey.size !== safeCatalog.length || safeCatalog.some(item => !breakdownByKey.has(item.key))) {
+            throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
+          }
+          const rows = safeCatalog.map(item => breakdownByKey.get(item.key)!);
+          const initial = Object.fromEntries(rows.filter(item => item.override === 'ALLOW' || item.override === 'DENY')
+            .map(item => [item.key, item.override as 'ALLOW' | 'DENY']));
           if (!cancelled) {
-            // Empty array from server is authoritative; never fall back to local Dexie cache.
-            setModulesPermissions(mapServerEffectivePermissionsToModules(parsed.keys));
-            setPermissionsLoadedFromServer(true);
-            setPermissionsLoadError(null);
-            setPermissionsLoading(false);
+            setTenantPermissions(safeCatalog); setPermissionBreakdown(rows);
+            setDraftOverrides(Object.fromEntries(rows.map(item => [item.key, item.override || 'INHERIT'])));
+            initialOverridesRef.current = initial;
+            setModulesPermissions(mapServerEffectivePermissionsToModules(rows.filter(item => item.effective).map(item => item.key)));
+            setPermissionsLoadedFromServer(true); setPermissionsLoadError(null); setPermissionsLoading(false);
           }
         } catch (err: any) {
-          console.warn('[UsersTab] Failed to load server effective permissions (Fail-Closed, no local fallback):', err);
+          console.warn('[UsersTab] Failed to load tenant permission catalog and breakdown (Fail-Closed):', err);
           if (!cancelled) {
-            setModulesPermissions(EMPTY_PERMISSIONS);
-            setPermissionsLoadedFromServer(false);
-            setPermissionsLoadError(
-              err?.message || 'تعذر تحميل الصلاحيات الحالية من الخادم. تم تعطيل الحفظ لمنع الكتابة فوق صلاحيات الخادم ببيانات قديمة.'
-            );
+            setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
+            setModulesPermissions(EMPTY_PERMISSIONS); setPermissionsLoadedFromServer(false);
+            setPermissionsLoadError(err?.message || 'تعذر تحميل كتالوج الصلاحيات من الخادم. تم تعطيل الحفظ.');
             setPermissionsLoading(false);
           }
         }
         return;
       }
-
-      setPermissionsLoading(true);
-      setPermissionsLoadError(null);
-      setPermissionsLoadedFromServer(false);
-      const perms = await db.userPermissions
-        .where('[tenantId+userId]').equals([activeTenantId, selectedUser.id])
-        .first();
+      setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
+      setPermissionsLoading(true); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
+      const perms = await db.userPermissions.where('[tenantId+userId]').equals([activeTenantId, selectedUser.id]).first();
       if (!cancelled) {
         setModulesPermissions({ ...EMPTY_PERMISSIONS, ...(perms?.permissions || {}) });
         setPermissionsLoading(false);
       }
     })();
-
     return () => { cancelled = true; };
   }, [selectedUser, activeTenantId, permissionsReloadNonce]);
 
@@ -726,6 +748,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
       const current = prev[moduleName] || { read: false, add: false, edit: false, delete: false };
       return { ...prev, [moduleName]: { ...current, [action]: !current[action] } };
     });
+  };
+
+  const handleOverrideChange = (permissionKey: string, effect: UserOverrideState) => {
+    setDraftOverrides(previous => ({ ...previous, [permissionKey]: effect }));
   };
 
   const handleSelectUserPermissions = (user: any) => {
@@ -1136,6 +1162,31 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     }
   };
 
+  const handleReactivateUser = async (user: any) => {
+    if (!user?.id || !getAuthorizedTenantSession(user)) return;
+    if (String(user.id) === String(currentUserId || '')) {
+      useUIStore.getState().addToast('لا يمكن إعادة تفعيل عضوية الحساب ذاتياً.', 'error');
+      return;
+    }
+    try {
+      const response = await unifiedTransport.put<any>(
+        '/api/organization/users/' + encodeURIComponent(user.id) + '/status',
+        { isActive: true },
+        { timeoutMs: 30000, retries: 0 }
+      );
+      if (response?.success === false) throw new Error(response?.error || 'تعذر إعادة تفعيل العضوية.');
+      try {
+        await db.users.update(user.id, { status: 'active' });
+      } catch (localError) {
+        useUIStore.getState().addToast(USERS_TAB_LOCAL_SYNC_WARNING, 'warning');
+        return;
+      }
+      useUIStore.getState().addToast('تمت إعادة تفعيل عضوية المستخدم في المؤسسة الحالية.', 'success');
+    } catch (error: any) {
+      useUIStore.getState().addToast('فشلت إعادة التفعيل: ' + (error?.message || 'خطأ غير معروف'), 'error');
+    }
+  };
+
   const authSnapshot = useAuthStore.getState();
   const isServerAuthoritativePermissions = Boolean(
     authSnapshot.isAuthenticated && authSnapshot.token && selectedUser?.isServerUser !== false
@@ -1175,25 +1226,23 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     };
 
     try {
-      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
-
-      // Server is the authoritative RBAC source of truth when authenticated.
+      // Server authorization derives branch scope from trusted membership data.
       if (hasServerAuth && isServerUser) {
-        if (!targetBranchId || !selectedUser.username) {
-          throw new Error('تعذر تحديد فرع أو اسم المستخدم لحفظ الصلاحيات على الخادم.');
+        const changes = tenantPermissions
+          .filter(permission => (draftOverrides[permission.key] || 'INHERIT') !==
+            (initialOverridesRef.current[permission.key] || 'INHERIT'))
+          .map(permission => ({ permissionKey: permission.key, effect: draftOverrides[permission.key] || 'INHERIT' }));
+        if (changes.length === 0) {
+          useUIStore.getState().addToast('لا توجد تغييرات جديدة لحفظها.', 'info');
+          return;
         }
-        const overrides = mapModulesPermissionsToServerOverrides(modulesPermissions);
-        const roleId = mapLocalRoleToSystemRoleId(selectedUser.role, selectedUser.serverRole);
         await savePermissionsWithFeedback(
-          () => unifiedTransport.put<any>(`/api/organization/users/${encodeURIComponent(selectedUser.id)}/manage`, {
-            username: selectedUser.username,
-            isActive: selectedUser.status !== 'inactive',
-            roleIds: [roleId],
-            branchId: targetBranchId,
-            overrides
-          }),
+          () => unifiedTransport.post<any>(
+            '/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/overrides/batch',
+            { changes }
+          ),
           () => {
-            useUIStore.getState().addToast('تم حفظ الصلاحيات وتفعيلها على الخادم بنجاح.', 'success');
+            useUIStore.getState().addToast('تم حفظ استثناءات الصلاحيات المحددة بنجاح.', 'success');
             setActiveView('users');
           },
           addSaveFailureToast
@@ -1264,7 +1313,13 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               </div>
             ) : null;
           })()}
-          {shouldShowFirstUserAddButton(users.length) ? (
+          <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
+            <input type="checkbox" checked={showInactiveUsers}
+              onChange={(event) => setShowInactiveUsers(event.target.checked)}
+              className="h-4 w-4 accent-emerald-700" />
+            إظهار المستخدمين غير النشطين
+          </label>
+          {shouldShowFirstUserAddButton(allUsers.length) ? (
             <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-white px-5 py-12 text-center">
               <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-[#1E4D4D]/10 text-[#1E4D4D]">
                 <Users className="h-9 w-9" />
@@ -1274,6 +1329,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               <button onClick={handleOpenAddModal} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#1E4D4D] px-5 py-3 text-sm font-bold text-white shadow-lg shadow-[#1E4D4D]/20 transition hover:bg-[#163d3d]">
                 <Plus className="h-4 w-4" /> إضافة أول مستخدم
               </button>
+            </div>
+          ) : users.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-600">
+              لا توجد حسابات نشطة ظاهرة حالياً. فعّل خيار إظهار المستخدمين غير النشطين لمراجعة العضويات وإعادة تفعيلها.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
@@ -1291,7 +1350,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
                       <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-slate-100 px-2 text-[11px] font-extrabold text-slate-600">{index}</span>
                       <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${u.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
                       <span className={`h-1.5 w-1.5 rounded-full ${u.status === 'active' ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                      {u.status === 'active' ? 'نشط' : 'معطل'}
+                      {u.status === 'active' ? 'نشط' : 'غير نشط'}
                     </span>
                     </div>
                   </div>
@@ -1310,6 +1369,13 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
                     <div className="flex items-center gap-1.5">
                       <button type="button" title="تعديل بيانات المستخدم" aria-label="تعديل بيانات المستخدم" onClick={(e) => handleOpenEditModal(u, e)} className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-[#1E4D4D]"><Edit3 className="h-4 w-4" /></button>
                       <button type="button" title="إدارة الصلاحيات" aria-label="إدارة الصلاحيات" onClick={() => handleSelectUserPermissions(u)} className="rounded-lg p-2 text-slate-500 transition hover:bg-emerald-50 hover:text-emerald-700"><KeyRound className="h-4 w-4" /></button>
+                      {u.status === 'inactive' && (
+                        <button type="button" title="إعادة تفعيل العضوية" aria-label="إعادة تفعيل العضوية"
+                          onClick={() => handleReactivateUser(u)}
+                          className="rounded-lg p-2 text-emerald-700 transition hover:bg-emerald-50">
+                          <Users className="h-4 w-4" />
+                        </button>
+                      )}
                       <button type="button" title="تقرير حركة الصندوق" aria-label="تقرير حركة الصندوق" onClick={() => { setSelectedUser(u); setActiveView('cash-report'); }} className="rounded-lg p-2 text-slate-500 transition hover:bg-amber-50 hover:text-amber-700"><Wallet className="h-4 w-4" /></button>
                       <button type="button" title="حذف المستخدم" aria-label="حذف المستخدم" onClick={(e) => handleDeleteUser(u.id, e)} className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
                     </div>
@@ -1318,14 +1384,14 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               ))}
             </div>
           )}
-          {shouldShowFloatingAddButton(users.length) && (
+          {shouldShowFloatingAddButton(allUsers.length) && (
             <button type="button" onClick={handleOpenAddModal} aria-label="إضافة مستخدم" title="إضافة مستخدم" className="fixed bottom-6 left-6 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-[#1E4D4D] text-white shadow-xl shadow-[#1E4D4D]/30 transition hover:scale-105 hover:bg-[#163d3d] focus:outline-none focus:ring-4 focus:ring-emerald-200">
               <Plus className="h-7 w-7" />
             </button>
           )}
         </>
       ) : (
-        <section className="relative space-y-2">
+        <section className="relative space-y-2 pb-[calc(9rem+env(safe-area-inset-bottom,0px))]">
           {permissionsLoading && (
             <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
               <div role="status" className="rounded-full border border-slate-200 bg-white/95 px-4 py-2 text-xs font-semibold text-slate-700 shadow-md">
@@ -1345,30 +1411,76 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               </button>
             </div>
           )}
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-            {MODULES.map((moduleName) => {
-              const perms = modulesPermissions[moduleName] || { read: false, add: false, edit: false, delete: false };
-              return (
-                <div key={moduleName} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <h4 className={PERMISSION_MATRIX_TITLE_CLASS}>{moduleName}</h4>
-                  <div className={PERMISSION_MATRIX_GRID_CLASS}>
-                    {(['read', 'add', 'edit', 'delete'] as const).map((action) => (
-                      <label key={action} className={`${PERMISSION_MATRIX_OPTION_CLASS} ${perms[action] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'}`}>
-                        <span>{{ read: 'قراءة', add: 'إضافة', edit: 'تعديل', delete: 'حذف' }[action]}</span>
-                        <input
-                          type="checkbox"
-                          disabled={permissionsLoading || Boolean(permissionsLoadError) || (isServerAuthoritativePermissions && !permissionsLoadedFromServer)}
-                          checked={!!perms[action]}
-                          onChange={() => toggleAction(moduleName, action)}
-                          className={PERMISSION_MATRIX_CHECKBOX_CLASS}
-                        />
-                      </label>
-                    ))}
+          {isServerAuthoritativePermissions ? (
+            <div className="space-y-4">
+              {Array.from(new Set(tenantPermissions.map(permission => permission.module))).map(moduleName => (
+                <section key={moduleName} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <h4 className="border-b border-slate-100 bg-slate-50 px-4 py-3 text-sm font-extrabold text-slate-800">
+                    {PERMISSION_MODULE_LABELS[moduleName] || moduleName}
+                    <span className="mr-2 text-xs font-medium text-slate-400" dir="ltr">{moduleName}</span>
+                  </h4>
+                  <div className="divide-y divide-slate-100">
+                    {tenantPermissions.filter(permission => permission.module === moduleName).map(permission => {
+                      const row = permissionBreakdown.find(item => item.key === permission.key);
+                      const override = draftOverrides[permission.key] || 'INHERIT';
+                      const sourceLabel = row?.source === 'DENY' ? 'منع فردي' : row?.source === 'ALLOW' ? 'سماح فردي' :
+                        row?.source === 'ROLE' ? 'موروثة من الدور' : 'غير ممنوحة من الدور';
+                      return (
+                        <div key={permission.key} className="grid grid-cols-1 gap-2 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-4">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-slate-800">{permission.description}</span>
+                              <span className={row?.effective ? 'rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700' : 'rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600'}>
+                                {row?.effective ? 'فعالة' : 'غير فعالة'}
+                              </span>
+                            </div>
+                            <code className="mt-1 block break-all text-[11px] text-slate-500" dir="ltr">{permission.key}</code>
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              المصدر: {sourceLabel}
+                              {row?.grantedByRoles?.length ? ' — ' + row.grantedByRoles.join('، ') : ''}
+                            </p>
+                          </div>
+                          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                            <span>الاستثناء الفردي</span>
+                            <select aria-label={'استثناء الصلاحية ' + permission.key}
+                              value={override}
+                              disabled={permissionsLoading || Boolean(permissionsLoadError) || !permissionsLoadedFromServer}
+                              onChange={event => handleOverrideChange(permission.key, event.target.value as UserOverrideState)}
+                              className="min-h-10 rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs font-bold">
+                              <option value="INHERIT">وراثة من الدور</option>
+                              <option value="ALLOW">سماح فردي</option>
+                              <option value="DENY">منع فردي</option>
+                            </select>
+                          </label>
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {MODULES.map((moduleName) => {
+                const perms = modulesPermissions[moduleName] || { read: false, add: false, edit: false, delete: false };
+                return (
+                  <div key={moduleName} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h4 className={PERMISSION_MATRIX_TITLE_CLASS}>{moduleName}</h4>
+                    <div className={PERMISSION_MATRIX_GRID_CLASS}>
+                      {(['read', 'add', 'edit', 'delete'] as const).map((action) => (
+                        <label key={action} className={PERMISSION_MATRIX_OPTION_CLASS}>
+                          <span>{{ read: 'قراءة', add: 'إضافة', edit: 'تعديل', delete: 'حذف' }[action]}</span>
+                          <input type="checkbox" disabled={permissionsLoading || Boolean(permissionsLoadError)}
+                            checked={!!perms[action]} onChange={() => toggleAction(moduleName, action)}
+                            className={PERMISSION_MATRIX_CHECKBOX_CLASS} />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <div
             className="pointer-events-none fixed inset-x-0 z-50 mx-auto flex w-full justify-end px-4"
             dir="rtl"

@@ -6,7 +6,22 @@ const mocks = vi.hoisted(() => ({
   getUserRoles: vi.fn(),
   getRoleById: vi.fn(),
   getUserPermissionOverrides: vi.fn(),
-  getEffective: vi.fn(), can: vi.fn(), targetMembership: vi.fn(), targetUser: vi.fn(), activeMembershipCount: vi.fn()
+  setOverride: vi.fn(),
+  removeOverride: vi.fn(),
+  getEffective: vi.fn(),
+  can: vi.fn(),
+  targetMembership: vi.fn(),
+  targetUser: vi.fn(),
+  activeMembershipCount: vi.fn(),
+  branchAssignment: vi.fn(),
+  transaction: vi.fn(),
+  invalidateUserCache: vi.fn(),
+  audit: vi.fn(),
+  tx: {
+    user: { findFirst: vi.fn() },
+    tenantUser: { findUnique: vi.fn() },
+    branchUser: { findFirst: vi.fn() }
+  }
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -22,24 +37,53 @@ vi.mock("../middleware/tenant.middleware.js", () => ({
   }
 }));
 vi.mock("../middleware/permission.middleware.js", () => ({
-  requirePermission: () => (_req: any, _res: any, next: () => void) => next()
+  requirePermission: (permission: string) => async (req: any, res: any, next: () => void) => {
+    const allowed = await mocks.can(req.user, permission, { tenantId: req.user?.tenantId, branchId: req.user?.branchId || null });
+    if (!allowed) return res.status(403).json({ success: false, error: "PERMISSION_DENIED" });
+    next();
+  }
 }));
-vi.mock("../database/prisma.js", () => ({ prisma: { isConnected: () => true, tenantUser: { findFirst: mocks.targetMembership, count: mocks.activeMembershipCount }, user: { findFirst: mocks.targetUser } } }));
+vi.mock("../database/prisma.js", () => ({
+  prisma: {
+    isConnected: () => true,
+    $transaction: mocks.transaction,
+    tenantUser: { findFirst: mocks.targetMembership, count: mocks.activeMembershipCount },
+    user: { findFirst: mocks.targetUser },
+    branchUser: { findFirst: mocks.branchAssignment }
+  }
+}));
 vi.mock("../services/rbac/permission.service.js", () => ({
   PermissionService: {
     getTenantPermissions: mocks.getTenantPermissions,
-    getSystemRolePermissions: vi.fn(() => [])
+    getSystemRolePermissions: vi.fn(() => []),
+    invalidateUserCache: mocks.invalidateUserCache
   }
 }));
 vi.mock("../services/rbac/role.service.js", () => ({
   RoleService: {
     getUserRoles: mocks.getUserRoles,
     getRoleById: mocks.getRoleById,
-    getUserPermissionOverrides: mocks.getUserPermissionOverrides
+    getUserPermissionOverrides: mocks.getUserPermissionOverrides,
+    setUserPermissionOverride: mocks.setOverride,
+    removeUserPermissionOverride: mocks.removeOverride
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
   AuthorizationService: { getUserEffectivePermissions: mocks.getEffective, can: mocks.can }
+}));
+vi.mock("../services/rbac/grant-ceiling.service.js", () => ({
+  GrantCeilingService: {
+    assertNoPrivilegeGainAboveActor: vi.fn(),
+    assertLastActiveOwnerRecoveryPermissions: vi.fn(),
+    assertActorCanManageTarget: vi.fn()
+  },
+  GrantCeilingError: class GrantCeilingError extends Error {
+    statusCode: number; code: string;
+    constructor(statusCode: number, code: string, message: string) { super(message); this.statusCode = statusCode; this.code = code; }
+  }
+}));
+vi.mock("../services/rbac/rbac-audit.helper.js", () => ({
+  recordRbacAuditLog: mocks.audit
 }));
 
 import rbacRouter from "../routes/rbac.routes.js";
@@ -78,6 +122,14 @@ describe("RBAC user permission breakdown", () => {
     ]);
     mocks.getEffective.mockResolvedValue(new Set(["purchases.invoice.view"]));
     mocks.can.mockResolvedValue(true);
+    mocks.transaction.mockImplementation(async (callback: (tx: any) => Promise<any>) => callback(mocks.tx));
+    mocks.tx.user.findFirst.mockResolvedValue({ id: "employee-1", tenantUsers: [{ role: "CASHIER", isActive: true }] });
+    mocks.tx.tenantUser.findUnique.mockResolvedValue({ role: "CASHIER", isActive: true });
+    mocks.tx.branchUser.findFirst.mockResolvedValue({ branchId: "branch-a" });
+    mocks.branchAssignment.mockResolvedValue({ branchId: "branch-a" });
+    mocks.setOverride.mockResolvedValue(undefined);
+    mocks.removeOverride.mockResolvedValue(undefined);
+    mocks.audit.mockResolvedValue(undefined);
     mocks.targetMembership.mockResolvedValue({ role: "CASHIER" });
     mocks.targetUser.mockResolvedValue({ role: "CASHIER", isActive: true });
     mocks.activeMembershipCount.mockResolvedValue(1);
@@ -110,6 +162,86 @@ describe("RBAC user permission breakdown", () => {
     expect(rows.some((p: any) => p.key.startsWith("platform.") || p.key === "system.admin_reset")).toBe(false);
     expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "CASHIER", "branch-a");
   });
+  it("requires users.permissions.override, not users.view or users.roles.manage, to read the editable breakdown", async () => {
+    mocks.can.mockResolvedValueOnce(false);
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/permission-breakdown`);
+    expect(response.status).toBe(403);
+    expect(mocks.can).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "admin-a" }),
+      "users.permissions.override",
+      expect.any(Object)
+    );
+  });
+
+  it("applies only requested ALLOW, DENY and INHERIT changes in one serializable transaction", async () => {
+    mocks.getUserPermissionOverrides.mockResolvedValue([
+      { permissionKey: "sales.invoice.view", effect: "DENY" },
+      { permissionKey: "purchases.invoice.view", effect: "ALLOW" }
+    ]);
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [
+        { permissionKey: "sales.invoice.view", effect: "ALLOW" },
+        { permissionKey: "purchases.invoice.view", effect: "INHERIT" }
+      ] })
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: "Serializable" });
+    expect(mocks.setOverride).toHaveBeenCalledWith("TENANT-A", "employee-1", "sales.invoice.view", "ALLOW", mocks.tx);
+    expect(mocks.removeOverride).toHaveBeenCalledWith("TENANT-A", "employee-1", "purchases.invoice.view", mocks.tx);
+    expect(mocks.invalidateUserCache).toHaveBeenCalledWith("TENANT-A", "employee-1");
+    expect(mocks.audit).toHaveBeenCalled();
+  });
+
+  it("rolls back a failed override write and never invalidates cache before commit", async () => {
+    mocks.setOverride.mockRejectedValueOnce(new Error("simulated override persistence failure"));
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [{ permissionKey: "sales.invoice.view", effect: "ALLOW" }] })
+    });
+    expect(response.status).toBe(500);
+    expect(mocks.audit).not.toHaveBeenCalled();
+    expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+  });
+
+  it("rejects self-targeted override changes without opening a transaction", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/users/admin-a/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [{ permissionKey: "sales.invoice.view", effect: "ALLOW" }] })
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-catalog and platform permission keys before opening a transaction", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [{ permissionKey: "platform.users.manage", effect: "ALLOW" }] })
+    });
+    expect(response.status).toBe(400);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("does not apply branch-bound role grants when the target has no trusted branch assignment", async () => {
+    mocks.branchAssignment.mockResolvedValueOnce(null);
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/permission-breakdown`);
+    expect(response.status).toBe(200);
+    const rows = (await response.json()).data.permissionBreakdown;
+    expect(rows.find((item: any) => item.key === "sales.invoice.view").grantedByRoles).toEqual([]);
+    expect(rows.find((item: any) => item.key === "purchases.invoice.view").grantedByRoles).toEqual(["AUDITOR"]);
+    expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "CASHIER", null);
+  });
+
+  it("rejects a caller-supplied branch that differs from the target user's trusted branch", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/permission-breakdown?branchId=branch-foreign`);
+    expect(response.status).toBe(403);
+    expect(mocks.getEffective).not.toHaveBeenCalled();
+  });
+
   it("uses the target user's resolved tenant role for effective-permissions, never the ADMIN requester role", async () => {
     const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/effective-permissions`);
     expect(response.status).toBe(200);
