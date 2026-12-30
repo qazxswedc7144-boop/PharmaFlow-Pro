@@ -91,6 +91,7 @@ jobs:
           server/tests/p1-platform-owner-and-core-accounts.test.ts
           server/tests/rbac-users-muhaseb-upgrade.test.ts
           server/modules/saas/saas.router.test.ts
+          server/tests/saas-activation-tenant-context.integration.test.ts
           server/routes/public-signup.test.ts
           server/middleware/subscription.middleware.test.ts
           apps/api/src/modules/auth/auth.middleware.test.ts
