@@ -27,6 +27,9 @@ interface BranchesListProps {
 export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   const { addToast, currency } = useUI();
   const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const authUser = useAuthStore((state) => state.user);
+  const tenantId = useAuthStore((state) => state.tenantId);
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const canCreateBranch = permissionsLoaded && hasPermission('branches.create');
   const canUpdateBranch = permissionsLoaded && hasPermission('branches.update');
@@ -44,6 +47,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Modal States
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -61,8 +65,14 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   const fetchBranchesData = useCallback(async (showToast = false) => {
     setIsRefreshing(true);
     try {
+      if (!permissionsLoaded || !isAuthenticated || !authUser || !tenantId || !BranchService.hasTrustedBranchReadScope()) {
+        setBranches([]);
+        setLoadError("تعذر عرض الفروع: لم يكتمل التحقق من جلسة المستخدم ونطاق المؤسسة والصلاحيات.");
+        return;
+      }
       const data = await BranchService.getBranches();
       setBranches(data);
+      setLoadError(null);
 
       const metrics = await BranchService.getAllBranchMetrics();
       setMetricsMap(metrics);
@@ -70,13 +80,15 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
       if (showToast) {
         addToast('تم تحديث بيانات الفروع والمؤشرات بنجاح', 'success');
       }
-    } catch {
-      addToast('خطأ أثناء جلب بيانات الفروع والمؤشرات', 'error');
+    } catch (error: any) {
+      setLoadError(typeof error?.message === "string" && error.message.trim()
+        ? error.message : "تعذر تحميل الفروع بسبب فشل التحقق من النطاق أو الاتصال بالخادم.");
+      addToast('تعذر تحميل بيانات الفروع؛ تحقق من الصلاحيات والاتصال بالخادم', 'error');
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [addToast]);
+  }, [addToast, permissionsLoaded, isAuthenticated, authUser, tenantId]);
 
   useEffect(() => {
     fetchBranchesData();
@@ -274,6 +286,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
         <div className="flex flex-col items-center justify-center p-12 bg-white rounded-[28px] border border-slate-100 shadow-sm">
           <div className="w-9 h-9 border-3 border-emerald-500 border-t-transparent rounded-full animate-spin mb-3" />
           <p className="text-xs text-slate-400 font-bold">جاري تحميل بيانات شبكة الفروع والمخازن...</p>
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="bg-rose-50 rounded-[28px] p-6 text-center border border-rose-200 shadow-sm">
+          <AlertTriangle className="mx-auto text-rose-600 mb-3" size={36} />
+          <h3 className="text-sm font-black text-rose-800">تعذر تحميل قائمة الفروع</h3>
+          <p className="text-xs text-rose-700 font-medium mt-2">{loadError}</p>
+          <button type="button" onClick={() => fetchBranchesData()} className="mt-4 px-4 py-2 rounded-xl bg-rose-700 text-white text-xs font-bold">إعادة المحاولة</button>
         </div>
       ) : filteredBranches.length === 0 ? (
         <div className="bg-white rounded-[28px] p-12 text-center border border-slate-100 shadow-sm">

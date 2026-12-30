@@ -84,13 +84,13 @@ describe("Tenant branch management API", () => {
       branchUser: { create: mocks.branchUserCreate }
     }));
     mocks.branchFindMany.mockResolvedValue([
-      { id: "branch-a", code: "A-01", name: "فرع أ", location: null, phone: null, isActive: true }
+      { id: "branch-a", tenantId: "TENANT-A", code: "A-01", name: "فرع أ", location: null, phone: null, isActive: true }
     ]);
     mocks.branchFindFirst.mockResolvedValue({
-      id: "branch-a", code: "A-01", name: "فرع أ", location: null, phone: null, isActive: true
+      id: "branch-a", tenantId: "TENANT-A", code: "A-01", name: "فرع أ", location: null, phone: null, isActive: true
     });
     mocks.branchCreate.mockResolvedValue({
-      id: "branch-created", code: "B-01", name: "فرع ب", location: null, phone: null, isActive: true
+      id: "branch-created", tenantId: "TENANT-A", code: "B-01", name: "فرع ب", location: null, phone: null, isActive: true
     });
     mocks.branchUpdateMany.mockResolvedValue({ count: 1 });
 
@@ -112,22 +112,29 @@ describe("Tenant branch management API", () => {
     const response = await fetch(`${baseUrl}/api/organization/branches`);
     expect(response.status).toBe(200);
     expect(mocks.branchFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { tenantId: "TENANT-A" }
+      where: { tenantId: "TENANT-A" },
+      select: expect.objectContaining({ tenantId: true })
     }));
+    const body = await response.json() as any;
+    expect(body.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: "branch-a", tenantId: "TENANT-A" })]));
   });
 
   it("creates a branch under the authenticated tenant", async () => {
     const response = await fetch(`${baseUrl}/api/organization/branches`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code: "B-01", name: "فرع ب" })
+      body: JSON.stringify({ code: "B-01", name: "فرع ب", tenantId: "TENANT-ATTACKER", organizationId: "TENANT-ATTACKER" })
     });
     const body = await response.json() as any;
     expect(response.status).toBe(201);
     expect(mocks.branchCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ tenantId: "TENANT-A", code: "B-01", name: "فرع ب" })
     }));
-    expect(body.data.id).toBe("branch-created");
+    expect(body.data).toMatchObject({ id: "branch-created", tenantId: "TENANT-A" });
+    mocks.branchFindMany.mockResolvedValueOnce([body.data]);
+    const listed = await fetch(`${baseUrl}/api/organization/branches`);
+    const listedBody = await listed.json() as any;
+    expect(listedBody.data).toEqual([expect.objectContaining({ id: "branch-created", tenantId: "TENANT-A" })]);
   });
 
   it("rejects branch creation when the tenant has reached the canonical plan limit", async () => {

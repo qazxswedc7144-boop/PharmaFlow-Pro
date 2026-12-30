@@ -89,7 +89,10 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      await BranchService.saveBranch(formData);
+      const savedBranchId = await BranchService.saveBranch(formData);
+      if (typeof savedBranchId !== "string" || !savedBranchId.trim()) {
+        throw new Error("لم يؤكد الخادم حفظ الفرع بمعرّف صالح.");
+      }
       addToast(formData.id ? 'تم تحديث بيانات الفرع بنجاح' : 'تم إنشاء الفرع الجديد بنجاح', 'success');
       onSuccess();
       onClose();

@@ -5,8 +5,12 @@ import { db } from '@/core/db';
 import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { BranchService } from './BranchService';
+import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { RealtimeReplicationService } from '@/features/replication/services/RealtimeReplicationService';
 vi.mock('@/services/system/AuditService', () => ({ AuditService: { log: vi.fn() } }));
+vi.mock('@/shared/network/transport/unifiedTransport', () => ({
+  unifiedTransport: { get: vi.fn(), post: vi.fn(), put: vi.fn() }
+}));
 vi.mock('@/services/system/ProjectionEventBus', () => ({ ProjectionEventBus: { publish: vi.fn() } }));
 vi.mock('@/services/orchestration/UnifiedBusinessWorkflowOrchestrator', () => ({ UnifiedBusinessWorkflowOrchestrator: {} }));
 vi.mock('@/services/firebase', () => ({ rtdb: null }));
@@ -31,7 +35,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals(); await clearTables(); useAuthStore.getState().logout();
 });
 describe('BranchService fail-closed tenant and branch isolation', () => {
-  beforeEach(clearTables);
+  beforeEach(async () => { vi.clearAllMocks(); await clearTables(); });
   it('filters offline branches and transfers after tenant switch and ignores branches outside authorized scope', async () => {
     await setSession('tenant-a', 'a-1');
     await db.branches.bulkPut([makeBranch('a-1', 'tenant-a'), { id: 'legacy', name: 'unknown', isActive: true } as any]);
@@ -88,4 +92,64 @@ describe('BranchService fail-closed tenant and branch isolation', () => {
     await (RealtimeReplicationService as any).handleIncomingReplicationEvent({ id: 'event-other-branch', mutationId: 'event-other-branch', type: 'InventoryUpdated', payload: { productId: 'p1', qty: 1, branchId: 'a-2' } });
     expect(warn).toHaveBeenCalledTimes(2); expect(await db.branchInventory.count()).toBe(0);
   });
+
+  it('allows an explicitly authorized branch manager to read all tenant branches without changing activeBranchIds', async () => {
+    await setSession('tenant-a', 'a-1', ['a-1']);
+    useAuthStore.getState().setServerPermissions(['branches.view', 'branches.create'], true);
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.mocked(unifiedTransport.get).mockResolvedValue({ success: true, data: [
+      { id: 'a-1', tenantId: 'tenant-a', code: 'A1', name: 'A1', isActive: true },
+      { id: 'a-2', tenantId: 'tenant-a', code: 'A2', name: 'A2', isActive: true },
+      { id: 'b-1', tenantId: 'tenant-b', code: 'B1', name: 'B1', isActive: true }
+    ] } as any);
+    await expect(BranchService.getBranches()).resolves.toMatchObject([
+      { id: 'a-1', tenantId: 'tenant-a' }, { id: 'a-2', tenantId: 'tenant-a' }
+    ]);
+    expect(useAuthStore.getState().activeBranchIds).toEqual(['a-1']);
+    expect(await db.branches.get('a-2')).toMatchObject({ tenantId: 'tenant-a' });
+    expect(await db.branches.get('b-1')).toBeUndefined();
+  });
+  it('keeps view-only employees within their authorized operational branch IDs', async () => {
+    await setSession('tenant-a', 'a-1', ['a-1']);
+    useAuthStore.getState().setServerPermissions(['branches.view'], true);
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.mocked(unifiedTransport.get).mockResolvedValue({ success: true, data: [
+      { id: 'a-1', tenantId: 'tenant-a', code: 'A1', name: 'A1', isActive: true },
+      { id: 'a-2', tenantId: 'tenant-a', code: 'A2', name: 'A2', isActive: true }
+    ] } as any);
+    await expect(BranchService.getBranches()).resolves.toMatchObject([{ id: 'a-1', tenantId: 'tenant-a' }]);
+    expect(await db.branches.get('a-2')).toBeUndefined();
+  });
+  it('persists a branch only from a matching server tenant identity', async () => {
+    await setSession('tenant-a', 'a-1', ['a-1']);
+    useAuthStore.getState().setServerPermissions(['branches.create'], true);
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.mocked(unifiedTransport.post).mockResolvedValue({ success: true, data: {
+      id: 'a-2', tenantId: 'tenant-a', code: 'A2', name: 'A2', location: null, phone: null, isActive: true
+    } } as any);
+    await expect(BranchService.saveBranch({ code: 'A2', name: 'A2' })).resolves.toBe('a-2');
+    expect(await db.branches.get('a-2')).toMatchObject({ id: 'a-2', tenantId: 'tenant-a' });
+  });
+  it('rejects missing or mismatched tenant identity and missing IDs without caching', async () => {
+    await setSession('tenant-a', 'a-1', ['a-1']);
+    useAuthStore.getState().setServerPermissions(['branches.create'], true);
+    vi.stubGlobal('navigator', { onLine: true });
+    vi.mocked(unifiedTransport.post)
+      .mockResolvedValueOnce({ success: true, data: { id: 'a-2', code: 'A2', name: 'A2', isActive: true } } as any)
+      .mockResolvedValueOnce({ success: true, data: { id: 'a-3', tenantId: 'tenant-b', code: 'A3', name: 'A3', isActive: true } } as any)
+      .mockResolvedValueOnce({ success: true, data: { tenantId: 'tenant-a', code: 'A4', name: 'A4', isActive: true } } as any);
+    await expect(BranchService.saveBranch({ code: 'A2', name: 'A2' })).rejects.toThrow(/هوية المؤسسة/);
+    await expect(BranchService.saveBranch({ code: 'A3', name: 'A3' })).rejects.toThrow(/هوية المؤسسة/);
+    await expect(BranchService.saveBranch({ code: 'A4', name: 'A4' })).rejects.toThrow(/معرّفاً صالحاً/);
+    expect(await db.branches.get('a-2')).toBeUndefined();
+    expect(await db.branches.get('a-3')).toBeUndefined();
+  });
+
+  it('keeps the empty-array service contract but exposes missing operational scope to the UI guard', async () => {
+    await setSession('tenant-a', 'a-1', []);
+    useAuthStore.getState().setServerPermissions(['branches.view'], true);
+    expect(BranchService.hasTrustedBranchReadScope()).toBe(false);
+    await expect(BranchService.getBranches()).resolves.toEqual([]);
+  });
+
 });

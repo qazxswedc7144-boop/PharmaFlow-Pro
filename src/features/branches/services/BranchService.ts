@@ -11,6 +11,7 @@ import { unifiedTransport } from "@/shared/network/transport/unifiedTransport";
 import { TokenProvider } from "@/services/auth/tokenProvider";
 import { computeWarehouseStockByProduct } from "@/features/inventory/utils/warehouseStockByProduct";
 import { resolveTrustedSessionScope, isForbiddenBranchId } from "@/core/security/trustedScope";
+import { useAuthStore } from "@/store/authStore";
 
 
 const readStrictScopeId = (row: object, camelKey: "tenantId" | "branchId", snakeKey: "tenant_id" | "branch_id"): string => {
@@ -212,17 +213,50 @@ export class BranchService {
   }
 
   /**
-   * Retrieves all branches
+   * Validates whether the current user has a trusted branch-list read scope.
+   * Kept separate so the UI can show an error while getBranches preserves its [] contract.
+   */
+  static hasTrustedBranchReadScope(): boolean {
+    try {
+      const trusted = resolveTrustedSessionScope({ requireAuth: true, requireBranch: false });
+      const authState = useAuthStore.getState();
+      const canManageOrganizationBranches = authState.permissionsLoaded === true &&
+        authState.hasPermission("branches.view") &&
+        (authState.hasPermission("branches.create") || authState.hasPermission("branches.update"));
+      if (canManageOrganizationBranches) return true;
+      const scopedBranchIds = trusted.branchContextLoaded ? trusted.activeBranchIds : [trusted.branchId];
+      return scopedBranchIds.some(id => {
+        const normalized = typeof id === "string" ? id.trim() : "";
+        return Boolean(normalized) && !isForbiddenBranchId(normalized);
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Retrieves branches using organization-management scope only for users with explicit
+   * branch administration permissions. Operational branch IDs remain unchanged.
    */
   static async getBranches(): Promise<Branch[]> {
-    let scope: { tenantId: string; branchIds: string[] };
-    try { scope = this.getTrustedBranchScope(); } catch { return []; }
-    const authorized = new Set(scope.branchIds);
-    const cached = await db.branches.filter(branch => readStrictRowTenantId(branch) === scope.tenantId && authorized.has(branch.id)).toArray();
+    let trusted: ReturnType<typeof resolveTrustedSessionScope>;
+    try { trusted = resolveTrustedSessionScope({ requireAuth: true, requireBranch: false }); } catch { return []; }
+    const authState = useAuthStore.getState();
+    const canManageOrganizationBranches = authState.permissionsLoaded === true &&
+      authState.hasPermission("branches.view") &&
+      (authState.hasPermission("branches.create") || authState.hasPermission("branches.update"));
+    const scopedBranchIds = trusted.branchContextLoaded ? trusted.activeBranchIds : [trusted.branchId];
+    const allowedBranchIds = canManageOrganizationBranches ? null :
+      new Set(scopedBranchIds.map(id => String(id || "").trim()).filter(id => id && !isForbiddenBranchId(id)));
+    if (allowedBranchIds && allowedBranchIds.size === 0) return [];
+    const scope = { tenantId: trusted.tenantId };
+    const isVisible = (id: unknown) => canManageOrganizationBranches ||
+      (typeof id === "string" && allowedBranchIds?.has(id.trim()) === true);
+    const cached = await db.branches.filter(branch => readStrictRowTenantId(branch) === scope.tenantId && isVisible(branch.id)).toArray();
     if (typeof navigator !== "undefined" && navigator.onLine) {
       const response = await unifiedTransport.get<any>("/api/organization/branches");
       if (!response?.success || !Array.isArray(response.data)) throw new Error("تعذر تحميل الفروع المعتمدة من الخادم");
-      const branches = response.data.filter((remote: any) => readStrictRowTenantId(remote) === scope.tenantId && authorized.has(String(remote.id || "").trim())).map((remote: any) => {
+      const branches = response.data.filter((remote: any) => readStrictRowTenantId(remote) === scope.tenantId && isVisible(String(remote.id || "").trim())).map((remote: any) => {
         const local = cached.find(item => item.id === remote.id);
         const { verifiedUserIds: _remoteUsers, verifiedForUserId: _remoteUser, ...trustedRemote } = remote;
         return { ...local, ...trustedRemote,
@@ -293,6 +327,7 @@ export class BranchService {
    * Save or Update a Branch
    */
   static async saveBranch(branch: Partial<Branch>): Promise<string> {
+    const scope = resolveTrustedSessionScope({ requireAuth: true, requireBranch: false });
     const isNew = !branch.id;
     const now = new Date().toISOString();
     let id = branch.id || `BRH-${Date.now()}`;
@@ -340,16 +375,28 @@ export class BranchService {
           phone: payload.phone,
           isActive: payload.isActive
         });
-    if (!serverResponse?.success || (isNew && !serverResponse.data?.id)) {
-      throw new Error(serverResponse?.error || "فشل حفظ بيانات الفرع على الخادم");
+    const serverBranch = serverResponse?.data;
+    if (!serverResponse?.success || !serverBranch || typeof serverBranch.id !== "string" || !serverBranch.id.trim()) {
+      throw new Error(serverResponse?.error || "فشل حفظ بيانات الفرع على الخادم: لم يُرجع الخادم معرّفاً صالحاً.");
     }
-    if (isNew) {
-      payload.id = serverResponse.data.id;
-      id = serverResponse.data.id;
+    if (readStrictRowTenantId(serverBranch) !== scope.tenantId) {
+      throw new Error("رفض حفظ الفرع محلياً: هوية المؤسسة في استجابة الخادم مفقودة أو غير مطابقة.");
     }
+    if (!isNew && serverBranch.id !== id) {
+      throw new Error("رفض حفظ الفرع محلياً: معرّف الفرع العائد من الخادم غير مطابق.");
+    }
+    id = serverBranch.id;
+    const verifiedPayload = {
+      ...payload, ...serverBranch, id, tenantId: readStrictRowTenantId(serverBranch),
+      address: serverBranch.location || payload.address || "",
+      managerName: payload.managerName, workingHours: payload.workingHours,
+      allowedDiscount: payload.allowedDiscount, isMain: payload.isMain,
+      status: payload.status, createdAt: serverBranch.createdAt || payload.createdAt,
+      updatedAt: serverBranch.updatedAt || now
+    } as Branch;
 
     // If marked as isMain, clear isMain on other branches
-    if (payload.isMain) {
+    if (verifiedPayload.isMain) {
       const otherBranches = await db.branches.toArray();
       for (const other of otherBranches) {
         if (other.id !== id && other.isMain) {
@@ -366,23 +413,23 @@ export class BranchService {
     // Preserve only locally verified membership metadata; never accept it from the caller payload.
     const existingBranch = await db.branches.get(id);
     if (Array.isArray((existingBranch as any)?.verifiedUserIds)) {
-      (payload as any).verifiedUserIds = (existingBranch as any).verifiedUserIds;
+      (verifiedPayload as any).verifiedUserIds = (existingBranch as any).verifiedUserIds;
     }
     if ((existingBranch as any)?.verifiedForUserId) {
-      (payload as any).verifiedForUserId = (existingBranch as any).verifiedForUserId;
+      (verifiedPayload as any).verifiedForUserId = (existingBranch as any).verifiedForUserId;
     }
-    await db.branches.put(payload);
+    await db.branches.put(verifiedPayload);
 
     await AuditService.log({
       action: isNew ? 'CREATE' : 'EDIT',
       module: 'SETTINGS',
       transactionUuid: id,
       recordId: id,
-      after: payload
+      after: verifiedPayload
     });
 
-    await ProjectionEventBus.publish(isNew ? 'BRANCH_CREATED' : 'BRANCH_UPDATED', id, { branch: payload });
-    this.triggerReplication(isNew ? "BranchCreated" : "BranchUpdated", payload);
+    await ProjectionEventBus.publish(isNew ? 'BRANCH_CREATED' : 'BRANCH_UPDATED', id, { branch: verifiedPayload });
+    this.triggerReplication(isNew ? "BranchCreated" : "BranchUpdated", verifiedPayload);
     return id;
   }
 

@@ -338,7 +338,7 @@ router.get("/branches", requirePermission("branches.view"), async (req, res: Res
     const branches = await (prisma as any).branch.findMany({
       where: { tenantId },
       orderBy: { name: "asc" },
-      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+      select: { id: true, tenantId: true, code: true, name: true, location: true, phone: true, isActive: true }
     });
     res.json({ success: true, data: branches });
   } catch (error: any) {
@@ -383,7 +383,7 @@ router.post("/branches", requirePermission("branches.create"), async (req, res: 
           phone: typeof phone === "string" ? phone.trim() : null,
           isActive: true
         },
-        select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+        select: { id: true, tenantId: true, code: true, name: true, location: true, phone: true, isActive: true }
       });
     }, { isolationLevel: "Serializable" });
     res.status(201).json({ success: true, data: created });
@@ -446,7 +446,7 @@ router.put("/branches/:id", requirePermission("branches.update"), async (req, re
     }
     const branch = await (prisma as any).branch.findFirst({
       where: { id, tenantId },
-      select: { id: true, code: true, name: true, location: true, phone: true, isActive: true }
+      select: { id: true, tenantId: true, code: true, name: true, location: true, phone: true, isActive: true }
     });
     res.json({ success: true, data: branch });
   } catch (error: any) {
