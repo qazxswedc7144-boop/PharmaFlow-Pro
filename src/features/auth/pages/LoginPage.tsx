@@ -11,10 +11,13 @@ interface LoginPageProps {
 }
 
 export default function LoginPage({ onSuccess }: LoginPageProps) {
-  const { login } = useAuth();
+  const { login, signup } = useAuth();
   
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [isSignup, setIsSignup] = useState(false);
+  const [pharmacyName, setPharmacyName] = useState('');
+  const [honeypot, setHoneypot] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isRemembered, setIsRemembered] = useState(false);
   const [errorStatus, setErrorStatus] = useState<'IDLE' | 'LOADING' | 'ERROR_CREDENTIALS' | 'ERROR_DISABLED' | 'ERROR_SERVER'>('IDLE');
@@ -32,6 +35,11 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSignup && pharmacyName.trim().length < 2) {
+      setErrorStatus('ERROR_CREDENTIALS');
+      setErrorMessage('يرجى إدخال اسم الصيدلية بصورة صحيحة.');
+      return;
+    }
     if (!username.trim() || !password) {
       setErrorStatus('ERROR_CREDENTIALS');
       setErrorMessage('يرجى إدخال اسم المستخدم وكلمة المرور.');
@@ -42,7 +50,9 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
     setErrorMessage('');
 
     try {
-      const result = await login(username, password);
+      const result = isSignup
+        ? await signup({ pharmacyName: pharmacyName.trim(), username: username.trim(), password, website: honeypot })
+        : await login(username, password);
       
       // Handle "Remember Me"
       if (isRemembered) {
@@ -106,11 +116,18 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
           className="bg-white border border-slate-100 rounded-[32px] shadow-2xl p-8 shadow-slate-200/50"
         >
           <div className="mb-6 select-none">
-            <h2 className="text-lg font-black text-[#1E4D4D] mb-1">تسجيل الدخول للمنظومة</h2>
-            <p className="text-xs font-medium text-slate-400">يرجى إدخال بيانات الاعتماد للوصول إلى الواجهات المصرحة لك.</p>
+            <h2 className="text-lg font-black text-[#1E4D4D] mb-1">{isSignup ? 'إنشاء حساب صيدلية جديد' : 'تسجيل الدخول للمنظومة'}</h2>
+            <p className="text-xs font-medium text-slate-400">{isSignup ? 'أنشئ مؤسسة مستقلة وابدأ بالخطة التجريبية حتى 200 عملية مرحّلة.' : 'يرجى إدخال بيانات الاعتماد للوصول إلى الواجهات المصرحة لك.'}</p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
+            {isSignup && (
+              <div>
+                <label className="block text-xs font-bold text-slate-500 mb-2 mr-1 select-none">اسم الصيدلية</label>
+                <input type="text" value={pharmacyName} onChange={(e) => setPharmacyName(e.target.value)} disabled={errorStatus === 'LOADING'} maxLength={120} placeholder="أدخل اسم الصيدلية" className="w-full bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-[#1E4D4D]/20 outline-none text-slate-700 text-sm font-semibold px-4 py-3.5 rounded-2xl transition-all select-text" />
+              </div>
+            )}
+            {isSignup && <input type="text" name="website" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute -left-[10000px] h-px w-px opacity-0" />}
             {/* Username Input */}
             <div>
               <label className="block text-xs font-bold text-slate-500 mb-2 mr-1 select-none">اسم المستخدم</label>
@@ -133,13 +150,13 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
             <div>
               <div className="flex justify-between items-center mb-2 mr-1">
                 <label className="text-xs font-bold text-slate-500 select-none">كلمة المرور</label>
-                <button 
+                {!isSignup && <button
                   type="button"
                   onClick={() => setShowForgotModal(true)}
                   className="text-[11px] font-bold text-emerald-600 hover:text-[#1E4D4D] transition-colors select-none"
                 >
                   نسيت كلمة المرور؟
-                </button>
+                </button>}
               </div>
               <div className="relative">
                 <span className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
@@ -164,7 +181,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
             </div>
 
             {/* Remember Me Option */}
-            <div className="flex items-center gap-2 mr-1 py-1">
+            {!isSignup && <div className="flex items-center gap-2 mr-1 py-1">
               <button 
                 type="button"
                 onClick={() => setIsRemembered(!isRemembered)}
@@ -178,7 +195,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
               >
                 تذكر هوية الدخول في هذا الجهاز
               </span>
-            </div>
+            </div>}
 
             {/* Error Message Notification */}
             <AnimatePresence mode="wait">
@@ -218,12 +235,18 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                 </>
               ) : (
                 <>
-                  <span>الوصول الآمن للمنصة</span>
+                  <span>{isSignup ? 'إنشاء الحساب والدخول' : 'الوصول الآمن للمنصة'}</span>
                   <ArrowRight size={18} className="rotate-180" />
                 </>
               )}
             </button>
           </form>
+          <div className="mt-5 text-center text-xs font-semibold text-slate-500">
+            {isSignup ? 'لديك حساب بالفعل؟' : 'تملك صيدلية وتريد إنشاء حساب جديد؟'}{' '}
+            <button type="button" disabled={errorStatus === 'LOADING'} onClick={() => { setIsSignup((value) => !value); setErrorStatus('IDLE'); setErrorMessage(''); }} className="font-black text-emerald-700 hover:text-[#1E4D4D] underline underline-offset-4">
+              {isSignup ? 'تسجيل الدخول' : 'إنشاء حساب صيدلية'}
+            </button>
+          </div>
         </motion.div>
 
         {/* Bottom Security Footer Details */}

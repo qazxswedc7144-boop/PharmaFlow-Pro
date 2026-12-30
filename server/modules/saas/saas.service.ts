@@ -5,6 +5,11 @@ import { SAAS_PLAN_CATALOG, SAAS_WARNING_THRESHOLD, getSubscriptionPlanDefinitio
 
 type PrismaLike = any;
 
+// Prisma requires a concrete endDate. TRIAL is usage-bound, so this sentinel
+// is intentionally beyond any practical subscription lifetime and is never
+// used as a time-based entitlement gate for TRIAL.
+const TRIAL_END_DATE = new Date("9999-12-31T23:59:59.999Z");
+
 export class SaasService {
   /**
    * Keep only canonical entitlement columns synchronized. Prices and other
@@ -33,13 +38,19 @@ export class SaasService {
    * Public registration always provisions TRIAL. The complete tenant graph is
    * created atomically; partial tenant/user/branch/license records cannot remain.
    */
-  static async registerTenantWorkflow(data: {
-    username: string;
-    passwordHash: string;
-    tenantName: string;
-    branchName: string;
-    planCode: string;
-  }) {
+  static async registerTenantWorkflow(
+    data: {
+      username: string;
+      passwordHash: string;
+      tenantName: string;
+      branchName: string;
+      planCode: string;
+    },
+    internalOptions: { tenantMembershipRole?: "OWNER" | "TENANT_ADMIN" } = {},
+  ) {
+    // This server-only option changes the new tenant membership role only.
+    // The global User.role remains TENANT_ADMIN; platform roles are never accepted here.
+    const tenantMembershipRole = internalOptions.tenantMembershipRole === "OWNER" ? "OWNER" : "TENANT_ADMIN";
     return prisma.$transaction(async (tx: PrismaLike) => {
       await this.seedSubscriptionPlans(tx);
       const plan = await tx.subscriptionPlan.findUnique({ where: { code: "TRIAL" } });
@@ -57,7 +68,7 @@ export class SaasService {
         },
       });
       await tx.tenantUser.create({
-        data: { tenantId: tenant.id, userId: user.id, role: "TENANT_ADMIN" },
+        data: { tenantId: tenant.id, userId: user.id, role: tenantMembershipRole },
       });
 
       const branchCode = `BRH-${tenant.id.slice(0, 4).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
@@ -75,7 +86,8 @@ export class SaasService {
       });
 
       const startDate = new Date();
-      const endDate = new Date(startDate.getTime() + 30 * 24 * 60 * 60 * 1000);
+      // TRIAL is limited only by its 200 posted operations, never by elapsed days.
+      const endDate = TRIAL_END_DATE;
       await tx.tenantSubscription.create({
         data: {
           tenantId: tenant.id,
@@ -231,11 +243,12 @@ export class SaasService {
       const latestSubscription = await tx.tenantSubscription.findFirst({
         where: { tenantId: input.tenantId },
         orderBy: { createdAt: "desc" },
+        include: { plan: true },
       });
       if (!latestSubscription) throw new Error("SUBSCRIPTION_NOT_FOUND");
 
       if (input.isActive) {
-        if (!latestSubscription.endDate || new Date(latestSubscription.endDate).getTime() <= Date.now()) {
+        if (latestSubscription.plan?.code !== "TRIAL" && (!latestSubscription.endDate || new Date(latestSubscription.endDate).getTime() <= Date.now())) {
           throw new Error("SUBSCRIPTION_EXPIRED");
         }
         await tx.tenantSubscription.updateMany({
@@ -356,7 +369,7 @@ export class SaasService {
     }
     const limit = planDefinition.transactionLimit;
 
-    if (activeSub.endDate && new Date(activeSub.endDate).getTime() <= Date.now()) {
+    if (activeSub.plan.code !== "TRIAL" && activeSub.endDate && new Date(activeSub.endDate).getTime() <= Date.now()) {
       return {
         allowed: false,
         reason: "انتهت صلاحية الاشتراك. يرجى تجديد الخطة للمتابعة.",
@@ -413,7 +426,7 @@ export class SaasService {
     if (!subscription) {
       return { allowed: false, planCode: null, maxBranches: 0, maxUsers: 0, reason: "لا يوجد اشتراك نشط للمؤسسة." };
     }
-    if (subscription.endDate && new Date(subscription.endDate).getTime() <= Date.now()) {
+    if (subscription.plan.code !== "TRIAL" && subscription.endDate && new Date(subscription.endDate).getTime() <= Date.now()) {
       return { allowed: false, planCode: subscription.plan.code, maxBranches: 0, maxUsers: 0, reason: "انتهت صلاحية الاشتراك." };
     }
     const definition = SAAS_PLAN_CATALOG[subscription.plan.code as keyof typeof SAAS_PLAN_CATALOG];
@@ -455,7 +468,7 @@ export class SaasService {
     const definition = storedDefinition || SAAS_PLAN_CATALOG.TRIAL;
 
     const currentUsage = counter?.transactionCount || 0;
-    const isTimeExpired = Boolean(subscription?.endDate && new Date(subscription.endDate).getTime() <= Date.now());
+    const isTimeExpired = Boolean(subscription?.plan?.code !== "TRIAL" && subscription?.endDate && new Date(subscription.endDate).getTime() <= Date.now());
     const blockReason: "TRIAL_LIMIT_REACHED" | "SUBSCRIPTION_EXPIRED" | "NO_ACTIVE_SUBSCRIPTION" | "UNKNOWN_SUBSCRIPTION_PLAN" | null =
       !subscription ? "NO_ACTIVE_SUBSCRIPTION"
       : isTimeExpired ? "SUBSCRIPTION_EXPIRED"
@@ -482,7 +495,7 @@ export class SaasService {
       maxBranches: definition.maxBranches,
       maxUsers: definition.maxUsers,
       startsAt: subscription?.startDate?.toISOString?.() || null,
-      expiresAt: subscription?.endDate?.toISOString?.() || null,
+      expiresAt: subscription?.plan?.code === "TRIAL" ? null : subscription?.endDate?.toISOString?.() || null,
       isTrial: definition.code === "TRIAL",
       isBlocked,
       isWarning: status === "WARNING",

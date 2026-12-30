@@ -14,6 +14,7 @@ import { requirePermission } from "../middleware/permission.middleware.js";
 import { AuthorizationService } from "../services/rbac/authorization.service.js";
 import { PermissionService } from "../services/rbac/permission.service.js";
 import { resolveAuthenticatedRole } from "../services/auth/tenant-session-role.js";
+import { SaasService } from "../modules/saas/saas.service.js";
 import { GrantCeilingService, GrantCeilingError } from "../services/rbac/grant-ceiling.service.js";
 
 import { verifyPasswordHash } from '../security/passwordHash.js';
@@ -22,6 +23,18 @@ import { fetchActiveSubscriptionPlan } from "../security/subscriptionPlan.js";
 import { loginAttemptGuard, releaseLoginAttempt, recordFailedLoginAttempt, LoginAttemptAuditError, LoginAttemptStoreError } from "../security/loginAttemptGuard.js";
 
 export const authRouter = Router();
+
+const publicSignupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: "SIGNUP_RATE_LIMITED",
+    message: "تم تجاوز عدد محاولات إنشاء الحساب. يرجى المحاولة بعد 15 دقيقة.",
+  },
+  validate: { default: false },
+});
 
 const refreshTokenLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -534,6 +547,79 @@ authRouter.post("/register", authenticateToken, requirePermission("users.create"
     });
   } catch (err: any) {
     return res.status(500).json({ error: "INTERNAL_ERROR", message: err.message });
+  }
+});
+
+/**
+ * POST /api/auth/public-signup
+ * Public, tenant-isolated self-service registration. Client authority fields are rejected.
+ * CAPTCHA/Turnstile is intentionally deferred to a separate hardening PR.
+ */
+authRouter.post("/public-signup", publicSignupLimiter, async (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+  const forbiddenFields = ["tenantId", "branchId", "role", "planCode", "subscriptionStatus"];
+  if (forbiddenFields.some((field) => Object.prototype.hasOwnProperty.call(body, field))) {
+    return res.status(400).json({
+      success: false,
+      error: "UNTRUSTED_SIGNUP_FIELDS",
+      message: "لا يمكن تحديد المؤسسة أو الفرع أو الدور أو الخطة من بيانات التسجيل.",
+    });
+  }
+
+  const allowedFields = new Set(["pharmacyName", "username", "password", "website"]);
+  if (Object.keys(body).some((field) => !allowedFields.has(field))) {
+    return res.status(400).json({
+      success: false,
+      error: "INVALID_SIGNUP_FIELDS",
+      message: "تحتوي بيانات التسجيل على حقول غير معتمدة.",
+    });
+  }
+
+  // Hidden honeypot: respond generically without provisioning when automated clients fill it.
+  if (typeof body.website === "string" && body.website.trim()) {
+    return res.status(202).json({ success: true, message: "تم استلام طلب التسجيل." });
+  }
+
+  const pharmacyName = typeof body.pharmacyName === "string" ? body.pharmacyName.trim() : "";
+  const username = typeof body.username === "string" ? body.username.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+
+  if (pharmacyName.length < 2 || pharmacyName.length > 120) {
+    return res.status(400).json({ success: false, error: "INVALID_PHARMACY_NAME", message: "اسم الصيدلية مطلوب ويجب أن يكون بين حرفين و120 حرفاً." });
+  }
+  if (username.length < 3 || username.length > 40 || !/^[\p{L}\p{N}._-]+$/u.test(username)) {
+    return res.status(400).json({ success: false, error: "INVALID_USERNAME", message: "اسم المستخدم يجب أن يكون من 3 إلى 40 حرفاً أو رقماً، ويمكن استخدام النقطة والشرطة فقط." });
+  }
+  if (password.length < 10 || password.length > 128 || !/[\p{L}]/u.test(password) || !/\d/.test(password)) {
+    return res.status(400).json({ success: false, error: "WEAK_PASSWORD", message: "كلمة المرور يجب ألا تقل عن 10 أحرف وأن تحتوي على حرف واحد ورقم واحد على الأقل." });
+  }
+
+  try {
+    const existingUser = await prisma.user.findUnique({ where: { username } });
+    if (existingUser) {
+      return res.status(409).json({ success: false, error: "USERNAME_ALREADY_EXISTS", message: "اسم المستخدم مستخدم بالفعل. يرجى اختيار اسم مستخدم آخر." });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    await SaasService.registerTenantWorkflow(
+      { username, passwordHash, tenantName: pharmacyName, branchName: pharmacyName, planCode: "TRIAL" },
+      { tenantMembershipRole: "OWNER" },
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: "تم إنشاء حساب الصيدلية بنجاح. جارٍ تسجيل الدخول...",
+      data: { plan: "TRIAL", transactionLimit: 200 },
+    });
+  } catch (error: any) {
+    const target = error?.meta?.target;
+    const usernameConflict = error?.code === "P2002" &&
+      (!target || (Array.isArray(target) ? target.includes("username") : String(target).includes("username")));
+    if (usernameConflict) {
+      return res.status(409).json({ success: false, error: "USERNAME_ALREADY_EXISTS", message: "اسم المستخدم مستخدم بالفعل. يرجى اختيار اسم مستخدم آخر." });
+    }
+    console.error("[AUTH] Public tenant signup failed:", error instanceof Error ? error.message : "UNKNOWN_ERROR");
+    return res.status(503).json({ success: false, error: "SIGNUP_UNAVAILABLE", message: "تعذر إنشاء الحساب حالياً. يرجى المحاولة لاحقاً." });
   }
 });
 

@@ -182,6 +182,12 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     expect(mocks.subscriptionFindFirst).not.toHaveBeenCalled();
   });
 
+  it("allows an expired-by-date TRIAL below 200 operations because trial is usage-bound", async () => {
+    mocks.subscriptionFindFirst.mockResolvedValue({ isActive: true, endDate: new Date(Date.now() - 86400000), plan: { code: "TRIAL", transactionLimit: 200 } });
+    mocks.usageCounterFindUnique.mockResolvedValue({ transactionCount: 199 });
+    await expect(SaasService.checkSubscriptionLimit("tenant-preview-test")).resolves.toMatchObject({ allowed: true, current: 199, limit: 200, status: "WARNING", blockReason: null });
+  });
+
   it("allows an active trial below 200 operations and reports the canonical limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
@@ -248,6 +254,12 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     });
   });
 
+  it("provisions an OWNER membership without promoting the global User role", async () => {
+    await SaasService.registerTenantWorkflow({ username: "public_owner", passwordHash: "test-hash", tenantName: "صيدلية عامة", branchName: "صيدلية عامة", planCode: "TRIAL" }, { tenantMembershipRole: "OWNER" });
+    expect(mocks.userCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "TENANT_ADMIN" }) });
+    expect(mocks.tenantUserCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ role: "OWNER" }) });
+  });
+
   it("blocks trial mutations at the configured 200-operation limit", async () => {
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true,
@@ -289,8 +301,8 @@ describe("SaaS subscription plan catalog and provisioning", () => {
       isActive: true, startDate: new Date(Date.now() - 86400000),
       endDate: new Date(Date.now() - 1000), plan: { code: "TRIAL", transactionLimit: 200 },
     });
-    const expired = await SaasService.getSubscriptionStatus("tenant-preview-test");
-    expect(expired).toMatchObject({ currentUsage: 0, transactionLimit: 200, isBlocked: true, blockReason: "SUBSCRIPTION_EXPIRED" });
+    const expiredTrial = await SaasService.getSubscriptionStatus("tenant-preview-test");
+    expect(expiredTrial).toMatchObject({ currentUsage: 0, transactionLimit: 200, isBlocked: false, allowed: true, blockReason: null, expiresAt: null });
 
     mocks.subscriptionFindFirst.mockResolvedValue({
       isActive: true, startDate: new Date(Date.now() - 86400000),

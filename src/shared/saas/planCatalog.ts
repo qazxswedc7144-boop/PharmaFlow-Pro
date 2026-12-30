@@ -17,6 +17,7 @@ export const SAAS_PLAN_CATALOG: Record<SubscriptionPlanCode, SubscriptionPlanDef
     code: 'TRIAL',
     name: 'الخطة التجريبية',
     price: 0,
+    // Legacy schema metadata only; TRIAL entitlement is usage-based, not time-based.
     durationDays: 30,
     transactionLimit: 200,
     warningThreshold: SAAS_WARNING_THRESHOLD,
