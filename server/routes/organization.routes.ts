@@ -1179,6 +1179,9 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
     if (!tenantId) return res.status(403).json({ success: false, error: "سياق المؤسسة غير متوفر" });
     if (!id) return res.status(400).json({ success: false, error: "معرف المستخدم مطلوب" });
     if (typeof isActive !== "boolean") return res.status(400).json({ success: false, error: "حالة التفعيل غير صالحة" });
+    if (isActive && authReq.user?.userId === id) {
+      return res.status(403).json({ success: false, code: "SELF_ESCALATION_FORBIDDEN", error: "لا يمكن إعادة تفعيل عضوية الحساب ذاتياً." });
+    }
     if (!prisma.isConnected || !prisma.isConnected() || !(prisma as any).$transaction) return res.status(503).json({ success: false, error: "قاعدة البيانات غير متاحة حالياً" });
     const updateResult = await (prisma as any).$transaction(async (tx: any) => {
       const membership = await tx.tenantUser.findFirst({ where: { tenantId, userId: id }, select: { role: true, isActive: true } });
@@ -1192,6 +1195,17 @@ router.put("/users/:id/status", requirePermission("users.update"), async (req, r
     }, { isolationLevel: "Serializable" });
     if (!updateResult || updateResult.count === 0) return res.status(404).json({ success: false, error: "المستخدم غير موجود ضمن المؤسسة" });
     PermissionService.invalidateUserCache(tenantId, id);
+    await recordRbacAuditLog({
+      tenantId,
+      branchId: authReq.user?.branchId || null,
+      userId: authReq.user?.userId || null,
+      action: "UPDATE",
+      entity: "TenantUser",
+      entityId: id,
+      before: { isActive: !isActive },
+      after: { isActive, action: isActive ? "REACTIVATE" : "DEACTIVATE" },
+      ipAddress: req.ip || null
+    });
     return res.json({ success: true, message: isActive ? "تم تفعيل عضوية المستخدم في المؤسسة بنجاح" : "تم تعطيل عضوية المستخدم في المؤسسة", data: { id, isActive } });
   } catch (error: any) {
     if (sendGrantCeilingError(error, res)) return;
