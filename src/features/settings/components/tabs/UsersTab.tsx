@@ -699,7 +699,10 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
           if (new Set(catalogKeys).size !== catalogKeys.length) throw new Error('رفض كتالوج الصلاحيات لاحتوائه على مفاتيح مكررة.');
           if (rawBreakdown.length !== safeCatalog.length || rawBreakdown.some((item: any) =>
             !item || typeof item.key !== 'string' || !catalogKeys.includes(item.key) ||
-            item.key === '*' || item.key.startsWith('platform.') || item.key === 'system.admin_reset')) {
+            item.key === '*' || item.key.startsWith('platform.') || item.key === 'system.admin_reset' ||
+            !Array.isArray(item.grantedByRoles) || item.grantedByRoles.some((role: any) => typeof role !== 'string') ||
+            typeof item.effective !== 'boolean' || ![null, 'ALLOW', 'DENY'].includes(item.override) ||
+            typeof item.source !== 'string')) {
             throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
           }
           const breakdownByKey = new Map<string, PermissionBreakdownRow>(
