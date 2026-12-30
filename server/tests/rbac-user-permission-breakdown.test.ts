@@ -194,6 +194,28 @@ describe("RBAC user permission breakdown", () => {
     expect(mocks.audit).toHaveBeenCalled();
   });
 
+  it("rolls back a failed override write and never invalidates cache before commit", async () => {
+    mocks.setOverride.mockRejectedValueOnce(new Error("simulated override persistence failure"));
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [{ permissionKey: "sales.invoice.view", effect: "ALLOW" }] })
+    });
+    expect(response.status).toBe(500);
+    expect(mocks.audit).not.toHaveBeenCalled();
+    expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+  });
+
+  it("rejects self-targeted override changes without opening a transaction", async () => {
+    const response = await fetch(`${baseUrl}/api/rbac/users/admin-a/overrides/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ changes: [{ permissionKey: "sales.invoice.view", effect: "ALLOW" }] })
+    });
+    expect(response.status).toBe(403);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it("rejects non-catalog and platform permission keys before opening a transaction", async () => {
     const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/overrides/batch`, {
       method: "POST",
