@@ -528,7 +528,9 @@ export class BranchService {
   ): Promise<string> {
     const scope = this.getTrustedBranchScope();
     const sourceBranch = await this.requireAuthorizedBranch(sourceBranchId, scope);
-    await this.requireAuthorizedBranch(targetBranchId, scope);
+    const targetBranch = await this.requireAuthorizedBranch(targetBranchId, scope);
+    const sourceWarehouseId = readStrictWarehouseId(sourceBranch) || "WH-" + sourceBranchId;
+    const targetWarehouseId = readStrictWarehouseId(targetBranch) || "WH-" + targetBranchId;
     if (!Array.isArray(items) || items.length === 0) throw new Error("TRANSFER_ITEMS_REQUIRED");
     const sourceWarehouseIds = new Set([readStrictWarehouseId(sourceBranch), "WH-" + sourceBranchId].filter(Boolean));
     const validatedItems: Array<{ productId: string; qty: number; batchId: string; batchNumber: string; expiryDate: string }> = [];
@@ -573,7 +575,7 @@ export class BranchService {
       validatedItems.push({ ...item, batchId, batchNumber, expiryDate: item.expiryDate });
     }
     const res = await UnifiedBusinessWorkflowOrchestrator.processStockTransferCreate({
-      sourceBranchId, targetBranchId,
+      sourceBranchId, targetBranchId, sourceWarehouseId, targetWarehouseId,
       notes: username ? reason + " (" + username + ")" : reason,
       items: validatedItems
     });

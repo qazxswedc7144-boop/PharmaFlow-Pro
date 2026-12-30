@@ -66,7 +66,7 @@ describe('BranchService real batch FEFO and transfer scope', () => {
     await expect(BranchService.createTransfer(SOURCE, TARGET, [item], 'reason', 'operator'))
       .resolves.toBe('transfer-batch-test');
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
-      sourceBranchId: SOURCE, targetBranchId: TARGET,
+      sourceBranchId: SOURCE, targetBranchId: TARGET, sourceWarehouseId: SOURCE_WH, targetWarehouseId: 'WH-' + TARGET,
       items: [expect.objectContaining({ batchId: 'batch-early', batchNumber: 'LOT-EARLY', expiryDate: '2027-06-30' })]
     }));
     await expect(BranchService.createTransfer(SOURCE, TARGET, [{ ...item, batchId: undefined }], 'reason', 'operator'))

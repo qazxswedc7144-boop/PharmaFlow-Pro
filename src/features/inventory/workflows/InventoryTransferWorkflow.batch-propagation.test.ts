@@ -26,7 +26,7 @@ describe('InventoryTransferWorkflow batch identity propagation', () => {
     const workflow = new InventoryTransferWorkflow();
     expect(workflow.requiredPermissions).toEqual(['inventory.transfer.create']);
     const input: any = {
-      sourceBranchId: 'branch-source', targetBranchId: 'branch-target', autoExecute: true,
+      sourceBranchId: 'branch-source', targetBranchId: 'branch-target', sourceWarehouseId: 'WAREHOUSE-SOURCE', targetWarehouseId: 'WAREHOUSE-TARGET', autoExecute: true,
       items: [{ productId: 'product-1', qty: 2, batchId: 'batch-real-1', batchNumber: 'LOT-1', expiryDate: '2027-06-30' }]
     };
     const ctx: any = {
@@ -36,7 +36,8 @@ describe('InventoryTransferWorkflow batch identity propagation', () => {
     };
     await workflow.executeDomainSteps(input, ctx);
     expect(mocks.executeTransfer).toHaveBeenCalledWith(expect.objectContaining({
-      batchId: 'batch-real-1', batchNumber: 'LOT-1', expiryDate: '2027-06-30'
+      batchId: 'batch-real-1', batchNumber: 'LOT-1', expiryDate: '2027-06-30',
+      fromWarehouseId: 'WAREHOUSE-SOURCE', toWarehouseId: 'WAREHOUSE-TARGET'
     }));
     expect(mocks.addTransferItems).toHaveBeenCalledWith(expect.arrayContaining([
       expect.objectContaining({ batchId: 'batch-real-1', batchNumber: 'LOT-1', expiryDate: '2027-06-30' })
