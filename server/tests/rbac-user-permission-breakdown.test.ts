@@ -226,6 +226,16 @@ describe("RBAC user permission breakdown", () => {
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
+  it("does not apply branch-bound role grants when the target has no trusted branch assignment", async () => {
+    mocks.branchAssignment.mockResolvedValueOnce(null);
+    const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/permission-breakdown`);
+    expect(response.status).toBe(200);
+    const rows = (await response.json()).data.permissionBreakdown;
+    expect(rows.find((item: any) => item.key === "sales.invoice.view").grantedByRoles).toEqual([]);
+    expect(rows.find((item: any) => item.key === "purchases.invoice.view").grantedByRoles).toEqual(["AUDITOR"]);
+    expect(mocks.getEffective).toHaveBeenCalledWith("TENANT-A", "employee-1", "CASHIER", null);
+  });
+
   it("rejects a caller-supplied branch that differs from the target user's trusted branch", async () => {
     const response = await fetch(`${baseUrl}/api/rbac/users/employee-1/permission-breakdown?branchId=branch-foreign`);
     expect(response.status).toBe(403);
