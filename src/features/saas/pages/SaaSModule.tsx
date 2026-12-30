@@ -1061,7 +1061,7 @@ export default function SaaSModule({ onNavigate }: SaaSModuleProps) {
                             <div className="mt-2 grid grid-cols-2 gap-2 text-slate-500 dark:text-slate-400">
                               <span>السعر: {entry.price}</span>
                               <span>البداية: {entry.startDate ? formatSaaSDate(entry.startDate) : '—'}</span>
-                              <span>النهاية: {entry.endDate ? formatSaaSDate(entry.endDate) : '—'}</span>
+                              <span>النهاية: {entry.planCode === 'TRIAL' ? 'بدون انتهاء زمني' : entry.endDate ? formatSaaSDate(entry.endDate) : '—'}</span>
                               <span>تاريخ الإنشاء: {entry.createdAt ? formatSaaSDate(entry.createdAt) : '—'}</span>
                             </div>
                           </div>
