@@ -18,7 +18,7 @@ type PermissionBreakdownRow = TenantPermission & { grantedByRoles: string[]; ove
 type UserOverrideState = 'ALLOW' | 'DENY' | 'INHERIT';
 const PERMISSION_MODULE_LABELS: Record<string, string> = {
   sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'المحاسبة',
-  reports: 'التقارير', archive: 'الأرشيف', settings: 'الإعدادات', users: 'المستخدمون',
+  reports: 'التقارير', archive: 'الأرشيف', system: 'النظام', settings: 'الإعدادات', users: 'المستخدمون',
   organization: 'المؤسسة', branches: 'الفروع', partners: 'العملاء والموردون',
   vouchers: 'السندات المالية', sync: 'المزامنة', api: 'واجهات الربط'
 };
