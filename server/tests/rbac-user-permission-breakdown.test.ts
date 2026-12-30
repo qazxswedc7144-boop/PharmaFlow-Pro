@@ -6,7 +6,22 @@ const mocks = vi.hoisted(() => ({
   getUserRoles: vi.fn(),
   getRoleById: vi.fn(),
   getUserPermissionOverrides: vi.fn(),
-  getEffective: vi.fn(), can: vi.fn(), targetMembership: vi.fn(), targetUser: vi.fn(), activeMembershipCount: vi.fn()
+  setOverride: vi.fn(),
+  removeOverride: vi.fn(),
+  getEffective: vi.fn(),
+  can: vi.fn(),
+  targetMembership: vi.fn(),
+  targetUser: vi.fn(),
+  activeMembershipCount: vi.fn(),
+  branchAssignment: vi.fn(),
+  transaction: vi.fn(),
+  invalidateUserCache: vi.fn(),
+  audit: vi.fn(),
+  tx: {
+    user: { findFirst: vi.fn() },
+    tenantUser: { findUnique: vi.fn() },
+    branchUser: { findFirst: vi.fn() }
+  }
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
