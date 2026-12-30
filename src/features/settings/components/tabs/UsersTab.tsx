@@ -683,23 +683,28 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
         setPermissionsLoading(true); setPermissionsLoadError(null); setPermissionsLoadedFromServer(false);
         setTenantPermissions([]); setPermissionBreakdown([]); setDraftOverrides({}); initialOverridesRef.current = {};
         try {
-          const query = targetBranchId ? '?branchId=' + encodeURIComponent(targetBranchId) : '';
           const [catalogResponse, breakdownResponse] = await Promise.all([
             unifiedTransport.get<any>('/api/rbac/permissions'),
-            unifiedTransport.get<any>('/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/permission-breakdown' + query)
+            unifiedTransport.get<any>('/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/permission-breakdown')
           ]);
           const rawCatalog = catalogResponse?.data?.permissions;
           const rawBreakdown = breakdownResponse?.data?.permissionBreakdown;
           if (!Array.isArray(rawCatalog) || !Array.isArray(rawBreakdown)) throw new Error('تعذر تحميل كتالوج الصلاحيات أو تفصيلها من الخادم.');
-          const safeCatalog = rawCatalog.filter((item: any) => item && typeof item.key === 'string' &&
-            typeof item.module === 'string' && typeof item.action === 'string' && typeof item.description === 'string' &&
-            item.key !== '*' && !item.key.startsWith('platform.') && item.key !== 'system.admin_reset') as TenantPermission[];
+          if (rawCatalog.some((item: any) => !item || typeof item.key !== 'string' ||
+            typeof item.module !== 'string' || typeof item.action !== 'string' || typeof item.description !== 'string' ||
+            item.key === '*' || item.key.startsWith('platform.') || item.key === 'system.admin_reset')) {
+            throw new Error('رفض كتالوج الخادم لاحتوائه على صلاحية غير معتمدة أو بيانات غير مكتملة.');
+          }
+          const safeCatalog = rawCatalog as TenantPermission[];
           const catalogKeys = safeCatalog.map(item => item.key);
           if (new Set(catalogKeys).size !== catalogKeys.length) throw new Error('رفض كتالوج الصلاحيات لاحتوائه على مفاتيح مكررة.');
+          if (rawBreakdown.length !== safeCatalog.length || rawBreakdown.some((item: any) =>
+            !item || typeof item.key !== 'string' || !catalogKeys.includes(item.key) ||
+            item.key === '*' || item.key.startsWith('platform.') || item.key === 'system.admin_reset')) {
+            throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
+          }
           const breakdownByKey = new Map<string, PermissionBreakdownRow>(
-            rawBreakdown.filter((item: any) => item && typeof item.key === 'string' && catalogKeys.includes(item.key) &&
-              item.key !== '*' && !item.key.startsWith('platform.') && item.key !== 'system.admin_reset')
-              .map((item: any) => [item.key, item as PermissionBreakdownRow])
+            rawBreakdown.map((item: any) => [item.key, item as PermissionBreakdownRow])
           );
           if (breakdownByKey.size !== safeCatalog.length || safeCatalog.some(item => !breakdownByKey.has(item.key))) {
             throw new Error('كتالوج الصلاحيات وتفصيل صلاحيات المستخدم غير متطابقين؛ تم إيقاف التحرير حمايةً للبيانات.');
@@ -1214,13 +1219,8 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     };
 
     try {
-      const targetBranchId = selectedUser.branchId || authState.branchId || authState.user?.branchId || branches[0]?.id;
-
-      // Server is the authoritative RBAC source of truth when authenticated.
+      // Server authorization derives branch scope from trusted membership data.
       if (hasServerAuth && isServerUser) {
-        if (!targetBranchId || !selectedUser.username) {
-          throw new Error('تعذر تحديد فرع أو اسم المستخدم لحفظ الصلاحيات على الخادم.');
-        }
         const changes = tenantPermissions
           .filter(permission => (draftOverrides[permission.key] || 'INHERIT') !==
             (initialOverridesRef.current[permission.key] || 'INHERIT'))
