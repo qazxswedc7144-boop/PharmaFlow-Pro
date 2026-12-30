@@ -27,7 +27,9 @@ const mocks = vi.hoisted(() => ({
   invalidateUserCache: vi.fn(),
   auditLogFindMany: vi.fn(),
   auditLogCreate: vi.fn(),
-  authorizationCan: vi.fn()
+  authorizationCan: vi.fn(),
+  authorizationCanAssign: vi.fn(),
+  authorizationGetEffective: vi.fn()
 }));
 
 vi.mock("../middleware/auth.middleware.js", () => ({
@@ -87,7 +89,11 @@ vi.mock("../services/rbac/permission.service.js", () => ({
   }
 }));
 vi.mock("../services/rbac/authorization.service.js", () => ({
-  AuthorizationService: { can: mocks.authorizationCan }
+  AuthorizationService: {
+    can: mocks.authorizationCan,
+    canAssignUserToBranch: mocks.authorizationCanAssign,
+    getUserEffectivePermissions: mocks.authorizationGetEffective
+  }
 }));
 
 import organizationRouter from "../routes/organization.routes.js";
@@ -125,6 +131,8 @@ describe("Organization user routes tenant isolation", () => {
     mocks.activeTenantId = "TENANT-A";
     mocks.isConnected.mockReturnValue(true);
     mocks.authorizationCan.mockResolvedValue(true);
+    mocks.authorizationCanAssign.mockResolvedValue(true);
+    mocks.authorizationGetEffective.mockResolvedValue(new Set());
 
     const now = new Date("2026-01-15T10:00:00.000Z");
     usersStore = [
