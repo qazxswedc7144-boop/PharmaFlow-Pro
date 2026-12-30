@@ -443,7 +443,7 @@ describe('UsersTab mobile UX', () => {
     expect(componentSource).toContain('absolute inset-x-0 top-2 z-20 flex justify-center');
     expect(componentSource).toContain('pointer-events-none');
     expect(componentSource).toContain('role="status"');
-    expect(componentSource).toContain('disabled={permissionsLoading || Boolean(permissionsLoadError) || (isServerAuthoritativePermissions && !permissionsLoadedFromServer)}');
+    expect(componentSource).toContain('disabled={permissionsLoading || Boolean(permissionsLoadError) || !permissionsLoadedFromServer}');
     expect(componentSource).toContain('permissionsLoadError');
     expect(componentSource).toContain('إعادة المحاولة');
   });
