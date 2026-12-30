@@ -313,11 +313,12 @@ export class SaasService {
         endDate: true,
         isActive: true,
         createdAt: true,
-        plan: { select: { name: true, price: true } },
+        plan: { select: { code: true, name: true, price: true } },
       },
     });
     return history.map((item: any) => ({
       id: item.id,
+      planCode: item.plan.code,
       planName: item.plan.name,
       price: Number(item.plan.price),
       startDate: item.startDate,
