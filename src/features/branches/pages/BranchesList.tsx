@@ -12,6 +12,7 @@ import { Branch, BranchMetrics } from '@/types';
 import { BranchService } from '../services/BranchService';
 import { useUI } from '@/contexts/AppContext';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
+import { useAuthStore } from '@/store/authStore';
 import { 
   BranchFormModal, 
   BranchSettingsModal, 
@@ -25,6 +26,19 @@ interface BranchesListProps {
 
 export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
   const { addToast, currency } = useUI();
+  const permissionsLoaded = useAuthStore((state) => state.permissionsLoaded);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const canCreateBranch = permissionsLoaded && hasPermission('branches.create');
+  const canUpdateBranch = permissionsLoaded && hasPermission('branches.update');
+  const canViewBranchReports = permissionsLoaded && hasPermission('reports.branch.view');
+  const canCreateInventoryTransfer = permissionsLoaded && hasPermission('inventory.transfer.create');
+
+  const requirePermission = (permission: string): boolean => {
+    const auth = useAuthStore.getState();
+    if (auth.permissionsLoaded && auth.hasPermission(permission)) return true;
+    addToast('لا تملك الصلاحية اللازمة لتنفيذ هذا الإجراء', 'error');
+    return false;
+  };
   const [branches, setBranches] = useState<Branch[]>([]);
   const [metricsMap, setMetricsMap] = useState<Record<string, BranchMetrics>>({});
   const [searchTerm, setSearchTerm] = useState('');
@@ -142,9 +156,10 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
 
         {/* Action Controls Row */}
         <div className="flex items-center gap-2.5 relative z-10">
-          <button
+          {canCreateBranch && <button
             type="button"
             onClick={() => {
+              if (!requirePermission('branches.create')) return;
               setEditingBranch({
                 code: '',
                 name: '',
@@ -163,9 +178,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
           >
             <Plus size={18} />
             <span>إضافة فرع جديد</span>
-          </button>
-
-          <button
+          </button>}
             type="button"
             onClick={() => fetchBranchesData(true)}
             disabled={isRefreshing}
@@ -175,10 +188,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
             <RotateCw size={17} className={isRefreshing ? 'animate-spin' : ''} />
           </button>
 
-          {onNavigate && (
+          {onNavigate && canViewBranchReports && (
             <button
               type="button"
-              onClick={() => onNavigate('branch-reports')}
+              onClick={() => {
+                if (!requirePermission('reports.branch.view')) return;
+                onNavigate('branch-reports');
+              }}
               className="hidden sm:flex items-center gap-2 bg-emerald-900/40 hover:bg-emerald-900/60 border border-emerald-700/50 text-emerald-200 font-bold text-xs px-4 py-3 rounded-2xl transition-all cursor-pointer"
             >
               <Activity size={16} />
@@ -386,9 +402,10 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                 {/* Card Bottom Actions Row */}
                 <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100">
                   {/* Transfer Action */}
-                  <button
+                  {canCreateInventoryTransfer && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('inventory.transfer.create')) return;
                       setTransferSourceBranchId(branch.id);
                       setIsTransferModalOpen(true);
                     }}
@@ -397,12 +414,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                   >
                     <ArrowLeftRight size={14} />
                     <span>تحويل</span>
-                  </button>
+                  </button>}
 
                   {/* Analytics Action */}
-                  <button
+                  {canViewBranchReports && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('reports.branch.view')) return;
                       setAnalyticsBranch(branch);
                       setIsAnalyticsModalOpen(true);
                     }}
@@ -410,12 +428,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     className="w-9 h-9 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95"
                   >
                     <Activity size={15} />
-                  </button>
+                  </button>}
 
                   {/* Settings Action */}
-                  <button
+                  {canUpdateBranch && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('branches.update')) return;
                       setSettingsBranch(branch);
                       setIsSettingsModalOpen(true);
                     }}
@@ -423,12 +442,13 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     className="w-9 h-9 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95"
                   >
                     <SlidersHorizontal size={15} />
-                  </button>
+                  </button>}
 
                   {/* Edit Action */}
-                  <button
+                  {canUpdateBranch && <button
                     type="button"
                     onClick={() => {
+                      if (!requirePermission('branches.update')) return;
                       setEditingBranch(branch);
                       setIsFormModalOpen(true);
                     }}
@@ -436,7 +456,7 @@ export const BranchesList: React.FC<BranchesListProps> = ({ onNavigate }) => {
                     className="w-9 h-9 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 active:scale-95"
                   >
                     <Edit2 size={15} />
-                  </button>
+                  </button>}
                 </div>
               </motion.div>
             );

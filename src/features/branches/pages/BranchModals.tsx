@@ -102,7 +102,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -114,7 +114,7 @@ export const BranchFormModal: React.FC<BranchFormModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-4 sm:p-6 max-w-lg w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
+          className="bg-white rounded-[28px] p-4 sm:p-6 max-w-lg w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col"
         >
           {/* Compact Single-Row Header */}
           <div className="flex justify-between items-center gap-3 pb-3.5 border-b border-slate-100 shrink-0">
@@ -422,7 +422,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -434,7 +434,7 @@ export const BranchSettingsModal: React.FC<BranchSettingsModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-md w-full relative z-10 shadow-2xl border border-slate-100 my-auto"
+          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-md w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto"
         >
           <div className="flex justify-between items-center pb-4 border-b border-slate-100">
             <div className="flex items-center gap-3">
@@ -542,9 +542,18 @@ interface TransferItemDraft {
   barcode?: string;
   quantity: number;
   availableStock: number;
-  batchNumber?: string;
-  expiryDate?: string;
+  batchId: string;
+  batchNumber: string;
+  expiryDate: string;
 }
+
+const isValidTransferBatchExpiryDate = (value: unknown): boolean => {
+  const normalized = String(value ?? '').trim();
+  const datePart = normalized.slice(0, 10);
+  if (datePart.length !== 10 || datePart[4] !== '-' || datePart[7] !== '-' || !Number.isFinite(Date.parse(normalized))) return false;
+  const [year, month, day] = datePart.split('-');
+  return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).toISOString().slice(0, 10) === datePart;
+};
 
 export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   isOpen,
@@ -566,7 +575,6 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   const [productQuery, setProductQuery] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<any | null>(null);
   const [transferQty, setTransferQty] = useState(1);
-  const [batchNum, setBatchNum] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -609,11 +617,16 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   // Filtered products for instant offline autocomplete
   const searchResults = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
-    if (!q) return sourceInventory.slice(0, 15);
-    return sourceInventory.filter(item => 
-      (item.productName || '').toLowerCase().includes(q) ||
-      (item.barcode || '').toLowerCase().includes(q)
-    ).slice(0, 20);
+    return sourceInventory.filter(item => {
+      const hasRealBatch = !!String(item?.batchId || '').trim() &&
+        !!String(item?.batchNumber || '').trim() &&
+        isValidTransferBatchExpiryDate(item?.expiryDate) &&
+        Number(item?.availableQty ?? item?.stockQuantity ?? 0) > 0;
+      const matchesQuery = !q ||
+        (item.productName || '').toLowerCase().includes(q) ||
+        (item.barcode || '').toLowerCase().includes(q);
+      return hasRealBatch && matchesQuery;
+    }).slice(0, q ? 20 : 15);
   }, [productQuery, sourceInventory]);
 
   // Click outside to close dropdown
@@ -628,65 +641,60 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
   }, []);
 
   const handleSelectProduct = (prod: any) => {
+    if (!String(prod?.batchId || '').trim() || !String(prod?.batchNumber || '').trim() || !isValidTransferBatchExpiryDate(prod?.expiryDate)) {
+      addToast('لا يمكن اختيار صنف دون دفعة مصدر حقيقية وصالحة', 'error');
+      return;
+    }
     setSelectedProduct(prod);
     setProductQuery(prod.productName);
     setIsDropdownOpen(false);
     setTransferQty(1);
-    setBatchNum(prod.batchNumber || 'BATCH-AUTO');
   };
 
   const handleAddItem = () => {
     if (!selectedProduct) {
-      addToast('يرجى اختيار الدواء من القائمة أولاً', 'warning');
+      addToast('يرجى اختيار الدواء والدفعة من القائمة أولاً', 'warning');
       return;
     }
-    if (transferQty <= 0) {
-      addToast('الكمية المحولة يجب أن تكون أكبر من الصفر', 'warning');
+    const batchId = String(selectedProduct.batchId || '').trim();
+    const batchNumber = String(selectedProduct.batchNumber || '').trim();
+    const expiryDate = String(selectedProduct.expiryDate || '').trim();
+    const available = Number(selectedProduct.availableQty ?? selectedProduct.stockQuantity ?? 0);
+    if (!batchId || !batchNumber || !isValidTransferBatchExpiryDate(expiryDate)) {
+      addToast('الدفعة المصدر غير صالحة؛ أعد اختيار دفعة حقيقية', 'error');
       return;
     }
-
-    const available = selectedProduct.stockQuantity || 0;
-    const existingIndex = items.findIndex(i => i.productId === selectedProduct.productId);
+    if (!Number.isFinite(available) || available <= 0 || transferQty <= 0) {
+      addToast('لا توجد كمية صالحة متاحة في الدفعة المحددة', 'warning');
+      return;
+    }
+    const existingIndex = items.findIndex(i => i.productId === selectedProduct.productId && i.batchId === batchId);
     const existingItem = existingIndex >= 0 ? items[existingIndex] : undefined;
-    const alreadySelectedQty = existingItem ? existingItem.quantity : 0;
-    const totalQty = alreadySelectedQty + transferQty;
-
+    const totalQty = (existingItem?.quantity || 0) + transferQty;
     if (totalQty > available) {
-      addToast(`الكمية المطلوبة (${totalQty}) تتجاوز الرصيد المتوفر بالفرع (${available})`, 'error');
+      addToast(`الكمية المطلوبة (${totalQty}) تتجاوز رصيد الدفعة المتاح (${available})`, 'error');
       return;
     }
-
     if (existingIndex >= 0 && existingItem) {
       const updated = [...items];
-      updated[existingIndex] = {
-        ...existingItem,
-        quantity: totalQty
-      };
+      updated[existingIndex] = { ...existingItem, quantity: totalQty };
       setItems(updated);
     } else {
-      setItems([
-        ...items,
-        {
-          productId: selectedProduct.productId,
-          name: selectedProduct.productName,
-          barcode: selectedProduct.barcode,
-          quantity: transferQty,
-          availableStock: available,
-          batchNumber: batchNum.trim() || 'BATCH-AUTO',
-          expiryDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        }
-      ]);
+      setItems([...items, {
+        productId: selectedProduct.productId,
+        name: selectedProduct.productName,
+        barcode: selectedProduct.barcode,
+        quantity: transferQty,
+        availableStock: available,
+        batchId,
+        batchNumber,
+        expiryDate,
+      }]);
     }
-
     setSelectedProduct(null);
     setProductQuery('');
     setTransferQty(1);
-    setBatchNum('');
-    addToast('تمت إضافة الصنف إلى مسودة المناقلة', 'info');
-  };
-
-  const handleRemoveItem = (productId: string) => {
-    setItems(items.filter(i => i.productId !== productId));
+    addToast('تمت إضافة الصنف والدفعة إلى مسودة المناقلة', 'info');
   };
 
   const handleSubmitTransfer = async () => {
@@ -708,9 +716,13 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
       const user = authService.getCurrentUser();
       const username = user?.User_Name || user?.User_Email || 'مستخدم النظام';
 
+      if (items.some(item => !item.batchId || !item.batchNumber || !isValidTransferBatchExpiryDate(item.expiryDate))) {
+        throw new Error('لا يمكن إرسال مناقلة تحتوي على صنف دون دفعة مصدر حقيقية وصالحة');
+      }
       const transferItems = items.map(item => ({
         productId: item.productId,
         qty: item.quantity,
+        batchId: item.batchId,
         batchNumber: item.batchNumber,
         expiryDate: item.expiryDate
       }));
@@ -737,7 +749,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -749,7 +761,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-2xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
+          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-2xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col"
         >
           {/* Header */}
           <div className="flex justify-between items-center pb-4 border-b border-slate-100 shrink-0">
@@ -841,17 +853,18 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
                       ) : (
                         searchResults.map(item => (
                           <button
-                            key={item.productId}
+                            key={`${item.productId}:${item.batchId}`}
                             type="button"
                             onClick={() => handleSelectProduct(item)}
                             className="w-full text-right p-2.5 hover:bg-emerald-50 transition-colors flex justify-between items-center text-xs cursor-pointer"
                           >
                             <div>
                               <span className="font-bold text-slate-800 block">{item.productName}</span>
-                              <span className="text-[10px] text-slate-400">باركود: {item.barcode || '-'}</span>
+                              <span className="text-[10px] text-slate-400 block">باركود: {item.barcode || '-'}</span>
+                              <span className="text-[10px] text-slate-500 block">الدفعة: {item.batchNumber} • الصلاحية: {item.expiryDate}</span>
                             </div>
                             <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md text-[11px]">
-                              متاح: {item.stockQuantity}
+                              متاح: {item.availableQty ?? item.stockQuantity ?? 0}
                             </span>
                           </button>
                         ))
@@ -865,7 +878,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
                   <input
                     type="number"
                     min={1}
-                    max={selectedProduct ? selectedProduct.stockQuantity : 9999}
+                    max={selectedProduct ? (selectedProduct.availableQty ?? selectedProduct.stockQuantity ?? 0) : 0}
                     placeholder="الكمية"
                     value={transferQty}
                     onChange={(e) => setTransferQty(Math.max(1, parseInt(e.target.value) || 1))}
@@ -890,7 +903,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
               {selectedProduct && (
                 <div className="text-[11px] text-slate-600 font-bold pt-1 flex items-center gap-2">
                   <CheckCircle2 size={13} className="text-emerald-600" />
-                  <span>المحدد: {selectedProduct.productName} (الرصيد المتاح: {selectedProduct.stockQuantity} عبوة)</span>
+                  <span>المحدد: {selectedProduct.productName} • الدفعة {selectedProduct.batchNumber} • الصلاحية {selectedProduct.expiryDate} (المتاح: {selectedProduct.availableQty ?? selectedProduct.stockQuantity ?? 0} عبوة)</span>
                 </div>
               )}
             </div>
@@ -912,16 +925,16 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
               ) : (
                 <div className="max-h-36 overflow-y-auto border border-slate-100 rounded-2xl divide-y divide-slate-100">
                   {items.map(item => (
-                    <div key={item.productId} className="p-2.5 bg-white flex justify-between items-center text-xs">
+                    <div key={`${item.productId}:${item.batchId}`} className="p-2.5 bg-white flex justify-between items-center text-xs">
                       <div>
                         <span className="font-bold text-slate-800 block">{item.name}</span>
-                        <span className="text-[10px] text-slate-400">متاح: {item.availableStock}</span>
+                        <span className="text-[10px] text-slate-400 block">دفعة: {item.batchNumber} • الصلاحية: {item.expiryDate} • المتاح: {item.availableStock}</span>
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="font-black text-emerald-700">{item.quantity} عبوة</span>
                         <button
                           type="button"
-                          onClick={() => handleRemoveItem(item.productId)}
+                          onClick={() => setItems(current => current.filter(i => !(i.productId === item.productId && i.batchId === item.batchId)))}
                           className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                         >
                           <Trash2 size={14} />
@@ -950,7 +963,7 @@ export const BranchTransferModal: React.FC<BranchTransferModalProps> = ({
               <button
                 type="button"
                 onClick={handleSubmitTransfer}
-                disabled={isSubmitting || items.length === 0 || srcBranch === targetBranch}
+                disabled={isSubmitting || items.length === 0 || srcBranch === targetBranch || items.some(item => !item.batchId || !item.batchNumber || !isValidTransferBatchExpiryDate(item.expiryDate))}
                 className="flex-1 bg-[#0c312d] hover:bg-[#08221f] disabled:opacity-50 text-white font-bold text-xs py-3.5 rounded-2xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 active:scale-95"
               >
                 <Send size={16} />
@@ -1014,7 +1027,7 @@ export const BranchAnalyticsModal: React.FC<BranchAnalyticsModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[600] flex items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
+      <div className="fixed inset-0 z-[600] flex min-h-full items-center justify-center p-3 sm:p-4 overflow-y-auto" dir="rtl">
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -1026,7 +1039,7 @@ export const BranchAnalyticsModal: React.FC<BranchAnalyticsModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[92vh] flex flex-col"
+          className="bg-white rounded-[28px] p-5 sm:p-7 max-w-xl w-full relative z-10 shadow-2xl border border-slate-100 my-auto max-h-[calc(100dvh-2rem)] overflow-y-auto flex flex-col"
         >
           {/* Header */}
           <div className="flex justify-between items-center pb-4 border-b border-slate-100 shrink-0">

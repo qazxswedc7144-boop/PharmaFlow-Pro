@@ -1200,10 +1200,10 @@ function MainLayout() {
 
         <main ref={mainContentRef} className={`flex-1 min-h-0 relative ${
           ['sales-archive', 'purchases-archive'].includes(currentView)
-            ? 'bg-white p-0 overflow-y-auto overflow-x-hidden custom-scrollbar w-full'
+            ? 'bg-white p-0 overflow-y-auto overscroll-contain overflow-x-hidden custom-scrollbar w-full'
             : ['sales', 'purchases'].includes(currentView)
               ? 'h-full overflow-hidden p-0 w-full max-w-7xl mx-auto flex flex-col bg-white'
-              : 'overflow-y-auto overflow-x-hidden bg-[#F8FAFA] custom-scrollbar w-full px-0 py-1 sm:py-2'
+              : 'overflow-y-auto overscroll-contain overflow-x-hidden bg-[#F8FAFA] custom-scrollbar w-full px-0 py-1 sm:py-2'
         }`}>
           <div className={`w-full mx-auto ${
             ['sales', 'purchases'].includes(currentView)
