@@ -108,15 +108,19 @@ describe('Smart Import AI extraction integrity', () => {
   it('records success only after valid non-empty extraction and preserves total/currency', async () => {
     vi.spyOn(smartImportEngine, 'processInvoice').mockResolvedValueOnce({
       type: 'cash', supplier: 'مورد تجريبي', invoice_number: '67442', date: '2026-12-28', currency: 'YER',
-      notes: '', items: [{ name: 'صنف تجريبي', quantity: 2, price: 10, total: 20 }],
+      notes: '', items: [
+        { name: 'صنف تجريبي', quantity: 2, price: 10, total: 20 },
+        { name: 'صنف ثانٍ', quantity: 3, price: 10 }
+      ],
       status: 'Draft', warning: 'review'
     });
     const successSpy = vi.spyOn(CircuitBreaker.prototype, 'recordSuccess');
     const provider = new AiExtractionProvider();
     const result = await provider.extract('data:text/plain,invoice', { tenantId: 'tenant-test', branchId: 'branch-test' });
-    expect(result.canonicalDoc.tables[0]?.rows).toHaveLength(1);
+    expect(result.canonicalDoc.tables[0]?.rows).toHaveLength(2);
     expect(result.canonicalDoc.documentFields.currency).toBe('YER');
     expect(result.canonicalDoc.tables[0]?.rows[0]?.cells.total).toBe(20);
+    expect(result.canonicalDoc.tables[0]?.rows[1]?.cells.total).toBe(30);
     expect(successSpy).toHaveBeenCalledTimes(1);
   });
 
