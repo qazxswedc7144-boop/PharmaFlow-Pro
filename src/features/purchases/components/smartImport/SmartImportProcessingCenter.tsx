@@ -353,7 +353,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
       title=""
       maxWidth={isLoading ? "max-w-md w-full sm:w-[90vw]" : "max-w-[880px] w-full sm:w-[95vw]"}
       noPadding={true}
-      positionClass={isLoading ? "items-center" : "items-end sm:items-center"}
+      positionClass={isLoading ? "items-center" : "items-stretch sm:items-center overflow-hidden"}
       centerOnMobile={true}
       showCloseButton={false}
       transparentContainer={true}
@@ -363,7 +363,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
         className={`relative flex w-full min-w-0 min-h-0 flex-col overflow-hidden bg-white rounded-2xl sm:rounded-3xl font-cairo select-none ${
           isLoading
             ? 'h-[min(48vh,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] sm:h-[48vh] sm:max-h-[48vh] my-auto'
-            : 'h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] sm:h-[90vh] sm:max-h-[90vh]'
+            : 'h-full max-h-full sm:h-[90vh] sm:max-h-[90vh]'
         }`}
       >
 
@@ -499,7 +499,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 availableProducts={availableProducts}
                 onToggleSelectRow={handleToggleSelectRow}
                 onUpdateDecision={handleUpdateProduct}
-                currency={currency || analysisResult?.canonicalDoc?.documentFields?.currency || 'YER'}
+                currency={currency || 'YER'}
               />
             </div>
           </div>
