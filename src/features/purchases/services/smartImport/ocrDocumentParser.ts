@@ -541,7 +541,7 @@ export function looksLikeFooter(line: string): boolean {
 
   return footerKeywords.some(kw => norm.includes(kw)) ||
     /(?:فقط|الاجمالي).*(?:ريال|جنيه|دولار|دينار|درهم)/i.test(norm) ||
-    /^فقط\\s+/i.test(norm);
+    /^فقط\s+/i.test(norm);
 }
 
 // ---------------------------------------------------------------------------
@@ -1028,7 +1028,7 @@ export function parseRow(line: string): OCRRow | null {
 export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   const normalizedText = normalizeOCRText(rawText);
   if (!normalizedText) return [];
-  const lines = normalizedText.split('\\n').map(line => line.trim()).filter(line => line.length >= 2);
+  const lines = normalizedText.split('\n').map(line => line.trim()).filter(line => line.length >= 2);
   const rows: OCRRow[] = [];
   const headerFound = lines.some(looksLikeHeader);
   let pendingName = '';
@@ -1036,8 +1036,8 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   const isExcludedNoise = (line: string): boolean => {
     const normalized = normalizeArabicText(line);
     return looksLikeFooter(line) ||
-      /^(?:تلفون|هاتف|فاكس|تلفي|العنوان|اب شارع|المركز الرئيسي|فرع|رقم الصفحة|عدد مرات الطباعة|رقم العميل|رقم القيد|المطلوب من|مندوب البيع|المستودع|ملاحظات|Page|Tel|Fax|Phone)(?:\\s|:|$)/i.test(normalized) ||
-      /(?:تلفون|هاتف|فاكس|\\b(?:tel|phone)\\b)/i.test(normalized);
+      /^(?:تلفون|هاتف|فاكس|تلفي|العنوان|اب شارع|المركز الرئيسي|فرع|رقم الصفحة|عدد مرات الطباعة|رقم العميل|رقم القيد|المطلوب من|مندوب البيع|المستودع|ملاحظات|Page|Tel|Fax|Phone)(?:\s|:|$)/i.test(normalized) ||
+      /(?:تلفون|هاتف|فاكس|\b(?:tel|phone)\b)/i.test(normalized);
   };
 
   for (const line of lines) {
@@ -1048,11 +1048,11 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
     }
 
     const normalizedLine = normalizeArabicDigits(line);
-    const hasDigits = /\\d/.test(normalizedLine);
+    const hasDigits = /\d/.test(normalizedLine);
     const hasDate = EXPIRY_PATTERN.test(normalizedLine);
 
     if (!hasDigits && !hasDate) {
-      const shortContinuation = line.trim().split(/\\s+/).length <= 3 && line.trim().length <= 25;
+      const shortContinuation = line.trim().split(/\s+/).length <= 3 && line.trim().length <= 25;
       if (rows.length > 0 && shortContinuation) {
         const previous = rows[rows.length - 1];
         if (previous?.productName) previous.productName = (previous.productName + ' ' + line).trim();
