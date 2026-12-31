@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { OCRDocumentParser } from './ocrDocumentParser';
+import { extractDate, extractInvoiceNumber, parseNumber, OCRDocumentParser } from './ocrDocumentParser';
 
 const invoice67442 = `
 محلات اخوان جميل للأدوية و المستلزمات الطبية 0
@@ -114,6 +115,46 @@ describe('OCR invoice parser regression — invoice 67442', () => {
     expect(result.rows[0]).toMatchObject({
       quantity: 1, unitPrice: 760, total: 760, bonusQty: 0, expiryDate: '2027-10-01'
     });
+  });
+
+  it('keeps thousands groups intact across Arabic commas and OCR dot separators', () => {
+    expect(parseNumber('1،200')).toBe(1200);
+    expect(parseNumber('3.400')).toBe(3400);
+    expect(parseNumber('2,950')).toBe(2950);
+    expect(parseNumber('2,400.00')).toBe(2400);
+
+    const result = OCRDocumentParser.parseText(\`
+اسم الصنف | الكمية | السعر | القيمة
+دواء ألف 1 1،200 0 باكت 1،200.00
+دواء باء 1 3.400 0 باكت 3.400
+دواء جيم 1 2,950 0 باكت 2,950.00
+\`);
+    expect(result.rows.map(row => row.unitPrice)).toEqual([1200, 3400, 2950]);
+    expect(result.rows.map(row => row.total)).toEqual([1200, 3400, 2950]);
+  });
+
+  it('extracts invoice number in reversed order and from the adjacent header line', () => {
+    expect(extractInvoiceNumber('67442 رقم الفاتورة:\nاسم الصنف | الكمية | السعر')).toBe('67442');
+    expect(extractInvoiceNumber('رقم الفاتورة:\n67442\nاسم الصنف | الكمية | السعر')).toBe('67442');
+    expect(extractInvoiceNumber('رقم العميل: 123456\nرقم القيد: 765432\nرقم الفاتورة:\n67442\nاسم الصنف | الكمية | السعر')).toBe('67442');
+    expect(extractInvoiceNumber('تلفون: 04-427925\n777469642\nاسم الصنف | الكمية | السعر')).toBeUndefined();
+  });
+
+  it('uses a plausible header date fallback but never an expiry date below the table header', () => {
+    expect(extractDate('2026-12-28\nاسم الصنف | الكمية | تاريخ الانتهاء | السعر')).toBe('2026-12-28');
+    expect(extractDate('تاريخ\n2026 / 12 / 28\nاسم الصنف | الكمية | تاريخ الانتهاء | السعر')).toBe('2026-12-28');
+    expect(extractDate('اسم الصنف | الكمية | تاريخ الانتهاء | السعر\nدواء 1 2028-07-01 100')).toBeUndefined();
+  });
+
+  it('sets the invoice date input direction to LTR', () => {
+    const componentSource = readFileSync(
+      new URL('../../components/smartImport/SmartImportSupplierResolution.tsx', import.meta.url),
+      'utf8'
+    );
+    expect(componentSource).toMatch(/<input\s+type="date"\s+dir="ltr"/);
+    expect(componentSource).toContain('min-w-[130px] text-left');
+    expect(componentSource).toContain('placeholder="رقم الفاتورة"');
+    expect(componentSource).toContain('min-w-[105px]');
   });
 
   it('does not parse header phone lines or footer totals as products', () => {
