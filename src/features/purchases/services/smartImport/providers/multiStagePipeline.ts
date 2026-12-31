@@ -223,7 +223,7 @@ export class MultiStagePipeline {
                 }
               } catch (aiError: unknown) {
                 const message = aiError instanceof Error ? aiError.message : 'سبب غير معروف';
-                const reason = \`تعذر تصعيد الفاتورة إلى Gemini AI؛ تم الاحتفاظ بنتيجة OCR المحلية بأمان. السبب: \${message}\`;
+                const reason = 'تعذر تصعيد الفاتورة إلى Gemini AI؛ تم الاحتفاظ بنتيجة OCR المحلية بأمان. السبب: ' + message;
                 attachAiFallbackWarning(localResult, reason);
                 lastProviderError = aiError;
               }
