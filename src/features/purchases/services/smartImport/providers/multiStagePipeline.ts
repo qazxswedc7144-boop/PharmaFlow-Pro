@@ -105,16 +105,27 @@ function isCandidateBetter(candidate: ExtractionProviderResult, baseline: Extrac
   return next.confidence > current.confidence;
 }
 
+function getSafeAiFailureReason(error?: unknown): string {
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  if (/timeout|timed out|مهلة|انتهت مهلة/.test(message)) return 'انتهت مهلة الاستجابة';
+  if (/api.?key|unauthorized|forbidden|مفتاح|صلاحية|401|403/.test(message)) return 'مفتاح الخدمة غير متاح أو غير صالح';
+  if (/network|fetch|offline|connection|اتصال|شبكة|503|502|504/.test(message)) return 'تعذر الاتصال بخدمة الذكاء الاصطناعي';
+  if (/empty|no items|نتيجة فارغة|أي أصناف/.test(message)) return 'لم تُرجع خدمة الذكاء الاصطناعي أصنافاً صالحة';
+  if (error) return 'تعذر إكمال استخراج الذكاء الاصطناعي';
+  return 'مزود الذكاء الاصطناعي غير متاح حالياً';
+}
+
 function attachAiFallbackWarning(result: ExtractionProviderResult, reason: string): void {
+  const code = 'AI_PRIMARY_FALLBACK_TO_OCR';
   result.isFallbackUsed = true;
   result.fallbackReason = reason;
   result.canonicalDoc.warnings.push({
-    code: 'AI_QUALITY_ESCALATION_FALLBACK',
+    code,
     message: reason,
     severity: 'WARNING'
   });
   const diagnostic: ImportDiagnostic = {
-    code: 'AI_QUALITY_ESCALATION_FALLBACK',
+    code,
     severity: 'WARNING',
     message: reason
   };
@@ -137,8 +148,11 @@ export class MultiStagePipeline {
     const validation = SourceDetector.validateFile(file);
     const sourceType: ImportSourceType = validation.sourceType;
 
-    // Step 2: Check Tenant-Scoped Cache
-    if (!forceReprocess) {
+    // Image invoices must always start with Gemini; never reuse an older OCR cache entry.
+    const imageAiFirst = sourceType === 'IMAGE';
+
+    // Step 2: Check Tenant-Scoped Cache (structured and non-image sources only).
+    if (!forceReprocess && !imageAiFirst) {
       onProgress?.(15, 'جاري التحقق من الذاكرة المؤقتة للمستندات...');
       const cached = await ExtractionCacheService.getCachedDocument(file, {
         tenantId,
@@ -172,6 +186,57 @@ export class MultiStagePipeline {
     let extractionResult: ExtractionProviderResult | null = null;
     let lastProviderError: any = null;
 
+    // IMAGE: AI-first. A caller cancellation is terminal; all other AI failures fall back to local OCR.
+    if (imageAiFirst) {
+      const aiProvider = ProviderRegistry.getProvider('AI');
+      let aiFailureReason: string | null = null;
+      try {
+        if (aiProvider.canExtract(file, sourceType) && aiProvider.healthStatus !== 'CIRCUIT_OPEN') {
+          onProgress?.(35, 'جاري قراءة صورة الفاتورة مباشرةً باستخدام Gemini AI Vision...');
+          const aiResult = await aiProvider.extract(file, options);
+          if (options.signal?.aborted) {
+            const abortError = new Error('تم إلغاء عملية استخراج الفاتورة بناءً على طلب المستخدم.');
+            abortError.name = 'AbortError';
+            throw abortError;
+          }
+          if (!isAiResultUsable(aiResult)) {
+            throw new Error('أعاد Gemini نتيجة فارغة أو دون أصناف مقروءة صالحة.');
+          }
+          extractionResult = aiResult;
+        } else {
+          aiFailureReason = getSafeAiFailureReason();
+        }
+      } catch (aiError: unknown) {
+        if (options.signal?.aborted) {
+          const abortError = aiError instanceof Error ? aiError : new Error('تم إلغاء عملية استخراج الفاتورة.');
+          abortError.name = 'AbortError';
+          throw abortError;
+        }
+        lastProviderError = aiError;
+        aiFailureReason = getSafeAiFailureReason(aiError);
+      }
+
+      if (!extractionResult) {
+        const localOcr = ProviderRegistry.getProvider('OCR');
+        try {
+          if (!localOcr.canExtract(file, sourceType)) {
+            throw new Error('محرك OCR المحلي غير متاح لهذه الصورة.');
+          }
+          onProgress?.(55, 'تعذر استخراج الصورة بالذكاء الاصطناعي؛ جاري التراجع الآمن إلى OCR المحلي...');
+          extractionResult = await localOcr.extract(file, options);
+          const reason = 'تعذرت القراءة بالذكاء الاصطناعي؛ تم الاعتماد على القارئ المحلي OCR. السبب: ' + aiFailureReason;
+          attachAiFallbackWarning(extractionResult, reason);
+        } catch (ocrError: unknown) {
+          if (options.signal?.aborted) {
+            const abortError = ocrError instanceof Error ? ocrError : new Error('تم إلغاء عملية استخراج الفاتورة.');
+            abortError.name = 'AbortError';
+            throw abortError;
+          }
+          lastProviderError = ocrError;
+        }
+      }
+    }
+
     // Stage A: Deterministic Local Parser
     const localParser = ProviderRegistry.getProvider('LOCAL_PARSER');
     if (localParser.canExtract(file, sourceType)) {
@@ -195,7 +260,7 @@ export class MultiStagePipeline {
         try {
           onProgress?.(40, 'جاري تشغيل محرك OCR للتعرف على محتويات الفاتورة...');
           const localResult = await localOcr.extract(file, options);
-          const imageSource = isImageOrScannedSource(sourceType);
+          const imageSource = sourceType === 'PDF_SCANNED';
 
           if (localResult.canonicalDoc.tables.length > 0 &&
               ((localResult.canonicalDoc.tables[0]?.rows?.length ?? 0) > 0 || imageSource)) {
@@ -240,7 +305,7 @@ export class MultiStagePipeline {
     }
 
     // Stage C: AI Extraction Provider (Gemini API) for sources without a retained local OCR result.
-    if (!extractionResult) {
+    if (!extractionResult && !imageAiFirst) {
       const aiProvider = ProviderRegistry.getProvider('AI');
       if (aiProvider.canExtract(file, sourceType) && aiProvider.healthStatus !== 'CIRCUIT_OPEN') {
         try {
@@ -265,7 +330,14 @@ export class MultiStagePipeline {
       const fallbackProvider = ProviderRegistry.getProvider('FALLBACK');
       extractionResult = await fallbackProvider.extract(file, options);
       if (lastProviderError) {
-        extractionResult.fallbackReason = lastProviderError?.message || 'تعذر المعالجة بالمحركات الأساسية';
+        extractionResult.fallbackReason = getSafeAiFailureReason(lastProviderError);
+      }
+      if (imageAiFirst) {
+        attachAiFallbackWarning(
+          extractionResult,
+          'تعذرت القراءة بالذكاء الاصطناعي؛ تم استخدام المحرك المحلي الاحتياطي بدلاً من OCR. السبب: ' +
+            getSafeAiFailureReason(lastProviderError)
+        );
       }
     }
 
