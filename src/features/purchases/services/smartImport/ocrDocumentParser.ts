@@ -990,10 +990,10 @@ export function parseRow(line: string): OCRRow | null {
     }
   }
   if (qi < 0) return null;
-  const bi = n.findIndex((_, i) => i !== qi && i !== pi && i !== ti);
+  const unusedNumbers = n.filter((_, i) => i !== qi && i !== pi && i !== ti && (n[i] ?? -1) >= 0);
   return {
     rowNumber: 0, productName: c.productName, productCode: c.productCode, quantity, unitPrice, total,
-    bonusQty: bi >= 0 ? Math.max(0, n[bi] ?? 0) : undefined,
+    bonusQty: unusedNumbers.length ? Math.min(...unusedNumbers) : undefined,
     expiryDate: c.expiryDate, batchNumber: c.batchNumber, barcode: c.barcode, unit: c.unit,
     status: 'VALID', validationIssues: []
   };
