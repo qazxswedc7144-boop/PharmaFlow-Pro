@@ -1187,11 +1187,14 @@ function nearestColumnField(x: number, layout: OCRColumnLayout): keyof OCRColumn
   const best = candidates[0]; if (!best) return undefined;
   const second = candidates[1];
   const maxDistance = Math.max(layout.width * 0.13, second ? Math.abs(second.distance - best.distance) * 1.35 : layout.width * 0.08);
-  if (best.distance > maxDistance || (second && Math.abs(second.distance - best.distance) < layout.width * 0.012)) return undefined;
+  if (best.distance > maxDistance || (second && Math.abs(second.distance - best.distance) < layout.width * 0.04)) return undefined;
   return best.field;
 }
 function parseSpatialDate(value: string): string | undefined {
-  const match = normalizeArabicDigits(value).match(EXPIRY_PATTERN);
+  const normalized = normalizeArabicDigits(value).trim();
+  const monthYear = normalized.match(/^(0?[1-9]|1[0-2])[/.](20\d{2})$/);
+  if (monthYear?.[1] && monthYear[2]) return monthYear[2] + '-' + monthYear[1].padStart(2, '0') + '-01';
+  const match = normalized.match(EXPIRY_PATTERN);
   return match?.[0] ? parseOCRDate(match[0]) : undefined;
 }
 /** Requires a recognizable header layout; otherwise callers must use the legacy text parser. */
@@ -1205,7 +1208,7 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
   const layout = detectOCRColumnLayout(lines[headerIndex]!, pageWidth);
   if (layout.centers.productName === undefined ||
       (layout.centers.quantity === undefined && layout.centers.unitPrice === undefined)) return [];
-  const rows: OCRRow[] = []; let previousRow: OCRRow | undefined;
+  const rows: OCRRow[] = []; let previousRow: OCRRow | undefined; let pendingProductName = '';
   for (const line of lines.slice(headerIndex + 1)) {
     const fullText = lineText(line.words);
     if (isNonItemOCRLine(fullText)) { if (looksLikeFooter(fullText)) break; continue; }
@@ -1226,18 +1229,23 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
     const bonusText = normalizeOCRCell(cells.bonusQty ?? []);
     const quantity = parseNumber(quantityText), unitPrice = parseNumber(unitPriceText), total = parseNumber(totalText);
     const expiryDate = expiryText ? parseSpatialDate(expiryText) : undefined, bonusQty = parseNumber(bonusText);
-    if (!productName && !quantityText && !unitPriceText && !totalText && previousRow &&
-        line.words.every(word => !/[\d٠-٩۰-۹]/.test(word.text))) {
-      previousRow.productName = (String(previousRow.productName ?? '') + ' ' + fullText).trim(); continue;
+    if (!quantityText && !unitPriceText && !totalText && !batchNumber && !expiryText && !barcode && !bonusText) {
+      if (productName) {
+        if (previousRow) previousRow.productName = (String(previousRow.productName ?? '') + ' ' + productName).trim();
+        else pendingProductName = (pendingProductName + ' ' + productName).trim();
+      } else if (pendingProductName && fullText) pendingProductName = (pendingProductName + ' ' + fullText).trim();
+      continue;
     }
-    if (!productName || !/[\p{L}]/u.test(productName)) continue;
+    const completeProductName = (pendingProductName + ' ' + productName).trim();
+    pendingProductName = '';
+    if (!completeProductName || !/[\p{L}]/u.test(completeProductName)) continue;
     const issues: string[] = [];
     if (quantity === undefined || quantity <= 0) issues.push('تعذر تحديد الكمية من عمودها المكاني');
     if (unitPrice === undefined || unitPrice <= 0) issues.push('تعذر تحديد سعر الوحدة من عموده المكاني');
     if (unmappedNumeric) issues.push('توجد قيمة رقمية خارج الأعمدة المعروفة؛ لم يتم تخمين تصنيفها');
     if (expiryText && !expiryDate) issues.push('تعذر تفسير تاريخ الصلاحية');
     if (batchNumber && /^\d{8,14}$/.test(batchNumber)) issues.push('قيمة التشغيلة تشبه باركوداً؛ تتطلب مراجعة');
-    const row: OCRRow = { rowNumber: rows.length + 1, productName, quantity: quantity ?? 0, unitPrice: unitPrice ?? 0, total,
+    const row: OCRRow = { rowNumber: rows.length + 1, productName: completeProductName, quantity: quantity ?? 0, unitPrice: unitPrice ?? 0, total,
       batchNumber, expiryDate, barcode, bonusQty, status: issues.length ? 'WARNING' : 'VALID', validationIssues: issues };
     rows.push(row); previousRow = row;
   }
