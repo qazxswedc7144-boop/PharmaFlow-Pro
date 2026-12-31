@@ -14,6 +14,16 @@ function createAbortError(): Error {
   return error;
 }
 
+function awaitWithAbort<T>(request: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return request;
+  if (signal.aborted) return Promise.reject(createAbortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    request.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 /** Strict mode is opt-in to preserve legacy fallback behavior for unrelated AI callers. */
 async function callAiProxy(model: string, contents: unknown, options: GeminiRequestOptions = {}): Promise<{ text: string; candidates: any[] }> {
   const { throwOnError = false, signal } = options;
@@ -25,9 +35,12 @@ async function callAiProxy(model: string, contents: unknown, options: GeminiRequ
   }
 
   try {
-    const response = await unifiedTransport.post<{ text?: string; candidates?: any[]; offline?: boolean }>(
+    const request = unifiedTransport.post<{ text?: string; candidates?: any[]; offline?: boolean }>(
       "/api/ai/generate-content", { model, contents }, { profile: "AI", signal }
     );
+    // UnifiedTransport forwards signal to fetch. This race also releases the caller promptly
+    // if cancellation occurs during its internal retry backoff (which is not itself abortable).
+    const response = await awaitWithAbort(request, signal);
     if (signal?.aborted) throw createAbortError();
     if (response?.offline === true) {
       if (throwOnError) throw new Error("Gemini is offline: server API key is not configured.");
