@@ -1111,6 +1111,139 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   return rows;
 }
 
+
+// ---------------------------------------------------------------------------
+// 4.5. Geometry-aware OCR word parsing
+// ---------------------------------------------------------------------------
+export interface OCRWordLike { text: string; confidence?: number; bbox?: { x0: number; y0: number; x1: number; y1: number }; }
+export interface OCRColumnLayout {
+  centers: Partial<Record<'productName' | 'quantity' | 'unitPrice' | 'total' | 'batchNumber' | 'expiryDate' | 'barcode' | 'bonusQty', number>>;
+  width: number;
+}
+interface OCRWordLine { words: OCRWordLike[]; y: number; height: number; }
+const HEADER_FIELD_PATTERNS: Array<[keyof OCRColumnLayout['centers'], RegExp]> = [
+  ['productName', /(?:صنف|اسم|الدواء|الماده|البيان|الوصف|item|description|product|medicine|drug)/i],
+  ['quantity', /(?:كميه|الكميه|العدد|عدد|qty|quantity|count)/i],
+  ['unitPrice', /(?:سعر|السعر|الوحده|price|rate|unit\s*cost)/i],
+  ['total', /(?:اجمالي|الاجمالي|المبلغ|القيمه|total|amount|line\s*sum)/i],
+  ['batchNumber', /(?:تشغيله|التشغيله|دفعه|batch|lot)/i],
+  ['expiryDate', /(?:صلاحيه|الصلاحيه|انتهاء|expiry|exp)/i],
+  ['barcode', /(?:باركود|الباركود|barcode|ean|gtin)/i],
+  ['bonusQty', /(?:بونص|مجاني|bonus|free\s*qty)/i]
+];
+function wordCenter(word: OCRWordLike): number { return ((word.bbox?.x0 ?? 0) + (word.bbox?.x1 ?? 0)) / 2; }
+function wordHeight(word: OCRWordLike): number { return Math.max(1, (word.bbox?.y1 ?? 0) - (word.bbox?.y0 ?? 0)); }
+function groupOCRWordsIntoLines(words: OCRWordLike[]): OCRWordLine[] {
+  const valid = words.filter(word => typeof word.text === 'string' && word.text.trim() && word.bbox &&
+    [word.bbox.x0, word.bbox.y0, word.bbox.x1, word.bbox.y1].every(Number.isFinite) &&
+    word.bbox.x1 > word.bbox.x0 && word.bbox.y1 > word.bbox.y0)
+    .sort((a, b) => ((a.bbox!.y0 + a.bbox!.y1) / 2) - ((b.bbox!.y0 + b.bbox!.y1) / 2));
+  const heights = valid.map(wordHeight).sort((a, b) => a - b);
+  const tolerance = Math.max(4, (heights[Math.floor(heights.length / 2)] ?? 10) * 0.62);
+  const lines: OCRWordLine[] = [];
+  for (const word of valid) {
+    const y = (word.bbox!.y0 + word.bbox!.y1) / 2;
+    const existing = lines.find(line => Math.abs(line.y - y) <= Math.max(tolerance, Math.min(line.height, wordHeight(word)) * 0.45));
+    if (existing) {
+      existing.words.push(word);
+      existing.y = existing.words.reduce((sum, item) => sum + (item.bbox!.y0 + item.bbox!.y1) / 2, 0) / existing.words.length;
+      existing.height = Math.max(existing.height, wordHeight(word));
+    } else lines.push({ words: [word], y, height: wordHeight(word) });
+  }
+  return lines.sort((a, b) => a.y - b.y);
+}
+function lineText(words: OCRWordLike[]): string {
+  const rtl = words.some(word => /[\u0600-\u06FF]/.test(word.text));
+  return [...words].sort((a, b) => rtl ? wordCenter(b) - wordCenter(a) : wordCenter(a) - wordCenter(b))
+    .map(word => word.text.trim()).filter(Boolean).join(' ');
+}
+function detectOCRColumnLayout(header: OCRWordLine, pageWidth: number): OCRColumnLayout {
+  const buckets = new Map<string, number[]>();
+  for (const word of header.words) {
+    const normalized = normalizeArabicText(word.text).toLowerCase();
+    for (const [field, pattern] of HEADER_FIELD_PATTERNS) if (pattern.test(normalized)) {
+      const values = buckets.get(field) ?? []; values.push(wordCenter(word)); buckets.set(field, values);
+    }
+  }
+  const centers: OCRColumnLayout['centers'] = {};
+  for (const [field, values] of buckets) centers[field as keyof OCRColumnLayout['centers']] =
+    values.reduce((sum, value) => sum + value, 0) / values.length;
+  return { centers, width: Math.max(1, pageWidth) };
+}
+function isNonItemOCRLine(value: string): boolean {
+  const normalized = normalizeArabicText(value).toLowerCase();
+  return !value.trim() || looksLikeHeader(value) || looksLikeFooter(value) ||
+    /(?:تلفون|هاتف|فاكس|\b(?:tel|phone|fax|email)\b|العنوان|شارع|صندوق بريد|المركز الرئيسي|اسم المورد|المورد|supplier|vendor|invoice\s*(?:no|date)|رقم الفاتورة|تاريخ الفاتورة|ملاحظات|توقيع|صفحة|page\s*\d)/i.test(normalized) ||
+    /^(?:شركة|مؤسسة|مستودع|الجمهورية|المملكة)\b/i.test(normalized);
+}
+function normalizeOCRCell(words: OCRWordLike[]): string {
+  return lineText(words).replace(/[|;؛]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function nearestColumnField(x: number, layout: OCRColumnLayout): keyof OCRColumnLayout['centers'] | undefined {
+  const candidates = Object.entries(layout.centers)
+    .filter((entry): entry is [keyof OCRColumnLayout['centers'], number] => typeof entry[1] === 'number')
+    .map(([field, center]) => ({ field, distance: Math.abs(x - center) }));
+  candidates.sort((a, b) => a.distance - b.distance);
+  const best = candidates[0]; if (!best) return undefined;
+  const second = candidates[1];
+  const maxDistance = Math.max(layout.width * 0.13, second ? Math.abs(second.distance - best.distance) * 1.35 : layout.width * 0.08);
+  if (best.distance > maxDistance || (second && Math.abs(second.distance - best.distance) < layout.width * 0.012)) return undefined;
+  return best.field;
+}
+function parseSpatialDate(value: string): string | undefined {
+  const match = normalizeArabicDigits(value).match(EXPIRY_PATTERN);
+  return match?.[0] ? parseOCRDate(match[0]) : undefined;
+}
+/** Requires a recognizable header layout; otherwise callers must use the legacy text parser. */
+export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
+  const lines = groupOCRWordsIntoLines(words); if (lines.length < 2) return [];
+  const headerIndex = lines.findIndex(line =>
+    HEADER_FIELD_PATTERNS.filter(([, pattern]) => pattern.test(normalizeArabicText(lineText(line.words)))).length >= 2);
+  if (headerIndex < 0) return [];
+  const allX = words.flatMap(word => word.bbox ? [word.bbox.x0, word.bbox.x1] : []);
+  const pageWidth = Math.max(...allX, 1) - Math.min(...allX, 0);
+  const layout = detectOCRColumnLayout(lines[headerIndex]!, pageWidth);
+  if (layout.centers.productName === undefined ||
+      (layout.centers.quantity === undefined && layout.centers.unitPrice === undefined)) return [];
+  const rows: OCRRow[] = []; let previousRow: OCRRow | undefined;
+  for (const line of lines.slice(headerIndex + 1)) {
+    const fullText = lineText(line.words);
+    if (isNonItemOCRLine(fullText)) { if (looksLikeFooter(fullText)) break; continue; }
+    const cells: Partial<Record<keyof OCRColumnLayout['centers'], OCRWordLike[]>> = {};
+    let unmappedNumeric = false;
+    for (const word of line.words) {
+      const field = nearestColumnField(wordCenter(word), layout);
+      if (!field) {
+        if (/[\d٠-٩۰-۹]/.test(word.text) && !/(?:mg|ml|مجم|مل|جم|%)/i.test(word.text)) unmappedNumeric = true;
+        continue;
+      }
+      (cells[field] ??= []).push(word);
+    }
+    const productName = normalizeOCRCell(cells.productName ?? []);
+    const quantityText = normalizeOCRCell(cells.quantity ?? []), unitPriceText = normalizeOCRCell(cells.unitPrice ?? []);
+    const totalText = normalizeOCRCell(cells.total ?? []), batchNumber = normalizeOCRCell(cells.batchNumber ?? []) || undefined;
+    const expiryText = normalizeOCRCell(cells.expiryDate ?? []), barcode = normalizeOCRCell(cells.barcode ?? []) || undefined;
+    const bonusText = normalizeOCRCell(cells.bonusQty ?? []);
+    const quantity = parseNumber(quantityText), unitPrice = parseNumber(unitPriceText), total = parseNumber(totalText);
+    const expiryDate = expiryText ? parseSpatialDate(expiryText) : undefined, bonusQty = parseNumber(bonusText);
+    if (!productName && !quantityText && !unitPriceText && !totalText && previousRow &&
+        line.words.every(word => !/[\d٠-٩۰-۹]/.test(word.text))) {
+      previousRow.productName = (String(previousRow.productName ?? '') + ' ' + fullText).trim(); continue;
+    }
+    if (!productName || !/[\p{L}]/u.test(productName)) continue;
+    const issues: string[] = [];
+    if (quantity === undefined || quantity <= 0) issues.push('تعذر تحديد الكمية من عمودها المكاني');
+    if (unitPrice === undefined || unitPrice <= 0) issues.push('تعذر تحديد سعر الوحدة من عموده المكاني');
+    if (unmappedNumeric) issues.push('توجد قيمة رقمية خارج الأعمدة المعروفة؛ لم يتم تخمين تصنيفها');
+    if (expiryText && !expiryDate) issues.push('تعذر تفسير تاريخ الصلاحية');
+    if (batchNumber && /^\d{8,14}$/.test(batchNumber)) issues.push('قيمة التشغيلة تشبه باركوداً؛ تتطلب مراجعة');
+    const row: OCRRow = { rowNumber: rows.length + 1, productName, quantity: quantity ?? 0, unitPrice: unitPrice ?? 0, total,
+      batchNumber, expiryDate, barcode, bonusQty, status: issues.length ? 'WARNING' : 'VALID', validationIssues: issues };
+    rows.push(row); previousRow = row;
+  }
+  return rows;
+}
+
 // ---------------------------------------------------------------------------
 // 5. OCRDocumentParser Class (Public API)
 // ---------------------------------------------------------------------------
@@ -1127,7 +1260,9 @@ export class OCRDocumentParser {
       console.log('🧠 Starting real local OCR engine (Tesseract)...');
 
       worker = await createWorker('ara+eng');
-      const result = await worker.recognize(file);
+      const { prepareImageForOCR } = await import('./ocrImagePreprocessor');
+      const ocrInput = await prepareImageForOCR(file);
+      const result = await worker.recognize(ocrInput);
       const rawText = normalizeOCRText(result.data.text || '');
 
       if (!rawText) {
@@ -1138,7 +1273,9 @@ export class OCRDocumentParser {
         };
       }
 
-      const rows = extractRowsFromOCRText(rawText);
+      const words = (result.data as typeof result.data & { words?: OCRWordLike[] }).words;
+      const spatialRows = Array.isArray(words) && words.some(word => word.bbox) ? extractRowsFromOCRWords(words) : [];
+      const rows = spatialRows.length > 0 ? spatialRows : extractRowsFromOCRText(rawText);
 
       console.log(
         `✅ Local OCR completed. Characters: ${rawText.length}, rows detected: ${rows.length}`
