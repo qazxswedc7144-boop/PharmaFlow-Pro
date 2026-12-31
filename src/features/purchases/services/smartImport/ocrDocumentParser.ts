@@ -204,7 +204,9 @@ export function extractSupplierDetails(
   const cleanValue = (val: string): string => {
     return val
       .replace(/^[-*•:#\s\/\\]+|[-*•:#\s\/\\]+$/g, '')
+      .replace(/\s+0$/, '')
       .replace(/\s+/g, ' ')
+      .replace(/[\s:;,.+]+$/, '')
       .trim();
   };
 
