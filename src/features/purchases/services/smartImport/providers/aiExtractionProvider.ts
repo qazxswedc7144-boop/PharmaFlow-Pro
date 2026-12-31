@@ -217,7 +217,9 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
       this.circuitBreaker.recordFailure();
       // Sanitized error without leaking API keys
       const safeErrorMsg = err?.message?.replace(/key=[a-zA-Z0-9_\-]+/gi, 'key=***') || 'خطأ في معالجة الذكاء الاصطناعي';
-      throw new Error(`تعذر استكمال استخراج AI: ${safeErrorMsg}`);
+      const wrappedError = new Error(`تعذر استكمال استخراج AI: ${safeErrorMsg}`);
+      if (signal?.aborted || err?.name === 'AbortError') wrappedError.name = 'AbortError';
+      throw wrappedError;
     }
   }
 
