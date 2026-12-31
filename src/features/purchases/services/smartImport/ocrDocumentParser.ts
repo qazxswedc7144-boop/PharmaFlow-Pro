@@ -984,7 +984,7 @@ export function parseRow(line: string): OCRRow | null {
       for (let t = 0; t < n.length; t++) {
         const amount = n[t] ?? 0;
         if (t === q || t === p || amount <= 0 || Math.abs(qty * (n[p] ?? 0) - amount) > Math.max(0.02, amount * 0.005)) continue;
-        const score = Math.abs(t - (n.length - 1)) * 10 + q * 2 + (p < q ? 1 : 0);
+        const score = Math.abs(t - (n.length - 1)) * 10 + Math.log10(qty + 1) * 20 + ((n[p] ?? 0) < qty ? 10 : 0) + (p < q ? 2 : 0);
         if (score < best) { best = score; quantity = qty; unitPrice = n[p] ?? 0; total = amount; qi = q; pi = p; ti = t; }
       }
     }
