@@ -126,9 +126,17 @@ function calculateCost(tokensIn: number, tokensOut: number, model: string): numb
  * Robustly sanitizes errors returning to the client to avoid revealing security keys,
  * environment configuration, node stacks, or internal database schemas.
  */
+function isQuotaExhaustedError(error: any): boolean {
+  const errMsg = String(error?.message || error || "");
+  return error?.status === 429 ||
+    error?.statusCode === 429 ||
+    error?.code === "RESOURCE_EXHAUSTED" ||
+    /429|RESOURCE_EXHAUSTED|quota|tokens_per_model/i.test(errMsg);
+}
+
 function sanitizeError(error: any): string {
   const errMsg = error?.message || String(error);
-  if (errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("quota") || errMsg.includes("Quota exceeded") || errMsg.includes("tokens_per_model")) {
+  if (isQuotaExhaustedError(error)) {
     return "تم تجاوز حد الاستخدام المسموح لخدمة الذكاء الاصطناعي مؤقتاً (Quota Exceeded / 429). يرجى المحاولة بعد قليل.";
   }
   if (errMsg.includes("503") || errMsg.includes("UNAVAILABLE") || errMsg.includes("high demand") || errMsg.includes("overloaded") || errMsg.includes("Service Unavailable")) {
@@ -149,28 +157,33 @@ function sanitizeError(error: any): string {
   return sanitized;
 }
 
-async function callGeminiWithRetry(client: any, options: any, maxRetries = 2): Promise<any> {
-  const modelsToTry = [
-    options.model,
-    "gemini-3.6-flash",
-    "gemini-3.8-flash",
-    "gemini-flash-latest"
-  ].filter(Boolean);
-  const uniqueModels = Array.from(new Set(modelsToTry));
+async function callGeminiWithRetry(
+  client: any,
+  options: any,
+  maxRetries = 2,
+  fallbackOnQuota = false
+): Promise<any> {
+  const modelsToTry = fallbackOnQuota
+    ? [options.model || "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+    : [options.model, "gemini-3.6-flash", "gemini-3.8-flash", "gemini-flash-latest"];
+  const uniqueModels = Array.from(new Set(modelsToTry.filter(Boolean)));
 
   let lastError: any = null;
   for (const m of uniqueModels) {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        return await client.models.generateContent({
+        const response = await client.models.generateContent({
           ...options,
           model: m
         });
+        response.__modelUsed = m;
+        return response;
       } catch (err: any) {
         lastError = err;
         const errMsg = err?.message || String(err);
-        const isQuotaExhausted = errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("quota") || errMsg.includes("Quota exceeded") || errMsg.includes("tokens_per_model");
-        if (isQuotaExhausted) {
+        if (isQuotaExhaustedError(err)) {
+          // Quota errors are not transient retries on the same model: move immediately to the next model.
+          if (fallbackOnQuota) break;
           throw new Error("تم تجاوز حد الاستخدام المسموح لخدمة الذكاء الاصطناعي مؤقتاً (Quota Exceeded / 429). يرجى المحاولة بعد قليل.");
         }
         const isUnavailable = errMsg.includes("503") || errMsg.includes("UNAVAILABLE") || errMsg.includes("high demand") || errMsg.includes("overloaded") || errMsg.includes("Service Unavailable");
@@ -295,7 +308,8 @@ aiRouter.post("/generate-content", authenticateToken, async (req: AuthenticatedR
         ...(config || {}),
         systemInstruction: finalSystemInstruction
       }
-    });
+    }, 2, true);
+    const actualModel = response.__modelUsed || selectedModel;
 
     // 4. Trace the exact tokens, model inputs/outputs, and compute standard cost
     let tokensIn = estimateTokensCount(promptText);
@@ -304,7 +318,7 @@ aiRouter.post("/generate-content", authenticateToken, async (req: AuthenticatedR
       tokensIn = response.usageMetadata.promptTokenCount || tokensIn;
       tokensOut = response.usageMetadata.candidatesTokenCount || tokensOut;
     }
-    const estimatedCost = calculateCost(tokensIn, tokensOut, selectedModel);
+    const estimatedCost = calculateCost(tokensIn, tokensOut, actualModel);
 
     // Save transactional audit logs inside the isolated database block
     try {
@@ -312,7 +326,7 @@ aiRouter.post("/generate-content", authenticateToken, async (req: AuthenticatedR
         data: {
           tenantId,
           userId,
-          model: selectedModel,
+          model: actualModel,
           tokensIn,
           tokensOut,
           estimatedCost,
@@ -328,9 +342,10 @@ aiRouter.post("/generate-content", authenticateToken, async (req: AuthenticatedR
     });
   } catch (error: any) {
     console.error("❌ [API_AI] Error in generate-content:", error);
-    // 6. Sanitize all AI errors and never expose stack traces, keys, or configurations
-    return res.status(500).json({
-      error: "AI_GENERATION_FAILED",
+    // Preserve provider quota semantics for clients after all configured models are exhausted.
+    const quotaExceeded = isQuotaExhaustedError(error);
+    return res.status(quotaExceeded ? 429 : 500).json({
+      error: quotaExceeded ? "AI_QUOTA_EXCEEDED" : "AI_GENERATION_FAILED",
       message: sanitizeError(error)
     });
   }
