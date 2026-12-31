@@ -125,6 +125,30 @@ describe('Smart Import AI extraction integrity', () => {
   });
 
 
+  it('keeps the AI extraction request alive for 45 seconds before timing out', async () => {
+    vi.useFakeTimers();
+    let receivedSignal: AbortSignal | undefined;
+    vi.spyOn(smartImportEngine, 'processInvoice').mockImplementationOnce((_file, options) => {
+      receivedSignal = options?.signal;
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => {
+          reject(options.signal?.reason ?? new Error('aborted'));
+        }, { once: true });
+      });
+    });
+
+    const provider = new AiExtractionProvider();
+    const extraction = provider.extract('data:text/plain,invoice', {
+      tenantId: 'tenant-test', branchId: 'branch-test'
+    });
+    await vi.waitFor(() => expect(receivedSignal).toBeDefined());
+
+    await vi.advanceTimersByTimeAsync(44999);
+    expect(receivedSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(extraction).rejects.toThrow(/AI Timeout: 45s/);
+  });
+
   it('forwards AbortSignal and aborts the in-flight extraction', async () => {
     let receivedSignal: AbortSignal | undefined;
     vi.spyOn(smartImportEngine, 'processInvoice').mockImplementationOnce((_file, options) => {

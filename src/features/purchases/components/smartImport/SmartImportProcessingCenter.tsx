@@ -472,6 +472,16 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
         {/* Unified review scroll area: all editable invoice and product content stays together. */}
         {!isLoading && session && (
           <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain">
+            {analysisResult?.metadata?.isFallbackUsed && analysisResult.metadata.fallbackReason && (
+              <div
+                role="status"
+                className="mx-3 mt-3 p-2 min-w-0 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-800 flex items-start gap-2"
+              >
+                <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                <span>{analysisResult.metadata.fallbackReason}</span>
+              </div>
+            )}
+
             {/* Invoice metadata & Supplier Resolution Center */}
             <div className="p-3 border-b border-slate-100 bg-slate-50/50 min-w-0">
               <SmartImportSupplierResolution

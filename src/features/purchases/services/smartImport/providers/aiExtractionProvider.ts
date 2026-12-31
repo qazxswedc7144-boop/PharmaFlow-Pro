@@ -108,8 +108,8 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
         signal?.addEventListener('abort', abortFromCaller, { once: true });
         const timeoutId = setTimeout(() => {
           timedOut = true;
-          combinedController.abort(createAbortError('انتهت مهلة استجابة نموذج الذكاء الاصطناعي (AI Timeout: 15s).'));
-        }, 15000);
+          combinedController.abort(createAbortError('انتهت مهلة استجابة نموذج الذكاء الاصطناعي (AI Timeout: 45s).'));
+        }, 45000);
         try {
           const { processInvoice } = await import('@/services/data/smartImportEngine');
           throwIfAborted(combinedController.signal);
@@ -121,7 +121,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
           return parsed;
         } catch (callErr) {
           if (signal?.aborted) throw createAbortError();
-          if (timedOut) throw createAbortError('انتهت مهلة استجابة نموذج الذكاء الاصطناعي (AI Timeout: 15s).');
+          if (timedOut) throw createAbortError('انتهت مهلة استجابة نموذج الذكاء الاصطناعي (AI Timeout: 45s).');
           throw callErr;
         } finally {
           clearTimeout(timeoutId);
