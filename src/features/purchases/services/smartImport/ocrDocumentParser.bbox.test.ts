@@ -75,14 +75,14 @@ describe('OCR bounding-box column parser', () => {
   it('keeps a wide RTL product name intact without mixing adjacent numeric columns', () => {
     const rows = extractRowsFromOCRWords(makeWords([
       { text: 'الإجمالي', x: 15, y: 10 }, { text: 'السعر', x: 115, y: 10 },
-      { text: 'الكمية', x: 215, y: 10 }, { text: 'رقم التشغيلة', x: 315, y: 10 },
+      { text: 'الكمية', x: 165, y: 10 }, { text: 'رقم التشغيلة', x: 260, y: 10 },
       { text: 'اسم الصنف', x: 555, y: 10 },
-      { text: 'أموكسيسيلين', x: 380, y: 50 }, { text: 'كلافولانيك', x: 455, y: 50 },
+      { text: 'أموكسيسيلين', x: 410, y: 50 }, { text: 'كلافولانيك', x: 490, y: 50 }, { text: '625mg', x: 555, y: 50 },
       { text: '625', x: 15, y: 50 }, { text: '12.5', x: 115, y: 50 },
-      { text: '2', x: 215, y: 50 }, { text: 'LOT-778', x: 315, y: 50 }
+      { text: '2', x: 165, y: 50 }, { text: 'LOT-778', x: 260, y: 50 }
     ]));
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ productName: 'أموكسيسيلين كلافولانيك', quantity: 2, unitPrice: 12.5, total: 625, batchNumber: 'LOT-778' });
+    expect(rows[0]).toMatchObject({ productName: 'أموكسيسيلين كلافولانيك 625mg', quantity: 2, unitPrice: 12.5, total: 625, batchNumber: 'LOT-778' });
   });
 
   it('normalizes Arabic-Indic digits', () => { expect(parseNumber('٣')).toBe(3); expect(parseNumber('١٥٫٥')).toBe(15.5); });
