@@ -7,6 +7,14 @@ const source = readFileSync(
   resolve(process.cwd(), 'src/features/purchases/components/smartImport/SmartImportProcessingCenter.tsx'),
   'utf8'
 );
+const productSource = readFileSync(
+  resolve(process.cwd(), 'src/features/purchases/components/smartImport/SmartImportProductResolution.tsx'),
+  'utf8'
+);
+const invoiceSource = readFileSync(
+  resolve(process.cwd(), 'src/features/purchases/pages/PurchasesInvoice.tsx'),
+  'utf8'
+);
 
 describe('SmartImportProcessingCenter mobile review layout', () => {
   it('keeps the complete batch summary free from the former 90px clipping wrapper', () => {
@@ -75,5 +83,35 @@ describe('SmartImportProcessingCenter mobile review layout', () => {
     ]) {
       expect(source).toContain(operation);
     }
+  });
+});
+
+
+describe('Smart import currency and compact footer regression', () => {
+  it('removes the fixed Egyptian currency and supports a configurable currency', () => {
+    expect(productSource).not.toContain('ج.م');
+    expect(productSource).toContain('currency?: string');
+    expect(productSource).toContain("currency = 'YER'");
+    expect(productSource).toContain('{currency}');
+  });
+
+  it('passes the invoice currency through to product resolution', () => {
+    expect(source).toContain('currency?: string');
+    expect(source).toContain("currency={currency || analysisResult?.canonicalDoc?.documentFields?.currency || 'YER'}");
+    expect(invoiceSource).toContain('<SmartImportProcessingCenter');
+    expect(invoiceSource).toContain('currency={currency}');
+  });
+
+  it('keeps the apply action label on one line with balanced mobile button sizing', () => {
+    const applyButtonStart = source.indexOf('id="btn-apply-import-invoice"');
+    const saveButtonStart = source.indexOf('id="btn-apply-and-save-immediately"');
+    expect(applyButtonStart).toBeGreaterThan(-1);
+    expect(saveButtonStart).toBeGreaterThan(applyButtonStart);
+    const applyButton = source.slice(applyButtonStart, saveButtonStart);
+    expect(applyButton).toContain('px-2.5 sm:px-4');
+    expect(applyButton).toContain('text-[11px] sm:text-sm');
+    expect(applyButton).toContain('whitespace-nowrap');
+    expect(applyButton).not.toContain('truncate');
+    expect(applyButton).toContain('flex-[1.7]');
   });
 });
