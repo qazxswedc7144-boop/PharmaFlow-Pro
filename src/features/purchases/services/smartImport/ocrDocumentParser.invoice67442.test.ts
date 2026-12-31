@@ -123,12 +123,12 @@ describe('OCR invoice parser regression — invoice 67442', () => {
     expect(parseNumber('2,950')).toBe(2950);
     expect(parseNumber('2,400.00')).toBe(2400);
 
-    const result = OCRDocumentParser.parseText(\`
+    const result = OCRDocumentParser.parseText(`
 اسم الصنف | الكمية | السعر | القيمة
 دواء ألف 1 1،200 0 باكت 1،200.00
 دواء باء 1 3.400 0 باكت 3.400
 دواء جيم 1 2,950 0 باكت 2,950.00
-\`);
+`);
     expect(result.rows.map(row => row.unitPrice)).toEqual([1200, 3400, 2950]);
     expect(result.rows.map(row => row.total)).toEqual([1200, 3400, 2950]);
   });
