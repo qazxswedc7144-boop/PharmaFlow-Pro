@@ -99,6 +99,39 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
   const [selectedRowIds, setSelectedRowIds] = useState<Set<number>>(new Set());
   const [isApplying, setIsApplying] = useState<boolean>(false);
   const [validationErrorMsg, setValidationErrorMsg] = useState<string | null>(null);
+  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setMobileViewportHeight(null);
+      return;
+    }
+
+    const updateViewportHeight = () => {
+      if (window.innerWidth >= 640) {
+        setMobileViewportHeight(null);
+        return;
+      }
+
+      const viewport = window.visualViewport;
+      if (!viewport) {
+        setMobileViewportHeight(null);
+        return;
+      }
+
+      setMobileViewportHeight(Math.max(320, Math.floor(viewport.height - 16)));
+    };
+
+    updateViewportHeight();
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', updateViewportHeight);
+    window.addEventListener('resize', updateViewportHeight);
+
+    return () => {
+      viewport?.removeEventListener('resize', updateViewportHeight);
+      window.removeEventListener('resize', updateViewportHeight);
+    };
+  }, [isOpen]);
 
   const [customInvoiceNumber, setCustomInvoiceNumber] = useState<string>('');
   const [customInvoiceDate, setCustomInvoiceDate] = useState<string>('');
@@ -353,7 +386,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
       title=""
       maxWidth={isLoading ? "max-w-md w-full sm:w-[90vw]" : "max-w-[880px] w-full sm:w-[95vw]"}
       noPadding={true}
-      positionClass={isLoading ? "items-center" : "items-stretch sm:items-center overflow-hidden"}
+      positionClass={isLoading ? "items-center" : "items-start sm:items-center"}
       centerOnMobile={true}
       showCloseButton={false}
       transparentContainer={true}
@@ -363,8 +396,9 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
         className={`relative flex w-full min-w-0 min-h-0 flex-col overflow-hidden bg-white rounded-2xl sm:rounded-3xl font-cairo select-none ${
           isLoading
             ? 'h-[min(48vh,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] sm:h-[48vh] sm:max-h-[48vh] my-auto'
-            : 'h-full max-h-full sm:h-[90vh] sm:max-h-[90vh]'
+            : 'h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] sm:h-[90vh] sm:max-h-[90vh]'
         }`}
+        style={!isLoading && mobileViewportHeight ? { height: `${mobileViewportHeight}px`, maxHeight: `${mobileViewportHeight}px` } : undefined}
       >
 
         {/* Compact header: title + source chip (smaller, single-row) */}
