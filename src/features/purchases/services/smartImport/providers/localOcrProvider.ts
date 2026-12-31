@@ -70,9 +70,9 @@ function calculateOcrQuality(ocrResult: OCRResult): OcrQualityMetrics {
   score = Math.max(0, Math.min(1, score));
   const reasons: string[] = [];
   if (completedHeaderFields < 3) reasons.push('بيانات ترويسة الفاتورة غير مكتملة');
-  if (warningRows > 0) reasons.push(\`يوجد \${warningRows} صف/صفوف بتحذير حسابي\`);
-  if (corruptedNameCount > 0) reasons.push(\`تعذر قراءة أسماء \${corruptedNameCount} صنف/أصناف بسبب تشوه OCR\`);
-  if (missingRowCount > 0) reasons.push(\`قد توجد \${missingRowCount} صفوف رقمية لم تُستخرج\`);
+  if (warningRows > 0) reasons.push('يوجد ' + warningRows + ' صف/صفوف بتحذير حسابي');
+  if (corruptedNameCount > 0) reasons.push('تعذر قراءة أسماء ' + corruptedNameCount + ' صنف/أصناف بسبب تشوه OCR');
+  if (missingRowCount > 0) reasons.push('قد توجد ' + missingRowCount + ' صفوف رقمية لم تُستخرج');
   if (totalRows === 0) reasons.push('لم يتم استخراج أي صف من صورة الفاتورة');
   return {
     score, validRowRatio, warningRowRatio, headerCompleteness, readableNameRatio,
@@ -107,7 +107,7 @@ export class LocalOcrProvider implements IDocumentExtractionProvider {
       sourceReference: { row: idx + 1 }
     }));
     const table: CanonicalImportTable = {
-      id: \`ocr-tbl-\${Date.now()}\`, sourceIndex: 0, name: 'Local_OCR_Items',
+      id: 'ocr-tbl-' + Date.now(), sourceIndex: 0, name: 'Local_OCR_Items',
       headers: ['كود الصنف', 'اسم الصنف', 'الكمية', 'سعر الوحدة', 'الإجمالي', 'الصلاحية', 'التشغيلة', 'الباركود'],
       rows: rawRows, confidence: quality.score, isPrimaryInvoiceTable: true
     };
@@ -124,10 +124,10 @@ export class LocalOcrProvider implements IDocumentExtractionProvider {
       }
     }];
     const warnings: ImportWarning[] = quality.reasons.map((reason, index) => ({
-      code: \`OCR_QUALITY_WARNING_\${index + 1}\`, message: reason, severity: 'WARNING'
+      code: 'OCR_QUALITY_WARNING_' + (index + 1), message: reason, severity: 'WARNING'
     }));
     return {
-      id: \`can-ocr-\${Date.now()}\`,
+      id: 'can-ocr-' + Date.now(),
       source: { type: 'IMAGE', fileName, size: 0 },
       metadata: { extractionMethod: 'OCR', extractedAt: new Date().toISOString(), parserVersion: '2.5.1', confidence: quality.score },
       documentFields: {
@@ -156,7 +156,7 @@ export class LocalOcrProvider implements IDocumentExtractionProvider {
     } catch (err: unknown) {
       this.healthStatus = 'DEGRADED';
       const message = err instanceof Error ? err.message : 'خطأ غير معروف';
-      throw new Error(\`فشل محرك OCR المحلي: \${message}\`);
+      throw new Error('فشل محرك OCR المحلي: ' + message);
     }
   }
 }
