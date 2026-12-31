@@ -68,14 +68,14 @@ function makeDocument(
 }
 
 function makeResult(
-  providerType: 'OCR' | 'AI',
+  providerType: 'OCR' | 'AI' | 'LOCAL_PARSER',
   document: CanonicalImportDocument,
   confidence = document.metadata.confidence ?? 0.3
 ): ExtractionProviderResult {
   return {
     canonicalDoc: document,
     providerType,
-    providerName: providerType === 'AI' ? 'GeminiAiExtractionEngine' : 'LocalOcrEngine',
+    providerName: providerType === 'AI' ? 'GeminiAiExtractionEngine' : providerType === 'OCR' ? 'LocalOcrEngine' : 'DeterministicLocalParser',
     executionTimeMs: 10,
     diagnostics: document.diagnostics,
     confidence,
@@ -117,14 +117,22 @@ function makeProviders(
   return { local, ai, fallback };
 }
 
-async function executePipeline(): ReturnType<typeof MultiStagePipeline.execute> {
-  return MultiStagePipeline.execute(
-    new File(['invoice-image'], 'invoice.png', { type: 'image/png' }),
-    { tenantId: 'tenant-test', branchId: 'branch-test', forceReprocess: true }
-  );
+async function executePipeline(
+  sourceType: 'IMAGE' | 'PDF_SCANNED' | 'CSV' = 'IMAGE',
+  signal?: AbortSignal
+): ReturnType<typeof MultiStagePipeline.execute> {
+  const file = sourceType === 'CSV'
+    ? new File(['name,qty,price\\nPanadol,2,10'], 'invoice.csv', { type: 'text/csv' })
+    : new File(['invoice-image'], 'invoice.png', { type: 'image/png' });
+  return MultiStagePipeline.execute(file, {
+    tenantId: 'tenant-test',
+    branchId: 'branch-test',
+    forceReprocess: true,
+    signal
+  });
 }
 
-describe('MultiStagePipeline quality-gated AI escalation', () => {
+describe('MultiStagePipeline AI-first image extraction and PDF quality gate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.validateFile.mockReturnValue({ sourceType: 'IMAGE' });
@@ -137,15 +145,34 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
     }));
   });
 
-  it('escalates the observed corrupted OCR invoice and returns the complete 8-item AI result', async () => {
-    const localDoc = makeDocument(lowQualityNames);
-    localDoc.diagnostics.push({
-      code: 'OCR_QUALITY_METRICS',
-      severity: 'WARNING',
-      message: 'أسماء مشوهة وترويسة ناقصة',
-      metadata: { qualityScore: 0.2, warningRowRatio: 0.34, missingRowCount: 2 }
-    });
-    const localResult = makeResult('OCR', localDoc, 0.2);
+  function wireProviders(
+    localResult: ExtractionProviderResult,
+    aiExtract: IDocumentExtractionProvider['extract'],
+    sourceType: 'IMAGE' | 'PDF_SCANNED' | 'CSV' = 'IMAGE',
+    localParserResult?: ExtractionProviderResult
+  ) {
+    mocks.validateFile.mockReturnValue({ sourceType });
+    const providers = makeProviders(localResult, aiExtract);
+    const localParser: IDocumentExtractionProvider = {
+      name: 'DeterministicLocalParser',
+      type: 'LOCAL_PARSER',
+      healthStatus: 'HEALTHY',
+      canExtract: () => Boolean(localParserResult),
+      extract: vi.fn<IDocumentExtractionProvider['extract']>().mockResolvedValue(
+        localParserResult ?? localResult
+      )
+    };
+    mocks.getProvider.mockImplementation((type: string) => ({
+      LOCAL_PARSER: localParser,
+      OCR: providers.local,
+      AI: providers.ai,
+      FALLBACK: providers.fallback
+    }[type as 'LOCAL_PARSER' | 'OCR' | 'AI' | 'FALLBACK']));
+    return { ...providers, localParser };
+  }
+
+  it('runs AI first for IMAGE and returns all 8 clean rows without invoking local OCR', async () => {
+    const localResult = makeResult('OCR', makeDocument(lowQualityNames), 0.2);
     const aiDoc = makeDocument(
       ['صنف 1', 'صنف 2', 'صنف 3', 'صنف 4', 'صنف 5', 'صنف 6', 'صنف 7', 'صنف 8'],
       { supplierName: 'المورد التجريبي', invoiceNumber: '67442', invoiceDate: '2026-12-28' },
@@ -153,57 +180,79 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
     );
     aiDoc.metadata.extractionMethod = 'AI_DOCUMENT';
     const aiResult = makeResult('AI', aiDoc, 0.96);
-    const providers = makeProviders(localResult, vi.fn<IDocumentExtractionProvider['extract']>().mockResolvedValue(aiResult));
-    mocks.getProvider.mockImplementation((type: string) => ({
-      LOCAL_PARSER: { canExtract: () => false },
-      OCR: providers.local,
-      AI: providers.ai,
-      FALLBACK: providers.fallback
-    }[type as 'LOCAL_PARSER' | 'OCR' | 'AI' | 'FALLBACK']));
+    const aiExtract = vi.fn<IDocumentExtractionProvider['extract']>().mockResolvedValue(aiResult);
+    const providers = wireProviders(localResult, aiExtract);
 
-    const result = await executePipeline();
+    const result = await executePipeline('IMAGE');
 
     expect(providers.ai.extract).toHaveBeenCalledTimes(1);
+    expect(providers.local.extract).not.toHaveBeenCalled();
     expect(result.activeProvider).toBe('AI');
-    expect(result.canonicalDoc.documentFields.invoiceNumber).toBe('67442');
-    expect(result.canonicalDoc.documentFields.invoiceDate).toBe('2026-12-28');
     expect(result.canonicalDoc.tables[0]?.rows).toHaveLength(8);
   });
 
-  it('does not call AI for a complete, high-quality local OCR result', async () => {
-    const localDoc = makeDocument(
-      ['بانادول Extra 500mg', 'Vitamin C 1000mg'],
-      { supplierName: 'Supplier', invoiceNumber: 'INV-2026-22', invoiceDate: '2026-12-28' },
-      0.95
-    );
-    localDoc.diagnostics.push({
-      code: 'OCR_QUALITY_METRICS',
-      severity: 'INFO',
-      message: 'جودة جيدة',
-      metadata: { qualityScore: 0.95, warningRowRatio: 0, missingRowCount: 0 }
-    });
-    const localResult = makeResult('OCR', localDoc, 0.95);
-    const providers = makeProviders(localResult, vi.fn<IDocumentExtractionProvider['extract']>());
-    mocks.getProvider.mockImplementation((type: string) => ({
-      LOCAL_PARSER: { canExtract: () => false },
-      OCR: providers.local,
-      AI: providers.ai,
-      FALLBACK: providers.fallback
-    }[type as 'LOCAL_PARSER' | 'OCR' | 'AI' | 'FALLBACK']));
+  it.each([
+    ['network failure', new Error('network fetch failed')],
+    ['missing API key', new Error('API key unauthorized')],
+    ['AI timeout', Object.assign(new Error('AI timeout'), { name: 'AbortError' })],
+    ['empty AI result', null]
+  ])('falls back from IMAGE AI to local OCR on %s and attaches the warning', async (_label, failure) => {
+    const localDoc = makeDocument(lowQualityNames);
+    const localResult = makeResult('OCR', localDoc, 0.2);
+    const aiExtract = vi.fn<IDocumentExtractionProvider['extract']>();
+    if (failure === null) {
+      aiExtract.mockResolvedValue(makeResult('AI', makeDocument([]), 0.9));
+    } else {
+      aiExtract.mockRejectedValue(failure);
+    }
+    const providers = wireProviders(localResult, aiExtract);
 
-    const result = await executePipeline();
+    const result = await executePipeline('IMAGE');
 
-    expect(providers.ai.extract).not.toHaveBeenCalled();
+    expect(providers.ai.extract).toHaveBeenCalledTimes(1);
+    expect(providers.local.extract).toHaveBeenCalledTimes(1);
     expect(result.activeProvider).toBe('OCR');
-    expect(result.canonicalDoc.documentFields.invoiceNumber).toBe('INV-2026-22');
+    expect(result.isFallbackUsed).toBe(true);
+    expect(result.canonicalDoc.warnings.some(w => w.code === 'AI_PRIMARY_FALLBACK_TO_OCR')).toBe(true);
+    expect(result.canonicalDoc.diagnostics.some(d => d.code === 'AI_PRIMARY_FALLBACK_TO_OCR')).toBe(true);
+    expect(result.fallbackReason).toContain('تم الاعتماد على القارئ المحلي OCR');
+    expect(result.fallbackReason).not.toMatch(/api.?key|secret|token/i);
   });
 
-  it.each([
-    ['API error', new Error('HTTP 503')],
-    ['offline', new Error('Offline: لا يوجد اتصال')],
-    ['cancelled', Object.assign(new Error('تم الإلغاء'), { name: 'AbortError' })],
-    ['empty AI result', null]
-  ])('safely retains local OCR when AI escalation fails: %s', async (_label, failure) => {
+  it('does not invoke local OCR when the caller explicitly aborts IMAGE AI extraction', async () => {
+    const controller = new AbortController();
+    const localResult = makeResult('OCR', makeDocument(lowQualityNames), 0.2);
+    const aiExtract = vi.fn<IDocumentExtractionProvider['extract']>().mockImplementation(async () => {
+      controller.abort();
+      const error = new Error('caller cancelled');
+      error.name = 'AbortError';
+      throw error;
+    });
+    const providers = wireProviders(localResult, aiExtract);
+
+    await expect(executePipeline('IMAGE', controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(providers.ai.extract).toHaveBeenCalledTimes(1);
+    expect(providers.local.extract).not.toHaveBeenCalled();
+  });
+
+  it('keeps Excel/CSV on the deterministic local parser without invoking AI or OCR', async () => {
+    const localDoc = makeDocument(['Panadol 500mg'], {
+      supplierName: 'Supplier', invoiceNumber: 'CSV-22', invoiceDate: '2026-12-28'
+    }, 0.98);
+    const localResult = makeResult('OCR', localDoc, 0.98);
+    const parserResult = makeResult('LOCAL_PARSER', localDoc, 0.98);
+    const aiExtract = vi.fn<IDocumentExtractionProvider['extract']>();
+    const providers = wireProviders(localResult, aiExtract, 'CSV', parserResult);
+
+    const result = await executePipeline('CSV');
+
+    expect(providers.localParser.extract).toHaveBeenCalledTimes(1);
+    expect(providers.local.extract).not.toHaveBeenCalled();
+    expect(providers.ai.extract).not.toHaveBeenCalled();
+    expect(result.activeProvider).toBe('LOCAL_PARSER');
+  });
+
+  it('keeps the existing OCR-then-AI quality gate for scanned PDFs', async () => {
     const localDoc = makeDocument(lowQualityNames);
     localDoc.diagnostics.push({
       code: 'OCR_QUALITY_METRICS',
@@ -212,26 +261,20 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
       metadata: { qualityScore: 0.2, warningRowRatio: 0.5, missingRowCount: 1 }
     });
     const localResult = makeResult('OCR', localDoc, 0.2);
-    const aiExtract = vi.fn<IDocumentExtractionProvider['extract']>();
-    if (failure === null) {
-      aiExtract.mockResolvedValue(makeResult('AI', makeDocument([]), 0.9));
-    } else {
-      aiExtract.mockRejectedValue(failure);
-    }
-    const providers = makeProviders(localResult, aiExtract);
-    mocks.getProvider.mockImplementation((type: string) => ({
-      LOCAL_PARSER: { canExtract: () => false },
-      OCR: providers.local,
-      AI: providers.ai,
-      FALLBACK: providers.fallback
-    }[type as 'LOCAL_PARSER' | 'OCR' | 'AI' | 'FALLBACK']));
+    const aiDoc = makeDocument(['صنف 1', 'صنف 2'], {
+      supplierName: 'Supplier', invoiceNumber: 'PDF-22', invoiceDate: '2026-12-28'
+    }, 0.95);
+    aiDoc.metadata.extractionMethod = 'AI_DOCUMENT';
+    const aiExtract = vi.fn<IDocumentExtractionProvider['extract']>().mockResolvedValue(
+      makeResult('AI', aiDoc, 0.95)
+    );
+    const providers = wireProviders(localResult, aiExtract, 'PDF_SCANNED');
 
-    const result = await executePipeline();
+    const result = await executePipeline('PDF_SCANNED');
 
-    expect(result.activeProvider).toBe('OCR');
-    expect(result.isFallbackUsed).toBe(true);
-    expect(result.fallbackReason).toContain('تم الاحتفاظ بنتيجة OCR المحلية بأمان');
-    expect(result.canonicalDoc.warnings.some(warning => warning.code === 'AI_QUALITY_ESCALATION_FALLBACK')).toBe(true);
+    expect(providers.local.extract).toHaveBeenCalledTimes(1);
+    expect(providers.ai.extract).toHaveBeenCalledTimes(1);
+    expect(result.activeProvider).toBe('AI');
   });
 });
 
