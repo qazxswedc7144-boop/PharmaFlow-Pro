@@ -27,7 +27,8 @@ export function normalizeArabicDigits(value: string): string {
     .replace(/[٠-٩]/g, char => String(arabicDigits.indexOf(char)))
     .replace(/[۰-۹]/g, char => String(easternDigits.indexOf(char)))
     .replace(/\u066B/g, '.') // Arabic decimal separator
-    .replace(/\u066C/g, ','); // Arabic thousands separator
+    .replace(/\u066C/g, ',') // Arabic thousands separator
+    .replace(/(\d)[،](?=\d)/g, '$1,'); // OCR Arabic comma between digits
 }
 
 /**
@@ -123,56 +124,76 @@ function parseOCRDate(raw: string): string | undefined {
   return year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
 }
 
-/** Extracts invoice date from a labelled header field only; item expiry dates are never fallback candidates. */
+/** Extracts invoice date from invoice metadata in the header, never from item expiry rows. */
 export function extractDate(text: string): string | undefined {
-  const normalized = normalizeArabicDigits(text);
-  const label = '(?:تاريخ الفاتورة|تاريخ المستند|تاريخ التحرير|التاريخ|invoice\\s*date|inv\\.?\\s*date|date)';
-  const date = '(?:20\\d{2}[-/.]\\d{1,2}(?:[-/.]\\d{1,2})?|\\d{1,2}[-/.]\\d{1,2}[-/.]20\\d{2}|\\d{1,2}[-/.]20\\d{2})';
-  // OCR may reverse the label/date order in RTL lines.
-  const match = normalized.match(new RegExp(label + '\\s*[:：#-]?\\s*(' + date + ')|(' + date + ')\\s*[:：#-]?\\s*' + label, 'i'));
-  const rawDate = match?.[1] || match?.[2];
-  return rawDate ? parseOCRDate(rawDate) : undefined;
+  const normalized = normalizeArabicDigits(text).replace(/\s*([/.-])\s*/g, '$1');
+  const lines = normalized.split('\n').map(line => line.trim()).filter(Boolean);
+  const headerEnd = lines.findIndex(looksLikeHeader);
+  const headerLines = headerEnd >= 0 ? lines.slice(0, headerEnd) : lines;
+  const label = /(?:تاريخ\s*الفاتورة|تاريخ\s*المستند|تاريخ\s*التحرير|التاريخ|invoice\s*date|inv\.?\s*date|date)/i;
+  const datePattern = /(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]20\d{2})/;
+
+  for (let i = 0; i < headerLines.length; i++) {
+    const line = headerLines[i] ?? '';
+    if (label.test(line)) {
+      const sameLineDate = line.match(datePattern)?.[0];
+      if (sameLineDate) {
+        const parsed = parseOCRDate(sameLineDate);
+        if (parsed) return parsed;
+      }
+      const adjacentDate = headerLines[i + 1]?.match(datePattern)?.[0];
+      if (adjacentDate) {
+        const parsed = parseOCRDate(adjacentDate);
+        if (parsed) return parsed;
+      }
+    } else {
+      const reversed = line.match(new RegExp('(' + datePattern.source + ')\\s*[:：#-]?\\s*(?:التاريخ|تاريخ\\s*الفاتورة|invoice\\s*date|date)', 'i'));
+      if (reversed?.[1]) {
+        const parsed = parseOCRDate(reversed[1]);
+        if (parsed) return parsed;
+      }
+    }
+  }
+
+  // OCR may lose the date label. Restrict fallback candidates to the header above the table.
+  const today = new Date();
+  const latestAllowed = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
+  for (const line of headerLines) {
+    const matches = line.match(new RegExp(datePattern.source, 'g')) ?? [];
+    for (const candidate of matches) {
+      const parsed = parseOCRDate(candidate);
+      if (!parsed) continue;
+      const [year, month, day] = parsed.split('-').map(Number);
+      const candidateDate = new Date(year, month - 1, day);
+      if (candidateDate <= latestAllowed) return parsed;
+    }
+  }
+  return undefined;
 }
 
 export function extractInvoiceNumber(text: string): string | undefined {
   const normalized = normalizeArabicDigits(text);
-  const lines = normalized.split('\n').map(l => l.trim()).filter(Boolean);
+  const lines = normalized.split('\n').map(line => line.trim()).filter(Boolean);
+  const headerEnd = lines.findIndex(looksLikeHeader);
+  const headerLines = headerEnd >= 0 ? lines.slice(0, headerEnd) : lines;
+  const invoiceLabel = /(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|الفاتورة\s*رقم|الفاتوره\s*رقم|رقم\s*السند|سند\s*رقم|رقم\s*القائمة|رقم\s*الاشعار|رقم\s*المرجع|رقم\s*الطلبية|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)/i;
+  const validNumber = (value: string): string | undefined => {
+    const candidate = value.trim();
+    if (!/^\d{4,8}$/.test(candidate)) return undefined;
+    if (/^7\d{8}$/.test(candidate) || /^04[-\s]?\d+/.test(candidate)) return undefined;
+    return candidate;
+  };
 
-  // Pattern with label on same line
-  const regexPatterns = [
-    /(?:رقم الفاتورة|رقم الفاتوره|فاتورة رقم|فاتوره رقم|الفاتورة رقم|الفاتوره رقم|رقم السند|سند رقم|رقم القائمة|رقم الاشعار|رقم المرجع|رقم الطلبية|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)\s*[:#-]?\s*([A-Za-z0-9/_-]+)/i,
-    /(?:^|\s)#\s*([A-Za-z0-9/_-]{3,20})/
-  ];
-
-  for (const line of lines) {
-    for (const pattern of regexPatterns) {
-      const match = line.match(pattern);
-      if (match && match[1]) {
-        const candidate = match[1].trim();
-        // Ignore if candidate is purely a short word like "no" or "num"
-        if (candidate.length >= 2 && !/^(no|num|id|date)$/i.test(candidate)) {
-          return candidate;
-        }
-      }
-    }
+  for (let i = 0; i < headerLines.length; i++) {
+    const line = headerLines[i] ?? '';
+    if (/رقم\s*(?:العميل|القيد)/i.test(line) || !invoiceLabel.test(line)) continue;
+    const beforeLabel = line.match(/(\d{4,8})\s*(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|invoice\s*(?:no|number|#)?)/i)?.[1];
+    const afterLabel = line.match(/(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|الفاتورة\s*رقم|الفاتوره\s*رقم|رقم\s*السند|سند\s*رقم|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)\s*[:：#-]?\s*(\d{4,8})/i)?.[1];
+    const sameLine = validNumber(beforeLabel ?? afterLabel ?? '');
+    if (sameLine) return sameLine;
+    const adjacent = validNumber(headerLines[i + 1] ?? '') ?? validNumber(headerLines[i - 1] ?? '');
+    if (adjacent) return adjacent;
   }
-
-  // Check case where label is on one line and the number is immediately on the next line
-  for (let i = 0; i < lines.length - 1; i++) {
-    const currentLine = lines[i]?.toLowerCase() ?? '';
-    if (
-      /^(?:رقم الفاتورة|رقم الفاتوره|فاتورة رقم|فاتوره رقم|invoice\s*no|inv\s*#|bill\s*no)\s*[:#-]?$/i.test(
-        currentLine
-      )
-    ) {
-      const nextLine = lines[i + 1]?.trim() ?? '';
-      const nextMatch = nextLine.match(/^([A-Za-z0-9/_-]{2,25})$/);
-      if (nextMatch && nextMatch[1]) {
-        return nextMatch[1];
-      }
-    }
-  }
-
   return undefined;
 }
 
@@ -627,6 +648,7 @@ export function deGlueTokens(line: string): string {
 export function extractRowComponents(line: string): ExtractedTokens | null {
   let text = normalizeArabicDigits(line).trim();
   if (text.length < 2) return null;
+  text = text.replace(/(\d)[،](?=\d)/g, '$1,');
   const unitMatches = Array.from(text.matchAll(/(?:باكت|باكيت|حبه|حبة|قرص|كبسوله|كبسولة|فيال|علبه|علبة|شريط|قطعه|قطعة|unit|pack|pcs?)(?=\s|$|[|,])/gi));
   const unitMatch = unitMatches[unitMatches.length - 1];
   const unit = unitMatch?.[0];
@@ -678,7 +700,7 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
   });
 
   // Split into whitespace or pipe delimited tokens
-  const rawTokens = text.split(/[\s|;,؛\t]+/).filter(Boolean);
+  const rawTokens = text.split(/[\s|;؛\t]+/).filter(Boolean);
   if (rawTokens.length === 0) return null;
 
   // 6. Check if first token is a sequence index (e.g. "1", "2", "1.", "#1", "01")
