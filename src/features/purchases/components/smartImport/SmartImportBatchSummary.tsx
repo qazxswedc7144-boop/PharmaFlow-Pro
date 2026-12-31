@@ -91,57 +91,57 @@ export const SmartImportBatchSummary: React.FC<SmartImportBatchSummaryProps> = (
   return (
     <div className="space-y-2.5 font-cairo" id="smart-import-batch-summary">
       {/* Compact Summary Grid (Mobile-First 2x2 or 4-columns) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
         {/* Total Metric */}
         <div 
           onClick={() => onTabChange('ALL')}
-          className={`p-2 sm:p-2.5 rounded-xl border text-center cursor-pointer transition-all ${
+          className={`px-1.5 py-2 sm:p-2.5 min-w-0 rounded-xl border text-center cursor-pointer transition-all ${
             activeTab === 'ALL'
               ? 'bg-[#1E4D4D] text-white border-[#1E4D4D] shadow-xs'
               : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
           }`}
         >
-          <div className="text-[10px] font-bold opacity-80">الإجمالي</div>
-          <div className="text-base sm:text-lg font-black font-mono leading-tight">{summary.totalRows}</div>
+          <div className="text-[10px] sm:text-xs font-bold opacity-80">الإجمالي</div>
+          <div className="text-sm sm:text-lg font-black font-mono leading-tight min-w-0">{summary.totalRows}</div>
         </div>
 
         {/* Matched Metric */}
         <div 
           onClick={() => onTabChange('MATCHED')}
-          className={`p-2 sm:p-2.5 rounded-xl border text-center cursor-pointer transition-all ${
+          className={`px-1.5 py-2 sm:p-2.5 min-w-0 rounded-xl border text-center cursor-pointer transition-all ${
             activeTab === 'MATCHED'
               ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
               : 'bg-emerald-50/60 border-emerald-200 text-emerald-900 hover:bg-emerald-100/60'
           }`}
         >
-          <div className="text-[10px] font-bold opacity-90">✓ مرتبط</div>
-          <div className="text-base sm:text-lg font-black font-mono leading-tight text-emerald-800">{matchedTotal}</div>
+          <div className="text-[10px] sm:text-xs font-bold opacity-90">✓ مرتبط</div>
+          <div className="text-sm sm:text-lg font-black font-mono leading-tight min-w-0 text-emerald-800">{matchedTotal}</div>
         </div>
 
         {/* Needs Decision Metric */}
         <div 
           onClick={() => onTabChange('NEEDS_REVIEW')}
-          className={`p-2 sm:p-2.5 rounded-xl border text-center cursor-pointer transition-all ${
+          className={`px-1.5 py-2 sm:p-2.5 min-w-0 rounded-xl border text-center cursor-pointer transition-all ${
             activeTab === 'NEEDS_REVIEW' || activeTab === 'CONFLICTS'
               ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
               : 'bg-amber-50/60 border-amber-200 text-amber-900 hover:bg-amber-100/60'
           }`}
         >
-          <div className="text-[10px] font-bold opacity-90">⚠ يحتاج قرار</div>
-          <div className="text-base sm:text-lg font-black font-mono leading-tight text-amber-800">{summary.unresolvedCount}</div>
+          <div className="text-[10px] sm:text-xs font-bold opacity-90">⚠ يحتاج قرار</div>
+          <div className="text-sm sm:text-lg font-black font-mono leading-tight min-w-0 text-amber-800">{summary.unresolvedCount}</div>
         </div>
 
         {/* Skipped Metric */}
         <div 
           onClick={() => onTabChange('SKIPPED')}
-          className={`p-2 sm:p-2.5 rounded-xl border text-center cursor-pointer transition-all ${
+          className={`px-1.5 py-2 sm:p-2.5 min-w-0 rounded-xl border text-center cursor-pointer transition-all ${
             activeTab === 'SKIPPED'
               ? 'bg-slate-700 text-white border-slate-700 shadow-xs'
               : 'bg-slate-100/80 border-slate-200 text-slate-700 hover:bg-slate-200/80'
           }`}
         >
-          <div className="text-[10px] font-bold opacity-80">🚫 متخطى</div>
-          <div className="text-base sm:text-lg font-black font-mono leading-tight text-slate-700">{summary.skippedCount}</div>
+          <div className="text-[10px] sm:text-xs font-bold opacity-80">🚫 متخطى</div>
+          <div className="text-sm sm:text-lg font-black font-mono leading-tight min-w-0 text-slate-700">{summary.skippedCount}</div>
         </div>
       </div>
 

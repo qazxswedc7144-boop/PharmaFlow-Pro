@@ -772,6 +772,7 @@ const existingItemIndex = items.findIndex(i =>
         }}
         availableProducts={filteredProducts}
         availableSuppliers={filteredSuppliers || suppliers}
+        currency={currency}
       />
 
       {/* ADD ITEM POP-UP MODAL */}

@@ -28,7 +28,8 @@ import {
   FileText,
   Image as ImageIcon,
   Camera,
-  Edit3
+  Edit3,
+  X
 } from 'lucide-react';
 import { Modal } from '@/components/shared/SharedUI';
 import { useUIStore } from '@/store/useUIStore';
@@ -59,6 +60,7 @@ interface SmartImportProcessingCenterProps {
   ) => void | Promise<void>;
   availableProducts?: Product[];
   availableSuppliers?: Supplier[];
+  currency?: string;
 }
 
 interface CanonicalInvoiceItem {
@@ -88,7 +90,8 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
   onApply,
   onApplyAndSaveImmediately,
   availableProducts = [],
-  availableSuppliers = []
+  availableSuppliers = [],
+  currency
 }) => {
   const [session, setSession] = useState<BatchProcessingSession | null>(null);
   const [activeFilterTab, setActiveFilterTab] = useState<ProductFilterTab>('ALL');
@@ -96,6 +99,39 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
   const [selectedRowIds, setSelectedRowIds] = useState<Set<number>>(new Set());
   const [isApplying, setIsApplying] = useState<boolean>(false);
   const [validationErrorMsg, setValidationErrorMsg] = useState<string | null>(null);
+  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setMobileViewportHeight(null);
+      return;
+    }
+
+    const updateViewportHeight = () => {
+      if (window.innerWidth >= 640) {
+        setMobileViewportHeight(null);
+        return;
+      }
+
+      const viewport = window.visualViewport;
+      if (!viewport) {
+        setMobileViewportHeight(null);
+        return;
+      }
+
+      setMobileViewportHeight(Math.max(320, Math.floor(viewport.height - 16)));
+    };
+
+    updateViewportHeight();
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', updateViewportHeight);
+    window.addEventListener('resize', updateViewportHeight);
+
+    return () => {
+      viewport?.removeEventListener('resize', updateViewportHeight);
+      window.removeEventListener('resize', updateViewportHeight);
+    };
+  }, [isOpen]);
 
   const [customInvoiceNumber, setCustomInvoiceNumber] = useState<string>('');
   const [customInvoiceDate, setCustomInvoiceDate] = useState<string>('');
@@ -350,21 +386,23 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
       title=""
       maxWidth={isLoading ? "max-w-md w-full sm:w-[90vw]" : "max-w-[880px] w-full sm:w-[95vw]"}
       noPadding={true}
-      positionClass={isLoading ? "items-center" : "items-end sm:items-center"}
+      positionClass={isLoading ? "items-center" : "items-start sm:items-center"}
       centerOnMobile={true}
       showCloseButton={false}
+      transparentContainer={true}
     >
-      <div 
-        dir="rtl" 
-        className={`flex flex-col bg-white rounded-2xl sm:rounded-3xl overflow-hidden font-cairo select-none ${
+      <div
+        dir="rtl"
+        className={`relative flex w-full min-w-0 min-h-0 flex-col overflow-hidden bg-white rounded-2xl sm:rounded-3xl font-cairo select-none ${
           isLoading
-            ? 'min-h-[300px] h-auto max-h-[48vh] my-auto'
-            : 'h-[96dvh] sm:h-[90vh] max-h-[96dvh]'
+            ? 'h-[min(48vh,calc(100dvh-1rem))] max-h-[calc(100dvh-1rem)] sm:h-[48vh] sm:max-h-[48vh] my-auto'
+            : 'h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] sm:h-[90vh] sm:max-h-[90vh]'
         }`}
+        style={!isLoading && mobileViewportHeight ? { height: `${mobileViewportHeight}px`, maxHeight: `${mobileViewportHeight}px` } : undefined}
       >
 
         {/* Compact header: title + source chip (smaller, single-row) */}
-        <div className="bg-[#1E4D4D] text-white px-3 py-2 flex items-center justify-between gap-2 shadow-xs shrink-0">
+        <div className="bg-[#1E4D4D] text-white px-3 py-2 flex items-center justify-between gap-2 shadow-xs shrink-0 min-w-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-emerald-300 shrink-0">
               <Sparkles size={16} />
@@ -384,11 +422,19 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
               </p>
             </div>
           </div>
+          <button
+            type="button"
+            aria-label="إغلاق مركز مراجعة الاستيراد"
+            onClick={handleCancel}
+            className="w-9 h-9 shrink-0 rounded-lg bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition-colors"
+          >
+            <X size={18} />
+          </button>
         </div>
 
         {/* LOADING STATE */}
         {isLoading && (
-          <div className="flex-1 p-6 flex flex-col items-center justify-center space-y-4 my-auto">
+          <div className="flex-1 min-h-0 min-w-0 p-6 flex flex-col items-center justify-center space-y-4 my-auto">
             <div className="relative w-14 h-14">
               <div className="absolute inset-0 rounded-full border-4 border-emerald-100 animate-ping opacity-30" />
               <div className="w-14 h-14 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin flex items-center justify-center">
@@ -423,92 +469,92 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
           </div>
         )}
 
-        {/* Invoice metadata & Supplier Resolution Center */}
+        {/* Unified review scroll area: all editable invoice and product content stays together. */}
         {!isLoading && session && (
-          <div className="p-3 border-b border-slate-100 bg-slate-50/50">
-            <SmartImportSupplierResolution
-              supplierDecision={session.supplierDecision}
-              availableSuppliers={availableSuppliers}
-              onChange={handleUpdateSupplier}
-              detectedInvoiceNumber={customInvoiceNumber || session.summary.detectedInvoiceNumber}
-              detectedDate={customInvoiceDate || session.summary.detectedDate}
-              onUpdateInvoiceNumber={setCustomInvoiceNumber}
-              onUpdateInvoiceDate={setCustomInvoiceDate}
-            />
-          </div>
-        )}
-
-        {/* Top panels: summary + bulk actions (limited height) */}
-        {!isLoading && session && (
-          <div className="p-3 space-y-2 border-b border-slate-100 bg-slate-50/50">
-            <div className="max-h-[90px] overflow-y-auto">
-              <SmartImportBatchSummary
-                summary={session.summary}
-                supplierStatus={session.supplierDecision.status}
-                activeTab={activeFilterTab}
-                onTabChange={setActiveFilterTab}
-                searchTerm={searchTerm}
-                onSearchChange={setSearchTerm}
-                confidenceScore={analysisResult?.summary?.confidenceScore}
-                confidenceLevel={analysisResult?.summary?.confidenceLevel}
-                providerName={analysisResult?.metadata?.providerName}
-                isCached={analysisResult?.metadata?.isCached}
-                isFallbackActive={analysisResult?.metadata?.isFallbackUsed}
-                healedRowsCount={analysisResult?.summary?.healedRowsCount}
+          <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overscroll-contain">
+            {/* Invoice metadata & Supplier Resolution Center */}
+            <div className="p-3 border-b border-slate-100 bg-slate-50/50 min-w-0">
+              <SmartImportSupplierResolution
+                supplierDecision={session.supplierDecision}
+                availableSuppliers={availableSuppliers}
+                onChange={handleUpdateSupplier}
+                detectedInvoiceNumber={customInvoiceNumber || session.summary.detectedInvoiceNumber}
+                detectedDate={customInvoiceDate || session.summary.detectedDate}
+                onUpdateInvoiceNumber={setCustomInvoiceNumber}
+                onUpdateInvoiceDate={setCustomInvoiceDate}
               />
             </div>
 
-            <div>
-              <SmartImportBulkActions
-                selectedCount={selectedRowIds.size}
-                totalDisplayedCount={displayedProductDecisions.length}
-                allSelected={allDisplayedSelected}
-                onToggleSelectAll={handleToggleSelectAll}
-                onBulkApproveMatched={handleBulkApproveMatched}
-                onBulkCreateNew={handleBulkCreateNew}
-                onBulkSkipSelected={handleBulkSkipSelected}
+            {/* Summary, search and bulk actions */}
+            <div className="p-3 space-y-2 border-b border-slate-100 bg-slate-50/50 min-w-0">
+              <div className="min-w-0">
+                <SmartImportBatchSummary
+                  summary={session.summary}
+                  supplierStatus={session.supplierDecision.status}
+                  activeTab={activeFilterTab}
+                  onTabChange={setActiveFilterTab}
+                  searchTerm={searchTerm}
+                  onSearchChange={setSearchTerm}
+                  confidenceScore={analysisResult?.summary?.confidenceScore}
+                  confidenceLevel={analysisResult?.summary?.confidenceLevel}
+                  providerName={analysisResult?.metadata?.providerName}
+                  isCached={analysisResult?.metadata?.isCached}
+                  isFallbackActive={analysisResult?.metadata?.isFallbackUsed}
+                  healedRowsCount={analysisResult?.summary?.healedRowsCount}
+                />
+              </div>
+
+              <div className="min-w-0">
+                <SmartImportBulkActions
+                  selectedCount={selectedRowIds.size}
+                  totalDisplayedCount={displayedProductDecisions.length}
+                  allSelected={allDisplayedSelected}
+                  onToggleSelectAll={handleToggleSelectAll}
+                  onBulkApproveMatched={handleBulkApproveMatched}
+                  onBulkCreateNew={handleBulkCreateNew}
+                  onBulkSkipSelected={handleBulkSkipSelected}
+                />
+              </div>
+            </div>
+
+            {/* Validation error */}
+            {validationErrorMsg && (
+              <div className="mx-3 mt-3 p-2 min-w-0 bg-red-50 border border-red-200 rounded-xl text-xs font-bold text-red-800 flex items-center gap-2">
+                <AlertTriangle size={14} className="text-red-600 shrink-0" />
+                <span>{validationErrorMsg}</span>
+              </div>
+            )}
+
+            {/* Product list shares the same review scroll container. */}
+            <div className="p-3 min-w-0">
+              <SmartImportProductResolution
+                productDecisions={displayedProductDecisions}
+                selectedRowIds={selectedRowIds}
+                availableProducts={availableProducts}
+                onToggleSelectRow={handleToggleSelectRow}
+                onUpdateDecision={handleUpdateProduct}
+                currency={currency || 'YER'}
               />
             </div>
-          </div>
-        )}
-
-        {/* Validation error */}
-        {validationErrorMsg && (
-          <div className="mx-3 mt-3 p-2 bg-red-50 border border-red-200 rounded-xl text-xs font-bold text-red-800 flex items-center gap-2">
-            <AlertTriangle size={14} className="text-red-600 shrink-0" />
-            <span>{validationErrorMsg}</span>
-          </div>
-        )}
-
-        {/* Product list: the only scrollable region (flex-1) */}
-        {!isLoading && session && (
-          <div className="flex-1 overflow-y-auto p-3">
-            <SmartImportProductResolution
-              productDecisions={displayedProductDecisions}
-              selectedRowIds={selectedRowIds}
-              availableProducts={availableProducts}
-              onToggleSelectRow={handleToggleSelectRow}
-              onUpdateDecision={handleUpdateProduct}
-            />
           </div>
         )}
 
         {/* Compact footer actions */}
         {!isLoading && session && (
-          <div className="p-3 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0">
+          <div className="p-3 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0 min-w-0">
             <button
               id="btn-apply-import-invoice"
               type="button"
               disabled={isApplying}
               onClick={() => handleExecuteApply(false)}
-              className="flex-1 min-h-[42px] h-11 bg-[#1E4D4D] hover:bg-[#163a3a] text-white rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-xs active:scale-95 transition-all"
+              className="min-w-0 flex-[1.7] min-h-[42px] h-11 px-2.5 sm:px-4 bg-[#1E4D4D] hover:bg-[#163a3a] text-white rounded-xl font-black text-[11px] sm:text-sm whitespace-nowrap flex items-center justify-center gap-1.5 sm:gap-2 shadow-xs active:scale-95 transition-all"
             >
               {isApplying ? (
                 <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <Edit3 size={16} />
               )}
-              <span className="truncate">اعتماد وتعبئة ({session.summary.totalRows - session.summary.skippedCount})</span>
+              <span className="whitespace-nowrap">اعتماد وتعبئة ({session.summary.totalRows - session.summary.skippedCount})</span>
             </button>
 
             {onApplyAndSaveImmediately && (
@@ -517,7 +563,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 type="button"
                 disabled={isApplying}
                 onClick={() => handleExecuteApply(true)}
-                className="min-w-[120px] h-11 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-xs active:scale-95 transition-all"
+                className="min-w-0 flex-[1.2] h-11 px-2.5 sm:px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-[11px] sm:text-sm whitespace-nowrap flex items-center justify-center gap-1.5 sm:gap-2 shadow-xs active:scale-95 transition-all"
               >
                 {isApplying ? (
                   <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -533,7 +579,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
               type="button"
               onClick={handleCancel}
               disabled={isApplying}
-              className="min-w-[90px] h-11 px-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-black text-xs active:scale-95 transition-all disabled:opacity-50"
+              className="min-w-0 flex-[0.65] h-11 px-2.5 sm:px-4 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-black text-[11px] sm:text-sm whitespace-nowrap flex items-center justify-center active:scale-95 transition-all disabled:opacity-50"
             >
               إلغاء
             </button>

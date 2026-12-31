@@ -35,6 +35,7 @@ interface SmartImportProductResolutionProps {
   availableProducts: Product[];
   onToggleSelectRow: (rowId: number) => void;
   onUpdateDecision: (rowId: number, update: Partial<ProductDecision>) => void;
+  currency?: string;
 }
 
 export const SmartImportProductResolution: React.FC<SmartImportProductResolutionProps> = ({
@@ -42,7 +43,8 @@ export const SmartImportProductResolution: React.FC<SmartImportProductResolution
   selectedRowIds,
   availableProducts,
   onToggleSelectRow,
-  onUpdateDecision
+  onUpdateDecision,
+  currency = 'YER'
 }) => {
   const [activeSearchRowId, setActiveSearchRowId] = useState<number | null>(null);
   const [editingDraftRowId, setEditingDraftRowId] = useState<number | null>(null);
@@ -407,7 +409,7 @@ export const SmartImportProductResolution: React.FC<SmartImportProductResolution
                 <div>
                   <span className="text-[10px] text-slate-400 font-bold block mb-0.5">الإجمالي:</span>
                   <span className="font-mono font-black text-slate-900 py-1 block">
-                    {(row.total || (row.quantity * row.unitPrice) || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ج.م
+                    {(row.total || (row.quantity * row.unitPrice) || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} {currency}
                   </span>
                 </div>
                 <div>
@@ -513,7 +515,7 @@ export const SmartImportProductResolution: React.FC<SmartImportProductResolution
                           <p className="text-xs font-black text-slate-800 truncate">{cand.name}</p>
                           <div className="flex items-center gap-2 text-[10px] text-slate-500">
                             {cand.barcode && <span>باركود: {cand.barcode}</span>}
-                            {cand.costPrice !== undefined && <span>تكلفة: {cand.costPrice} ج.م</span>}
+                            {cand.costPrice !== undefined && <span>تكلفة: {cand.costPrice} {currency}</span>}
                           </div>
                         </div>
                         <div className="text-left shrink-0">
@@ -564,7 +566,7 @@ export const SmartImportProductResolution: React.FC<SmartImportProductResolution
                             {p.categoryName && <span className="text-[10px] text-purple-600 mr-2">[{p.categoryName}]</span>}
                           </div>
                           <div className="flex items-center gap-2 text-[10px] text-slate-500">
-                            {p.UnitPrice && <span>سعر: {p.UnitPrice} ج.م</span>}
+                            {p.UnitPrice && <span>سعر: {p.UnitPrice} {currency}</span>}
                             <button
                               type="button"
                               className="px-2.5 py-0.5 bg-[#1E4D4D] text-white rounded text-[10px] font-black"
