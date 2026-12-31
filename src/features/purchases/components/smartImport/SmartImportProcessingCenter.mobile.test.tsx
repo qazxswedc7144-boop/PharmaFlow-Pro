@@ -15,6 +15,10 @@ const invoiceSource = readFileSync(
   resolve(process.cwd(), 'src/features/purchases/pages/PurchasesInvoice.tsx'),
   'utf8'
 );
+const modalSource = readFileSync(
+  resolve(process.cwd(), 'src/features/purchases/components/SmartImportModal.tsx'),
+  'utf8'
+);
 
 describe('SmartImportProcessingCenter mobile review layout', () => {
   it('keeps the complete batch summary free from the former 90px clipping wrapper', () => {
@@ -97,8 +101,12 @@ describe('Smart import currency and compact footer regression', () => {
 
   it('passes the invoice currency through to product resolution', () => {
     expect(source).toContain('currency?: string');
-    expect(source).toContain("currency={currency || analysisResult?.canonicalDoc?.documentFields?.currency || 'YER'}");
-    expect(invoiceSource).toContain('<SmartImportProcessingCenter');
+    expect(source).toContain("currency={currency || 'YER'}");
+    expect(source).not.toContain('canonicalDoc');
+    expect(modalSource).toContain('currency?: string;');
+    expect(modalSource).toContain('currency={currency}');
+    expect(invoiceSource).toContain("import { SmartImportModal } from '../components/SmartImportModal';");
+    expect(invoiceSource).toContain('<SmartImportModal');
     expect(invoiceSource).toContain('currency={currency}');
   });
 
@@ -113,5 +121,13 @@ describe('Smart import currency and compact footer regression', () => {
     expect(applyButton).toContain('whitespace-nowrap');
     expect(applyButton).not.toContain('truncate');
     expect(applyButton).toContain('flex-[1.7]');
+  });
+});
+
+
+describe('Smart import mobile keyboard layout regression', () => {
+  it('stretches the modal and uses a full-height review container on mobile', () => {
+    expect(source).toContain('items-stretch sm:items-center overflow-hidden');
+    expect(source).toContain('h-full max-h-full sm:h-[90vh] sm:max-h-[90vh]');
   });
 });
