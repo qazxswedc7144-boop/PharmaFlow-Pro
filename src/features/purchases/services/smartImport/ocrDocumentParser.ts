@@ -27,7 +27,8 @@ export function normalizeArabicDigits(value: string): string {
     .replace(/[٠-٩]/g, char => String(arabicDigits.indexOf(char)))
     .replace(/[۰-۹]/g, char => String(easternDigits.indexOf(char)))
     .replace(/\u066B/g, '.') // Arabic decimal separator
-    .replace(/\u066C/g, ','); // Arabic thousands separator
+    .replace(/\u066C/g, ',') // Arabic thousands separator
+    .replace(/(\d)[،](?=\d)/g, '$1,'); // OCR Arabic comma between digits
 }
 
 /**
@@ -105,113 +106,107 @@ export function parseNumber(value: string | undefined): number | undefined {
 /**
  * Extracts invoice date supporting standard formats (YYYY-MM-DD, DD/MM/YYYY, etc.)
  */
+function parseOCRDate(raw: string): string | undefined {
+  const value = normalizeArabicDigits(raw).trim();
+  const parts = value.split(/[-/.\\]/);
+  if (parts.length < 2 || parts.length > 3) return undefined;
+  let year: number, month: number, day: number;
+  if (parts[0]?.length === 4) { year = Number(parts[0]); month = Number(parts[1]); day = parts[2] ? Number(parts[2]) : 1; }
+  else if (parts[parts.length - 1]?.length === 4) {
+    year = Number(parts[parts.length - 1]); const a = Number(parts[0]), b = Number(parts[1]);
+    if (a > 12 && b <= 12) { day = a; month = b; }
+    else if (b > 12 && a <= 12) { month = a; day = b; }
+    else { day = parts.length === 3 ? a : 1; month = parts.length === 3 ? b : a; }
+  } else if (parts[parts.length - 1]?.length === 2) { year = 2000 + Number(parts[parts.length - 1]); month = Number(parts[0]); day = 1; }
+  else return undefined;
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (year < 2000 || year > 2050 || month < 1 || month > 12 || day < 1 || day > maxDay) return undefined;
+  return year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+}
+
+/** Extracts invoice date from invoice metadata in the header, never from item expiry rows. */
 export function extractDate(text: string): string | undefined {
-  const normalized = normalizeArabicDigits(text);
+  const normalized = normalizeArabicDigits(text).replace(/\s*([/.-])\s*/g, '$1');
+  const lines = normalized.split('\n').map(line => line.trim()).filter(Boolean);
+  const headerEnd = lines.findIndex(looksLikeHeader);
+  const headerLines = headerEnd >= 0 ? lines.slice(0, headerEnd) : lines;
+  const label = /(?:تاريخ\s*الفاتورة|تاريخ\s*المستند|تاريخ\s*التحرير|التاريخ|invoice\s*date|inv\.?\s*date|date)/i;
+  const datePattern = /(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]20\d{2})/;
 
-  // 1. Look for labeled date first (e.g. التاريخ: 2026/05/12 or Date: 12-05-2026)
-  const labeledMatch = normalized.match(
-    /(?:التاريخ|تاريخ الفاتورة|تاريخ المستند|تاريخ التحرير|date|inv(?:oice)?\s*date)\s*[:#-]?\s*([0-9]{2,4}[-/.\\][0-9]{1,2}[-/.\\][0-9]{2,4})/i
-  );
-  const dateStr = labeledMatch ? labeledMatch[1] : undefined;
-
-  const rawCandidate =
-    dateStr ||
-    normalized.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/)?.[0] ||
-    normalized.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})\b/)?.[0] ||
-    normalized.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})\b/)?.[0];
-
-  if (!rawCandidate) return undefined;
-
-  const parts = rawCandidate.split(/[-/.\\]/);
-  if (parts.length !== 3) return undefined;
-  const part0 = parts[0];
-  const part1 = parts[1];
-  const part2 = parts[2];
-  if (!part0 || !part1 || !part2) return undefined;
-
-  let year: number;
-  let month: number;
-  let day: number;
-
-  if (part0.length === 4) {
-    // YYYY-MM-DD
-    year = Number(part0);
-    month = Number(part1);
-    day = Number(part2);
-  } else if (part2.length === 4) {
-    // DD-MM-YYYY or MM-DD-YYYY
-    year = Number(part2);
-    const p0 = Number(part0);
-    const p1 = Number(part1);
-    if (p0 > 12 && p1 <= 12) {
-      day = p0;
-      month = p1;
-    } else if (p1 > 12 && p0 <= 12) {
-      month = p0;
-      day = p1;
+  for (let i = 0; i < headerLines.length; i++) {
+    const line = headerLines[i] ?? '';
+    if (label.test(line)) {
+      const sameLineDate = line.match(datePattern)?.[0];
+      if (sameLineDate) {
+        const parsed = parseOCRDate(sameLineDate);
+        if (parsed) return parsed;
+      }
+      const adjacentDate = headerLines[i + 1]?.match(datePattern)?.[0];
+      if (adjacentDate) {
+        const parsed = parseOCRDate(adjacentDate);
+        if (parsed) return parsed;
+      }
     } else {
-      // Default standard Middle Eastern / European: DD-MM-YYYY
-      day = p0;
-      month = p1;
+      const reversed = line.match(new RegExp('(' + datePattern.source + ')\\s*[:：#-]?\\s*(?:التاريخ|تاريخ\\s*الفاتورة|invoice\\s*date|date)', 'i'));
+      if (reversed?.[1]) {
+        const parsed = parseOCRDate(reversed[1]);
+        if (parsed) return parsed;
+      }
     }
-  } else if (part2.length === 2) {
-    // DD-MM-YY
-    year = 2000 + Number(part2);
-    day = Number(part0);
-    month = Number(part1);
-  } else {
-    return undefined;
   }
 
-  if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 2000 && year <= 2050) {
-    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  // OCR may lose the date label. Restrict fallback candidates to the header above the table.
+  const today = new Date();
+  const latestAllowed = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
+  if (headerEnd >= 0) {
+    for (const line of headerLines) {
+      const matches = line.match(new RegExp(datePattern.source, 'g')) ?? [];
+      for (const candidate of matches) {
+        const parsed = parseOCRDate(candidate);
+        if (!parsed) continue;
+        const [year, month, day] = parsed.split('-').map(Number);
+        if (year === undefined || month === undefined || day === undefined) continue;
+        const candidateDate = new Date(year, month - 1, day);
+        if (candidateDate <= latestAllowed) return parsed;
+      }
+    }
   }
-
   return undefined;
 }
 
-/**
- * Extracts invoice number using diverse label patterns and formats.
- */
 export function extractInvoiceNumber(text: string): string | undefined {
   const normalized = normalizeArabicDigits(text);
-  const lines = normalized.split('\n').map(l => l.trim()).filter(Boolean);
-
-  // Pattern with label on same line
-  const regexPatterns = [
-    /(?:رقم الفاتورة|رقم الفاتوره|فاتورة رقم|فاتوره رقم|الفاتورة رقم|الفاتوره رقم|رقم السند|سند رقم|رقم القائمة|رقم الاشعار|رقم المرجع|رقم الطلبية|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)\s*[:#-]?\s*([A-Za-z0-9/_-]+)/i,
-    /(?:^|\s)#\s*([A-Za-z0-9/_-]{3,20})/
-  ];
-
-  for (const line of lines) {
-    for (const pattern of regexPatterns) {
-      const match = line.match(pattern);
-      if (match && match[1]) {
-        const candidate = match[1].trim();
-        // Ignore if candidate is purely a short word like "no" or "num"
-        if (candidate.length >= 2 && !/^(no|num|id|date)$/i.test(candidate)) {
-          return candidate;
-        }
-      }
-    }
-  }
-
-  // Check case where label is on one line and the number is immediately on the next line
-  for (let i = 0; i < lines.length - 1; i++) {
-    const currentLine = lines[i]?.toLowerCase() ?? '';
+  const lines = normalized.split('\n').map(line => line.trim()).filter(Boolean);
+  const headerEnd = lines.findIndex(looksLikeHeader);
+  const headerLines = headerEnd >= 0 ? lines.slice(0, headerEnd) : lines;
+  const invoiceLabel = /(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|الفاتورة\s*رقم|الفاتوره\s*رقم|رقم\s*السند|سند\s*رقم|رقم\s*القائمة|رقم\s*الاشعار|رقم\s*المرجع|رقم\s*الطلبية|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)/i;
+  const validNumber = (value: string): string | undefined => {
+    const candidate = value.trim().replace(/^[#:\s]+|[#:\s]+$/g, '');
+    if (/^7\d{8}$/.test(candidate) || /^04[-\s]?\d+/.test(candidate)) return undefined;
+    if (/^\d{4,8}$/.test(candidate)) return candidate;
+    // Preserve legitimate invoice references such as INV-2026-001 without
+    // accepting date-shaped values or phone-like digit sequences.
     if (
-      /^(?:رقم الفاتورة|رقم الفاتوره|فاتورة رقم|فاتوره رقم|invoice\s*no|inv\s*#|bill\s*no)\s*[:#-]?$/i.test(
-        currentLine
-      )
-    ) {
-      const nextLine = lines[i + 1]?.trim() ?? '';
-      const nextMatch = nextLine.match(/^([A-Za-z0-9/_-]{2,25})$/);
-      if (nextMatch && nextMatch[1]) {
-        return nextMatch[1];
-      }
-    }
-  }
+      candidate.length >= 4 &&
+      candidate.length <= 20 &&
+      /[A-Za-z]/.test(candidate) &&
+      /\d/.test(candidate) &&
+      /^[A-Za-z0-9][A-Za-z0-9/_-]*$/.test(candidate) &&
+      !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$/.test(candidate)
+    ) return candidate;
+    return undefined;
+  };
 
+  for (let i = 0; i < headerLines.length; i++) {
+    const line = headerLines[i] ?? '';
+    if (/رقم\s*(?:العميل|القيد)/i.test(line) || !invoiceLabel.test(line)) continue;
+    const beforeLabel = line.match(/([A-Za-z0-9][A-Za-z0-9/_-]{2,19})\s*(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|invoice\s*(?:no|number|#)?)/i)?.[1];
+    const afterLabel = line.match(/(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|الفاتورة\s*رقم|الفاتوره\s*رقم|رقم\s*السند|سند\s*رقم|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)\s*[:：#-]?\s*([A-Za-z0-9][A-Za-z0-9/_-]{2,19})/i)?.[1];
+    const sameLine = validNumber(beforeLabel ?? afterLabel ?? '');
+    if (sameLine) return sameLine;
+    const adjacent = validNumber(headerLines[i + 1] ?? '') ?? validNumber(headerLines[i - 1] ?? '');
+    if (adjacent) return adjacent;
+  }
   return undefined;
 }
 
@@ -247,7 +242,9 @@ export function extractSupplierDetails(
   const cleanValue = (val: string): string => {
     return val
       .replace(/^[-*•:#\s\/\\]+|[-*•:#\s\/\\]+$/g, '')
+      .replace(/\s+0$/, '')
       .replace(/\s+/g, ' ')
+      .replace(/[\s:;,.+]+$/, '')
       .trim();
   };
 
@@ -533,6 +530,7 @@ export function looksLikeFooter(line: string): boolean {
   const norm = normalizeArabicText(line).toLowerCase();
 
   const footerKeywords = [
+    'اجمالي:', 'الاجمالي:', 'الإجمالي:', 'استلمت البضاعة', 'تنبيه هام', 'وقت الحفظ', 'وقت طباعة الفاتورة', 'امين المخازن', 'اسم المحصل', 'المبيعات', 'المستلم',
     'اجمالي عام',
     'الاجمالي العام',
     'اجمالي الفاتوره',
@@ -575,7 +573,9 @@ export function looksLikeFooter(line: string): boolean {
     'signature'
   ];
 
-  return footerKeywords.some(kw => norm.includes(kw));
+  return footerKeywords.some(kw => norm.includes(kw)) ||
+    /(?:فقط|الاجمالي).*(?:ريال|جنيه|دولار|دينار|درهم)/i.test(norm) ||
+    /^فقط\s+/i.test(norm);
 }
 
 // ---------------------------------------------------------------------------
@@ -584,15 +584,15 @@ export function looksLikeFooter(line: string): boolean {
 
 // Factory functions for regex patterns to prevent global lastIndex state persistence
 function getPharmaStrengthRegex(): RegExp {
-  return /\b\d+(?:\.\d+)?\s*(?:mg|g|gm|ml|mcg|iu|l|tab|tabs|cap|caps|sachet|amp|vial|مجم|مل|جم|جرام|ملغ|قرص|كبسوله|كبسولة|امبول|فيال|حبه|حبة|باكت|شريط)\b/gi;
+  return /\b\d+(?:\.\d+)?\s*(?:mg|g|gm|ml|mcg|iu|l|tab|tabs|cap|caps|sachet|amp|vial|مجم|ملجم|مل|جم|جرام|ملغ|قرص|كبسوله|كبسولة|امبول|فيال|حبه|حبة|باكت|شريط|ك)(?=\s|$|[|,;])/gi;
 }
 function getPackRegex(): RegExp {
   return /\b\d+\s*[*xX×]\s*\d+\b/g;
 }
 function getPharmaNameProtectedRegex(): RegExp {
-  return /\b(?:Omega|أوميجا|اوميجا)\s*\d+\b|\b(?:Vit(?:amin)?|فيتامين)\s*[A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s*%/gi;
+  return /\b(?:Omega|أوميجا|اوميجا)\s*\d+\b|\b(?:Vit(?:amin)?|فيتامين)\s*[A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\/\d+(?:\.\d+)?\b/gi;
 }
-const EXPIRY_PATTERN = /\b(20\d{2}[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]\d{2})\b/;
+const EXPIRY_PATTERN = /(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|20\d{2}[-/.]\d{1,2}|\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]\d{2})/;
 const BATCH_PATTERN = /\b(?:BN|LOT|BATCH|B\.N\.|تشغيلة|دفعة)[:\s#-]*([A-Za-z0-9/]{2,15})\b/i;
 
 export interface ExtractedTokens {
@@ -602,6 +602,7 @@ export interface ExtractedTokens {
   expiryDate?: string;
   batchNumber?: string;
   barcode?: string;
+  unit?: string;
 }
 
 export interface ResolvedNumbers {
@@ -660,6 +661,11 @@ export function deGlueTokens(line: string): string {
 export function extractRowComponents(line: string): ExtractedTokens | null {
   let text = normalizeArabicDigits(line).trim();
   if (text.length < 2) return null;
+  text = text.replace(/(\d)[،](?=\d)/g, '$1,');
+  const unitMatches = Array.from(text.matchAll(/(?:باكت|باكيت|حبه|حبة|قرص|كبسوله|كبسولة|فيال|علبه|علبة|شريط|قطعه|قطعة|unit|pack|pcs?)(?=\s|$|[|,])/gi));
+  const unitMatch = unitMatches[unitMatches.length - 1];
+  const unit = unitMatch?.[0];
+  if (unitMatch && unit) text = text.slice(0, unitMatch.index) + ' ' + text.slice((unitMatch.index ?? 0) + unit.length);
 
   // Apply intelligent OCR token de-gluing
   text = deGlueTokens(text);
@@ -667,43 +673,7 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
   // 1. Check for Expiry Date
   let expiryDate: string | undefined;
   const expMatch = text.match(EXPIRY_PATTERN);
-  if (expMatch && expMatch[0]) {
-    const rawExp = expMatch[0];
-    const parts = rawExp.split(/[-/.\\]/);
-    if (parts.length === 2 && parts[0] && parts[1]) {
-      if (parts[0].length === 4) {
-        // YYYY-MM
-        const y = Number(parts[0]);
-        const m = Number(parts[1]);
-        if (m >= 1 && m <= 12 && y >= 2000 && y <= 2050) {
-          expiryDate = `${y}-${String(m).padStart(2, '0')}-01`;
-          text = text.replace(rawExp, ' ');
-        }
-      } else if (parts[1].length === 4) {
-        // MM-YYYY
-        const m = Number(parts[0]);
-        const y = Number(parts[1]);
-        if (m >= 1 && m <= 12 && y >= 2000 && y <= 2050) {
-          expiryDate = `${y}-${String(m).padStart(2, '0')}-01`;
-          text = text.replace(rawExp, ' ');
-        }
-      } else if (parts[1].length === 2) {
-        // MM-YY
-        const m = Number(parts[0]);
-        const y = 2000 + Number(parts[1]);
-        if (m >= 1 && m <= 12 && y >= 2000 && y <= 2050) {
-          expiryDate = `${y}-${String(m).padStart(2, '0')}-01`;
-          text = text.replace(rawExp, ' ');
-        }
-      }
-    } else if (parts.length === 3) {
-      const parsedExp = extractDate(rawExp);
-      if (parsedExp) {
-        expiryDate = parsedExp;
-        text = text.replace(rawExp, ' ');
-      }
-    }
-  }
+  if (expMatch?.[0]) { expiryDate = parseOCRDate(expMatch[0]); if (expiryDate) text = text.replace(expMatch[0], ' '); }
 
   // 2. Check for Batch Number
   let batchNumber: string | undefined;
@@ -743,7 +713,7 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
   });
 
   // Split into whitespace or pipe delimited tokens
-  const rawTokens = text.split(/[\s|;,؛\t]+/).filter(Boolean);
+  const rawTokens = text.split(/[\s|;؛\t]+/).filter(Boolean);
   if (rawTokens.length === 0) return null;
 
   // 6. Check if first token is a sequence index (e.g. "1", "2", "1.", "#1", "01")
@@ -830,7 +800,8 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
     productCode,
     expiryDate,
     batchNumber,
-    barcode
+    barcode,
+    unit
   };
 }
 
@@ -1041,51 +1012,47 @@ export function resolveNumbers(numbers: number[]): ResolvedNumbers {
  * Does NOT drop rows if some fields are missing; keeps them with appropriate review status.
  */
 export function parseRow(line: string): OCRRow | null {
-  if (!line || line.length < 2) return null;
-
-  const components = extractRowComponents(line);
-  if (!components) return null;
-
-  let { productName } = components;
-  const { numbers, expiryDate, batchNumber, barcode, productCode } = components;
-
-  // If product name is missing or too short, check if we have enough numbers
-  if (!productName || productName.length < 2) {
-    if (numbers.length >= 2) {
-      productName = 'صنف غير محدد';
-    } else {
-      return null; // Empty noise line
+  if (!line || line.length < 2 || looksLikeFooter(line) || /(?:تلفون|هاتف|فاكس|\b(?:tel|phone)\b|المركز الرئيسي)/i.test(line)) return null;
+  const c = extractRowComponents(line);
+  if (!c || c.numbers.length < 2 || !c.productName || c.productName.length < 2 || looksLikeFooter(c.productName)) return null;
+  const n = c.numbers;
+  let quantity = 0, unitPrice = 0, total = 0, qi = -1, pi = -1, ti = -1, best = Infinity;
+  for (let q = 0; q < n.length; q++) {
+    const qty = n[q] ?? 0;
+    if (!Number.isInteger(qty) || qty <= 0 || qty > 5000) continue;
+    for (let p = 0; p < n.length; p++) {
+      if (p === q || (n[p] ?? 0) <= 0) continue;
+      for (let t = 0; t < n.length; t++) {
+        const amount = n[t] ?? 0;
+        if (t === q || t === p || amount <= 0 || Math.abs(qty * (n[p] ?? 0) - amount) > Math.max(0.02, amount * 0.005)) continue;
+        const score = Math.abs(t - (n.length - 1)) * 10 + Math.log10(qty + 1) * 20 + ((n[p] ?? 0) < qty ? 10 : 0) + (p < q ? 2 : 0);
+        if (score < best) { best = score; quantity = qty; unitPrice = n[p] ?? 0; total = amount; qi = q; pi = p; ti = t; }
+      }
     }
   }
-
-  const { quantity, unitPrice, total, bonusQty, discountPercent, isHeuristic } = resolveNumbers(numbers);
-
-  const validationIssues: string[] = [];
   let status: ExtractedImportRow['status'] = 'VALID';
-
-  if (isHeuristic || unitPrice === 0 || (quantity === 1 && numbers.length <= 1)) {
+  const validationIssues: string[] = [];
+  let bonusQty: number | undefined;
+  let discountPercent: number | undefined;
+  if (qi >= 0) {
+    const unusedNumbers = n.filter((_, i) => i !== qi && i !== pi && i !== ti && (n[i] ?? -1) >= 0);
+    bonusQty = unusedNumbers.length ? Math.min(...unusedNumbers) : undefined;
+  } else {
+    // Preserve support for legacy invoices without an explicit total column, but flag the heuristic.
+    const fallback = resolveNumbers(n);
+    quantity = fallback.quantity;
+    unitPrice = fallback.unitPrice;
+    total = fallback.total ?? quantity * unitPrice;
+    bonusQty = fallback.bonusQty;
+    discountPercent = fallback.discountPercent;
     status = 'WARNING';
-    if (unitPrice === 0) {
-      validationIssues.push('السعر غير محدد، يرجى إدخال سعر الشراء');
-    } else {
-      validationIssues.push('تم استخراج السعر افتراضياً، يرجى مراجعة الكمية');
-    }
+    validationIssues.push('تعذر مطابقة الكمية والسعر مع إجمالي الصف حسابياً؛ يرجى المراجعة');
   }
-
+  if (quantity <= 0 || unitPrice <= 0 || !/[A-Za-z\u0621-\u064A]/.test(c.productName)) return null;
   return {
-    rowNumber: 0,
-    productName,
-    productCode,
-    quantity,
-    unitPrice,
-    total: total ?? quantity * unitPrice,
-    bonusQty,
-    discountPercent,
-    expiryDate,
-    batchNumber,
-    barcode,
-    status,
-    validationIssues
+    rowNumber: 0, productName: c.productName, productCode: c.productCode, quantity, unitPrice, total,
+    bonusQty, discountPercent, expiryDate: c.expiryDate, batchNumber: c.batchNumber, barcode: c.barcode, unit: c.unit,
+    status, validationIssues
   };
 }
 
@@ -1096,68 +1063,51 @@ export function parseRow(line: string): OCRRow | null {
 export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   const normalizedText = normalizeOCRText(rawText);
   if (!normalizedText) return [];
-
-  const rawLines = normalizedText
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line.length >= 2);
-
+  const lines = normalizedText.split('\n').map(line => line.trim()).filter(line => line.length >= 2);
   const rows: OCRRow[] = [];
-  let tableHeaderFound = false;
+  const headerFound = lines.some(looksLikeHeader);
+  let pendingName = '';
 
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    if (!line) continue;
+  const isExcludedNoise = (line: string): boolean => {
+    const normalized = normalizeArabicText(line);
+    return looksLikeFooter(line) ||
+      /^(?:تلفون|هاتف|فاكس|تلفي|العنوان|اب شارع|المركز الرئيسي|فرع|رقم الصفحة|عدد مرات الطباعة|رقم العميل|رقم القيد|المطلوب من|مندوب البيع|المستودع|ملاحظات|Page|Tel|Fax|Phone)(?:\s|:|$)/i.test(normalized) ||
+      /(?:تلفون|هاتف|فاكس|\b(?:tel|phone)\b)/i.test(normalized);
+  };
 
-    // 1. Check if this line is a table header (e.g. repeated across multi-page documents)
-    if (looksLikeHeader(line)) {
-      tableHeaderFound = true;
+  for (const line of lines) {
+    if (looksLikeHeader(line)) { pendingName = ''; continue; }
+    if (isExcludedNoise(line)) {
+      if (looksLikeFooter(line)) break;
       continue;
     }
 
-    // 2. Check if this line is a footer / summary / page number
-    if (looksLikeFooter(line)) {
+    const normalizedLine = normalizeArabicDigits(line);
+    const hasDigits = /\d/.test(normalizedLine);
+    const hasDate = EXPIRY_PATTERN.test(normalizedLine);
+
+    if (!hasDigits && !hasDate) {
+      const shortContinuation = line.trim().split(/\s+/).length <= 3 && line.trim().length <= 25;
+      if (rows.length > 0 && shortContinuation) {
+        const previous = rows[rows.length - 1];
+        if (previous?.productName) previous.productName = (previous.productName + ' ' + line).trim();
+      } else {
+        pendingName = (pendingName + ' ' + line).trim();
+      }
       continue;
     }
 
-    // 3. Skip metadata lines (e.g. phone, address, invoice no, supplier name, page markers)
-    if (
-      /^(?:رقم|تاريخ|المورد|السادة|الهاتف|العنوان|ص\.ب|س\.ت|Date|Invoice|Tel|Supplier|From|شركة|مؤسسة|مستودع|فاتورة|سند|صفحة|Page)/i.test(
-        line
-      ) ||
-      extractInvoiceNumber(line) ||
-      extractDate(line) ||
-      /(?:صفحة|page)\s*\d+/i.test(line)
-    ) {
-      continue;
-    }
+    const candidate = pendingName ? pendingName + ' ' + line : line;
+    pendingName = '';
+    const row = parseRow(candidate);
+    if (!row || !row.productName || looksLikeHeader(row.productName) || looksLikeFooter(row.productName)) continue;
 
-    const row = parseRow(line);
-    if (!row || !row.productName || row.productName.length < 2) {
-      continue;
-    }
+    const arithmeticMatches = Math.abs((row.quantity ?? 0) * (row.unitPrice ?? 0) - (row.total ?? 0)) <=
+      Math.max(0.02, (row.total ?? 0) * 0.005);
+    if (!headerFound && (row.status !== 'VALID' || !arithmeticMatches)) continue;
 
-    // If before table header was found, require at least one number (quantity or price)
-    // so random titles or company names aren't added as items
-    if (!tableHeaderFound && row.unitPrice === 0 && row.quantity === 1 && !row.barcode) {
-      continue;
-    }
-
-    // If the parsed product name itself looks like a table header or footer, skip it
-    if (
-      looksLikeHeader(row.productName) ||
-      looksLikeFooter(row.productName) ||
-      /^(?:المجموع|اجمالي|إجمالي|صافي|total|subtotal|sum)\b/i.test(row.productName)
-    ) {
-      continue;
-    }
-
-    rows.push({
-      ...row,
-      rowNumber: rows.length + 1
-    });
+    rows.push({ ...row, rowNumber: rows.length + 1 });
   }
-
   return rows;
 }
 

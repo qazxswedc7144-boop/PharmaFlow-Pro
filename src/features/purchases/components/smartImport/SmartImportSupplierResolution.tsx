@@ -190,8 +190,8 @@ export const SmartImportSupplierResolution: React.FC<SmartImportSupplierResoluti
               {onUpdateInvoiceNumber && (
                 <input
                   type="text"
-                  placeholder="أدخل رقم الفاتورة يدويًا..."
-                  className="bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-0"
+                  placeholder="رقم الفاتورة"
+                  className="bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-[105px]"
                   onChange={(e) => onUpdateInvoiceNumber(e.target.value)}
                 />
               )}
@@ -200,7 +200,7 @@ export const SmartImportSupplierResolution: React.FC<SmartImportSupplierResoluti
         </div>
 
         {/* Invoice Date */}
-        <div className="flex items-center gap-2 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200/70">
+        <div className="flex flex-wrap items-center gap-2 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200/70">
           <Calendar size={14} className="text-slate-500 shrink-0" />
           <span className="text-[11px] font-bold text-slate-500 shrink-0">تاريخ الفاتورة:</span>
           {detectedDate ? (
@@ -215,7 +215,9 @@ export const SmartImportSupplierResolution: React.FC<SmartImportSupplierResoluti
               {onUpdateInvoiceDate && (
                 <input
                   type="date"
-                  className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-0"
+                  dir="ltr"
+                  defaultValue={new Date().toISOString().slice(0, 10)}
+                  className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-0 max-w-full text-left"
                   onChange={(e) => onUpdateInvoiceDate(e.target.value)}
                 />
               )}
