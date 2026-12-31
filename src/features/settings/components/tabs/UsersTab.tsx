@@ -1350,7 +1350,7 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
   }
 
   return (
-    <div className="relative min-h-[420px] space-y-2.5 dir-rtl pb-24 text-right font-cairo">
+    <div className={`relative min-h-[420px] space-y-2.5 dir-rtl ${activeView === 'permissions' ? 'pb-0' : 'pb-24'} text-right font-cairo`}>
       {activeView === 'users' ? (
         <>
           {orphanedRecordsCount > 0 && (() => {
