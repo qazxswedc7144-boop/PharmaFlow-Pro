@@ -46,7 +46,7 @@ export class ConsolidationService {
       return null;
     }
     try {
-      return new GoogleGenAIClass({
+      return new GoogleGenAI({
         apiKey: key,
         httpOptions: {
           headers: {
