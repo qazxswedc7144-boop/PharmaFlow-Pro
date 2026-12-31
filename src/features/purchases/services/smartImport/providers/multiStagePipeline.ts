@@ -116,7 +116,6 @@ function attachAiFallbackWarning(result: ExtractionProviderResult, reason: strin
     message: reason
   };
   result.canonicalDoc.diagnostics.push(diagnostic);
-  result.diagnostics.push(diagnostic);
 }
 
 export class MultiStagePipeline {
@@ -202,9 +201,6 @@ export class MultiStagePipeline {
 
           if (imageSource && extractionResult === localResult &&
               shouldEscalateOcr(localResult, options.minConfidenceThreshold ?? 0.78)) {
-            const reasons = localResult.canonicalDoc.diagnostics
-              .filter(item => item.severity === 'WARNING')
-              .map(item => item.message);
             onProgress?.(55, 'جودة OCR منخفضة؛ جاري تصعيد صورة الفاتورة إلى Gemini AI Vision...');
             const aiProvider = ProviderRegistry.getProvider('AI');
             if (aiProvider.canExtract(file, sourceType) && aiProvider.healthStatus !== 'CIRCUIT_OPEN') {
