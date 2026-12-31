@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@features/ai/services/gemini', () => ({
-  ai: { getModel: vi.fn(), models: { generateContent: vi.fn() } }
+  ai: { getModel: vi.fn(), models: { generateContent: vi.fn() } },
+  PHARMAFLOW_GEMINI_MODEL: 'gemini-3.8-flash'
 }));
 vi.mock('@/services/config/configurationService', () => ({
   configurationService: { getSync: vi.fn(() => undefined), set: vi.fn(() => Promise.resolve()) }
 }));
 vi.mock('@features/ai/services/ocrCache', () => ({ getOCRCache: vi.fn(() => ''), saveOCRCache: vi.fn() }));
 vi.mock('@features/ai/services/learningService', () => ({ applyLearning: vi.fn((text: string) => text) }));
+vi.mock('@features/ai/services/ocrService', () => ({ extractTextFromImage: vi.fn() }));
 vi.mock('@features/ai/services/arabicProcessor', () => ({
   normalizeArabic: vi.fn((text: string) => text), cleanInvoiceText: vi.fn((text: string) => text)
 }));
@@ -18,7 +20,9 @@ vi.mock('../performance/imageOptimizer', () => ({
 }));
 
 import * as smartImportEngine from '@/services/data/smartImportEngine';
-import { ai } from '@features/ai/services/gemini';
+import { ai, PHARMAFLOW_GEMINI_MODEL } from '@features/ai/services/gemini';
+import { extractTextFromImage } from '@features/ai/services/ocrService';
+import { configurationService } from '@/services/config/configurationService';
 import { AiExtractionProvider } from './aiExtractionProvider';
 import { CircuitBreaker } from './circuitBreaker';
 
@@ -30,7 +34,10 @@ const validInvoiceJson = JSON.stringify({
 
 describe('Smart Import AI extraction integrity', () => {
   beforeEach(() => vi.clearAllMocks());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
 
   it('hashes complete File content when the first 64 bytes and metadata match', async () => {
     const prefix = 'A'.repeat(64);
@@ -68,7 +75,20 @@ describe('Smart Import AI extraction integrity', () => {
     expect(parsed.items[0]?.quantity).toBe(2);
     expect(parsed.items[0]?.price).toBe(10.5);
     expect(parsed.items[0]?.total).toBe(21);
-    vi.useRealTimers();
+
+    vi.advanceTimersByTime(3001);
+    vi.mocked(extractTextFromImage).mockResolvedValueOnce(invoiceText);
+    vi.mocked(ai.models.generateContent).mockRejectedValueOnce(new Error('Gemini API unavailable'));
+    await expect(smartImportEngine.processInvoice('data:image/jpeg;base64,ZmFrZQ==')).rejects.toThrow('Gemini API unavailable');
+    expect(configurationService.set).not.toHaveBeenCalled();
+  });
+
+  it('propagates strict OCR failures instead of returning an empty string', async () => {
+    vi.mocked(ai.getModel).mockReturnValue({
+      generateContent: vi.fn().mockRejectedValue(new Error('Gemini network failure'))
+    });
+    await expect(extractTextFromImage('data:image/jpeg;base64,ZmFrZQ==')).rejects.toThrow('Gemini network failure');
+    expect(ai.getModel).toHaveBeenCalledWith(PHARMAFLOW_GEMINI_MODEL, expect.objectContaining({ throwOnError: true }));
   });
 
   it('does not record CircuitBreaker success for an empty extraction result', async () => {
