@@ -1,6 +1,5 @@
-import { ai } from '@features/ai/services/gemini';
+import { ai, PHARMAFLOW_GEMINI_MODEL } from '@features/ai/services/gemini';
 import { ParsedInvoiceSchema } from '@/shared/validation/ai.schema';
-import { PHARMAFLOW_GEMINI_MODEL } from '@features/ai/services/gemini';
 
 export interface ParsedInvoiceItem {
   name: string;
@@ -134,7 +133,7 @@ export async function parseInvoice(text: string, options: { signal?: AbortSignal
 }
 المستند:
 ${text}
-`
+`;
 
     const response = await ai.models.generateContent({
       model: PHARMAFLOW_GEMINI_MODEL,
