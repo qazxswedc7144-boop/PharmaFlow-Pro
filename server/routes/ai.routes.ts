@@ -55,8 +55,6 @@ async function getAiClient(): Promise<any> {
     if (!apiKey) {
       console.warn("⚠️ Warning: GEMINI_API_KEY is not defined in the environment. AI features will fallback gracefully.");
     }
-    const mod = Promise.resolve({ GoogleGenAI });
-    const GoogleGenAI = mod.GoogleGenAI;
     aiInstance = new GoogleGenAI({
       apiKey: apiKey || "MOCK_KEY_OFFLINE",
       httpOptions: {
@@ -587,8 +585,6 @@ aiRouter.post("/test-key", authenticateToken, requireAnyPermission(["api.keys.ma
     }
 
     // Creating a test connection using the specified API key dynamically
-    const mod = Promise.resolve({ GoogleGenAI });
-    const GoogleGenAI = mod.GoogleGenAI;
     const client = new GoogleGenAI({
       apiKey: testKey,
       httpOptions: {
