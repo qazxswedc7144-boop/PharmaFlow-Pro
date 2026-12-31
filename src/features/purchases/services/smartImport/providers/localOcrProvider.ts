@@ -27,9 +27,10 @@ function isCorruptedProductName(value: string): boolean {
   const tokens = name.split(/\s+/).filter(Boolean);
   const isolatedTokens = tokens.filter(token => Array.from(token).length === 1);
   if (tokens.length >= 4 && isolatedTokens.length >= 2) return true;
-  const hasArabic = /[\u0600-\u06FF]/.test(name);
-  const hasLatin = /[A-Za-z]/.test(name);
-  if (hasArabic && hasLatin && tokens.length >= 3) return true;
+  const hasMixedScriptToken = tokens.some(token =>
+    /[\u0600-\u06FF]/.test(token) && /[A-Za-z]/.test(token)
+  );
+  if (hasMixedScriptToken && tokens.length >= 2) return true;
   return false;
 }
 
