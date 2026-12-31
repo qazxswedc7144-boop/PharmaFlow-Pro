@@ -67,7 +67,7 @@ describe('UsersTab mobile UX', () => {
   it('renders module permission cards with operation checkboxes and no per-permission dropdown', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
     const start = componentSource.indexOf('{isServerAuthoritativePermissions ? (');
-    const end = componentSource.indexOf('          ) : (\\n            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">', start);
+    const end = componentSource.indexOf('          ) : (\n            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">', start);
     const cards = componentSource.slice(start, end);
     expect(cards).toContain('rounded-2xl border border-slate-200 bg-white');
     for (const label of ['قراءة', 'إضافة', 'تعديل', 'حذف']) expect(cards).toContain(label);
