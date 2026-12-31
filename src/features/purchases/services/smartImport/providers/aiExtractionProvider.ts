@@ -21,6 +21,15 @@ import { CircuitBreaker } from './circuitBreaker';
 import { RateLimiter } from './rateLimiter';
 import { ImageOptimizer } from '../performance/imageOptimizer';
 
+function createAbortError(message = 'تم إلغاء عملية استخراج الفاتورة.'): Error {
+  const error = new Error(message);
+  error.name = 'AbortError';
+  return error;
+}
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw createAbortError();
+}
+
 export class AiExtractionProvider implements IDocumentExtractionProvider {
   public readonly name = 'GeminiAiExtractionEngine';
   public readonly type: ExtractionProviderType = 'AI';
@@ -63,6 +72,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
     const startTime = Date.now();
     const { onProgress, signal } = context;
 
+    throwIfAborted(signal);
     // Check circuit breaker first
     if (this.circuitBreaker.isOpen()) {
       throw new Error('قاطع الدائرة (Circuit Breaker) مفتوح بسبب أخطاء متكررة في خادم الذكاء الاصطناعي. تم التحويل الاحتياطي.');
@@ -84,40 +94,40 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
           }
         }
       } catch (optErr) {
+        if (signal?.aborted) throw createAbortError();
         console.warn('[AiExtractionProvider] Image optimization skipped, using raw file:', optErr);
       }
+      throwIfAborted(signal);
 
       // 2. Execute with timeout and rate limiter
       const result = await this.rateLimiter.executeWithRetry(async () => {
-        // Create an AbortController with 15 second timeout to prevent UI freeze
-        const timeoutController = new AbortController();
+        throwIfAborted(signal);
+        const combinedController = new AbortController();
+        let timedOut = false;
+        const abortFromCaller = () => combinedController.abort(signal?.reason);
+        signal?.addEventListener('abort', abortFromCaller, { once: true });
         const timeoutId = setTimeout(() => {
-          timeoutController.abort();
+          timedOut = true;
+          combinedController.abort(createAbortError('انتهت مهلة استجابة نموذج الذكاء الاصطناعي (AI Timeout: 15s).'));
         }, 15000);
-
-        const combinedSignal = signal || timeoutController.signal;
-
         try {
-          // Dynamic import to keep boundaries clean
           const { processInvoice } = await import('@/services/data/smartImportEngine');
-          
-          if (combinedSignal.aborted) {
-            throw new Error('تم إلغاء عملية الذكاء الاصطناعي بسبب انتهاء المهلة المحددة (Timeout).');
+          throwIfAborted(combinedController.signal);
+          const parsed = await processInvoice(processedFile, { signal: combinedController.signal });
+          throwIfAborted(combinedController.signal);
+          if (!Array.isArray(parsed?.items) || parsed.items.length === 0) {
+            throw new Error('لم يُرجع Gemini أي أصناف صالحة؛ لا يمكن اعتبار الاستخراج ناجحاً.');
           }
-
-          const parsed = await processInvoice(processedFile);
-          clearTimeout(timeoutId);
           return parsed;
-        } catch (callErr: any) {
-          clearTimeout(timeoutId);
-          if (combinedSignal.aborted || callErr?.name === 'AbortError') {
-            throw new Error('انتهت مهلة استجابة نموذج الذكاء الاصطناعي (AI Timeout: 15s).');
-          }
+        } catch (callErr) {
+          if (signal?.aborted) throw createAbortError();
+          if (timedOut) throw createAbortError('انتهت مهلة استجابة نموذج الذكاء الاصطناعي (AI Timeout: 15s).');
           throw callErr;
+        } finally {
+          clearTimeout(timeoutId);
+          signal?.removeEventListener('abort', abortFromCaller);
         }
-      });
-
-      this.circuitBreaker.recordSuccess();
+      }, (error) => !signal?.aborted && (error as { name?: string })?.name !== 'AbortError');
 
       const executionTimeMs = Date.now() - startTime;
 
@@ -133,7 +143,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
             productName: item.name || '',
             quantity: q > 0 ? q : 1,
             unitPrice: p,
-            total: calculatedTotal,
+            total: typeof item.total === 'number' && Number.isFinite(item.total) && item.total >= 0 ? item.total : calculatedTotal,
             expiryDate: item.expiryDate,
             batchNumber: item.batchNumber,
             discount: disc,
@@ -146,7 +156,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
             item.name,
             q,
             p,
-            calculatedTotal,
+            typeof item.total === 'number' && Number.isFinite(item.total) && item.total >= 0 ? item.total : calculatedTotal,
             item.expiryDate,
             item.batchNumber,
             item.barcode
@@ -154,6 +164,9 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
           sourceReference: { row: idx + 1 }
         };
       });
+
+      if (rawRows.length === 0) throw new Error('لم يتم استخراج أي صف صالح من الفاتورة؛ لن يُسجل ذلك كنجاح.');
+      this.circuitBreaker.recordSuccess();
 
       const table: CanonicalImportTable = {
         id: `ai-tbl-${Date.now()}`,
@@ -182,6 +195,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
           supplierName: result.supplier,
           invoiceNumber: result.invoice_number,
           invoiceDate: result.date,
+          currency: result.currency,
           notes: result.notes
         },
         tables: [table],

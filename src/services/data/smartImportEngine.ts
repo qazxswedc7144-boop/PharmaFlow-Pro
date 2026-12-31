@@ -244,15 +244,38 @@ async function extractTextFromPDF(file: File): Promise<string> {
   return fullText;
 }
 
-async function generateFileHash(file: File | string): Promise<string> {
-  if (typeof file === 'string') {
-    return file.slice(0, 32);
+export async function generateFileHash(file: File | string): Promise<string> {
+  const bytes = typeof file === 'string' ? new TextEncoder().encode(file) : new Uint8Array(await file.arrayBuffer());
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle?.digest) {
+    try {
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+      const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      return 'sha256_' + bytes.byteLength + '_' + hex;
+    } catch { /* deterministic full-content fallback below */ }
   }
-  return `${file.name}_${file.size}_${file.lastModified}`;
+  let hashA = 0x811c9dc5;
+  let hashB = 0x9e3779b9;
+  for (let index = 0; index < bytes.length; index++) {
+    const byte = bytes[index] ?? 0;
+    hashA = Math.imul(hashA ^ byte, 0x01000193) >>> 0;
+    hashB = Math.imul(hashB ^ (byte + index), 0x85ebca6b) >>> 0;
+  }
+  return 'fallback_' + bytes.byteLength + '_' + hashA.toString(16).padStart(8, '0') + hashB.toString(16).padStart(8, '0');
 }
 
-export async function processInvoice(file: File | string): Promise<ParsedInvoice> {
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    const error = new Error('تم إلغاء معالجة الفاتورة.');
+    error.name = 'AbortError';
+    throw error;
+  }
+}
+
+export async function processInvoice(file: File | string, options: { signal?: AbortSignal } = {}): Promise<ParsedInvoice> {
+  const { signal } = options;
+  throwIfAborted(signal);
   const hash = await generateFileHash(file);
+  throwIfAborted(signal);
   
   let text = getOCRCache(hash);
   const aiCacheKey = `pharmaflow_ai_cache_${hash}`;
@@ -261,7 +284,7 @@ export async function processInvoice(file: File | string): Promise<ParsedInvoice
   if (cachedAI) {
     try {
       const { data, timestamp } = cachedAI;
-      if (Date.now() - timestamp < 24 * 60 * 60 * 1000) {
+      if (Date.now() - timestamp < 24 * 60 * 60 * 1000 && Array.isArray(data?.items) && data.items.length > 0) {
         return data;
       }
     } catch (e) {
@@ -281,15 +304,14 @@ export async function processInvoice(file: File | string): Promise<ParsedInvoice
       } else if (file.type === 'application/pdf' || fileName.endsWith('.pdf')) {
         text = await extractTextFromPDF(file);
       } else {
-        text = await extractTextFromImage(file);
+        text = await extractTextFromImage(file, { signal });
       }
     } else {
-      text = await extractTextFromImage(file);
+      text = await extractTextFromImage(file, { signal });
     }
     
-    if (text) {
-      saveOCRCache(hash, text);
-    }
+    throwIfAborted(signal);
+    if (text && text.trim().length >= 5) saveOCRCache(hash, text);
   }
 
   if (!text || text.trim().length < 5) {
@@ -302,7 +324,8 @@ export async function processInvoice(file: File | string): Promise<ParsedInvoice
 
   let data: ParsedInvoice;
   try {
-    data = await parseInvoice(text);
+    data = await parseInvoice(text, { signal });
+    throwIfAborted(signal);
     if ((!data.items || data.items.length === 0) && excelItems && excelItems.length > 0) {
       data.items = excelItems;
     } else if (excelItems && excelItems.length > 0 && data.items.length > 0) {
@@ -334,13 +357,12 @@ export async function processInvoice(file: File | string): Promise<ParsedInvoice
     }
   }
 
-  try {
-    configurationService.set(aiCacheKey, {
-      data,
-      timestamp: Date.now()
-    }).catch(() => {});
-  } catch (e) {
-    // ignore quota issues
+  if (Array.isArray(data.items) && data.items.length > 0) {
+    try {
+      configurationService.set(aiCacheKey, { data, timestamp: Date.now() }).catch(() => {});
+    } catch (e) {
+      // Ignore cache quota issues; extraction result remains valid.
+    }
   }
 
   return data;

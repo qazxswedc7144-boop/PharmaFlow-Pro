@@ -1,10 +1,12 @@
 import { ai } from '@features/ai/services/gemini';
 import { ParsedInvoiceSchema } from '@/shared/validation/ai.schema';
+import { PHARMAFLOW_GEMINI_MODEL } from '@features/ai/services/gemini';
 
 export interface ParsedInvoiceItem {
   name: string;
   quantity: number;
   price: number;
+  total?: number;
   expiryDate?: string;
   barcode?: string;
   discountPercent?: number;
@@ -19,6 +21,7 @@ export interface ParsedInvoice {
   supplier: string;
   invoice_number: string;
   date?: string;
+  currency?: string;
   notes: string;
   items: ParsedInvoiceItem[];
   status: 'Draft'; // 1. Any invoice processed/read via AI model must obligatorily be saved with "Draft" status.
@@ -68,7 +71,28 @@ export function validateStatusTransition(
 /**
  * يقوم بتحليل وقراءة نص الفاتورة عبر نموذج الذكاء الاصطناعي مع فرض حالة "مسودة" إجبارياً وبانتظار التدقيق البشري.
  */
-export async function parseInvoice(text: string): Promise<ParsedInvoice> {
+function normalizeNumericValue(value: unknown): unknown {
+  if (typeof value === 'number' || value === undefined || value === null || value === '') return value;
+  if (typeof value !== 'string') return value;
+  let normalized = value.trim()
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/٫/g, '.')
+    .replace(/٬/g, ',');
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(normalized)) normalized = normalized.replace(/,/g, '');
+  else if (/^\d+,\d+$/.test(normalized)) normalized = normalized.replace(',', '.');
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : value;
+}
+
+function createAbortError(): Error {
+  const error = new Error('تم إلغاء تحليل الفاتورة.');
+  error.name = 'AbortError';
+  return error;
+}
+
+export async function parseInvoice(text: string, options: { signal?: AbortSignal } = {}): Promise<ParsedInvoice> {
+  if (options.signal?.aborted) throw createAbortError();
   const now = Date.now();
 
   // حماية من استدعاءات API المتكررة (Rate Limit Protection)
@@ -87,61 +111,39 @@ export async function parseInvoice(text: string): Promise<ParsedInvoice> {
   const humanReviewWarning = "⚠️ هذه الفاتورة تم توليدها تلقائياً بوسطة الذكاء الاصطناعي، وهي بانتظار المراجعة والتدقيق البشري واليدوي الفوري قبل الاعتماد.";
 
   try {
-    const prompt = `أنت خبير فائق الذكاء ومتخصص في استخراج وتحليل بيانات فواتير مشتريات الأدوية والمنتجات الصيدلانية والموردين باللغة العربية والإنجليزية.
-
-الهدف الأساسي:
-قد تحتوي فاتورة المورد الحالية على عدد كبير جداً من الأعمدة المعقدة (مثل: كود المخزن الداخلي، كود التعبئة، رقم الصفحة، المجموع القبلي، نسبة ضريبة القيمة المضافة، القيمة المضافة، التسلسل الداخلي، إلخ).
-مهمتك المحورية هي:
-1. قراءة الجداول والصفوف بدقة مهما كان عدد الأعمدة.
-2. استخراج الحقول الضرورية فقط التي تحتاجها فاتورة المشتريات داخل التطبيق.
-3. التخلص والاستغناء التام عن كافة الأعمدة والبيانات الإضافية الزائدة.
-
-الحقول المستهدفة والضرورية المسموح باستخراجها فقط:
-- name: اسم الصنف أو الدواء (بالعربية أو الإنجليزية كما هو مكتوب في الفاتورة).
-- barcode: الباركود أو كود المنتج إن وجد (مثل 628... أو GTIN).
-- quantity: الكمية المشتراة الفعلية (رقم موجب).
-- price: سعر الشراء / سعر التكلفة للوحدة (رقم موجب غير سالب).
-- expiryDate: تاريخ الصلاحية / الانتهاء بتنسيق YYYY-MM-DD إن وجد (مثال 2026-12-31).
-- bonusQty: كمية المجاني أو البونص إن وجدت (رقم موجب).
-- discountPercent: نسبة الخصم المئوية إن وجدت (رقم مثل 5 أو 10).
-- batchNumber: رقم التشغيلة أو الباتش (Batch / Lot Number) إن وجد.
-- unit: وحدة القياس (عبوة، علبة، شريط، كرتونة) إن وجدت.
-
-توجيهات معالجة البيانات:
-- حدد اسم المورد ورقم الفاتورة ونوع الفاتورة (cash، credit، return) إن أمكن.
-- قم بتنظيف كافة الأسعار والكميات من الرموز أو العملات (مثل $، ر.س، ج.م، %).
-- أرجِع فقط كائن JSON صريح وبدون أي كتل ماركداون إضافية أو شرح خارج عن التنسيق.
-
-تنسيق الاستجابة JSON المطلوب:
+    const prompt = `أنت محرك استخراج بيانات فواتير صيدلانية. استخرج البيانات الموجودة فعلياً في المستند فقط، ولا تخمّن أو تختلق أي قيمة أو تاريخ.
+اقرأ الترويسة كاملة والجدول كاملاً، ولا تتوقف بعد أول صفوف ظاهرة.
+حقول الترويسة: supplier، invoice_number، date بصيغة YYYY-MM-DD إن كان مقروءاً، currency كما تظهر. احذف الحقول غير الموجودة ولا تستنتج تاريخاً.
+حقول كل صف: name، quantity، price، bonusQty، unit، expiryDate، total، barcode، discountPercent، batchNumber.
+استخرج كل الأصناف دون اختصار. لا تحوّل إجمالي الفاتورة إلى إجمالي صنف. أعد JSON صالحاً فقط. type يجب أن يكون cash أو credit أو return.
 {
-  "type": "cash" | "credit" | "return",
-  "supplier": "اسم المورد أو الشركة",
-  "invoice_number": "رقم الفاتورة",
+  "type": "cash",
+  "supplier": "",
+  "invoice_number": "",
   "date": "YYYY-MM-DD",
-  "notes": "أي ملاحظات عامة حول الفاتورة",
-  "items": [
-    {
-      "name": "اسم الدواء أو الصنف",
-      "barcode": "الباركود إن وجد",
-      "quantity": 10,
-      "price": 25.5,
-      "expiryDate": "YYYY-MM-DD",
-      "bonusQty": 0,
-      "discountPercent": 0,
-      "batchNumber": "LOT123",
-      "unit": "علبة"
-    }
-  ]
+  "currency": "YER",
+  "notes": "",
+  "items": [{
+    "name": "",
+    "quantity": 1,
+    "price": 0,
+    "bonusQty": 0,
+    "unit": "",
+    "expiryDate": "",
+    "total": 0
+  }]
 }
-
-نص الفاتورة / المستند المراد تحليله:
+المستند:
 ${text}
-`;
+`
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: PHARMAFLOW_GEMINI_MODEL,
       contents: prompt,
+      signal: options.signal,
+      throwOnError: true
     });
+    if (options.signal?.aborted) throw createAbortError();
 
     let jsonStr = response.text;
     if (!jsonStr) {
@@ -158,57 +160,59 @@ ${text}
       }
     }
 
-    const rawObject = JSON.parse(jsonStr);
-    
-    // Validate schema safety
-    const validation = ParsedInvoiceSchema.safeParse(rawObject);
+    const parsedObject: unknown = JSON.parse(jsonStr);
+    if (!parsedObject || typeof parsedObject !== 'object' || Array.isArray(parsedObject)) throw new Error('استجابة Gemini ليست كائن فاتورة صالحاً.');
+    const rawObject = parsedObject as Record<string, unknown>;
+    if (!Array.isArray(rawObject.items)) throw new Error('استجابة Gemini لا تحتوي جدول أصناف صالحاً.');
+    const normalizedItems = rawObject.items.map((rawItem) => {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) return rawItem;
+      const item = rawItem as Record<string, unknown>;
+      return {
+        ...item,
+        quantity: normalizeNumericValue(item.quantity),
+        price: normalizeNumericValue(item.price),
+        total: normalizeNumericValue(item.total),
+        discountPercent: normalizeNumericValue(item.discountPercent),
+        bonusQty: normalizeNumericValue(item.bonusQty)
+      };
+    });
+    const validation = ParsedInvoiceSchema.safeParse({ ...rawObject, items: normalizedItems });
     if (!validation.success) {
-      console.warn("⚠️ AI Response validation warning:", validation.error.format());
+      throw new Error(`فشل التحقق من بيانات الفاتورة المستخرجة: ${validation.error.issues.map((issue) => issue.message).join('؛ ')}`);
     }
-
-    const validatedData = validation.success ? validation.data : rawObject;
-
-    // 1 & 4. فرض القواعد الصارمة على الفاتورة المستخرجة
+    const validatedData = validation.data;
+    const items: ParsedInvoiceItem[] = validatedData.items.map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      price: item.price,
+      total: item.total,
+      expiryDate: item.expiryDate || undefined,
+      barcode: item.barcode || undefined,
+      discountPercent: item.discountPercent,
+      bonusQty: item.bonusQty,
+      batchNumber: item.batchNumber || undefined,
+      unit: item.unit || undefined,
+      notes: item.notes || undefined
+    }));
+    if (items.length === 0) throw new Error('لم يتم استخراج أي صنف صالح من الفاتورة.');
     return {
-      type: (validatedData.type === 'cash' || validatedData.type === 'credit' || validatedData.type === 'return') 
-        ? validatedData.type 
-        : 'cash',
-      supplier: (validatedData.supplier && validatedData.supplier !== 'غير معروف') ? validatedData.supplier : '',
-      invoice_number: validatedData.invoice_number || '',
-      date: validatedData.date || new Date().toISOString().split('T')[0],
-      notes: validatedData.notes 
-        ? `[استيراد ذكي: تم تصفية الأعمدة الزائدة والاحتفاظ بالبيانات المطلوبة فقط] ${validatedData.notes}` 
+      type: validatedData.type,
+      supplier: validatedData.supplier === 'غير معروف' ? '' : (validatedData.supplier || ''),
+      invoice_number: validatedData.invoice_number === '---' ? '' : (validatedData.invoice_number || ''),
+      date: validatedData.date || undefined,
+      currency: validatedData.currency || undefined,
+      notes: validatedData.notes
+        ? `[استيراد ذكي: تم تصفية الأعمدة الزائدة والاحتفاظ بالبيانات المطلوبة فقط] ${validatedData.notes}`
         : '[استيراد ذكي: تم تصفية الأعمدة الزائدة والاحتفاظ بالبيانات المطلوبة فقط]',
-      items: (validatedData.items || []).map((item: any) => ({
-        name: item.name || '',
-        barcode: item.barcode || undefined,
-        quantity: typeof item.quantity === 'number' && item.quantity > 0 ? item.quantity : (Number(item.quantity) || 1),
-        price: typeof item.price === 'number' && item.price >= 0 ? item.price : (Number(item.price) || 0),
-        expiryDate: item.expiryDate || undefined,
-        discountPercent: typeof item.discountPercent === 'number' ? item.discountPercent : (Number(item.discountPercent) || 0),
-        bonusQty: typeof item.bonusQty === 'number' ? item.bonusQty : (Number(item.bonusQty) || 0),
-        batchNumber: item.batchNumber || undefined,
-        unit: item.unit || undefined,
-        notes: item.notes || undefined
-      })),
-      status: 'Draft', // فرض حالة مسودة إجبارياً بحسب الشرط رقم 1
-      warning: humanReviewWarning // إرفاق الرسالة التحذيرية المطابقة للشرط رقم 4
+      items,
+      status: 'Draft',
+      warning: humanReviewWarning
     };
 
   } catch (error) {
-    console.error('AI Parse Error [Encountered, utilizing secure Draft fallback]:', error);
-    
-    // في حالة حدوث خطأ، نقوم بإرجاع مسودة آمنة وفارغة متوافقة مع القواعد الصارمة والشرط رقم 1 ورقم 4
-    return {
-      type: 'cash',
-      supplier: '',
-      invoice_number: '',
-      date: new Date().toISOString().split('T')[0],
-      notes: `[فشل في الفك الآلي] يرجى إدخال البيانات يدوياً. ${humanReviewWarning}`,
-      items: [],
-      status: 'Draft', // فرض حالة مسودة إجبارياً بحسب الشرط رقم 1
-      warning: `${humanReviewWarning} (ملاحظة: فشل التحليل التلقائي وتراجع النظام إلى مسودة فارغة وحماية ضد التمرير المباشر)`
-    };
+    if (options.signal?.aborted) throw createAbortError();
+    console.error('AI Parse Error:', error instanceof Error ? error.message : 'Unknown parsing error');
+    throw error instanceof Error ? error : new Error('فشل تحليل بيانات الفاتورة بواسطة Gemini.');
   }
 }
 
