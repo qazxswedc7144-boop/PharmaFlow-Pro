@@ -13,7 +13,8 @@ import {
   ImportSourceType, 
   CanonicalImportDocument, 
   ExtractedImportRow, 
-  ImportSummary 
+  ImportSummary,
+  ImportDiagnostic
 } from '../types';
 import { SourceDetector } from '../sourceDetector';
 import { ProviderRegistry } from './providerRegistry';
@@ -41,6 +42,81 @@ export interface MultiStageExtractionResult {
   };
   confidenceReport: DocumentConfidenceReport;
   executionTimeMs: number;
+}
+
+interface ExtractionQuality {
+  readableRows: number;
+  totalRows: number;
+  completedHeaderFields: number;
+  confidence: number;
+}
+
+function isCorruptedOcrName(value: string): boolean {
+  const name = value.trim();
+  if (name.length < 3 || /[£$€"“”'’\x60|\\]/.test(name)) return true;
+  const tokens = name.split(/\s+/).filter(Boolean);
+  const isolated = tokens.filter(token => Array.from(token).length === 1);
+  if (tokens.length >= 4 && isolated.length >= 2) return true;
+  return /[\u0600-\u06FF]/.test(name) && /[A-Za-z]/.test(name) && tokens.length >= 3;
+}
+
+function getExtractionQuality(result: ExtractionProviderResult): ExtractionQuality {
+  const table = result.canonicalDoc.tables.find(item => item.isPrimaryInvoiceTable) ?? result.canonicalDoc.tables[0];
+  const rows = table?.rows ?? [];
+  const readableRows = rows.filter(row => {
+    const name = typeof row.cells.productName === 'string' ? row.cells.productName : '';
+    return name.trim().length >= 3 && !isCorruptedOcrName(name);
+  }).length;
+  const fields = result.canonicalDoc.documentFields;
+  const completedHeaderFields = [fields.supplierName, fields.invoiceNumber, fields.invoiceDate]
+    .filter(value => typeof value === 'string' && value.trim().length > 0).length;
+  return { readableRows, totalRows: rows.length, completedHeaderFields, confidence: result.confidence };
+}
+
+function isImageOrScannedSource(sourceType: ImportSourceType): boolean {
+  return sourceType === 'IMAGE' || sourceType === 'CAMERA' || sourceType === 'PDF_SCANNED';
+}
+
+function shouldEscalateOcr(result: ExtractionProviderResult, threshold: number): boolean {
+  const quality = getExtractionQuality(result);
+  if (quality.confidence < threshold || quality.completedHeaderFields < 3 ||
+      quality.readableRows < quality.totalRows || quality.totalRows === 0) return true;
+
+  const metrics = result.canonicalDoc.diagnostics.find(item => item.code === 'OCR_QUALITY_METRICS')?.metadata;
+  const warningRatio = typeof metrics?.warningRowRatio === 'number' ? metrics.warningRowRatio : 0;
+  const missingRows = typeof metrics?.missingRowCount === 'number' ? metrics.missingRowCount : 0;
+  return warningRatio >= 0.20 || missingRows > 0;
+}
+
+function isAiResultUsable(result: ExtractionProviderResult): boolean {
+  return result.providerType === 'AI' && getExtractionQuality(result).readableRows > 0;
+}
+
+function isCandidateBetter(candidate: ExtractionProviderResult, baseline: ExtractionProviderResult): boolean {
+  const next = getExtractionQuality(candidate);
+  const current = getExtractionQuality(baseline);
+  if (next.readableRows !== current.readableRows) return next.readableRows > current.readableRows;
+  if (next.completedHeaderFields !== current.completedHeaderFields) {
+    return next.completedHeaderFields > current.completedHeaderFields;
+  }
+  return next.confidence > current.confidence;
+}
+
+function attachAiFallbackWarning(result: ExtractionProviderResult, reason: string): void {
+  result.isFallbackUsed = true;
+  result.fallbackReason = reason;
+  result.canonicalDoc.warnings.push({
+    code: 'AI_QUALITY_ESCALATION_FALLBACK',
+    message: reason,
+    severity: 'WARNING'
+  });
+  const diagnostic: ImportDiagnostic = {
+    code: 'AI_QUALITY_ESCALATION_FALLBACK',
+    severity: 'WARNING',
+    message: reason
+  };
+  result.canonicalDoc.diagnostics.push(diagnostic);
+  result.diagnostics.push(diagnostic);
 }
 
 export class MultiStagePipeline {
@@ -110,36 +186,76 @@ export class MultiStagePipeline {
       }
     }
 
-    // Stage B: Local OCR Provider
+    // Stage B: Local OCR Provider + explicit quality gate for image/scanned invoices.
     if (!extractionResult) {
       const localOcr = ProviderRegistry.getProvider('OCR');
       if (localOcr.canExtract(file, sourceType)) {
         try {
           onProgress?.(40, 'جاري تشغيل محرك OCR للتعرف على محتويات الفاتورة...');
-          const res = await localOcr.extract(file, options);
-          if (res.canonicalDoc.tables.length > 0 && (res.canonicalDoc.tables[0]?.rows?.length ?? 0) > 0) {
-            extractionResult = res;
+          const localResult = await localOcr.extract(file, options);
+          const imageSource = isImageOrScannedSource(sourceType);
+
+          if (localResult.canonicalDoc.tables.length > 0 &&
+              ((localResult.canonicalDoc.tables[0]?.rows?.length ?? 0) > 0 || imageSource)) {
+            extractionResult = localResult;
           }
-        } catch (err: any) {
+
+          if (imageSource && extractionResult === localResult &&
+              shouldEscalateOcr(localResult, options.minConfidenceThreshold ?? 0.78)) {
+            const reasons = localResult.canonicalDoc.diagnostics
+              .filter(item => item.severity === 'WARNING')
+              .map(item => item.message);
+            onProgress?.(55, 'جودة OCR منخفضة؛ جاري تصعيد صورة الفاتورة إلى Gemini AI Vision...');
+            const aiProvider = ProviderRegistry.getProvider('AI');
+            if (aiProvider.canExtract(file, sourceType) && aiProvider.healthStatus !== 'CIRCUIT_OPEN') {
+              try {
+                const aiResult = await aiProvider.extract(file, options);
+                if (!isAiResultUsable(aiResult)) {
+                  throw new Error('أعاد Gemini نتيجة فارغة أو دون أصناف مقروءة صالحة.');
+                }
+                if (isCandidateBetter(aiResult, localResult)) {
+                  extractionResult = aiResult;
+                } else {
+                  attachAiFallbackWarning(
+                    localResult,
+                    'تم الاحتفاظ بنتيجة OCR المحلية لأن نتيجة Gemini لم تحقق جودة واكتمالاً أعلى.'
+                  );
+                }
+              } catch (aiError: unknown) {
+                const message = aiError instanceof Error ? aiError.message : 'سبب غير معروف';
+                const reason = \`تعذر تصعيد الفاتورة إلى Gemini AI؛ تم الاحتفاظ بنتيجة OCR المحلية بأمان. السبب: \${message}\`;
+                attachAiFallbackWarning(localResult, reason);
+                lastProviderError = aiError;
+              }
+            } else {
+              const reason = 'تعذر تشغيل Gemini AI (قاطع الدائرة مفتوح أو المزود غير متاح)؛ تم الاحتفاظ بنتيجة OCR المحلية بأمان.';
+              attachAiFallbackWarning(localResult, reason);
+            }
+          }
+        } catch (err: unknown) {
           lastProviderError = err;
-          console.warn('[MultiStagePipeline] Local OCR failed, advancing to AI stage:', err.message);
+          const message = err instanceof Error ? err.message : 'خطأ غير معروف';
+          console.warn('[MultiStagePipeline] Local OCR failed, advancing to AI stage:', message);
         }
       }
     }
 
-    // Stage C: AI Extraction Provider (Gemini API)
+    // Stage C: AI Extraction Provider (Gemini API) for sources without a retained local OCR result.
     if (!extractionResult) {
       const aiProvider = ProviderRegistry.getProvider('AI');
       if (aiProvider.canExtract(file, sourceType) && aiProvider.healthStatus !== 'CIRCUIT_OPEN') {
         try {
           onProgress?.(55, 'جاري استخدام نموذج الذكاء الاصطناعي لاستخراج وتحليل بيانات الفاتورة...');
           const res = await aiProvider.extract(file, options);
-          if (res.canonicalDoc.tables.length > 0 && (res.canonicalDoc.tables[0]?.rows?.length ?? 0) > 0) {
+          if (isAiResultUsable(res)) {
             extractionResult = res;
+          } else {
+            throw new Error('أعاد Gemini نتيجة فارغة أو دون أصناف مقروءة صالحة.');
           }
-        } catch (err: any) {
+        } catch (err: unknown) {
           lastProviderError = err;
-          console.warn('[MultiStagePipeline] AI extraction failed, falling back to safe backup engine:', err.message);
+          const message = err instanceof Error ? err.message : 'خطأ غير معروف';
+          console.warn('[MultiStagePipeline] AI extraction failed, falling back to safe backup engine:', message);
         }
       }
     }
