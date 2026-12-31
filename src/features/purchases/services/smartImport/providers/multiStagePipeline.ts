@@ -235,7 +235,7 @@ export class MultiStagePipeline {
 
     // Stage A: Deterministic Local Parser
     const localParser = ProviderRegistry.getProvider('LOCAL_PARSER');
-    if (localParser.canExtract(file, sourceType)) {
+    if (!imageAiFirst && localParser.canExtract(file, sourceType)) {
       try {
         onProgress?.(25, 'جاري القراءة المباشرة والتحليل الحتمي للجداول بدون ذكاء اصطناعي...');
         const res = await localParser.extract(file, options);
