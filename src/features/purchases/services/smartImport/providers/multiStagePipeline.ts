@@ -76,10 +76,6 @@ function getExtractionQuality(result: ExtractionProviderResult): ExtractionQuali
   return { readableRows, totalRows: rows.length, completedHeaderFields, confidence: result.confidence };
 }
 
-function isImageOrScannedSource(sourceType: ImportSourceType): boolean {
-  return sourceType === 'IMAGE' || sourceType === 'CAMERA' || sourceType === 'PDF_SCANNED';
-}
-
 function shouldEscalateOcr(result: ExtractionProviderResult, threshold: number): boolean {
   const quality = getExtractionQuality(result);
   if (quality.confidence < threshold || quality.completedHeaderFields < 3 ||
@@ -254,7 +250,7 @@ export class MultiStagePipeline {
     }
 
     // Stage B: Local OCR Provider + explicit quality gate for image/scanned invoices.
-    if (!extractionResult) {
+    if (!extractionResult && !imageAiFirst) {
       const localOcr = ProviderRegistry.getProvider('OCR');
       if (localOcr.canExtract(file, sourceType)) {
         try {
