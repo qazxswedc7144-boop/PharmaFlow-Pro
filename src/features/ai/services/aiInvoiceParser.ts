@@ -72,7 +72,8 @@ export function validateStatusTransition(
  * يقوم بتحليل وقراءة نص الفاتورة عبر نموذج الذكاء الاصطناعي مع فرض حالة "مسودة" إجبارياً وبانتظار التدقيق البشري.
  */
 function normalizeNumericValue(value: unknown): unknown {
-  if (typeof value === 'number' || value === undefined || value === null || value === '') return value;
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value === 'number') return value;
   if (typeof value !== 'string') return value;
   let normalized = value.trim()
     .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
@@ -120,8 +121,6 @@ export async function parseInvoice(text: string, options: { signal?: AbortSignal
   "type": "cash",
   "supplier": "",
   "invoice_number": "",
-  "date": "YYYY-MM-DD",
-  "currency": "YER",
   "notes": "",
   "items": [{
     "name": "",
@@ -173,10 +172,23 @@ ${text}
         price: normalizeNumericValue(item.price),
         total: normalizeNumericValue(item.total),
         discountPercent: normalizeNumericValue(item.discountPercent),
-        bonusQty: normalizeNumericValue(item.bonusQty)
+        bonusQty: normalizeNumericValue(item.bonusQty),
+        expiryDate: item.expiryDate ?? undefined,
+        barcode: item.barcode ?? undefined,
+        batchNumber: item.batchNumber ?? undefined,
+        unit: item.unit ?? undefined,
+        notes: item.notes ?? undefined
       };
     });
-    const validation = ParsedInvoiceSchema.safeParse({ ...rawObject, items: normalizedItems });
+    const validation = ParsedInvoiceSchema.safeParse({
+      ...rawObject,
+      supplier: rawObject.supplier ?? undefined,
+      invoice_number: rawObject.invoice_number ?? undefined,
+      date: rawObject.date ?? undefined,
+      currency: rawObject.currency ?? undefined,
+      notes: rawObject.notes ?? undefined,
+      items: normalizedItems
+    });
     if (!validation.success) {
       throw new Error(`فشل التحقق من بيانات الفاتورة المستخرجة: ${validation.error.issues.map((issue) => issue.message).join('؛ ')}`);
     }
