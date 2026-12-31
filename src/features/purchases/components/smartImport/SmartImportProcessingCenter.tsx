@@ -60,6 +60,7 @@ interface SmartImportProcessingCenterProps {
   ) => void | Promise<void>;
   availableProducts?: Product[];
   availableSuppliers?: Supplier[];
+  currency?: string;
 }
 
 interface CanonicalInvoiceItem {
@@ -89,7 +90,8 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
   onApply,
   onApplyAndSaveImmediately,
   availableProducts = [],
-  availableSuppliers = []
+  availableSuppliers = [],
+  currency
 }) => {
   const [session, setSession] = useState<BatchProcessingSession | null>(null);
   const [activeFilterTab, setActiveFilterTab] = useState<ProductFilterTab>('ALL');
@@ -497,6 +499,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 availableProducts={availableProducts}
                 onToggleSelectRow={handleToggleSelectRow}
                 onUpdateDecision={handleUpdateProduct}
+                currency={currency || analysisResult?.canonicalDoc?.documentFields?.currency || 'YER'}
               />
             </div>
           </div>
@@ -510,14 +513,14 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
               type="button"
               disabled={isApplying}
               onClick={() => handleExecuteApply(false)}
-              className="flex-1 min-h-[42px] h-11 bg-[#1E4D4D] hover:bg-[#163a3a] text-white rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-xs active:scale-95 transition-all"
+              className="min-w-0 flex-[1.7] min-h-[42px] h-11 px-2.5 sm:px-4 bg-[#1E4D4D] hover:bg-[#163a3a] text-white rounded-xl font-black text-[11px] sm:text-sm whitespace-nowrap flex items-center justify-center gap-1.5 sm:gap-2 shadow-xs active:scale-95 transition-all"
             >
               {isApplying ? (
                 <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
                 <Edit3 size={16} />
               )}
-              <span className="truncate">اعتماد وتعبئة ({session.summary.totalRows - session.summary.skippedCount})</span>
+              <span className="whitespace-nowrap">اعتماد وتعبئة ({session.summary.totalRows - session.summary.skippedCount})</span>
             </button>
 
             {onApplyAndSaveImmediately && (
@@ -526,7 +529,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 type="button"
                 disabled={isApplying}
                 onClick={() => handleExecuteApply(true)}
-                className="min-w-[120px] h-11 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-xs active:scale-95 transition-all"
+                className="min-w-0 flex-[1.2] h-11 px-2.5 sm:px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-[11px] sm:text-sm whitespace-nowrap flex items-center justify-center gap-1.5 sm:gap-2 shadow-xs active:scale-95 transition-all"
               >
                 {isApplying ? (
                   <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -542,7 +545,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
               type="button"
               onClick={handleCancel}
               disabled={isApplying}
-              className="min-w-[90px] h-11 px-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-black text-xs active:scale-95 transition-all disabled:opacity-50"
+              className="min-w-0 flex-[0.65] h-11 px-2.5 sm:px-4 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-black text-[11px] sm:text-sm whitespace-nowrap flex items-center justify-center active:scale-95 transition-all disabled:opacity-50"
             >
               إلغاء
             </button>
