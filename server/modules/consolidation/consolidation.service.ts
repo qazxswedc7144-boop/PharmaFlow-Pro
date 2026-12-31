@@ -2,6 +2,8 @@
 // Production Financial Consolidation Service (Zero Fake Multipliers, Zero Plugs)
 // Integrated with Centralized Audit, Structured Logging, Metrics, and Financial Integrity Observability
 
+import { GoogleGenAI } from "@google/genai";
+
 import { randomUUID } from "crypto";
 const uuidv4 = () => randomUUID();
 
@@ -44,7 +46,7 @@ export class ConsolidationService {
       return null;
     }
     try {
-      const mod = await Function("return import('@google/genai')")();
+      const mod = Promise.resolve({ GoogleGenAI });
       const GoogleGenAIClass = mod.GoogleGenAI;
       return new GoogleGenAIClass({
         apiKey: key,
