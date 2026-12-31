@@ -341,6 +341,7 @@ export async function processInvoice(file: File | string, options: { signal?: Ab
       });
     }
   } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
     if (excelItems && excelItems.length > 0) {
       data = {
         type: 'cash',
