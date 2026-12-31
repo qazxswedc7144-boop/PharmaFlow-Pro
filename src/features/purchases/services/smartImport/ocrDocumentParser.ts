@@ -542,7 +542,7 @@ export function looksLikeFooter(line: string): boolean {
 
 // Factory functions for regex patterns to prevent global lastIndex state persistence
 function getPharmaStrengthRegex(): RegExp {
-  return /\b\d+(?:\.\d+)?\s*(?:mg|g|gm|ml|mcg|iu|l|tab|tabs|cap|caps|sachet|amp|vial|مجم|مل|جم|جرام|ملغ|قرص|كبسوله|كبسولة|امبول|فيال|حبه|حبة|باكت|شريط)\b/gi;
+  return /\b\d+(?:\.\d+)?\s*(?:mg|g|gm|ml|mcg|iu|l|tab|tabs|cap|caps|sachet|amp|vial|مجم|ملجم|مل|جم|جرام|ملغ|قرص|كبسوله|كبسولة|امبول|فيال|حبه|حبة|باكت|شريط|ك)(?=\s|$|[|,;])/gi;
 }
 function getPackRegex(): RegExp {
   return /\b\d+\s*[*xX×]\s*\d+\b/g;
@@ -550,7 +550,7 @@ function getPackRegex(): RegExp {
 function getPharmaNameProtectedRegex(): RegExp {
   return /\b(?:Omega|أوميجا|اوميجا)\s*\d+\b|\b(?:Vit(?:amin)?|فيتامين)\s*[A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s*%/gi;
 }
-const EXPIRY_PATTERN = /\b(20\d{2}[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]\d{2})\b/;
+const EXPIRY_PATTERN = /(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|20\d{2}[-/.]\d{1,2}|\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]\d{2})/;
 const BATCH_PATTERN = /\b(?:BN|LOT|BATCH|B\.N\.|تشغيلة|دفعة)[:\s#-]*([A-Za-z0-9/]{2,15})\b/i;
 
 export interface ExtractedTokens {
