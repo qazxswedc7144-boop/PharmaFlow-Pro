@@ -235,7 +235,7 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
 describe('LocalOcrProvider quality scoring', () => {
   it('does not assign the fixed 0.82 confidence to corrupted or incomplete OCR', () => {
     const document = LocalOcrProvider.toCanonicalDocument({
-      rows: lowQualityNames.map((productName, index) => ({
+      rows: lowQualityNames.map(productName => ({
         productName,
         quantity: 2,
         unitPrice: 10,
