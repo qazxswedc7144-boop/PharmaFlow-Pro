@@ -550,7 +550,7 @@ function getPackRegex(): RegExp {
   return /\b\d+\s*[*xX×]\s*\d+\b/g;
 }
 function getPharmaNameProtectedRegex(): RegExp {
-  return /\b(?:Omega|أوميجا|اوميجا)\s*\d+\b|\b(?:Vit(?:amin)?|فيتامين)\s*[A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s*%/gi;
+  return /\b(?:Omega|أوميجا|اوميجا)\s*\d+\b|\b(?:Vit(?:amin)?|فيتامين)\s*[A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\/\d+(?:\.\d+)?\b/gi;
 }
 const EXPIRY_PATTERN = /(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|20\d{2}[-/.]\d{1,2}|\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]\d{2})/;
 const BATCH_PATTERN = /\b(?:BN|LOT|BATCH|B\.N\.|تشغيلة|دفعة)[:\s#-]*([A-Za-z0-9/]{2,15})\b/i;
@@ -621,7 +621,7 @@ export function deGlueTokens(line: string): string {
 export function extractRowComponents(line: string): ExtractedTokens | null {
   let text = normalizeArabicDigits(line).trim();
   if (text.length < 2) return null;
-  const unitMatches = Array.from(text.matchAll(/(?:باكت|باكيت|حبه|حبة|قرص|كبسوله|كبسولة|فيال|علبه|علبة|شريط|قطعه|قطعة|unit|pack|pcs?)(?=\\s|$|[|,])/gi));
+  const unitMatches = Array.from(text.matchAll(/(?:باكت|باكيت|حبه|حبة|قرص|كبسوله|كبسولة|فيال|علبه|علبة|شريط|قطعه|قطعة|unit|pack|pcs?)(?=\s|$|[|,])/gi));
   const unitMatch = unitMatches[unitMatches.length - 1];
   const unit = unitMatch?.[0];
   if (unitMatch && unit) text = text.slice(0, unitMatch.index) + ' ' + text.slice((unitMatch.index ?? 0) + unit.length);
