@@ -158,14 +158,16 @@ export function extractDate(text: string): string | undefined {
   // OCR may lose the date label. Restrict fallback candidates to the header above the table.
   const today = new Date();
   const latestAllowed = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
-  for (const line of headerLines) {
-    const matches = line.match(new RegExp(datePattern.source, 'g')) ?? [];
-    for (const candidate of matches) {
-      const parsed = parseOCRDate(candidate);
-      if (!parsed) continue;
-      const [year, month, day] = parsed.split('-').map(Number);
-      const candidateDate = new Date(year, month - 1, day);
-      if (candidateDate <= latestAllowed) return parsed;
+  if (headerEnd >= 0) {
+    for (const line of headerLines) {
+      const matches = line.match(new RegExp(datePattern.source, 'g')) ?? [];
+      for (const candidate of matches) {
+        const parsed = parseOCRDate(candidate);
+        if (!parsed) continue;
+        const [year, month, day] = parsed.split('-').map(Number);
+        const candidateDate = new Date(year, month - 1, day);
+        if (candidateDate <= latestAllowed) return parsed;
+      }
     }
   }
   return undefined;
