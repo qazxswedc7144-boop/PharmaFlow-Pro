@@ -19,7 +19,7 @@ import { PullToRefresh } from '@/components/shared/PullToRefresh';
 import { UnifiedModal } from '@/components/shared/UnifiedModal';
 import { SaveSuccessModal } from '@/components/shared/SaveSuccessModal';
 import { DraftRecoveryDialog } from '@/components/shared/DraftRecoveryDialog';
-import { SmartImportModal } from '../components/SmartImportModal';
+import { SmartImportProcessingCenter } from '../components/smartImport/SmartImportProcessingCenter';
 import { normalizeToISODate, formatExpiryDateDisplay, getExpiryStatus } from '@/utils/expiryUtils';
 
 // Memoized Item Row Component for Performance
@@ -752,7 +752,7 @@ const existingItemIndex = items.findIndex(i =>
       </div>
 
       {/* ENTERPRISE SMART PURCHASE IMPORT MODAL */}
-      <SmartImportModal
+      <SmartImportProcessingCenter
         isOpen={showAIConfirmModal}
         onClose={() => {
           setShowAIConfirmModal(false);
@@ -772,6 +772,7 @@ const existingItemIndex = items.findIndex(i =>
         }}
         availableProducts={filteredProducts}
         availableSuppliers={filteredSuppliers || suppliers}
+        currency={currency}
       />
 
       {/* ADD ITEM POP-UP MODAL */}
