@@ -46,8 +46,6 @@ export class ConsolidationService {
       return null;
     }
     try {
-      const mod = Promise.resolve({ GoogleGenAI });
-      const GoogleGenAIClass = mod.GoogleGenAI;
       return new GoogleGenAIClass({
         apiKey: key,
         httpOptions: {
