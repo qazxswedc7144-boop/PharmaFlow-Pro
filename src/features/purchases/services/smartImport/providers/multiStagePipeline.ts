@@ -57,7 +57,10 @@ function isCorruptedOcrName(value: string): boolean {
   const tokens = name.split(/\s+/).filter(Boolean);
   const isolated = tokens.filter(token => Array.from(token).length === 1);
   if (tokens.length >= 4 && isolated.length >= 2) return true;
-  return /[\u0600-\u06FF]/.test(name) && /[A-Za-z]/.test(name) && tokens.length >= 3;
+  const hasMixedScriptToken = tokens.some(token =>
+    /[\u0600-\u06FF]/.test(token) && /[A-Za-z]/.test(token)
+  );
+  return hasMixedScriptToken && tokens.length >= 2;
 }
 
 function getExtractionQuality(result: ExtractionProviderResult): ExtractionQuality {
