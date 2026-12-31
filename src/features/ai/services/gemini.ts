@@ -18,9 +18,16 @@ function awaitWithAbort<T>(request: Promise<T>, signal?: AbortSignal): Promise<T
   if (!signal) return request;
   if (signal.aborted) return Promise.reject(createAbortError());
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(createAbortError());
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      cleanup();
+      reject(createAbortError());
+    };
     signal.addEventListener('abort', onAbort, { once: true });
-    request.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    request.then(
+      (value) => { cleanup(); resolve(value); },
+      (error: unknown) => { cleanup(); reject(error); }
+    );
   });
 }
 
