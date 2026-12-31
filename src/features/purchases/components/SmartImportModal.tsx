@@ -21,6 +21,7 @@ export interface SmartImportModalProps {
   onApplyAndSaveImmediately?: (approvedRows: ExtractedImportRow[], supplierName?: string, invoiceNumber?: string, date?: string, canonicalResult?: CanonicalResolutionResult) => void | Promise<void>;
   availableProducts?: Product[];
   availableSuppliers?: Supplier[];
+  currency?: string;
 }
 
 export const SmartImportModal: React.FC<SmartImportModalProps> = ({
@@ -35,7 +36,8 @@ export const SmartImportModal: React.FC<SmartImportModalProps> = ({
   onApply,
   onApplyAndSaveImmediately,
   availableProducts = [],
-  availableSuppliers = []
+  availableSuppliers = [],
+  currency
 }) => {
   return (
     <SmartImportProcessingCenter
@@ -51,6 +53,7 @@ export const SmartImportModal: React.FC<SmartImportModalProps> = ({
       onApplyAndSaveImmediately={onApplyAndSaveImmediately}
       availableProducts={availableProducts}
       availableSuppliers={availableSuppliers}
+      currency={currency}
     />
   );
 };
