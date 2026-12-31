@@ -9,6 +9,8 @@ import {
   normalizeSubscriptionDurationInput,
   parseSubscriptionDurationMonths,
   resolveSaaSActiveTab,
+  getTenantSubscriptionDisplay,
+  getTenantHistoryModalTitle,
 } from './saasLifecycle';
 
 const NOW = new Date('2026-12-10T00:00:00.000Z').getTime();
@@ -74,6 +76,42 @@ describe('SaaS lifecycle UI helpers', () => {
     expect(getSaaSProductionVisibility(false)).toEqual({ showDevTab: true, showQaTester: true });
     expect(resolveSaaSActiveTab(true, 'dev')).toBe('saas');
     expect(resolveSaaSActiveTab(false, 'dev')).toBe('dev');
+  });
+
+  it('treats TRIAL year-9999 expiry as usage-bound and excludes it from expiry windows', () => {
+    const trial = {
+      isActive: true,
+      planCode: 'TRIAL',
+      planName: 'الخطة التجريبية',
+      endDate: '9999-12-31T23:59:59.999Z',
+    };
+    const display = getTenantSubscriptionDisplay(trial, 45, NOW);
+    expect(display.isTrial).toBe(true);
+    expect(display.status).toBe('active');
+    expect(display.endDateLabel).toBe('بدون انتهاء زمني');
+    expect(display.daysRemainingLabel).toBeNull();
+    expect(display.usageLabel).toBe('45 / 200 عملية · متبقي 155 عملية');
+    expect(calculateTenantSubscriptionDaysRemaining(trial.endDate, NOW, 'TRIAL')).toBeNull();
+    expect(matchesTenantSubscriptionFilter(trial, 'all', NOW)).toBe(true);
+    expect(matchesTenantSubscriptionFilter(trial, 'active', NOW)).toBe(true);
+    expect(matchesTenantSubscriptionFilter(trial, 'ending30', NOW)).toBe(false);
+    expect(matchesTenantSubscriptionFilter(trial, 'ending7', NOW)).toBe(false);
+    expect(matchesTenantSubscriptionFilter(trial, 'ending3', NOW)).toBe(false);
+  });
+
+  it('shows paid plan name, expiry date and remaining days, and names the selected tenant history modal', () => {
+    const paid = getTenantSubscriptionDisplay({
+      isActive: true,
+      planCode: 'BUSINESS',
+      planName: 'Business',
+      endDate: atDays(12),
+    }, 240, NOW);
+    expect(paid.isTrial).toBe(false);
+    expect(paid.planName).toBe('Business');
+    expect(paid.endDateLabel).toBe('2026/12/22');
+    expect(paid.daysRemainingLabel).toBe('متبقي 12 يوماً');
+    expect(paid.usageLabel).toBeNull();
+    expect(getTenantHistoryModalTitle('صيدلية ارض الجنتين')).toBe('السجل التاريخي لاشتراكات صيدلية ارض الجنتين');
   });
 
   it('keeps platform-owner exemption separate from the persisted tenant subscription', () => {

@@ -557,10 +557,10 @@ describe("SaaS subscription plan catalog and provisioning", () => {
     const createdAt = new Date("2026-01-01T00:00:00.000Z");
     mocks.tenantSubscriptionFindMany.mockResolvedValue([{
       id: "history-1", startDate, endDate, isActive: false, createdAt,
-      plan: { name: "Business", price: "150.00" },
+      plan: { code: "BUSINESS", name: "Business", price: "150.00" },
     }]);
     await expect(SaasService.getTenantSubscriptionHistory("tenant-preview-test")).resolves.toEqual([{
-      id: "history-1", planName: "Business", price: 150, startDate, endDate, isActive: false, createdAt,
+      id: "history-1", planCode: "BUSINESS", planName: "Business", price: 150, startDate, endDate, isActive: false, createdAt,
     }]);
     expect(mocks.tenantSubscriptionFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { tenantId: "tenant-preview-test" }, orderBy: { createdAt: "desc" },

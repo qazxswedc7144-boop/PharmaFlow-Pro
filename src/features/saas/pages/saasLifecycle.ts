@@ -7,18 +7,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function calculateTenantSubscriptionDaysRemaining(
   endDate: string | Date | null | undefined,
   now = Date.now(),
+  planCode?: string | null,
 ): number | null {
-  if (!endDate) return null;
+  if (planCode === "TRIAL" || !endDate) return null;
   const expiry = endDate instanceof Date ? endDate.getTime() : new Date(endDate).getTime();
   if (!Number.isFinite(expiry)) return null;
   return Math.max(0, Math.ceil((expiry - now) / DAY_MS));
 }
 
 export function getTenantSubscriptionStatus(
-  subscription: { isActive: boolean; endDate?: string | Date | null },
+  subscription: { isActive: boolean; endDate?: string | Date | null; planCode?: string | null },
   now = Date.now(),
 ): TenantSubscriptionStatus {
   if (!subscription.isActive) return 'suspended';
+  if (subscription.planCode === 'TRIAL') return 'active';
   if (!subscription.endDate) return 'expired';
   const expiry = subscription.endDate instanceof Date
     ? subscription.endDate.getTime()
@@ -28,7 +30,7 @@ export function getTenantSubscriptionStatus(
 }
 
 export function matchesTenantSubscriptionFilter(
-  subscription: { isActive: boolean; endDate?: string | Date | null },
+  subscription: { isActive: boolean; endDate?: string | Date | null; planCode?: string | null },
   filter: TenantSubscriptionFilter,
   now = Date.now(),
 ): boolean {
@@ -36,7 +38,7 @@ export function matchesTenantSubscriptionFilter(
   const status = getTenantSubscriptionStatus(subscription, now);
   if (filter === 'active') return status === 'active';
   if (filter === 'ended') return status !== 'active';
-  if (status !== 'active') return false;
+  if (subscription.planCode === 'TRIAL' || status !== 'active') return false;
 
   const remainingMs = new Date(subscription.endDate as string | Date).getTime() - now;
   const thresholds: Record<'ending30' | 'ending7' | 'ending3', number> = {
@@ -80,6 +82,58 @@ export function formatSaaSDate(value: string | Date | null | undefined): string 
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   const day = String(date.getUTCDate()).padStart(2, '0');
   return `${year}/${month}/${day}`;
+}
+
+
+export interface TenantSubscriptionDisplay {
+  isTrial: boolean;
+  status: TenantSubscriptionStatus;
+  planName: string;
+  endDateLabel: string;
+  daysRemainingLabel: string | null;
+  usageLabel: string | null;
+}
+
+export function getTenantSubscriptionDisplay(
+  subscription: {
+    isActive: boolean;
+    planCode?: string | null;
+    planName?: string | null;
+    endDate?: string | Date | null;
+  },
+  usageCount?: number | null,
+  now = Date.now(),
+): TenantSubscriptionDisplay {
+  const isTrial = subscription.planCode === 'TRIAL';
+  const status = getTenantSubscriptionStatus(subscription, now);
+  const daysRemaining = isTrial
+    ? null
+    : calculateTenantSubscriptionDaysRemaining(subscription.endDate, now);
+  const normalizedUsage = typeof usageCount === 'number' && Number.isFinite(usageCount)
+    ? Math.max(0, Math.floor(usageCount))
+    : null;
+
+  return {
+    isTrial,
+    status,
+    planName: subscription.planName || subscription.planCode || 'لا توجد خطة مسجلة',
+    endDateLabel: isTrial ? 'بدون انتهاء زمني' : formatSaaSDate(subscription.endDate),
+    daysRemainingLabel: isTrial
+      ? null
+      : status === 'active' && daysRemaining !== null
+        ? `متبقي ${daysRemaining} يوماً`
+        : status === 'expired' ? 'انتهت المدة' : 'الاشتراك موقوف',
+    usageLabel: isTrial
+      ? normalizedUsage === null
+        ? 'الاستخدام غير متاح'
+        : `${normalizedUsage} / 200 عملية · متبقي ${Math.max(0, 200 - normalizedUsage)} عملية`
+      : null,
+  };
+}
+
+export function getTenantHistoryModalTitle(tenantName: string | null | undefined): string {
+  const name = typeof tenantName === 'string' && tenantName.trim() ? tenantName.trim() : 'المؤسسة';
+  return `السجل التاريخي لاشتراكات ${name}`;
 }
 
 export type PlatformTenantSubscriptionStatus = TenantSubscriptionStatus | 'missing';

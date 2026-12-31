@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import { prisma } from "../database/prisma.js";
 import { runWithTenantContext, TenantContext } from "../context/tenantContext.js";
 import { AuthenticatedRequest } from "./auth.middleware.js";
+import { SaasService } from "../modules/saas/saas.service.js";
 import { getJwtSecret, isProductionRuntime } from "../security/jwtSecrets.js";
 
 export interface TenantScopedRequest extends AuthenticatedRequest {
@@ -108,14 +109,43 @@ export async function tenantContextMiddleware(
     return;
   }
 
-  const suppliedTenantIds = [
-    ...tenantHeaderResults.flatMap((result) => result.values),
-    ...(typeof req.body?.tenantId === "string" ? [req.body.tenantId.trim()].filter(Boolean) : [])
-  ];
-
-  if (suppliedTenantIds.some((tenantId) => tenantId !== verifiedTenantId)) {
+  const suppliedHeaderTenantIds = tenantHeaderResults.flatMap((result) => result.values);
+  if (suppliedHeaderTenantIds.some((tenantId) => tenantId !== verifiedTenantId)) {
     res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
     return;
+  }
+
+  const requestPath = (req.originalUrl || req.url || req.path || "").split("?")[0] || "";
+  const isPlatformOwnerActivation = req.method === "POST" &&
+    requestPath === "/api/saas/activate-subscription";
+  const requestedBodyTenantId = typeof req.body?.tenantId === "string" ? req.body.tenantId.trim() : "";
+  if (requestedBodyTenantId && requestedBodyTenantId !== verifiedTenantId) {
+    if (!isPlatformOwnerActivation) {
+      res.status(403).json({ error: "TENANT_CONTEXT_MISMATCH" });
+      return;
+    }
+    if (extractedRole !== "PLATFORM_OWNER") {
+      res.status(403).json({
+        success: false,
+        message: "هذا الإجراء مخصص لمالك المنصة السحابية الموثّق فقط."
+      });
+      return;
+    }
+    try {
+      if (!(await SaasService.isPlatformOwner(extractedUserId))) {
+        res.status(403).json({
+          success: false,
+          message: "هذا الإجراء مخصص لمالك المنصة السحابية الموثّق فقط."
+        });
+        return;
+      }
+    } catch {
+      res.status(503).json({
+        error: "PLATFORM_OWNER_VERIFICATION_UNAVAILABLE",
+        message: "تعذر التحقق من صلاحية مالك المنصة من قاعدة البيانات."
+      });
+      return;
+    }
   }
 
   const requestedHeaderBranchResults = [
@@ -136,7 +166,6 @@ export async function tenantContextMiddleware(
   }
 
   const requestedHeaderBranchIds = requestedHeaderBranchResults.flatMap((result) => result.values);
-  const requestPath = (req.originalUrl || req.url || req.path || "").split("?")[0] || "";
   const isSyncPushRequest = requestPath.endsWith("/api/v1/sync/push");
 
   // On these two organization user-management endpoints, body.branchId is a

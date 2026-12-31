@@ -313,11 +313,12 @@ export class SaasService {
         endDate: true,
         isActive: true,
         createdAt: true,
-        plan: { select: { name: true, price: true } },
+        plan: { select: { code: true, name: true, price: true } },
       },
     });
     return history.map((item: any) => ({
       id: item.id,
+      planCode: item.plan.code,
       planName: item.plan.name,
       price: Number(item.plan.price),
       startDate: item.startDate,
@@ -528,7 +529,7 @@ export class SaasService {
             select: {
               isActive: true,
               endDate: true,
-              plan: { select: { name: true, price: true } },
+              plan: { select: { code: true, name: true, price: true } },
             },
           },
         },
@@ -550,6 +551,7 @@ export class SaasService {
           tenantIsActive: tenant.isActive,
           isActive: latestSubscription?.isActive === true,
           endDate: latestSubscription?.endDate?.toISOString?.() || null,
+          planCode: latestSubscription?.plan?.code || null,
           planName: latestSubscription?.plan?.name || null,
           price: latestSubscription?.plan?.price == null ? null : Number(latestSubscription.plan.price),
         };
