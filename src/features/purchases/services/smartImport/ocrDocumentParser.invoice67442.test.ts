@@ -161,13 +161,15 @@ describe('OCR invoice parser regression — invoice 67442', () => {
     expect(extractDate('اسم الصنف | الكمية | تاريخ الانتهاء | السعر\nدواء 1 2028-07-01 100')).toBeUndefined();
   });
 
-  it('sets the invoice date input direction to LTR', () => {
+  it('keeps the invoice date input LTR, initialized to today, and within the mobile card', () => {
     const componentSource = readFileSync(
       new URL('../../components/smartImport/SmartImportSupplierResolution.tsx', import.meta.url),
       'utf8'
     );
     expect(componentSource).toMatch(/<input\s+type="date"\s+dir="ltr"/);
-    expect(componentSource).toContain('min-w-[130px] text-left');
+    expect(componentSource).toContain('defaultValue={new Date().toISOString().slice(0, 10)}');
+    expect(componentSource).toContain('min-w-0 max-w-full text-left');
+    expect(componentSource).not.toContain('min-w-[130px]');
     expect(componentSource).toContain('placeholder="رقم الفاتورة"');
     expect(componentSource).toContain('min-w-[105px]');
   });
