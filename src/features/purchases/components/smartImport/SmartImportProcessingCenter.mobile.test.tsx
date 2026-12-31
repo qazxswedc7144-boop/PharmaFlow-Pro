@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+const batchSummarySource = readFileSync(
+  resolve(process.cwd(), 'src/features/purchases/components/smartImport/SmartImportBatchSummary.tsx'),
+  'utf8'
+);
 const source = readFileSync(
   resolve(process.cwd(), 'src/features/purchases/components/smartImport/SmartImportProcessingCenter.tsx'),
   'utf8'
@@ -126,8 +130,20 @@ describe('Smart import currency and compact footer regression', () => {
 
 
 describe('Smart import mobile keyboard layout regression', () => {
-  it('stretches the modal and uses a full-height review container on mobile', () => {
-    expect(source).toContain('items-stretch sm:items-center overflow-hidden');
-    expect(source).toContain('h-full max-h-full sm:h-[90vh] sm:max-h-[90vh]');
+  it('anchors the modal above the mobile keyboard and tracks visualViewport height', () => {
+    expect(source).toContain('items-start sm:items-center');
+    expect(source).toContain('h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] sm:h-[90vh] sm:max-h-[90vh]');
+    expect(source).toContain('window.visualViewport');
+    expect(source).toContain("viewport?.addEventListener('resize', updateViewportHeight)");
+    expect(source).toContain('Math.max(320, Math.floor(viewport.height - 16))');
+  });
+
+  it('renders all four summary metric cards in one compact mobile row', () => {
+    expect(batchSummarySource).not.toContain('grid-cols-2 sm:grid-cols-4');
+    expect(batchSummarySource).toContain('grid-cols-4');
+    expect(batchSummarySource).toContain('gap-1.5 sm:gap-2');
+    expect(batchSummarySource).toContain('px-1.5 py-2 sm:p-2.5 min-w-0');
+    expect(batchSummarySource).toContain('text-[10px] sm:text-xs');
+    expect(batchSummarySource).toContain('text-sm sm:text-lg');
   });
 });
