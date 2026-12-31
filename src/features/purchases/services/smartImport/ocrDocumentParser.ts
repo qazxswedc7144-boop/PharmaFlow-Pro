@@ -619,9 +619,10 @@ export function deGlueTokens(line: string): string {
 export function extractRowComponents(line: string): ExtractedTokens | null {
   let text = normalizeArabicDigits(line).trim();
   if (text.length < 2) return null;
-  const unitMatch = text.match(/(?:باكت|باكيت|حبه|حبة|قرص|كبسوله|كبسولة|فيال|علبه|علبة|شريط|قطعه|قطعة|unit|pack|pcs?)(?=\\s|$|[|,])/i);
+  const unitMatches = Array.from(text.matchAll(/(?:باكت|باكيت|حبه|حبة|قرص|كبسوله|كبسولة|فيال|علبه|علبة|شريط|قطعه|قطعة|unit|pack|pcs?)(?=\\s|$|[|,])/gi));
+  const unitMatch = unitMatches[unitMatches.length - 1];
   const unit = unitMatch?.[0];
-  if (unit) text = text.replace(unitMatch![0], ' ');
+  if (unitMatch && unit) text = text.slice(0, unitMatch.index) + ' ' + text.slice((unitMatch.index ?? 0) + unit.length);
 
   // Apply intelligent OCR token de-gluing
   text = deGlueTokens(text);
