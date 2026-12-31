@@ -344,7 +344,7 @@ describe('UsersTab mobile UX', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
     const settingsModuleSource = readFileSync(new URL('../../pages/SettingsModule.tsx', import.meta.url), 'utf8');
 
-    expect(componentSource).toContain('className="relative min-h-[420px] space-y-2.5 dir-rtl pb-24 text-right font-cairo"');
+    expect(componentSource).toContain("className={\u0060relative min-h-[420px] space-y-2.5 dir-rtl \u0024{activeView === 'permissions' ? 'pb-0' : 'pb-24'} text-right font-cairo\u0060}");
     expect(componentSource).toContain('className="grid grid-cols-1 gap-3 lg:grid-cols-2"');
     expect(settingsModuleSource).toContain("activeTab === 'users' ? 'block lg:hidden w-full pb-0'");
     expect(componentSource).toContain("bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))'");
