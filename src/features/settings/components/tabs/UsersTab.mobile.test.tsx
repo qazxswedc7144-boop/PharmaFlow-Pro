@@ -64,19 +64,21 @@ describe('UsersTab mobile UX', () => {
     expect(shouldShowFloatingAddButton(1)).toBe(true);
   });
 
-  it('renders module permission cards with operation checkboxes and no per-permission dropdown', () => {
+  it('renders module permission cards with one-row operation checkboxes and no per-permission dropdown', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
     const start = componentSource.indexOf('{isServerAuthoritativePermissions ? (');
     const end = componentSource.indexOf('          ) : (\n            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">', start);
     const cards = componentSource.slice(start, end);
     expect(cards).toContain('rounded-2xl border border-slate-200 bg-white');
-    for (const label of ['قراءة', 'إضافة', 'تعديل', 'حذف']) expect(cards).toContain(label);
+    expect(cards).toContain('grid grid-cols-4 gap-1.5');
+    expect(cards).toContain('PERMISSION_OPERATION_LABELS');
+    for (const label of ['قراءة', 'إضافة', 'تعديل', 'حذف']) expect(componentSource).toContain(label);
     expect(cards).toContain('permission.description');
     expect(cards).not.toContain('<select');
     expect(cards).not.toContain('permission.key}</code>');
     expect(cards).not.toContain('وراثة من الدور');
     expect(cards).not.toContain('المصدر:');
-    expect(componentSource).toContain('pb-[calc(9rem+env(safe-area-inset-bottom,0px))]');
+    expect(componentSource).toContain('pb-[calc(65px+env(safe-area-inset-bottom,0px))]');
     expect(PERMISSION_MATRIX_TITLE_CLASS).toContain('text-center');
     expect(PERMISSION_MATRIX_GRID_CLASS).toContain('grid-cols-4');
     expect(PERMISSION_MATRIX_OPTION_CLASS).toContain('justify-center');
@@ -318,22 +320,21 @@ describe('UsersTab mobile UX', () => {
     expect(settingsModuleSource).toContain('usersTabBackRef.current?.();');
   });
 
-  it('renders server catalog actions with explicit INHERIT, ALLOW and DENY states', () => {
+  it('keeps the server permission catalog and batch override API contracts', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
-    expect(componentSource).toContain("value={override}");
-    expect(componentSource).toContain('<option value="INHERIT">وراثة من الدور</option>');
-    expect(componentSource).toContain('<option value="ALLOW">سماح فردي</option>');
-    expect(componentSource).toContain('<option value="DENY">منع فردي</option>');
     expect(componentSource).toContain('/api/rbac/permissions');
     expect(componentSource).toContain('/permission-breakdown');
     expect(componentSource).toContain('/overrides/batch');
     expect(componentSource).toContain('permission.description');
-    expect(componentSource).toContain('permission.key');
+    expect(componentSource).not.toContain('<option value="INHERIT">');
+    expect(componentSource).not.toContain('<option value="ALLOW">');
+    expect(componentSource).not.toContain('<option value="DENY">');
+    expect(componentSource).not.toContain('value={override}');
   });
 
   it('keeps the permission list scrollable beyond the fixed save bar and safe area', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
-    expect(componentSource).toContain('pb-[calc(9rem+env(safe-area-inset-bottom,0px))]');
+    expect(componentSource).toContain('pb-[calc(65px+env(safe-area-inset-bottom,0px))]');
     expect(componentSource).toContain("bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))'");
     expect(componentSource).toContain('pointer-events-none fixed inset-x-0 z-50');
     expect(componentSource).toContain('pointer-events-auto rounded-2xl');
@@ -490,7 +491,7 @@ describe('UsersTab mobile UX', () => {
     const headerSync = componentSource.slice(headerSyncStart, headerSyncEnd);
     expect(headerSync).toContain('onInternalViewChange?.(');
     expect(headerSync).toContain('onCashReportActionsChange?.(null)');
-    expect(componentSource).toContain('<section className="relative space-y-2 pb-[calc(9rem+env(safe-area-inset-bottom,0px))]">');
+    expect(componentSource).toContain('<section className="relative space-y-2 pb-[calc(65px+env(safe-area-inset-bottom,0px))]">');
     expect(componentSource).toContain('absolute inset-x-0 top-2 z-20 flex justify-center');
     expect(componentSource).toContain('pointer-events-none');
     expect(componentSource).toContain('role="status"');
