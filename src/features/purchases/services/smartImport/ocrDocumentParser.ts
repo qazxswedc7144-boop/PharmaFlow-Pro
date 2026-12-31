@@ -1242,6 +1242,7 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
     const issues: string[] = [];
     if (quantity === undefined || quantity <= 0) issues.push('تعذر تحديد الكمية من عمودها المكاني');
     if (unitPrice === undefined || unitPrice <= 0) issues.push('تعذر تحديد سعر الوحدة من عموده المكاني');
+    if (layout.centers.total !== undefined && total === undefined) issues.push('تعذر تحديد إجمالي السطر من عموده المكاني');
     if (unmappedNumeric) issues.push('توجد قيمة رقمية خارج الأعمدة المعروفة؛ لم يتم تخمين تصنيفها');
     if (expiryText && !expiryDate) issues.push('تعذر تفسير تاريخ الصلاحية');
     if (batchNumber && /^\d{8,14}$/.test(batchNumber)) issues.push('قيمة التشغيلة تشبه باركوداً؛ تتطلب مراجعة');
