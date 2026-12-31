@@ -973,7 +973,7 @@ export function resolveNumbers(numbers: number[]): ResolvedNumbers {
 export function parseRow(line: string): OCRRow | null {
   if (!line || line.length < 2 || looksLikeFooter(line) || /(?:تلفون|هاتف|فاكس|\b(?:tel|phone)\b|المركز الرئيسي)/i.test(line)) return null;
   const c = extractRowComponents(line);
-  if (!c || c.numbers.length < 3 || !c.productName || c.productName.length < 2 || looksLikeFooter(c.productName)) return null;
+  if (!c || c.numbers.length < 2 || !c.productName || c.productName.length < 2 || looksLikeFooter(c.productName)) return null;
   const n = c.numbers;
   let quantity = 0, unitPrice = 0, total = 0, qi = -1, pi = -1, ti = -1, best = Infinity;
   for (let q = 0; q < n.length; q++) {
@@ -989,13 +989,29 @@ export function parseRow(line: string): OCRRow | null {
       }
     }
   }
-  if (qi < 0) return null;
-  const unusedNumbers = n.filter((_, i) => i !== qi && i !== pi && i !== ti && (n[i] ?? -1) >= 0);
+  let status: ExtractedImportRow['status'] = 'VALID';
+  const validationIssues: string[] = [];
+  let bonusQty: number | undefined;
+  let discountPercent: number | undefined;
+  if (qi >= 0) {
+    const unusedNumbers = n.filter((_, i) => i !== qi && i !== pi && i !== ti && (n[i] ?? -1) >= 0);
+    bonusQty = unusedNumbers.length ? Math.min(...unusedNumbers) : undefined;
+  } else {
+    // Preserve support for legacy invoices without an explicit total column, but flag the heuristic.
+    const fallback = resolveNumbers(n);
+    quantity = fallback.quantity;
+    unitPrice = fallback.unitPrice;
+    total = fallback.total ?? quantity * unitPrice;
+    bonusQty = fallback.bonusQty;
+    discountPercent = fallback.discountPercent;
+    status = 'WARNING';
+    validationIssues.push('تعذر مطابقة الكمية والسعر مع إجمالي الصف حسابياً؛ يرجى المراجعة');
+  }
+  if (quantity <= 0 || unitPrice <= 0 || !/[A-Za-z\u0621-\u064A]/.test(c.productName)) return null;
   return {
     rowNumber: 0, productName: c.productName, productCode: c.productCode, quantity, unitPrice, total,
-    bonusQty: unusedNumbers.length ? Math.min(...unusedNumbers) : undefined,
-    expiryDate: c.expiryDate, batchNumber: c.batchNumber, barcode: c.barcode, unit: c.unit,
-    status: 'VALID', validationIssues: []
+    bonusQty, discountPercent, expiryDate: c.expiryDate, batchNumber: c.batchNumber, barcode: c.barcode, unit: c.unit,
+    status, validationIssues
   };
 }
 
