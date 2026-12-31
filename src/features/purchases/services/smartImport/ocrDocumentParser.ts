@@ -1180,14 +1180,39 @@ function normalizeOCRCell(words: OCRWordLike[]): string {
   return lineText(words).replace(/[|;؛]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function nearestColumnField(x: number, layout: OCRColumnLayout): keyof OCRColumnLayout['centers'] | undefined {
-  const candidates = Object.entries(layout.centers)
+  const columns = Object.entries(layout.centers)
     .filter((entry): entry is [keyof OCRColumnLayout['centers'], number] => typeof entry[1] === 'number')
-    .map(([field, center]) => ({ field, distance: Math.abs(x - center) }));
-  candidates.sort((a, b) => a.distance - b.distance);
-  const best = candidates[0]; if (!best) return undefined;
+    .map(([field, center]) => ({ field, center }))
+    .sort((a, b) => a.center - b.center);
+  if (!columns.length) return undefined;
+
+  const productIndex = columns.findIndex(column => column.field === 'productName');
+  if (productIndex >= 0) {
+    const product = columns[productIndex]!;
+    const leftBoundary = productIndex === 0 ? 0 : (columns[productIndex - 1]!.center + product.center) / 2;
+    const rightBoundary = productIndex === columns.length - 1 ? layout.width :
+      (product.center + columns[productIndex + 1]!.center) / 2;
+    const leftGap = productIndex === 0 ? layout.width : product.center - columns[productIndex - 1]!.center;
+    const rightGap = productIndex === columns.length - 1 ? layout.width : columns[productIndex + 1]!.center - product.center;
+    const safetyMargin = Math.max(2, Math.min(layout.width * 0.01, Math.min(leftGap, rightGap) * 0.06));
+    if (x >= leftBoundary + safetyMargin && x <= rightBoundary - safetyMargin) return 'productName';
+  }
+
+  const numericColumns = columns.filter(column => column.field !== 'productName');
+  const candidates = numericColumns.map(column => ({ ...column, distance: Math.abs(x - column.center) }))
+    .sort((a, b) => a.distance - b.distance);
+  const best = candidates[0];
+  if (!best) return undefined;
+  const bestIndex = numericColumns.findIndex(column => column.field === best.field);
+  const adjacentGaps = [
+    bestIndex > 0 ? best.center - numericColumns[bestIndex - 1]!.center : Infinity,
+    bestIndex < numericColumns.length - 1 ? numericColumns[bestIndex + 1]!.center - best.center : Infinity
+  ].filter(Number.isFinite);
+  const nearestGap = adjacentGaps.length ? Math.min(...adjacentGaps) : layout.width * 0.16;
+  const maxDistance = Math.min(layout.width * 0.13, nearestGap * 0.42);
   const second = candidates[1];
-  const maxDistance = Math.max(layout.width * 0.13, second ? Math.abs(second.distance - best.distance) * 1.35 : layout.width * 0.08);
-  if (best.distance > maxDistance || (second && Math.abs(second.distance - best.distance) < layout.width * 0.04)) return undefined;
+  if (best.distance > maxDistance ||
+      (second && Math.abs(second.distance - best.distance) < Math.max(2, layout.width * 0.012))) return undefined;
   return best.field;
 }
 function parseSpatialDate(value: string): string | undefined {
@@ -1197,6 +1222,55 @@ function parseSpatialDate(value: string): string | undefined {
   const match = normalized.match(EXPIRY_PATTERN);
   return match?.[0] ? parseOCRDate(match[0]) : undefined;
 }
+
+/** Minimal shape accepted from Tesseract.js v7 or legacy flat-word responses. */
+export interface TesseractOCRDataLike {
+  blocks?: unknown;
+  words?: unknown;
+}
+
+function isValidOCRWord(value: unknown): value is OCRWordLike {
+  if (!value || typeof value !== 'object') return false;
+  const word = value as Record<string, unknown>;
+  const bbox = word.bbox;
+  if (typeof word.text !== 'string' || !word.text.trim() || !bbox || typeof bbox !== 'object') return false;
+  const box = bbox as Record<string, unknown>;
+  return [box.x0, box.y0, box.x1, box.y1].every(item => typeof item === 'number' && Number.isFinite(item)) &&
+    (box.x1 as number) > (box.x0 as number) && (box.y1 as number) > (box.y0 as number);
+}
+
+/** Extracts valid word boxes from Tesseract.js v7 hierarchy, then legacy data.words. */
+export function extractOCRWordsFromResult(data: TesseractOCRDataLike | null | undefined): OCRWordLike[] {
+  if (!data || typeof data !== 'object') return [];
+  const hierarchicalWords: OCRWordLike[] = [];
+  if (Array.isArray(data.blocks)) {
+    for (const block of data.blocks) {
+      if (!block || typeof block !== 'object') continue;
+      const paragraphs = (block as { paragraphs?: unknown }).paragraphs;
+      if (!Array.isArray(paragraphs)) continue;
+      for (const paragraph of paragraphs) {
+        if (!paragraph || typeof paragraph !== 'object') continue;
+        const lines = (paragraph as { lines?: unknown }).lines;
+        if (!Array.isArray(lines)) continue;
+        for (const line of lines) {
+          if (!line || typeof line !== 'object') continue;
+          const words = (line as { words?: unknown }).words;
+          if (!Array.isArray(words)) continue;
+          for (const word of words) if (isValidOCRWord(word)) {
+            const value = word as OCRWordLike;
+            hierarchicalWords.push({ text: value.text, bbox: value.bbox, ...(typeof value.confidence === 'number' ? { confidence: value.confidence } : {}) });
+          }
+        }
+      }
+    }
+  }
+  if (hierarchicalWords.length) return hierarchicalWords;
+  if (!Array.isArray(data.words)) return [];
+  return data.words.filter(isValidOCRWord).map(word => ({
+    text: word.text, bbox: word.bbox, ...(typeof word.confidence === 'number' ? { confidence: word.confidence } : {})
+  }));
+}
+
 /** Requires a recognizable header layout; otherwise callers must use the legacy text parser. */
 export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
   const lines = groupOCRWordsIntoLines(words); if (lines.length < 2) return [];
@@ -1271,7 +1345,7 @@ export class OCRDocumentParser {
       worker = await createWorker('ara+eng');
       const { prepareImageForOCR } = await import('./ocrImagePreprocessor');
       const ocrInput = await prepareImageForOCR(file);
-      const result = await worker.recognize(ocrInput);
+      const result = await worker.recognize(ocrInput, {}, { blocks: true });
       const rawText = normalizeOCRText(result.data.text || '');
 
       if (!rawText) {
@@ -1282,8 +1356,8 @@ export class OCRDocumentParser {
         };
       }
 
-      const words = (result.data as typeof result.data & { words?: OCRWordLike[] }).words;
-      const spatialRows = Array.isArray(words) && words.some(word => word.bbox) ? extractRowsFromOCRWords(words) : [];
+      const words = extractOCRWordsFromResult(result.data as unknown as TesseractOCRDataLike);
+      const spatialRows = words.length ? extractRowsFromOCRWords(words) : [];
       const rows = spatialRows.length > 0 ? spatialRows : extractRowsFromOCRText(rawText);
 
       console.log(
