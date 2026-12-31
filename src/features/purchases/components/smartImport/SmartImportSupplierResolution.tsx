@@ -190,8 +190,8 @@ export const SmartImportSupplierResolution: React.FC<SmartImportSupplierResoluti
               {onUpdateInvoiceNumber && (
                 <input
                   type="text"
-                  placeholder="أدخل رقم الفاتورة يدويًا..."
-                  className="bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-0"
+                  placeholder="رقم الفاتورة"
+                  className="bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-[105px]"
                   onChange={(e) => onUpdateInvoiceNumber(e.target.value)}
                 />
               )}
@@ -215,7 +215,8 @@ export const SmartImportSupplierResolution: React.FC<SmartImportSupplierResoluti
               {onUpdateInvoiceDate && (
                 <input
                   type="date"
-                  className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-0"
+                  dir="ltr"
+                  className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-[130px] text-left"
                   onChange={(e) => onUpdateInvoiceDate(e.target.value)}
                 />
               )}
