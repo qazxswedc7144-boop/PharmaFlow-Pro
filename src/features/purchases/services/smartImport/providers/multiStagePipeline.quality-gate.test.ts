@@ -87,7 +87,7 @@ const lowQualityNames = ['SN ow A i E', 'اخ ع bo ع', 'ل " E ل b £'];
 
 function makeProviders(
   localResult: ExtractionProviderResult,
-  aiExtract: ReturnType<typeof vi.fn>
+  aiExtract: IDocumentExtractionProvider['extract']
 ): {
   local: IDocumentExtractionProvider;
   ai: IDocumentExtractionProvider;
@@ -153,7 +153,7 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
     );
     aiDoc.metadata.extractionMethod = 'AI_DOCUMENT';
     const aiResult = makeResult('AI', aiDoc, 0.96);
-    const providers = makeProviders(localResult, vi.fn().mockResolvedValue(aiResult));
+    const providers = makeProviders(localResult, vi.fn<IDocumentExtractionProvider['extract']>().mockResolvedValue(aiResult));
     mocks.getProvider.mockImplementation((type: string) => ({
       LOCAL_PARSER: { canExtract: () => false },
       OCR: providers.local,
@@ -172,7 +172,7 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
 
   it('does not call AI for a complete, high-quality local OCR result', async () => {
     const localDoc = makeDocument(
-      ['Amoxicillin 500mg', 'Vitamin C 1000mg'],
+      ['بانادول Extra 500mg', 'Vitamin C 1000mg'],
       { supplierName: 'Supplier', invoiceNumber: 'INV-2026-22', invoiceDate: '2026-12-28' },
       0.95
     );
@@ -183,7 +183,7 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
       metadata: { qualityScore: 0.95, warningRowRatio: 0, missingRowCount: 0 }
     });
     const localResult = makeResult('OCR', localDoc, 0.95);
-    const providers = makeProviders(localResult, vi.fn());
+    const providers = makeProviders(localResult, vi.fn<IDocumentExtractionProvider['extract']>());
     mocks.getProvider.mockImplementation((type: string) => ({
       LOCAL_PARSER: { canExtract: () => false },
       OCR: providers.local,
@@ -212,9 +212,12 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
       metadata: { qualityScore: 0.2, warningRowRatio: 0.5, missingRowCount: 1 }
     });
     const localResult = makeResult('OCR', localDoc, 0.2);
-    const aiExtract = failure === null
-      ? vi.fn().mockResolvedValue(makeResult('AI', makeDocument([]), 0.9))
-      : vi.fn().mockRejectedValue(failure);
+    const aiExtract = vi.fn<IDocumentExtractionProvider['extract']>();
+    if (failure === null) {
+      aiExtract.mockResolvedValue(makeResult('AI', makeDocument([]), 0.9));
+    } else {
+      aiExtract.mockRejectedValue(failure);
+    }
     const providers = makeProviders(localResult, aiExtract);
     mocks.getProvider.mockImplementation((type: string) => ({
       LOCAL_PARSER: { canExtract: () => false },
@@ -233,6 +236,26 @@ describe('MultiStagePipeline quality-gated AI escalation', () => {
 });
 
 describe('LocalOcrProvider quality scoring', () => {
+  it('keeps valid Arabic-English medicine names readable in local OCR quality scoring', () => {
+    const document = LocalOcrProvider.toCanonicalDocument({
+      supplier: 'Supplier',
+      invoiceNumber: 'INV-2026-28',
+      date: '2026-12-28',
+      rows: [{
+        productName: 'بانادول Extra 500mg',
+        quantity: 2,
+        unitPrice: 10,
+        total: 20,
+        status: 'VALID',
+        validationIssues: []
+      }],
+      rawText: 'بانادول Extra 500mg 2 10 20'
+    });
+
+    expect(document.metadata.confidence).toBe(1);
+    expect(document.warnings).toHaveLength(0);
+  });
+
   it('does not assign the fixed 0.82 confidence to corrupted or incomplete OCR', () => {
     const document = LocalOcrProvider.toCanonicalDocument({
       rows: lowQualityNames.map(productName => ({
