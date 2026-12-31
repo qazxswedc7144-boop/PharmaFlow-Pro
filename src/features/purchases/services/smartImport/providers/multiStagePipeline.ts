@@ -183,9 +183,9 @@ export class MultiStagePipeline {
     let lastProviderError: any = null;
 
     // IMAGE: AI-first. A caller cancellation is terminal; all other AI failures fall back to local OCR.
+    let imageAiFailureReason: string | null = null;
     if (imageAiFirst) {
       const aiProvider = ProviderRegistry.getProvider('AI');
-      let aiFailureReason: string | null = null;
       try {
         if (aiProvider.canExtract(file, sourceType) && aiProvider.healthStatus !== 'CIRCUIT_OPEN') {
           onProgress?.(35, 'جاري قراءة صورة الفاتورة مباشرةً باستخدام Gemini AI Vision...');
@@ -200,7 +200,7 @@ export class MultiStagePipeline {
           }
           extractionResult = aiResult;
         } else {
-          aiFailureReason = getSafeAiFailureReason();
+          imageAiFailureReason = getSafeAiFailureReason();
         }
       } catch (aiError: unknown) {
         if (options.signal?.aborted) {
@@ -209,7 +209,7 @@ export class MultiStagePipeline {
           throw abortError;
         }
         lastProviderError = aiError;
-        aiFailureReason = getSafeAiFailureReason(aiError);
+        imageAiFailureReason = getSafeAiFailureReason(aiError);
       }
 
       if (!extractionResult) {
@@ -220,7 +220,7 @@ export class MultiStagePipeline {
           }
           onProgress?.(55, 'تعذر استخراج الصورة بالذكاء الاصطناعي؛ جاري التراجع الآمن إلى OCR المحلي...');
           extractionResult = await localOcr.extract(file, options);
-          const reason = 'تعذرت القراءة بالذكاء الاصطناعي؛ تم الاعتماد على القارئ المحلي OCR. السبب: ' + aiFailureReason;
+          const reason = 'تعذرت القراءة بالذكاء الاصطناعي؛ تم الاعتماد على القارئ المحلي OCR. السبب: ' + imageAiFailureReason;
           attachAiFallbackWarning(extractionResult, reason);
         } catch (ocrError: unknown) {
           if (options.signal?.aborted) {
@@ -331,8 +331,9 @@ export class MultiStagePipeline {
       if (imageAiFirst) {
         attachAiFallbackWarning(
           extractionResult,
-          'تعذرت القراءة بالذكاء الاصطناعي؛ تم استخدام المحرك المحلي الاحتياطي بدلاً من OCR. السبب: ' +
-            getSafeAiFailureReason(lastProviderError)
+          'تعذرت القراءة بالذكاء الاصطناعي (' +
+            (imageAiFailureReason ?? getSafeAiFailureReason(lastProviderError)) +
+            ')، وتعذر إكمال OCR المحلي؛ تم استخدام المحرك الاحتياطي الآمن.'
         );
       }
     }
