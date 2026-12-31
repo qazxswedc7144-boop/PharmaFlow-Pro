@@ -103,6 +103,9 @@ function isCandidateBetter(candidate: ExtractionProviderResult, baseline: Extrac
 
 function getSafeAiFailureReason(error?: unknown): string {
   const message = error instanceof Error ? error.message.toLowerCase() : '';
+  if (/429|quota|resource_exhausted|تجاوز حد الاستخدام/i.test(message)) {
+    return 'تم تجاوز حصة الذكاء الاصطناعي مؤقتاً؛ حاول بعد دقيقة';
+  }
   if (/timeout|timed out|مهلة|انتهت مهلة/.test(message)) return 'انتهت مهلة الاستجابة';
   if (/api.?key|unauthorized|forbidden|مفتاح|صلاحية|401|403/.test(message)) return 'مفتاح الخدمة غير متاح أو غير صالح';
   if (/network|fetch|offline|connection|اتصال|شبكة|503|502|504/.test(message)) return 'تعذر الاتصال بخدمة الذكاء الاصطناعي';
