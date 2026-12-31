@@ -1,5 +1,5 @@
 /** Local-only, browser-guarded image enhancement. Original input is the fail-safe fallback. */
-export async function prepareImageForOCR<T extends File | string>(input: T): Promise<T | File> {
+export async function prepareImageForOCR(input: File | string): Promise<File | string> {
   try {
     if (typeof input === 'string' || typeof document === 'undefined' ||
         typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return input;
