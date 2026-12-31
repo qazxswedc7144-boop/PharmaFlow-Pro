@@ -140,6 +140,21 @@ describe('OCR invoice parser regression — invoice 67442', () => {
     expect(extractInvoiceNumber('تلفون: 04-427925\n777469642\nاسم الصنف | الكمية | السعر')).toBeUndefined();
   });
 
+  it('preserves alphanumeric invoice references while excluding dates and phone numbers', () => {
+    expect(extractInvoiceNumber('رقم الفاتورة: INV-2026-001\nاسم الصنف | الكمية | السعر')).toBe('INV-2026-001');
+    expect(extractInvoiceNumber('INV-2026-001 رقم الفاتورة:\nاسم الصنف | الكمية | السعر')).toBe('INV-2026-001');
+    expect(extractInvoiceNumber('رقم الفاتورة:\nINV-2026-001\nاسم الصنف | الكمية | السعر')).toBe('INV-2026-001');
+    expect(extractInvoiceNumber('رقم الفاتورة: 2026-12-28\nاسم الصنف | الكمية | السعر')).toBeUndefined();
+    expect(extractInvoiceNumber('رقم الفاتورة: 777469642\nاسم الصنف | الكمية | السعر')).toBeUndefined();
+  });
+
+  it('keeps decimal values distinct from dot-grouped thousands', () => {
+    expect(parseNumber('3.400')).toBe(3400);
+    expect(parseNumber('1.2')).toBe(1.2);
+    expect(parseNumber('760.00')).toBe(760);
+    expect(parseNumber('2,400.00')).toBe(2400);
+  });
+
   it('uses a plausible header date fallback but never an expiry date below the table header', () => {
     expect(extractDate('2026-12-28\nاسم الصنف | الكمية | تاريخ الانتهاء | السعر')).toBe('2026-12-28');
     expect(extractDate('تاريخ\n2026 / 12 / 28\nاسم الصنف | الكمية | تاريخ الانتهاء | السعر')).toBe('2026-12-28');
