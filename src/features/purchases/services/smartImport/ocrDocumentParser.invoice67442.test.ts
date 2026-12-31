@@ -55,6 +55,50 @@ describe('OCR invoice parser regression — invoice 67442', () => {
     expect(result.rows.every(row => row.unit)).toBe(true);
   });
 
+
+  it('parses Tesseract-style space-delimited rows, kashida headers, reversed date labels, and trailing wrapped names', () => {
+    const text = `
+محلات اخوان جميل للأدوية و المستلزمات الطبية 0
+رقم الفاتورة: 67442
+2026/12/28 التاريخ:
+اسم الصــــنف    الكمية    تاريخ الإنتهاء    السعر    البونص    الوحدة    القيمة
+1 اسبرين 75 ملجم 56 قرص سبافارما 1 2027/10/01 760 0 باكت 760.00
+جاتوكير ام 50/1000 ملجم 30 قرص اليمنيه 1 2028/11/01 3,180 0 باكت 3,180.00
+المصريه
+3 بيستول 5 ملغ اقراص عادي الجبل 2 2028/07/01 1,200 0 باكت 2,400.00
+سوفيكان اقراص 20 ملجم الجبل اتروليب 1 2028/01/01 4,200 0 باكت 4,200.00
+ليبتور
+5 جليميبرايد دنك 3 ملجم الغزالي 1 2028/11/30 3,400 0 باكت 3,400.00
+6 فلوماكس كبسول 30 ك الاوربية الفتح 1 2028/06/01 2,950 0 باكت 2,950.00
+جاتوكير ام 50/1000 ملجم 30 قرص اليمنيه 1 2028/04/01 3,180 0 باكت 3,180.00
+المصريه
+8 ديبوسلين 1.2 فيال (بنزاتين) الفتح الاوربي 3 2027/09/01 420 0 حبه 1,260.00
+الإجمـــــالي: فقط واحد وعشرون ألف وثلاثمائة وثلاثون ريال يمني 21,330.00
+استلمت البضاعة كاملة وسليمة وتصبح مديونيتي حتى تاريخ هذا المستند (186,533.00) ريال يمني
+`;
+    const result = OCRDocumentParser.parseText(text);
+    expect(result.invoiceNumber).toBe('67442');
+    expect(result.date).toBe('2026-12-28');
+    expect(result.rows).toHaveLength(8);
+    expect(result.rows[1]?.productName).toContain('جاتوكير ام');
+    expect(result.rows[1]?.productName).toContain('المصريه');
+    expect(result.rows[3]?.productName).toContain('سوفيكان');
+    expect(result.rows[3]?.productName).toContain('ليبتور');
+    expect(result.rows[4]?.productName).not.toContain('ليبتور');
+    expect(result.rows[6]?.productName).toContain('المصريه');
+    expect(result.rows.reduce((sum, row) => sum + (row.total ?? 0), 0)).toBe(21330);
+  });
+
+  it('uses a strict arithmetic fallback when the table header is missing', () => {
+    const result = OCRDocumentParser.parseText(`
+تلفون: 777469642
+اسم دواء تجريبي 2 2028/07/01 1200 0 باكت 2400.00
+الإجمـــــالي: فقط ألفان وأربعمائة ريال يمني 2,400.00
+`);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ productName: 'اسم دواء تجريبي', quantity: 2, unitPrice: 1200, total: 2400 });
+  });
+
   it('parses reversed RTL/LTR column order without treating expiry as the invoice date', () => {
     const text = `
 فاتورة رقم: 67442
