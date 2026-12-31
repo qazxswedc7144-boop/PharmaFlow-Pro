@@ -165,6 +165,7 @@ export function extractDate(text: string): string | undefined {
         const parsed = parseOCRDate(candidate);
         if (!parsed) continue;
         const [year, month, day] = parsed.split('-').map(Number);
+        if (year === undefined || month === undefined || day === undefined) continue;
         const candidateDate = new Date(year, month - 1, day);
         if (candidateDate <= latestAllowed) return parsed;
       }
@@ -180,17 +181,27 @@ export function extractInvoiceNumber(text: string): string | undefined {
   const headerLines = headerEnd >= 0 ? lines.slice(0, headerEnd) : lines;
   const invoiceLabel = /(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|الفاتورة\s*رقم|الفاتوره\s*رقم|رقم\s*السند|سند\s*رقم|رقم\s*القائمة|رقم\s*الاشعار|رقم\s*المرجع|رقم\s*الطلبية|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)/i;
   const validNumber = (value: string): string | undefined => {
-    const candidate = value.trim();
-    if (!/^\d{4,8}$/.test(candidate)) return undefined;
+    const candidate = value.trim().replace(/^[#:\s]+|[#:\s]+$/g, '');
     if (/^7\d{8}$/.test(candidate) || /^04[-\s]?\d+/.test(candidate)) return undefined;
-    return candidate;
+    if (/^\d{4,8}$/.test(candidate)) return candidate;
+    // Preserve legitimate invoice references such as INV-2026-001 without
+    // accepting date-shaped values or phone-like digit sequences.
+    if (
+      candidate.length >= 4 &&
+      candidate.length <= 20 &&
+      /[A-Za-z]/.test(candidate) &&
+      /\d/.test(candidate) &&
+      /^[A-Za-z0-9][A-Za-z0-9/_-]*$/.test(candidate) &&
+      !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$/.test(candidate)
+    ) return candidate;
+    return undefined;
   };
 
   for (let i = 0; i < headerLines.length; i++) {
     const line = headerLines[i] ?? '';
     if (/رقم\s*(?:العميل|القيد)/i.test(line) || !invoiceLabel.test(line)) continue;
-    const beforeLabel = line.match(/(\d{4,8})\s*(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|invoice\s*(?:no|number|#)?)/i)?.[1];
-    const afterLabel = line.match(/(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|الفاتورة\s*رقم|الفاتوره\s*رقم|رقم\s*السند|سند\s*رقم|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)\s*[:：#-]?\s*(\d{4,8})/i)?.[1];
+    const beforeLabel = line.match(/([A-Za-z0-9][A-Za-z0-9/_-]{2,19})\s*(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|invoice\s*(?:no|number|#)?)/i)?.[1];
+    const afterLabel = line.match(/(?:رقم\s*الفاتورة|رقم\s*الفاتوره|فاتورة\s*رقم|فاتوره\s*رقم|الفاتورة\s*رقم|الفاتوره\s*رقم|رقم\s*السند|سند\s*رقم|invoice\s*(?:no|number|#)?|inv\s*(?:no|number|#)?|bill\s*(?:no|#)?)\s*[:：#-]?\s*([A-Za-z0-9][A-Za-z0-9/_-]{2,19})/i)?.[1];
     const sameLine = validNumber(beforeLabel ?? afterLabel ?? '');
     if (sameLine) return sameLine;
     const adjacent = validNumber(headerLines[i + 1] ?? '') ?? validNumber(headerLines[i - 1] ?? '');
