@@ -27,6 +27,9 @@ import {
   shouldShowFirstUserAddButton,
   shouldShowFloatingAddButton,
   savePermissionsWithFeedback,
+  isPermissionEffectivelyChecked,
+  resolvePermissionOverrideForChecked,
+  buildPermissionOverrideChanges,
   UsersTab,
   PERMISSION_MATRIX_TITLE_CLASS,
   PERMISSION_MATRIX_GRID_CLASS,
@@ -61,16 +64,64 @@ describe('UsersTab mobile UX', () => {
     expect(shouldShowFloatingAddButton(1)).toBe(true);
   });
 
-  it('applies a centered permission matrix heading and four compact horizontal options', () => {
+  it('renders module permission cards with operation checkboxes and no per-permission dropdown', () => {
     const componentSource = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
-    expect(componentSource).toContain('<h4 className={PERMISSION_MATRIX_TITLE_CLASS}>');
-    expect(componentSource).toContain('<div className={PERMISSION_MATRIX_GRID_CLASS}>');
+    const start = componentSource.indexOf('{isServerAuthoritativePermissions ? (');
+    const end = componentSource.indexOf('          ) : (\\n            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">', start);
+    const cards = componentSource.slice(start, end);
+    expect(cards).toContain('rounded-2xl border border-slate-200 bg-white');
+    for (const label of ['قراءة', 'إضافة', 'تعديل', 'حذف']) expect(cards).toContain(label);
+    expect(cards).toContain('permission.description');
+    expect(cards).not.toContain('<select');
+    expect(cards).not.toContain('permission.key}</code>');
+    expect(cards).not.toContain('وراثة من الدور');
+    expect(cards).not.toContain('المصدر:');
+    expect(componentSource).toContain('pb-[calc(9rem+env(safe-area-inset-bottom,0px))]');
     expect(PERMISSION_MATRIX_TITLE_CLASS).toContain('text-center');
-    expect(PERMISSION_MATRIX_TITLE_CLASS).toContain('border-b');
     expect(PERMISSION_MATRIX_GRID_CLASS).toContain('grid-cols-4');
     expect(PERMISSION_MATRIX_OPTION_CLASS).toContain('justify-center');
-    expect(PERMISSION_MATRIX_OPTION_CLASS).toContain('whitespace-nowrap');
     expect(PERMISSION_MATRIX_CHECKBOX_CLASS).toContain('h-3.5 w-3.5');
+  });
+
+  it('maps checked state and checkbox changes to ALLOW, DENY, and INHERIT correctly', () => {
+    const inherited = { override: null, grantedByRoles: ['CASHIER'] } as any;
+    const notInherited = { override: null, grantedByRoles: [] } as any;
+    expect(isPermissionEffectivelyChecked(inherited, 'INHERIT')).toBe(true);
+    expect(isPermissionEffectivelyChecked(inherited, 'DENY')).toBe(false);
+    expect(isPermissionEffectivelyChecked(inherited, 'ALLOW')).toBe(true);
+    expect(isPermissionEffectivelyChecked(notInherited, 'INHERIT')).toBe(false);
+    expect(resolvePermissionOverrideForChecked(inherited, true)).toBe('INHERIT');
+    expect(resolvePermissionOverrideForChecked(inherited, false)).toBe('DENY');
+    expect(resolvePermissionOverrideForChecked(notInherited, true)).toBe('ALLOW');
+    expect(resolvePermissionOverrideForChecked(notInherited, false)).toBe('INHERIT');
+  });
+
+  it('sends only changed permission keys to the existing batch endpoint', () => {
+    const permissions = [
+      { key: 'sales.invoice.view', module: 'sales', action: 'view', description: 'عرض المبيعات' },
+      { key: 'sales.invoice.create', module: 'sales', action: 'create', description: 'إضافة فاتورة' },
+      { key: 'sales.refund', module: 'sales', action: 'refund', description: 'مرتجع مبيعات' }
+    ];
+    expect(buildPermissionOverrideChanges(permissions, {
+      'sales.invoice.view': 'ALLOW', 'sales.invoice.create': 'DENY', 'sales.refund': 'ALLOW'
+    }, {
+      'sales.invoice.view': 'ALLOW', 'sales.invoice.create': 'INHERIT', 'sales.refund': 'INHERIT'
+    })).toEqual([
+      { permissionKey: 'sales.invoice.create', effect: 'DENY' },
+      { permissionKey: 'sales.refund', effect: 'ALLOW' }
+    ]);
+    const source = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(source).toContain("'/api/rbac/permissions'");
+    expect(source).toContain("'/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/permission-breakdown'");
+    expect(source).toContain("'/api/rbac/users/' + encodeURIComponent(selectedUser.id) + '/overrides/batch'");
+  });
+
+  it('shows the no-permission alert after a permission restriction response', () => {
+    const source = readFileSync(new URL('./UsersTab.tsx', import.meta.url), 'utf8');
+    expect(source).toContain('لا توجد صلاحية');
+    expect(source).toContain('هذه الصلاحية مقيدة لدور المستخدم الحالي');
+    expect(source).toContain('status === 403');
+    expect(source).toContain('ShieldAlert');
   });
 
   it('switches password input between masked and visible modes', () => {
