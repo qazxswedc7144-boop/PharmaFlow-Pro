@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Users, UserPlus, Edit3, Trash2, X, Eye, EyeOff,
-  KeyRound, Wallet, Plus, Building2, BriefcaseBusiness
+  KeyRound, Wallet, Plus, Building2, BriefcaseBusiness, ShoppingCart, Package, Calculator,
+  BarChart3, Archive, Settings, GitBranch, Handshake, Receipt, RefreshCw, Plug, ShieldCheck, ShieldAlert
 } from 'lucide-react';
 import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -16,6 +17,47 @@ export type PermissionSet = { read: boolean; add: boolean; edit: boolean; delete
 type TenantPermission = { key: string; module: string; action: string; description: string };
 type PermissionBreakdownRow = TenantPermission & { grantedByRoles: string[]; override: 'ALLOW' | 'DENY' | null; effective: boolean; source: string };
 type UserOverrideState = 'ALLOW' | 'DENY' | 'INHERIT';
+
+export function isPermissionEffectivelyChecked(row: Pick<PermissionBreakdownRow, 'override' | 'grantedByRoles'>, draftOverride?: UserOverrideState): boolean {
+  const override = draftOverride ?? row.override ?? 'INHERIT';
+  return override === 'ALLOW' ? true : override === 'DENY' ? false : row.grantedByRoles.length > 0;
+}
+
+export function resolvePermissionOverrideForChecked(row: Pick<PermissionBreakdownRow, 'grantedByRoles'>, checked: boolean): UserOverrideState {
+  const inherited = row.grantedByRoles.length > 0;
+  return checked ? (inherited ? 'INHERIT' : 'ALLOW') : (inherited ? 'DENY' : 'INHERIT');
+}
+
+export function buildPermissionOverrideChanges(permissions: TenantPermission[], draftOverrides: Record<string, UserOverrideState>, initialOverrides: Record<string, UserOverrideState>): Array<{ permissionKey: string; effect: UserOverrideState }> {
+  return permissions
+    .filter(permission => (draftOverrides[permission.key] || 'INHERIT') !== (initialOverrides[permission.key] || 'INHERIT'))
+    .map(permission => ({ permissionKey: permission.key, effect: draftOverrides[permission.key] || 'INHERIT' }));
+}
+
+const PERMISSION_MODULE_ENGLISH: Record<string, string> = {
+  sales: 'sales', purchases: 'purchases', inventory: 'inventory', accounting: 'accounting',
+  reports: 'reports', archive: 'archive', system: 'system', settings: 'settings', users: 'users',
+  organization: 'organization', branches: 'branches', partners: 'partners', vouchers: 'vouchers',
+  sync: 'sync', api: 'api'
+};
+
+const PERMISSION_MODULE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  sales: ShoppingCart, purchases: Receipt, inventory: Package, accounting: Calculator,
+  reports: BarChart3, archive: Archive, system: ShieldCheck, settings: Settings,
+  users: Users, organization: Building2, branches: GitBranch, partners: Handshake,
+  vouchers: Wallet, sync: RefreshCw, api: Plug
+};
+
+const PERMISSION_OPERATION_LABELS = { view: 'قراءة', create: 'إضافة', update: 'تعديل', delete: 'حذف' } as const;
+
+function getPermissionOperation(action: string): keyof typeof PERMISSION_OPERATION_LABELS | null {
+  const normalized = action.toLowerCase();
+  if (/(^|[._:-])(view|read)([._:-]|$)/.test(normalized) || /^(view|read)$/.test(normalized)) return 'view';
+  if (/(^|[._:-])(create|add)([._:-]|$)/.test(normalized) || /^(create|add)$/.test(normalized)) return 'create';
+  if (/(^|[._:-])(update|edit)([._:-]|$)/.test(normalized) || /^(update|edit)$/.test(normalized)) return 'update';
+  if (/(^|[._:-])(delete|cancel)([._:-]|$)/.test(normalized) || /^(delete|cancel)$/.test(normalized)) return 'delete';
+  return null;
+}
 const PERMISSION_MODULE_LABELS: Record<string, string> = {
   sales: 'المبيعات', purchases: 'المشتريات', inventory: 'المخزون', accounting: 'المحاسبة',
   reports: 'التقارير', archive: 'الأرشيف', system: 'النظام', settings: 'الإعدادات', users: 'المستخدمون',
@@ -655,11 +697,12 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
   const [tenantPermissions, setTenantPermissions] = useState<TenantPermission[]>([]);
   const [permissionBreakdown, setPermissionBreakdown] = useState<PermissionBreakdownRow[]>([]);
   const [draftOverrides, setDraftOverrides] = useState<Record<string, UserOverrideState>>({});
-  const initialOverridesRef = useRef<Record<string, 'ALLOW' | 'DENY'>>({});
+  const initialOverridesRef = useRef<Record<string, UserOverrideState>>({});
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   const [permissionsLoadError, setPermissionsLoadError] = useState<string | null>(null);
   const [permissionsLoadedFromServer, setPermissionsLoadedFromServer] = useState(false);
   const [permissionsReloadNonce, setPermissionsReloadNonce] = useState(0);
+  const [permissionRestrictionError, setPermissionRestrictionError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -750,12 +793,15 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     });
   };
 
-  const handleOverrideChange = (permissionKey: string, effect: UserOverrideState) => {
-    setDraftOverrides(previous => ({ ...previous, [permissionKey]: effect }));
+  const handleOverrideToggle = (permission: TenantPermission, row: PermissionBreakdownRow, checked: boolean) => {
+    setPermissionRestrictionError(null);
+    const effect = resolvePermissionOverrideForChecked(row, checked);
+    setDraftOverrides(previous => ({ ...previous, [permission.key]: effect }));
   };
 
   const handleSelectUserPermissions = (user: any) => {
     if (!getAuthorizedTenantSession(user)) return;
+    setPermissionRestrictionError(null);
     setSelectedUser(user);
     setActiveView('permissions');
   };
@@ -1221,17 +1267,19 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
     }
 
     const addSaveFailureToast = (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
+      const failure = error as any;
+      const message = failure?.response?.data?.message || failure?.response?.data?.error || failure?.message || String(error);
+      const status = failure?.status || failure?.statusCode || failure?.response?.status;
+      if (status === 403 || /\b403\b|forbidden|مقيد|مقيدة|غير مصرح/i.test(String(message))) {
+        setPermissionRestrictionError(String(message) || 'هذه الصلاحية مقيدة لدور المستخدم الحالي');
+      }
       useUIStore.getState().addToast(`فشل حفظ الصلاحيات: ${message}`, 'error');
     };
 
     try {
       // Server authorization derives branch scope from trusted membership data.
       if (hasServerAuth && isServerUser) {
-        const changes = tenantPermissions
-          .filter(permission => (draftOverrides[permission.key] || 'INHERIT') !==
-            (initialOverridesRef.current[permission.key] || 'INHERIT'))
-          .map(permission => ({ permissionKey: permission.key, effect: draftOverrides[permission.key] || 'INHERIT' }));
+        const changes = buildPermissionOverrideChanges(tenantPermissions, draftOverrides, initialOverridesRef.current);
         if (changes.length === 0) {
           useUIStore.getState().addToast('لا توجد تغييرات جديدة لحفظها.', 'info');
           return;
@@ -1399,6 +1447,17 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
               </div>
             </div>
           )}
+          {permissionRestrictionError && (
+            <div role="alert" className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-700">
+                <ShieldAlert className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <h4 className="font-extrabold">لا توجد صلاحية</h4>
+                <p className="mt-1 text-xs leading-5">{permissionRestrictionError || 'هذه الصلاحية مقيدة لدور المستخدم الحالي'}</p>
+              </div>
+            </div>
+          )}
           {permissionsLoadError && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-900">
               <span>{permissionsLoadError}</span>
@@ -1413,51 +1472,63 @@ export const UsersTab: React.FC<UsersTabProps> = ({ onInternalViewChange, onCash
           )}
           {isServerAuthoritativePermissions ? (
             <div className="space-y-4">
-              {Array.from(new Set(tenantPermissions.map(permission => permission.module))).map(moduleName => (
-                <section key={moduleName} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                  <h4 className="border-b border-slate-100 bg-slate-50 px-4 py-3 text-sm font-extrabold text-slate-800">
-                    {PERMISSION_MODULE_LABELS[moduleName] || moduleName}
-                    <span className="mr-2 text-xs font-medium text-slate-400" dir="ltr">{moduleName}</span>
-                  </h4>
-                  <div className="divide-y divide-slate-100">
-                    {tenantPermissions.filter(permission => permission.module === moduleName).map(permission => {
-                      const row = permissionBreakdown.find(item => item.key === permission.key);
-                      const override = draftOverrides[permission.key] || 'INHERIT';
-                      const sourceLabel = row?.source === 'DENY' ? 'منع فردي' : row?.source === 'ALLOW' ? 'سماح فردي' :
-                        row?.source === 'ROLE' ? 'موروثة من الدور' : 'غير ممنوحة من الدور';
-                      return (
-                        <div key={permission.key} className="grid grid-cols-1 gap-2 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-4">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-slate-800">{permission.description}</span>
-                              <span className={row?.effective ? 'rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700' : 'rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600'}>
-                                {row?.effective ? 'فعالة' : 'غير فعالة'}
-                              </span>
-                            </div>
-                            <code className="mt-1 block break-all text-[11px] text-slate-500" dir="ltr">{permission.key}</code>
-                            <p className="mt-1 text-[11px] text-slate-500">
-                              المصدر: {sourceLabel}
-                              {row?.grantedByRoles?.length ? ' — ' + row.grantedByRoles.join('، ') : ''}
-                            </p>
-                          </div>
-                          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                            <span>الاستثناء الفردي</span>
-                            <select aria-label={'استثناء الصلاحية ' + permission.key}
-                              value={override}
+              {Array.from(new Set(tenantPermissions.map(permission => permission.module))).map(moduleName => {
+                const modulePermissions = tenantPermissions.filter(permission => permission.module === moduleName);
+                const primaryByOperation = (['view', 'create', 'update', 'delete'] as const)
+                  .map(operation => ({ operation, permission: modulePermissions.find(permission => getPermissionOperation(permission.action) === operation) }))
+                  .filter(item => Boolean(item.permission));
+                const primaryKeys = new Set(primaryByOperation.map(item => item.permission!.key));
+                const additionalPermissions = modulePermissions.filter(permission => !primaryKeys.has(permission.key));
+                const ModuleIcon = PERMISSION_MODULE_ICONS[moduleName] || ShieldCheck;
+                return (
+                  <section key={moduleName} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <header className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                        <ModuleIcon className="h-5 w-5" />
+                      </span>
+                      <h4 className="text-sm font-extrabold text-slate-800">
+                        {PERMISSION_MODULE_LABELS[moduleName] || moduleName}
+                        <span className="mr-2 text-xs font-semibold text-slate-400" dir="ltr">
+                          {PERMISSION_MODULE_ENGLISH[moduleName] || moduleName}
+                        </span>
+                      </h4>
+                    </header>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {primaryByOperation.map(({ operation, permission }) => {
+                        const currentPermission = permission!;
+                        const row = permissionBreakdown.find(item => item.key === currentPermission.key)!;
+                        const checked = isPermissionEffectivelyChecked(row, draftOverrides[currentPermission.key]);
+                        return (
+                          <label key={currentPermission.key} className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-3 text-xs font-bold text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50">
+                            <input type="checkbox" aria-label={PERMISSION_OPERATION_LABELS[operation]} checked={checked}
                               disabled={permissionsLoading || Boolean(permissionsLoadError) || !permissionsLoadedFromServer}
-                              onChange={event => handleOverrideChange(permission.key, event.target.value as UserOverrideState)}
-                              className="min-h-10 rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs font-bold">
-                              <option value="INHERIT">وراثة من الدور</option>
-                              <option value="ALLOW">سماح فردي</option>
-                              <option value="DENY">منع فردي</option>
-                            </select>
+                              onChange={event => handleOverrideToggle(currentPermission, row, event.target.checked)}
+                              className="h-4 w-4 shrink-0 cursor-pointer accent-emerald-600" />
+                            <span>{PERMISSION_OPERATION_LABELS[operation]}</span>
                           </label>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
+                        );
+                      })}
+                    </div>
+                    {additionalPermissions.length > 0 && (
+                      <div className="mt-3 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-2">
+                        {additionalPermissions.map(permission => {
+                          const row = permissionBreakdown.find(item => item.key === permission.key)!;
+                          const checked = isPermissionEffectivelyChecked(row, draftOverrides[permission.key]);
+                          return (
+                            <label key={permission.key} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-xs font-semibold text-slate-700 transition hover:bg-emerald-50">
+                              <input type="checkbox" aria-label={permission.description} checked={checked}
+                                disabled={permissionsLoading || Boolean(permissionsLoadError) || !permissionsLoadedFromServer}
+                                onChange={event => handleOverrideToggle(permission, row, event.target.checked)}
+                                className="h-4 w-4 shrink-0 cursor-pointer accent-emerald-600" />
+                              <span>{permission.description}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
