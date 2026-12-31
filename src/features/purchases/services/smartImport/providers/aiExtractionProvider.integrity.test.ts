@@ -120,6 +120,34 @@ describe('Smart Import AI extraction integrity', () => {
     expect(successSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('strict Gemini rejects offline responses and promptly respects AbortSignal', async () => {
+    vi.doUnmock('@features/ai/services/gemini');
+    let accessToken: string | null = 'test-token';
+    const post = vi.fn(() => new Promise<never>(() => undefined));
+    vi.doMock('@/services/auth/tokenProvider', () => ({
+      TokenProvider: { getAccessToken: () => accessToken }
+    }));
+    vi.doMock('@/shared/network/transport/unifiedTransport', () => ({
+      unifiedTransport: { post }
+    }));
+    vi.resetModules();
+    const { ai: strictAi } = await import('@features/ai/services/gemini');
+    const controller = new AbortController();
+    const request = strictAi.getModel('gemini-3.8-flash', { throwOnError: true, signal: controller.signal })
+      .generateContent('invoice OCR');
+    expect(post).toHaveBeenCalledWith(
+      '/api/ai/generate-content',
+      { model: 'gemini-3.8-flash', contents: 'invoice OCR' },
+      expect.objectContaining({ profile: 'AI', signal: controller.signal })
+    );
+    controller.abort();
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+
+    accessToken = null;
+    await expect(strictAi.getModel('gemini-3.8-flash', { throwOnError: true }).generateContent('invoice OCR'))
+      .rejects.toThrow(/no access token/);
+  });
+
   it('forwards AbortSignal and aborts the in-flight extraction', async () => {
     let receivedSignal: AbortSignal | undefined;
     vi.spyOn(smartImportEngine, 'processInvoice').mockImplementationOnce((_file, options) => {
