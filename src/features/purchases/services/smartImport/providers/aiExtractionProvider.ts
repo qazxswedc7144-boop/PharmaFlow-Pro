@@ -131,7 +131,16 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
 
       const executionTimeMs = Date.now() - startTime;
 
-      const rawRows: CanonicalImportRawRow[] = (result.items || []).map((item, idx) => {
+      const extractedItems = result.items || [];
+      if (extractedItems.length === 0 || extractedItems.some((item) =>
+        typeof item.name !== 'string' || !item.name.trim() ||
+        !Number.isFinite(item.quantity) || item.quantity <= 0 ||
+        !Number.isFinite(item.price) || item.price < 0
+      )) {
+        throw new Error('نتيجة Gemini تحتوي أصنافاً فارغة أو قيماً غير صالحة؛ تم رفضها.');
+      }
+
+      const rawRows: CanonicalImportRawRow[] = extractedItems.map((item, idx) => {
         const q = Number(item.quantity || 1);
         const p = Number(item.price || 0);
         const disc = Number(item.discountPercent || 0);
@@ -166,7 +175,6 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
       });
 
       if (rawRows.length === 0) throw new Error('لم يتم استخراج أي صف صالح من الفاتورة؛ لن يُسجل ذلك كنجاح.');
-      this.circuitBreaker.recordSuccess();
 
       const table: CanonicalImportTable = {
         id: `ai-tbl-${Date.now()}`,
@@ -203,6 +211,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
         diagnostics: []
       };
 
+      this.circuitBreaker.recordSuccess();
       return {
         canonicalDoc,
         providerType: this.type,
