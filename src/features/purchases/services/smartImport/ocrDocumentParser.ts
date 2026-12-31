@@ -126,8 +126,12 @@ function parseOCRDate(raw: string): string | undefined {
 /** Extracts invoice date from a labelled header field only; item expiry dates are never fallback candidates. */
 export function extractDate(text: string): string | undefined {
   const normalized = normalizeArabicDigits(text);
-  const match = normalized.match(/(?:تاريخ الفاتورة|تاريخ المستند|تاريخ التحرير|التاريخ|invoice\s*date|inv\.?\s*date|date)\s*[:：#-]?\s*((?:20\d{2}[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]20\d{2}))/i);
-  return match?.[1] ? parseOCRDate(match[1]) : undefined;
+  const label = '(?:تاريخ الفاتورة|تاريخ المستند|تاريخ التحرير|التاريخ|invoice\\s*date|inv\\.?\\s*date|date)';
+  const date = '(?:20\\d{2}[-/.]\\d{1,2}(?:[-/.]\\d{1,2})?|\\d{1,2}[-/.]\\d{1,2}[-/.]20\\d{2}|\\d{1,2}[-/.]20\\d{2})';
+  // OCR may reverse the label/date order in RTL lines.
+  const match = normalized.match(new RegExp(label + '\\s*[:：#-]?\\s*(' + date + ')|(' + date + ')\\s*[:：#-]?\\s*' + label, 'i'));
+  const rawDate = match?.[1] || match?.[2];
+  return rawDate ? parseOCRDate(rawDate) : undefined;
 }
 
 export function extractInvoiceNumber(text: string): string | undefined {
@@ -492,7 +496,7 @@ export function looksLikeFooter(line: string): boolean {
   const norm = normalizeArabicText(line).toLowerCase();
 
   const footerKeywords = [
-    'اجمالي:', 'الاجمالي:', 'الإجمالي:', 'فقط واحد وعشرون', 'استلمت البضاعة', 'تنبيه هام', 'وقت الحفظ', 'وقت طباعة الفاتورة', 'امين المخازن', 'اسم المحصل', 'المبيعات', 'المستلم',
+    'اجمالي:', 'الاجمالي:', 'الإجمالي:', 'استلمت البضاعة', 'تنبيه هام', 'وقت الحفظ', 'وقت طباعة الفاتورة', 'امين المخازن', 'اسم المحصل', 'المبيعات', 'المستلم',
     'اجمالي عام',
     'الاجمالي العام',
     'اجمالي الفاتوره',
@@ -535,7 +539,9 @@ export function looksLikeFooter(line: string): boolean {
     'signature'
   ];
 
-  return footerKeywords.some(kw => norm.includes(kw));
+  return footerKeywords.some(kw => norm.includes(kw)) ||
+    /(?:فقط|الاجمالي).*(?:ريال|جنيه|دولار|دينار|درهم)/i.test(norm) ||
+    /^فقط\\s+/i.test(norm);
 }
 
 // ---------------------------------------------------------------------------
@@ -1022,25 +1028,49 @@ export function parseRow(line: string): OCRRow | null {
 export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   const normalizedText = normalizeOCRText(rawText);
   if (!normalizedText) return [];
-  const lines = normalizedText.split('\n').map(line => line.trim()).filter(line => line.length >= 2);
+  const lines = normalizedText.split('\\n').map(line => line.trim()).filter(line => line.length >= 2);
   const rows: OCRRow[] = [];
-  let headerFound = false, pendingName = '';
+  const headerFound = lines.some(looksLikeHeader);
+  let pendingName = '';
+
+  const isExcludedNoise = (line: string): boolean => {
+    const normalized = normalizeArabicText(line);
+    return looksLikeFooter(line) ||
+      /^(?:تلفون|هاتف|فاكس|تلفي|العنوان|اب شارع|المركز الرئيسي|فرع|رقم الصفحة|عدد مرات الطباعة|رقم العميل|رقم القيد|المطلوب من|مندوب البيع|المستودع|ملاحظات|Page|Tel|Fax|Phone)(?:\\s|:|$)/i.test(normalized) ||
+      /(?:تلفون|هاتف|فاكس|\\b(?:tel|phone)\\b)/i.test(normalized);
+  };
+
   for (const line of lines) {
-    if (looksLikeHeader(line)) { headerFound = true; pendingName = ''; continue; }
-    if (!headerFound) continue;
-    if (looksLikeFooter(line) || /^(?:الإجمالي|الاجمالي|اجمالي|استلمت البضاعة|تنبيه هام|أمين المخازن|امين المخازن|وقت الحفظ|وقت طباعة الفاتورة)/i.test(normalizeArabicText(line))) break;
-    if (/^(?:تلفون|هاتف|فاكس|تلفي|العنوان|اب شارع|المركز الرئيسي|فرع:|رقم الصفحة|عدد مرات الطباعة|رقم العميل|رقم القيد|المطلوب من|مندوب البيع|المستودع|ملاحظات|Page|Tel|Fax|Phone)/i.test(line)) continue;
-    const normalizedLine = normalizeArabicDigits(line);
-    const hasDate = EXPIRY_PATTERN.test(normalizedLine);
-    const hasDigits = /\d/.test(normalizedLine);
-    if (!hasDate && !hasDigits) {
-      pendingName = (pendingName + ' ' + line).trim();
+    if (looksLikeHeader(line)) { pendingName = ''; continue; }
+    if (isExcludedNoise(line)) {
+      if (looksLikeFooter(line)) break;
       continue;
     }
+
+    const normalizedLine = normalizeArabicDigits(line);
+    const hasDigits = /\\d/.test(normalizedLine);
+    const hasDate = EXPIRY_PATTERN.test(normalizedLine);
+
+    if (!hasDigits && !hasDate) {
+      const shortContinuation = line.trim().split(/\\s+/).length <= 3 && line.trim().length <= 25;
+      if (rows.length > 0 && shortContinuation) {
+        const previous = rows[rows.length - 1];
+        if (previous?.productName) previous.productName = (previous.productName + ' ' + line).trim();
+      } else {
+        pendingName = (pendingName + ' ' + line).trim();
+      }
+      continue;
+    }
+
     const candidate = pendingName ? pendingName + ' ' + line : line;
     pendingName = '';
     const row = parseRow(candidate);
     if (!row || !row.productName || looksLikeHeader(row.productName) || looksLikeFooter(row.productName)) continue;
+
+    const arithmeticMatches = Math.abs((row.quantity ?? 0) * (row.unitPrice ?? 0) - (row.total ?? 0)) <=
+      Math.max(0.02, (row.total ?? 0) * 0.005);
+    if (!headerFound && (row.status !== 'VALID' || !arithmeticMatches)) continue;
+
     rows.push({ ...row, rowNumber: rows.length + 1 });
   }
   return rows;
