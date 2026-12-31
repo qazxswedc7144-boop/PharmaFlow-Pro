@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { extractRowsFromOCRWords, parseNumber } from './ocrDocumentParser';
+import { extractOCRWordsFromResult, extractRowsFromOCRWords, parseNumber } from './ocrDocumentParser';
 import { prepareImageForOCR } from './ocrImagePreprocessor';
 type Field = { text: string; x: number; y: number };
 function makeWords(fields: Field[]) {
@@ -60,6 +60,31 @@ describe('OCR bounding-box column parser', () => {
   it('returns no spatial rows when bbox data is absent so caller can use text fallback', () => {
     expect(extractRowsFromOCRWords([{ text: 'Product Qty Price Total' }])).toEqual([]);
   });
+
+  it('extracts Tesseract.js v7 hierarchical words and safely falls back to flat words', () => {
+    const bbox = { x0: 10, y0: 20, x1: 40, y1: 35 };
+    const nested = extractOCRWordsFromResult({ blocks: [{ paragraphs: [{ lines: [{ words: [
+      { text: 'Panadol', confidence: 97, bbox }, { text: '', bbox }, { text: 'bad-box', bbox: { x0: 2, y0: 3, x1: 1, y1: 4 } }
+    ] }] }] }] });
+    expect(nested).toEqual([{ text: 'Panadol', confidence: 97, bbox }]);
+    expect(extractOCRWordsFromResult({ blocks: [], words: [{ text: 'Fallback', bbox }] })).toEqual([{ text: 'Fallback', bbox }]);
+    expect(extractOCRWordsFromResult({ blocks: [{ paragraphs: [] }] })).toEqual([]);
+    expect(extractOCRWordsFromResult(undefined)).toEqual([]);
+  });
+
+  it('keeps a wide RTL product name intact without mixing adjacent numeric columns', () => {
+    const rows = extractRowsFromOCRWords(makeWords([
+      { text: 'الإجمالي', x: 15, y: 10 }, { text: 'السعر', x: 115, y: 10 },
+      { text: 'الكمية', x: 215, y: 10 }, { text: 'رقم التشغيلة', x: 315, y: 10 },
+      { text: 'اسم الصنف', x: 555, y: 10 },
+      { text: 'أموكسيسيلين', x: 380, y: 50 }, { text: 'كلافولانيك', x: 455, y: 50 },
+      { text: '625', x: 15, y: 50 }, { text: '12.5', x: 115, y: 50 },
+      { text: '2', x: 215, y: 50 }, { text: 'LOT-778', x: 315, y: 50 }
+    ]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ productName: 'أموكسيسيلين كلافولانيك', quantity: 2, unitPrice: 12.5, total: 625, batchNumber: 'LOT-778' });
+  });
+
   it('normalizes Arabic-Indic digits', () => { expect(parseNumber('٣')).toBe(3); expect(parseNumber('١٥٫٥')).toBe(15.5); });
 });
 describe('OCR image preprocessing fallback', () => {
