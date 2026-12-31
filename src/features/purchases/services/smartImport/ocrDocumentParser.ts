@@ -107,7 +107,7 @@ export function parseNumber(value: string | undefined): number | undefined {
  */
 function parseOCRDate(raw: string): string | undefined {
   const value = normalizeArabicDigits(raw).trim();
-  const parts = value.split(/[-/.\\\\]/);
+  const parts = value.split(/[-/.\\]/);
   if (parts.length < 2 || parts.length > 3) return undefined;
   let year: number, month: number, day: number;
   if (parts[0]?.length === 4) { year = Number(parts[0]); month = Number(parts[1]); day = parts[2] ? Number(parts[2]) : 1; }
@@ -120,13 +120,13 @@ function parseOCRDate(raw: string): string | undefined {
   else return undefined;
   const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   if (year < 2000 || year > 2050 || month < 1 || month > 12 || day < 1 || day > maxDay) return undefined;
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return year + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
 }
 
 /** Extracts invoice date from a labelled header field only; item expiry dates are never fallback candidates. */
 export function extractDate(text: string): string | undefined {
   const normalized = normalizeArabicDigits(text);
-  const match = normalized.match(/(?:تاريخ الفاتورة|تاريخ المستند|تاريخ التحرير|التاريخ|invoice\\s*date|inv\\.?\\s*date|date)\\s*[:：#-]?\\s*((?:20\\d{2}[-/.]\\d{1,2}(?:[-/.]\\d{1,2})?|\\d{1,2}[-/.]\\d{1,2}[-/.]20\\d{2}|\\d{1,2}[-/.]20\\d{2}))/i);
+  const match = normalized.match(/(?:تاريخ الفاتورة|تاريخ المستند|تاريخ التحرير|التاريخ|invoice\s*date|inv\.?\s*date|date)\s*[:：#-]?\s*((?:20\d{2}[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]20\d{2}))/i);
   return match?.[1] ? parseOCRDate(match[1]) : undefined;
 }
 
@@ -968,7 +968,7 @@ export function resolveNumbers(numbers: number[]): ResolvedNumbers {
  * Does NOT drop rows if some fields are missing; keeps them with appropriate review status.
  */
 export function parseRow(line: string): OCRRow | null {
-  if (!line || line.length < 2 || looksLikeFooter(line) || /(?:تلفون|هاتف|فاكس|\\b(?:tel|phone)\\b|المركز الرئيسي)/i.test(line)) return null;
+  if (!line || line.length < 2 || looksLikeFooter(line) || /(?:تلفون|هاتف|فاكس|\b(?:tel|phone)\b|المركز الرئيسي)/i.test(line)) return null;
   const c = extractRowComponents(line);
   if (!c || c.numbers.length < 3 || !c.productName || c.productName.length < 2 || looksLikeFooter(c.productName)) return null;
   const n = c.numbers;
@@ -1003,7 +1003,7 @@ export function parseRow(line: string): OCRRow | null {
 export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   const normalizedText = normalizeOCRText(rawText);
   if (!normalizedText) return [];
-  const lines = normalizedText.split('\\n').map(line => line.trim()).filter(line => line.length >= 2);
+  const lines = normalizedText.split('\n').map(line => line.trim()).filter(line => line.length >= 2);
   const rows: OCRRow[] = [];
   let headerFound = false, pendingName = '';
   for (const line of lines) {
@@ -1013,15 +1013,12 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
     if (/^(?:تلفون|هاتف|فاكس|تلفي|العنوان|اب شارع|المركز الرئيسي|فرع:|رقم الصفحة|عدد مرات الطباعة|رقم العميل|رقم القيد|المطلوب من|مندوب البيع|المستودع|ملاحظات|Page|Tel|Fax|Phone)/i.test(line)) continue;
     const normalizedLine = normalizeArabicDigits(line);
     const hasDate = EXPIRY_PATTERN.test(normalizedLine);
-    const hasDigits = /\\d/.test(normalizedLine);
+    const hasDigits = /\d/.test(normalizedLine);
     if (!hasDate && !hasDigits) {
-      if (rows.length > 0 && line.length < 55) {
-        const previous = rows[rows.length - 1];
-        if (previous) previous.productName = `${previous.productName} ${line}`.replace(/\\s+/g, ' ').trim();
-      } else pendingName = `${pendingName} ${line}`.trim();
+      pendingName = (pendingName + ' ' + line).trim();
       continue;
     }
-    const candidate = pendingName ? `${pendingName} ${line}` : line;
+    const candidate = pendingName ? pendingName + ' ' + line : line;
     pendingName = '';
     const row = parseRow(candidate);
     if (!row || !row.productName || looksLikeHeader(row.productName) || looksLikeFooter(row.productName)) continue;
