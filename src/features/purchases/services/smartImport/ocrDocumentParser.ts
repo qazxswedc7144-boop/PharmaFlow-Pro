@@ -1278,7 +1278,7 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
     HEADER_FIELD_PATTERNS.filter(([, pattern]) => pattern.test(normalizeArabicText(lineText(line.words)))).length >= 2);
   if (headerIndex < 0) return [];
   const allX = words.flatMap(word => word.bbox ? [word.bbox.x0, word.bbox.x1] : []);
-  const pageWidth = Math.max(...allX, 1) - Math.min(...allX, 0);
+  const pageWidth = Math.max(...allX, 1);
   const layout = detectOCRColumnLayout(lines[headerIndex]!, pageWidth);
   if (layout.centers.productName === undefined ||
       (layout.centers.quantity === undefined && layout.centers.unitPrice === undefined)) return [];
