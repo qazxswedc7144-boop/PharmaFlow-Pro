@@ -49,6 +49,17 @@ describe('OCR bounding-box column parser', () => {
     ]));
     expect(rows).toHaveLength(1); expect(rows[0]?.status).toBe('WARNING');
   });
+  it('joins wrapped product names across physical lines', () => {
+    const rows = extractRowsFromOCRWords(makeWords([
+      { text: 'Product', x: 10, y: 10 }, { text: 'Qty', x: 220, y: 10 }, { text: 'Price', x: 330, y: 10 }, { text: 'Total', x: 440, y: 10 },
+      { text: 'Amoxicillin', x: 10, y: 50 }, { text: '500mg', x: 10, y: 72 },
+      { text: '2', x: 220, y: 72 }, { text: '5', x: 330, y: 72 }, { text: '10', x: 440, y: 72 }
+    ]));
+    expect(rows).toHaveLength(1); expect(rows[0]?.productName).toContain('Amoxicillin 500mg');
+  });
+  it('returns no spatial rows when bbox data is absent so caller can use text fallback', () => {
+    expect(extractRowsFromOCRWords([{ text: 'Product Qty Price Total' }])).toEqual([]);
+  });
   it('normalizes Arabic-Indic digits', () => { expect(parseNumber('٣')).toBe(3); expect(parseNumber('١٥٫٥')).toBe(15.5); });
 });
 describe('OCR image preprocessing fallback', () => {
