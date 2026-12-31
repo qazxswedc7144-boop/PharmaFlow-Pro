@@ -91,7 +91,7 @@ export const SmartImportBatchSummary: React.FC<SmartImportBatchSummaryProps> = (
   return (
     <div className="space-y-2.5 font-cairo" id="smart-import-batch-summary">
       {/* Compact Summary Grid (Mobile-First 2x2 or 4-columns) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
         {/* Total Metric */}
         <div 
           onClick={() => onTabChange('ALL')}
