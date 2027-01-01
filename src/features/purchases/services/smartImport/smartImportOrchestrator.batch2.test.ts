@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ColumnIntelligence } from './columnIntelligence';
 import { SmartImportOrchestrator } from './smartImportOrchestrator';
+import { MultiStagePipeline } from './providers/multiStagePipeline';
 import type { ExtractedImportRow } from './types';
 
 const row = (overrides: Partial<ExtractedImportRow> = {}): ExtractedImportRow => ({
@@ -22,6 +23,22 @@ describe('purchase smart import batch 2 integrity', () => {
     expect(ColumnIntelligence.matchColumnHeader('الخصم').targetField).toBe('discountAmount');
     expect(ColumnIntelligence.matchColumnHeader('قيمة الخصم').targetField).toBe('discountAmount');
     expect(ColumnIntelligence.matchColumnHeader('Discount Amount').targetField).toBe('discountAmount');
+  });
+
+  it('classifies legacy canonical discount values using the source header marker', () => {
+    const makeDoc = (header: string) => ({
+      tables: [{
+        headers: [header],
+        isPrimaryInvoiceTable: true,
+        rows: [{ cells: { productName: 'دواء', quantity: 1, unitPrice: 1_000, discount: 10 }, rawCells: ['10'] }]
+      }]
+    }) as any;
+    const percentage = MultiStagePipeline.extractRowsFromCanonicalDoc(makeDoc('Discount %'))[0];
+    const fixed = MultiStagePipeline.extractRowsFromCanonicalDoc(makeDoc('Discount'))[0];
+    expect(percentage.discountPercent).toBe(10);
+    expect(percentage.discountAmount).toBeUndefined();
+    expect(fixed.discountPercent).toBe(0);
+    expect(fixed.discountAmount).toBe(10);
   });
 
   it('converts 10% of 10,000 into a fixed discount amount of 1,000 and net 9,000', () => {
