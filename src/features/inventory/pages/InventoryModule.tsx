@@ -8,7 +8,7 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { formatInventoryMovementTypeLabel } from '@features/inventory/utils/formatInventoryMovementTypeLabel';
 import { ModuleBackButton } from '@/components/shared/ModuleBackButton';
 
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useInventory, useUI, useAccounting } from '@/contexts/AppContext';
 import { useUiPermissionCheck } from '@/utils/uiPermissions';
 import { Product, PriceHistory, Purchase, InventoryTransaction, WarehouseStock } from '@/types';
@@ -35,6 +35,40 @@ import {
   resolveProductSelectedCategoryValue
 } from '@/shared/utils/productCategories';
 
+export const INVENTORY_LIST_ROW_HEIGHT = 80;
+export const INVENTORY_LIST_MIN_HEIGHT = 320;
+export const INVENTORY_LIST_DEFAULT_HEIGHT = 560;
+
+export interface InventoryListHeightInput {
+  listTop: number;
+  viewportBottom: number;
+  containerHeight: number;
+  fallbackHeight: number;
+}
+
+export const computeInventoryListHeight = ({
+  listTop,
+  viewportBottom,
+  containerHeight,
+  fallbackHeight
+}: InventoryListHeightInput): number => {
+  const hasViewportMeasurement = Number.isFinite(listTop) && Number.isFinite(viewportBottom);
+  const remainingHeight = hasViewportMeasurement
+    ? Math.max(0, Math.floor(viewportBottom - listTop))
+    : 0;
+  const measuredContainerHeight = Number.isFinite(containerHeight)
+    ? Math.max(0, Math.floor(containerHeight))
+    : 0;
+  const safeFallbackHeight = Number.isFinite(fallbackHeight)
+    ? Math.max(0, Math.floor(fallbackHeight))
+    : INVENTORY_LIST_DEFAULT_HEIGHT;
+  const availableHeight = hasViewportMeasurement
+    ? Math.max(remainingHeight, measuredContainerHeight)
+    : Math.max(measuredContainerHeight, safeFallbackHeight);
+
+  return Math.max(INVENTORY_LIST_MIN_HEIGHT, availableHeight);
+};
+
 const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<string, unknown>) => void }> = ({ onNavigate }) => {
   const { products, categories } = useInventory();
   const activeSession = TokenProvider.getCurrentSession();
@@ -45,6 +79,8 @@ const InventoryModule: React.FC<{ onNavigate?: (view: string, params?: Record<st
   const { suppliers } = useAccounting();
   const { refreshGlobal, addToast, currency } = useUI();
   const containerRef = useRef<HTMLDivElement>(null);
+  const listHostRef = useRef<HTMLDivElement>(null);
+  const [listHeight, setListHeight] = useState(INVENTORY_LIST_DEFAULT_HEIGHT);
   
   const [isLoading, setIsLoading] = useState(true);
   const [selectedLedgerProduct, setSelectedLedgerProduct] = useState<Product | null>(null);
@@ -417,12 +453,78 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
   );
 });
 
+  useLayoutEffect(() => {
+    if (selectedLedgerProduct || isLoading || filteredProducts.length === 0) return;
+
+    let animationFrameId: number | null = null;
+    const mainElement = listHostRef.current?.closest('main');
+
+    const updateListHeight = () => {
+      const listHost = listHostRef.current;
+      if (!listHost) return;
+
+      const listTop = listHost.getBoundingClientRect().top;
+      const viewportBottom = mainElement?.getBoundingClientRect().bottom
+        ?? window.visualViewport?.height
+        ?? window.innerHeight;
+      const containerRect = containerRef.current?.getBoundingClientRect();
+      const containerHeight = containerRect
+        ? Math.max(0, Math.floor(containerRect.bottom - listTop))
+        : 0;
+      const nextHeight = computeInventoryListHeight({
+        listTop,
+        viewportBottom,
+        containerHeight,
+        fallbackHeight: INVENTORY_LIST_DEFAULT_HEIGHT
+      });
+
+      setListHeight(currentHeight => currentHeight === nextHeight ? currentHeight : nextHeight);
+    };
+
+    const scheduleUpdate = () => {
+      if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+      animationFrameId = requestAnimationFrame(() => {
+        animationFrameId = null;
+        updateListHeight();
+      });
+    };
+
+    updateListHeight();
+    scheduleUpdate();
+
+    const resizeObserver = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(scheduleUpdate)
+      : null;
+    const observedElements: Array<Element | null | undefined> = [
+      listHostRef.current,
+      containerRef.current,
+      mainElement
+    ];
+    observedElements.forEach(element => {
+      if (element) resizeObserver?.observe(element);
+    });
+
+    window.addEventListener('resize', scheduleUpdate);
+    window.visualViewport?.addEventListener('resize', scheduleUpdate);
+
+    return () => {
+      if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', scheduleUpdate);
+      window.visualViewport?.removeEventListener('resize', scheduleUpdate);
+    };
+  }, [!selectedLedgerProduct && !isLoading && filteredProducts.length > 0, flowTotalsError]);
+
   if (selectedLedgerProduct) {
-    return <ProductLedgerPage product={selectedLedgerProduct} onBack={() => setSelectedLedgerProduct(null)} can={can} addToast={(message, type) => addToast(message, type as any)} onDataChanged={() => { void refreshGlobal(); }} />;
+    return (
+      <div className="h-full min-h-0 w-full overflow-y-auto custom-scrollbar overscroll-contain">
+        <ProductLedgerPage product={selectedLedgerProduct} onBack={() => setSelectedLedgerProduct(null)} can={can} addToast={(message, type) => addToast(message, type as any)} onDataChanged={() => { void refreshGlobal(); }} />
+      </div>
+    );
   }
 
   return (
-    <div className="flex flex-col min-h-full h-full bg-[#F8FAFA] font-cairo w-full relative" dir="rtl">
+    <div className="flex flex-col h-full min-h-0 overflow-hidden bg-[#F8FAFA] font-cairo w-full relative" dir="rtl">
       <header className="p-3 sm:p-8 pb-3 sm:pb-5 shrink-0 bg-white border-b border-slate-100 z-20">
         <div className="flex items-center w-full mb-3 sm:mb-5 relative">
           <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
@@ -556,7 +658,7 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
         </div>
       )}
 
-      <div className="flex-1 bg-[#F8FAFA] pt-4 sm:pt-6" ref={containerRef}>
+      <div className="flex-1 min-h-0 flex flex-col bg-[#F8FAFA] pt-4 sm:pt-6" ref={containerRef}>
         {flowTotalsError && <p role="alert" className="mx-3 mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-bold text-amber-800">تعذر تحميل إجماليات الوارد والمنصرف؛ أُخفيت القيم بدلاً من عرض أصفار غير مؤكدة.</p>}
         <PullToRefresh onRefresh={async () => { await refreshGlobal(); }} className="h-full w-full">
           {isLoading ? (
@@ -580,13 +682,15 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
                   <span>اسم الصنف</span><span className="text-center">وارد</span><span className="text-center">منصرف</span><span className="text-center">الرصيد</span>
                 </div>
               )}
-              <List direction="rtl" height={Math.max(0, (containerRef.current?.offsetHeight || 600) - 36)} itemCount={filteredProducts.length} itemSize={80} width="100%" className="custom-scrollbar" itemKey={(index) => { const p = filteredProducts[index]; return p ? p.id : index.toString(); }}>
+              <div ref={listHostRef} className="flex-1 min-h-0 w-full">
+              <List direction="rtl" height={listHeight} itemCount={filteredProducts.length} itemSize={INVENTORY_LIST_ROW_HEIGHT} overscanCount={6} width="100%" className="custom-scrollbar" itemKey={(index) => { const p = filteredProducts[index]; return p ? p.id : index.toString(); }}>
                 {({ index, style }) => {
                   const prod = filteredProducts[index];
                   if (!prod) return null;
                   return <div style={style} className="h-full px-3 sm:px-8" key={prod.id}><ProductItem product={prod} onClick={() => handleProductClick(prod)} totals={digitalWarehouseTotals.get(prod.id)} totalsUnavailable={flowTotalsLoading || Boolean(flowTotalsError)} stockQuantity={getProductStock(prod)} /></div>;
                 }}
               </List>
+              </div>
             </div>
           )}
         </PullToRefresh>
