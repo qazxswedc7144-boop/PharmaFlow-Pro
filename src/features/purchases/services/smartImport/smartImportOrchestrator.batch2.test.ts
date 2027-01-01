@@ -70,4 +70,11 @@ describe('purchase smart import batch 2 integrity', () => {
       'لا يمكن تعديل فاتورة مشتريات تتضمن رسوماً إضافية (otherFees) لأن نموذج الفاتورة الحالي لا يحفظها بشكل مستقل.'
     );
   });
+
+  it('subtracts fixed line discounts before the invoice-level discount and sends its amount to sync', () => {
+    const source = readFileSync(new URL('../../hooks/usePurchases.ts', import.meta.url), 'utf8');
+    expect(source).toContain('const lineDiscountAmount = currentItems.reduce(');
+    expect(source).toContain('const netLineSubtotal = Math.max(0, subtotal - lineDiscountAmount)');
+    expect(source).toContain('discountAmount: discount');
+  });
 });
