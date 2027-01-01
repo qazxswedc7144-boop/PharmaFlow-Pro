@@ -155,7 +155,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
         setSelectedRowIds(new Set());
         setValidationErrorMsg(null);
         setCustomInvoiceNumber(newSession.summary.detectedInvoiceNumber || '');
-        setCustomInvoiceDate(newSession.summary.detectedDate || new Date().toISOString().slice(0, 10));
+        setCustomInvoiceDate(newSession.summary.detectedDate || '');
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error('[SmartImportProcessingCenter] Session init error:', err);
