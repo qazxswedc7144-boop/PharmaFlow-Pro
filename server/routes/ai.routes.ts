@@ -48,19 +48,31 @@ async function checkTenantQuota(tenantId: string): Promise<boolean> {
 
 // Lazy initialization of GoogleGenAI client (avoids crashing on startup if credentials are not set)
 let aiInstance: any = null;
+let aiFastInstance: any = null;
 
-async function getAiClient(): Promise<any> {
-  if (!aiInstance) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      console.warn("⚠️ Warning: GEMINI_API_KEY is not defined in the environment. AI features will fallback gracefully.");
+async function getAiClient(timeoutMs?: number): Promise<any> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    console.warn("⚠️ Warning: GEMINI_API_KEY is not defined in the environment. AI features will fallback gracefully.");
+  }
+  if (timeoutMs) {
+    if (!aiFastInstance) {
+      aiFastInstance = new GoogleGenAI({
+        apiKey: apiKey || "MOCK_KEY_OFFLINE",
+        httpOptions: {
+          timeout: timeoutMs,
+          retryOptions: { attempts: 1 },
+          headers: { 'User-Agent': 'aistudio-build' }
+        }
+      });
     }
+    return aiFastInstance;
+  }
+  if (!aiInstance) {
     aiInstance = new GoogleGenAI({
       apiKey: apiKey || "MOCK_KEY_OFFLINE",
       httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
+        headers: { 'User-Agent': 'aistudio-build' }
       }
     });
   }
@@ -187,11 +199,12 @@ async function callGeminiWithRetry(
           throw new Error("تم تجاوز حد الاستخدام المسموح لخدمة الذكاء الاصطناعي مؤقتاً (Quota Exceeded / 429). يرجى المحاولة بعد قليل.");
         }
         const isUnavailable = errMsg.includes("503") || errMsg.includes("UNAVAILABLE") || errMsg.includes("high demand") || errMsg.includes("overloaded") || errMsg.includes("Service Unavailable");
+        const isTimedOut = err?.name === "TimeoutError" || /timeout|timed out|deadline exceeded/i.test(errMsg);
         const isInvalidModel = /(?:model).*(?:not found|not supported|invalid|does not exist)|unknown model|404.*model/i.test(errMsg);
-        if (fallbackOnQuota && (isUnavailable || isInvalidModel)) {
+        if (fallbackOnQuota && (isUnavailable || isInvalidModel || isTimedOut)) {
           // The mobile client has a single 45s request budget. Do not spend it retrying
           // the same overloaded/invalid model; advance immediately to the next candidate.
-          console.warn("[AI] Skipping model candidate", { model: m, reason: isInvalidModel ? "INVALID_MODEL" : "UNAVAILABLE" });
+          console.warn("[AI] Skipping model candidate", { model: m, reason: isInvalidModel ? "INVALID_MODEL" : isTimedOut ? "TIMEOUT" : "UNAVAILABLE" });
           break;
         }
         if (isUnavailable) {
@@ -288,7 +301,7 @@ aiRouter.post("/generate-content", authenticateToken, async (req: AuthenticatedR
       });
     }
 
-    const client = await getAiClient();
+    const client = await getAiClient(12_000);
     const selectedModel = model === "gemini-flash-latest" ? "gemini-3.8-flash" : (model || "gemini-3.8-flash");
 
     // Format content list securely
