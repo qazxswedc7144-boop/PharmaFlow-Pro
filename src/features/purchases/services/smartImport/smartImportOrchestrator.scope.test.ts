@@ -242,7 +242,7 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
   });
 
   it('recognizes common Yemeni Arabic and Latin strengths without mixing them into the name', () => {
-    const examples = [
+    const examples: Array<[string, string]> = [
       ['دواء 500 ملجم اقراص', '500 ملجم'],
       ['دواء 100 مل شراب', '100 مل'],
       ['دواء 5% كريم', '5%'],
@@ -305,7 +305,6 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
   });
 
   it('uses compressed JPEG camera data before Gemini and retains the AbortController timeout contract', async () => {
-    const engine = await import('@/services/data/smartImportEngine');
     const optimizeSpy = vi.spyOn(ImageOptimizer, 'optimizeForOcr').mockResolvedValue({
       dataUrl: 'data:image/jpeg;base64,compressed-camera-image',
       width: 1600,
@@ -316,7 +315,7 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
       isDownscaled: false,
       compressionRatio: 0.175
     });
-    const processSpy = vi.spyOn(engine, 'processInvoice').mockResolvedValue({
+    const processInvoice = vi.fn().mockResolvedValue({
       type: 'cash',
       supplier: 'مورد',
       invoice_number: '1',
@@ -324,23 +323,30 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
       items: [{ name: 'دواء', quantity: 0, price: 500 }],
       status: 'Draft',
       warning: 'review'
-    } as any);
-    const provider = new (await import('./providers/aiExtractionProvider')).AiExtractionProvider();
-    const result = await provider.extract('data:image/png;base64,original-camera-image', {
-      tenantId: 'tenant-test',
-      branchId: 'branch-test'
     });
-    expect(optimizeSpy).toHaveBeenCalledWith(
-      'data:image/png;base64,original-camera-image',
-      { maxDimension: 1600, targetQuality: 0.82 }
-    );
-    expect(processSpy.mock.calls[0]?.[0]).toBe('data:image/jpeg;base64,compressed-camera-image');
-    expect(result.canonicalDoc.tables[0]?.rows[0]?.cells.quantity).toBe(0);
-    const providerSource = readFileSync(new URL('./providers/aiExtractionProvider.ts', import.meta.url), 'utf8');
-    expect(providerSource).toContain('new AbortController()');
-    expect(providerSource).toContain('combinedController.abort');
-    expect(providerSource).toContain('45000');
-    expect(providerSource).toContain('signal?.addEventListener');
+    vi.doMock('@/services/data/smartImportEngine', () => ({ processInvoice }));
+    try {
+      const provider = new (await import('./providers/aiExtractionProvider')).AiExtractionProvider();
+      const result = await provider.extract('data:image/png;base64,original-camera-image', {
+        tenantId: 'tenant-test',
+        branchId: 'branch-test'
+      });
+      expect(optimizeSpy).toHaveBeenCalledWith(
+        'data:image/png;base64,original-camera-image',
+        { maxDimension: 1600, targetQuality: 0.82 }
+      );
+      expect(processInvoice.mock.calls[0]?.[0]).toBe('data:image/jpeg;base64,compressed-camera-image');
+      expect(processInvoice.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+      expect(result.canonicalDoc.tables[0]?.rows[0]?.cells.quantity).toBe(0);
+      const providerSource = readFileSync(new URL('./providers/aiExtractionProvider.ts', import.meta.url), 'utf8');
+      expect(providerSource).toContain('new AbortController()');
+      expect(providerSource).toContain('combinedController.abort');
+      expect(providerSource).toContain('45000');
+      expect(providerSource).toContain('signal?.addEventListener');
+    } finally {
+      vi.doUnmock('@/services/data/smartImportEngine');
+      vi.resetModules();
+    }
   });
 
   it('skips overloaded or invalid Gemini models instead of retrying the same candidate', () => {
