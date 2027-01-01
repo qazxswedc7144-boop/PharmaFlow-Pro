@@ -346,7 +346,7 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
   it('skips overloaded or invalid Gemini models instead of retrying the same candidate', () => {
     const source = readFileSync(new URL('../../../../../server/routes/ai.routes.ts', import.meta.url), 'utf8');
     expect(source).toContain('const isInvalidModel =');
-    expect(source).toContain('fallbackOnQuota && (isUnavailable || isInvalidModel)');
+    expect(source).toContain('fallbackOnQuota && (isUnavailable || isInvalidModel || isTimedOut)');
     expect(source).toContain('advance immediately to the next candidate');
     expect(source).toContain('getAiClient(12_000)');
     expect(source).toContain('timeout: timeoutMs');
