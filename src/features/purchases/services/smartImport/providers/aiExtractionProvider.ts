@@ -135,7 +135,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
       const extractedItems = result.items || [];
       if (extractedItems.length === 0 || extractedItems.some((item) =>
         typeof item.name !== 'string' || !item.name.trim() ||
-        !Number.isFinite(item.quantity) || item.quantity <= 0 ||
+        !Number.isFinite(item.quantity) || item.quantity < 0 ||
         !Number.isFinite(item.price) || item.price < 0
       )) {
         throw new Error('نتيجة Gemini تحتوي أصنافاً فارغة أو قيماً غير صالحة؛ تم رفضها.');
