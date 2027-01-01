@@ -310,7 +310,7 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     const providerSource = readFileSync(new URL('./providers/aiExtractionProvider.ts', import.meta.url), 'utf8');
     expect(providerSource).toContain('new AbortController()');
     expect(providerSource).toContain('combinedController.abort');
-    expect(providerSource).toContain('45_000');
+    expect(providerSource).toContain('45000');
     expect(providerSource).toContain('signal?.addEventListener');
   });
 
