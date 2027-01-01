@@ -495,9 +495,14 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
     const resizeObserver = typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(scheduleUpdate)
       : null;
-    [listHostRef.current, containerRef.current, mainElement]
-      .filter((element): element is Element => Boolean(element))
-      .forEach(element => resizeObserver?.observe(element));
+    const observedElements: Array<Element | null | undefined> = [
+      listHostRef.current,
+      containerRef.current,
+      mainElement
+    ];
+    observedElements.forEach(element => {
+      if (element) resizeObserver?.observe(element);
+    });
 
     window.addEventListener('resize', scheduleUpdate);
     window.visualViewport?.addEventListener('resize', scheduleUpdate);
