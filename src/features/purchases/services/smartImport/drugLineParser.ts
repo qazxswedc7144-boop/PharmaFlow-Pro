@@ -21,28 +21,28 @@ const DOSAGE_FORMS = [
 ];
 
 function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^$\\x7b\\x7d()|[\\]\\\\]/g, '\\\\$&');
+  return value.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
 }
 
 function cleanOcrNoise(value: string): string {
   return value
-    .replace(/\\[\\s*ESE\\b[^\\]]*(?:\\]|$)/gi, ' ')
-    .replace(/\\bEY\\s+LV\\b/gi, ' ')
-    .replace(/\\bII\\b/g, ' ')
-    .replace(/\\*/g, ' ')
-    .replace(/[\\u200B-\\u200D\\uFEFF]/g, ' ')
-    .replace(/[ \\t]+/g, ' ')
+    .replace(/\[\s*ESE\b[^\]]*(?:\]|$)/gi, ' ')
+    .replace(/\bEY\s+LV\b/gi, ' ')
+    .replace(/\bII\b/g, ' ')
+    .replace(/\*/g, ' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/[ \t]+/g, ' ')
     .trim();
 }
 
 export function parseDrugLine(sourceLine: string): ParsedDrugLine {
   let text = cleanOcrNoise(String(sourceLine || '')).replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
   let itemCode: string | undefined;
-  const leading = text.match(/^\\s*(?:#\\s*)?([A-Za-z]{1,4}[-_/]?\\d{1,8}|\\d{1,3})[.)-]?\\s+/);
+  const leading = text.match(/^\s*(?:#\s*)?([A-Za-z]{1,4}[-_/]?\d{1,8}|\d{1,3})[.)-]?\s+/);
   if (leading?.[1]) {
     const remainder = text.slice(leading[0].length);
-    const startsWithStrength = /^\\d+(?:[.,]\\d+)?\\s*(?:ملجم|مجم|ملغ|mg|mcg|جم|جرام|g|gm|مل|ml|لتر|l|%)/i.test(remainder);
-    if (!startsWithStrength && /[\\p{L}]/u.test(remainder)) {
+    const startsWithStrength = /^\d+(?:[.,]\d+)?\s*(?:ملجم|مجم|ملغ|mg|mcg|جم|جرام|g|gm|مل|ml|لتر|l|%)/i.test(remainder);
+    if (!startsWithStrength && /[\p{L}]/u.test(remainder)) {
       itemCode = leading[1];
       text = remainder;
     }
@@ -60,15 +60,15 @@ export function parseDrugLine(sourceLine: string): ParsedDrugLine {
   }
 
   let strength: string | undefined;
-  const strengthMatch = text.match(/(?<![\\p{L}\\d])\\d+(?:[.,]\\d+)?\\s*(?:ملجم|مجم|ملغ|ميكروجرام|mcg|mg|جم|جرام|غرام|gm|g|مل|ملل|ml|لتر|l|%)(?![\\p{L}])/iu);
+  const strengthMatch = text.match(/(?<![\p{L}\d])\d+(?:[.,]\d+)?\s*(?:ملجم|مجم|ملغ|ميكروجرام|mcg|mg|جم|جرام|غرام|gm|g|مل|ملل|ml|لتر|l|%)(?![\p{L}])/iu);
   if (strengthMatch?.[0]) {
-    strength = strengthMatch[0].replace(/\\s+/g, ' ').trim();
+    strength = strengthMatch[0].replace(/\s+/g, ' ').trim();
     text = text.replace(strengthMatch[0], ' ');
   }
 
   let dosageForm: string | undefined;
   for (const candidate of [...DOSAGE_FORMS].sort((a, b) => b.length - a.length)) {
-    const expression = new RegExp('(?:^|\\\\s)(' + escapeRegExp(candidate) + ')(?=$|\\\\s|[،,؛;])', 'i');
+    const expression = new RegExp('(?:^|\\s)(' + escapeRegExp(candidate) + ')(?=$|\\s|[،,؛;])', 'i');
     const match = text.match(expression);
     if (match?.[1]) {
       dosageForm = match[1];
@@ -77,7 +77,7 @@ export function parseDrugLine(sourceLine: string): ParsedDrugLine {
     }
   }
 
-  const drugName = text.replace(/^[\\s|,،;؛:#*.-]+|[\\s|,،;؛:#*.-]+$/g, '').replace(/[ \\t]+/g, ' ').trim();
+  const drugName = text.replace(/^[\s|,،;؛:#*.-]+|[\s|,،;؛:#*.-]+$/g, '').replace(/[ \t]+/g, ' ').trim();
   return {
     itemCode, drugName, strength, dosageForm, agent,
     lineBoundary: Boolean(agent || (strength && drugName) || (dosageForm && drugName)),
@@ -86,5 +86,5 @@ export function parseDrugLine(sourceLine: string): ParsedDrugLine {
 }
 
 export function parseDrugLines(text: string): ParsedDrugLine[] {
-  return String(text || '').replace(/\\r\\n?/g, '\\n').split('\\n').map(line => line.trim()).filter(Boolean).map(parseDrugLine);
+  return String(text || '').replace(/\r\n?/g, '\n').split('\n').map(line => line.trim()).filter(Boolean).map(parseDrugLine);
 }
