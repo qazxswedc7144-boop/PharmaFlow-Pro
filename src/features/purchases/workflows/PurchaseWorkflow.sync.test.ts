@@ -28,8 +28,8 @@ import { UnifiedInventoryMutationEngine } from '@features/inventory/services/Uni
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { useAuthStore } from '@/store/authStore';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
+import { unifiedTransport } from '@/shared/network/transport/unifiedTransport';
 import { WorkflowValidation } from '@/core/workflow/workflowValidation';
-import * as ActiveBranchRegistry from '@features/branches/services/activeBranchRegistry';
 
 const context = (idempotencyKey: string) => ({
   workflowId: 'WF-PURCHASE-SYNC',
@@ -655,10 +655,24 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
   });
 
   const prepareReturnValidationScope = async (ctx: ReturnType<typeof context>) => {
-    vi.spyOn(ActiveBranchRegistry, 'ensureActiveBranchRegistered').mockResolvedValue({
-      id: ctx.branchId,
+    useAuthStore.setState({
+      user: {
+        id: 'USER-PURCHASE-SYNC',
+        tenantId: ctx.tenantId,
+        branchId: ctx.branchId
+      },
       tenantId: ctx.tenantId,
-      isActive: true
+      branchId: ctx.branchId,
+      isAuthenticated: true
+    } as any);
+    vi.spyOn(unifiedTransport, 'get').mockResolvedValue({
+      data: {
+        branch: {
+          id: ctx.branchId,
+          tenantId: ctx.tenantId,
+          isActive: true
+        }
+      }
     } as any);
     await db.suppliers.put({
       id: 'SUPPLIER-RETURN-VALIDATION',
@@ -673,6 +687,20 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
       is_active: true,
       type: 'SERVICE'
     } as any);
+  };
+
+  const seedForeignTenantRecord = async (
+    tableName: 'suppliers' | 'products',
+    record: Record<string, unknown>
+  ) => {
+    const rawDatabase = (db as any).backendDB() as IDBDatabase;
+    const transaction = rawDatabase.transaction(tableName, 'readwrite');
+    transaction.objectStore(tableName).put(record);
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error || new Error('FOREIGN_FIXTURE_SEED_ABORTED'));
+    });
   };
 
   const runReturnThroughWorkflow = async (input: any, ctx: ReturnType<typeof context>) => {
@@ -751,14 +779,19 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
   it('rejects a supplier owned by another tenant through PurchaseReturnWorkflow validation', async () => {
     const ctx = context('PURCHASE-RETURN-CROSS-TENANT-SUPPLIER');
     await prepareReturnValidationScope(ctx);
-    await db.suppliers.put({
-      id: 'SUPPLIER-RETURN-VALIDATION', name: 'مورد مؤسسة أخرى',
-      tenantId: 'TENANT-OTHER', balance: 0
-    } as any);
+    await seedForeignTenantRecord('suppliers', {
+      id: 'SUPPLIER-OTHER-TENANT-RETURN-VALIDATION',
+      name: 'مورد مؤسسة أخرى',
+      tenantId: 'TENANT-OTHER',
+      balance: 0
+    });
     const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
 
-    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
-      .rejects.toThrow('CROSS_TENANT_SUPPLIER_FORBIDDEN');
+    await expect(runReturnThroughWorkflow(
+      returnValidationInput({ supplierId: 'SUPPLIER-OTHER-TENANT-RETURN-VALIDATION' }),
+      ctx
+    ))
+      .rejects.toThrow("FAIL_CLOSED: Unauthorized direct read on 'suppliers'.");
 
     expect(transaction).not.toHaveBeenCalled();
     expect(await db.invoices.count()).toBe(0);
@@ -769,14 +802,25 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
   it('rejects a product outside the tenant scope through PurchaseReturnWorkflow validation', async () => {
     const ctx = context('PURCHASE-RETURN-CROSS-TENANT-PRODUCT');
     await prepareReturnValidationScope(ctx);
-    await db.products.put({
-      id: 'PRODUCT-RETURN-VALIDATION', name: 'صنف مؤسسة أخرى',
-      tenantId: 'TENANT-OTHER', is_active: true, type: 'SERVICE'
-    } as any);
+    await seedForeignTenantRecord('products', {
+      id: 'PRODUCT-OTHER-TENANT-RETURN-VALIDATION',
+      name: 'صنف مؤسسة أخرى',
+      tenantId: 'TENANT-OTHER',
+      is_active: true,
+      type: 'SERVICE'
+    });
     const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
 
-    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
-      .rejects.toThrow('CROSS_TENANT_PRODUCT_FORBIDDEN');
+    await expect(runReturnThroughWorkflow(returnValidationInput({
+      items: [{
+        productId: 'PRODUCT-OTHER-TENANT-RETURN-VALIDATION',
+        quantity: 1,
+        unitPrice: 100,
+        price: 100,
+        isService: true
+      }]
+    }), ctx))
+      .rejects.toThrow("FAIL_CLOSED: Unauthorized direct read on 'products'.");
 
     expect(transaction).not.toHaveBeenCalled();
     expect(await db.invoices.count()).toBe(0);
@@ -787,7 +831,7 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
   it('fails closed for an untrusted or unregistered branch before any write', async () => {
     const ctx = context('PURCHASE-RETURN-UNREGISTERED-BRANCH');
     await prepareReturnValidationScope(ctx);
-    vi.spyOn(ActiveBranchRegistry, 'ensureActiveBranchRegistered')
+    vi.spyOn(unifiedTransport, 'get')
       .mockRejectedValueOnce(new Error('BRANCH_CONTEXT_UNAVAILABLE_OFFLINE'));
     const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
 
