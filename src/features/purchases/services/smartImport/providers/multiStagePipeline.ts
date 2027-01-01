@@ -438,10 +438,11 @@ export class MultiStagePipeline {
     const table = doc.tables.find(t => t.isPrimaryInvoiceTable) || doc.tables[0];
     if (!table) return [];
 
-    const discountHeader = table.headers
-      .map(header => ({ header, field: ColumnIntelligence.matchColumnHeader(header).targetField }))
-      .find(column => column.field === 'discount' || column.field === 'discountAmount');
-    const discountHeaderField = discountHeader?.field;
+    const discountHeaderFields = table.headers
+      .map(header => ColumnIntelligence.matchColumnHeader(header).targetField)
+      .filter(field => field === 'discount' || field === 'discountAmount');
+    // A legacy canonical "discount" value is only safe to classify when one discount column exists.
+    const discountHeaderField = discountHeaderFields.length === 1 ? discountHeaderFields[0] : undefined;
 
     return table.rows.map((row, idx) => {
       const c = row.cells || {};
