@@ -17,6 +17,7 @@ import {
   ImportDiagnostic
 } from '../types';
 import { SourceDetector } from '../sourceDetector';
+import { ColumnIntelligence } from '../columnIntelligence';
 import { ProviderRegistry } from './providerRegistry';
 import { ExtractionCacheService } from '../cache/extractionCacheService';
 import { SelfHealingEngine } from '../selfHealing/selfHealingEngine';
@@ -437,6 +438,11 @@ export class MultiStagePipeline {
     const table = doc.tables.find(t => t.isPrimaryInvoiceTable) || doc.tables[0];
     if (!table) return [];
 
+    const discountHeader = table.headers
+      .map(header => ({ header, field: ColumnIntelligence.matchColumnHeader(header).targetField }))
+      .find(column => column.field === 'discount' || column.field === 'discountAmount');
+    const discountHeaderField = discountHeader?.field;
+
     return table.rows.map((row, idx) => {
       const c = row.cells || {};
       const q = typeof c.quantity === 'number' ? c.quantity : Number(c.quantity || 1);
@@ -459,7 +465,14 @@ export class MultiStagePipeline {
         barcode: c.barcode ? String(c.barcode).trim() : undefined,
         productCode: c.productCode ? String(c.productCode).trim() : undefined,
         bonusQty: typeof c.bonusQty === 'number' ? c.bonusQty : (c.bonusQty ? Number(c.bonusQty) : undefined),
-        discountPercent: typeof c.discount === 'number' ? c.discount : (c.discount ? Number(c.discount) : 0),
+        discountPercent: c.discountPercent !== undefined
+          ? Number(c.discountPercent)
+          : (discountHeaderField === 'discount' || !discountHeaderField
+              ? (typeof c.discount === 'number' ? c.discount : (c.discount ? Number(c.discount) : 0))
+              : 0),
+        discountAmount: c.discountAmount !== undefined
+          ? Number(c.discountAmount)
+          : (discountHeaderField === 'discountAmount' && c.discount !== undefined ? Number(c.discount) : undefined),
         status: 'VALID',
         validationIssues: [],
         isHealed,
