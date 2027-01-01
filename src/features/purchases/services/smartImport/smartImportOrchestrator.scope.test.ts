@@ -266,14 +266,16 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
   });
 
   it('keeps adjacent physical OCR lines as separate drug rows and boundaries', () => {
-    const rows = parseDrugLines('جليمبرايد 3 ملجم اقراص الغزالي\\nميتفورمين 500 ملجم اقراص سبافارما');
+    const rows = parseDrugLines(['جليمبرايد 3 ملجم اقراص الغزالي', 'ميتفورمين 500 ملجم اقراص سبافارما'].join(String.fromCharCode(10)));
     expect(rows).toHaveLength(2);
     expect(rows[0]?.drugName).toBe('جليمبرايد');
     expect(rows[1]?.drugName).toBe('ميتفورمين');
     expect(rows.every(row => row.lineBoundary)).toBe(true);
-    const ocrRows = extractRowsFromOCRText(
-      'الصنف الكمية سعر الوحدة الإجمالي\\nجليمبرايد 3 ملجم اقراص الغزالي 10 500 5000\\nميتفورمين 500 ملجم اقراص سبافارما 20 200 4000'
-    );
+    const ocrRows = extractRowsFromOCRText([
+      'الصنف الكمية سعر الوحدة الإجمالي',
+      'جليمبرايد 3 ملجم اقراص الغزالي 10 500 5000',
+      'ميتفورمين 500 ملجم اقراص سبافارما 20 200 4000'
+    ].join(String.fromCharCode(10)));
     expect(ocrRows).toHaveLength(2);
     expect(ocrRows[0]?.productName).toBe('جليمبرايد');
     expect(ocrRows[1]?.productName).toBe('ميتفورمين');
