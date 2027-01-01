@@ -28,6 +28,8 @@ import { UnifiedInventoryMutationEngine } from '@features/inventory/services/Uni
 import { CurrencyService } from '@/services/localization/CurrencyService';
 import { useAuthStore } from '@/store/authStore';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
+import { WorkflowValidation } from '@/core/workflow/workflowValidation';
+import * as ActiveBranchRegistry from '@features/branches/services/activeBranchRegistry';
 
 const context = (idempotencyKey: string) => ({
   workflowId: 'WF-PURCHASE-SYNC',
@@ -632,6 +634,235 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
       )
     ).rejects.toThrow('SIMULATED_INVOICE_PERSISTENCE_FAILURE');
 
+    expect(await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
+    expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
+  });
+
+
+  const returnValidationInput = (overrides: Record<string, unknown> = {}) => ({
+    supplierId: 'SUPPLIER-RETURN-VALIDATION',
+    isCash: true,
+    date: '2026-11-13T00:00:00.000Z',
+    items: [{
+      productId: 'PRODUCT-RETURN-VALIDATION',
+      quantity: 1,
+      unitPrice: 100,
+      price: 100,
+      isService: true
+    }] as any,
+    total: 100,
+    ...overrides
+  });
+
+  const prepareReturnValidationScope = async (ctx: ReturnType<typeof context>) => {
+    vi.spyOn(ActiveBranchRegistry, 'ensureActiveBranchRegistered').mockResolvedValue({
+      id: ctx.branchId,
+      tenantId: ctx.tenantId,
+      isActive: true
+    } as any);
+    await db.suppliers.put({
+      id: 'SUPPLIER-RETURN-VALIDATION',
+      name: 'مورد اختبار',
+      tenantId: ctx.tenantId,
+      balance: 0
+    } as any);
+    await db.products.put({
+      id: 'PRODUCT-RETURN-VALIDATION',
+      name: 'خدمة اختبار',
+      tenantId: ctx.tenantId,
+      is_active: true,
+      type: 'SERVICE'
+    } as any);
+  };
+
+  const runReturnThroughWorkflow = async (input: any, ctx: ReturnType<typeof context>) => {
+    await WorkflowValidation.validate(purchaseReturnWorkflow, input, ctx as any);
+    const dates = purchaseReturnWorkflow.getPeriodCheckDates(input, ctx as any);
+    const verifiedAccountingPeriods: Record<string, any> = {};
+    for (const date of dates) {
+      verifiedAccountingPeriods[date] = await PeriodLockEngine.verifyOpenPeriodForTransaction(
+        date,
+        ctx.tenantId,
+        purchaseReturnWorkflow.name
+      );
+    }
+    ctx.metadata = { ...(ctx.metadata || {}), verifiedAccountingPeriods };
+    return TransactionBoundary.executeAtomic(
+      purchaseReturnWorkflow.tables!,
+      tx => purchaseReturnWorkflow.executeDomainSteps(input, ctx as any, tx)
+    );
+  };
+
+  it.each([
+    ['zero', 0],
+    ['negative', -1],
+    ['fractional', 1.5]
+  ])('rejects a %s return quantity before opening the transaction', async (_label, quantity) => {
+    const ctx = context(`PURCHASE-RETURN-INVALID-QTY-${String(quantity)}`);
+    await prepareReturnValidationScope(ctx);
+    const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
+
+    await expect(runReturnThroughWorkflow(returnValidationInput({
+      items: [{ productId: 'PRODUCT-RETURN-VALIDATION', quantity, unitPrice: 100, price: 100, isService: true }]
+    }), ctx)).rejects.toThrow('INVOICE_VALIDATION_FAILED');
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await db.invoices.count()).toBe(0);
+    expect(await db.journalEntries.count()).toBe(0);
+    expect(await (db as any).syncQueue.count()).toBe(0);
+    expect(await (db as any).outbox.count()).toBe(0);
+  });
+
+  it('rejects a supplier owned by another tenant through PurchaseReturnWorkflow validation', async () => {
+    const ctx = context('PURCHASE-RETURN-CROSS-TENANT-SUPPLIER');
+    await prepareReturnValidationScope(ctx);
+    await db.suppliers.put({
+      id: 'SUPPLIER-RETURN-VALIDATION', name: 'مورد مؤسسة أخرى',
+      tenantId: 'TENANT-OTHER', balance: 0
+    } as any);
+    const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
+
+    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
+      .rejects.toThrow('CROSS_TENANT_SUPPLIER_FORBIDDEN');
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await db.invoices.count()).toBe(0);
+    expect(await (db as any).syncQueue.count()).toBe(0);
+    expect(await (db as any).outbox.count()).toBe(0);
+  });
+
+  it('rejects a product outside the tenant scope through PurchaseReturnWorkflow validation', async () => {
+    const ctx = context('PURCHASE-RETURN-CROSS-TENANT-PRODUCT');
+    await prepareReturnValidationScope(ctx);
+    await db.products.put({
+      id: 'PRODUCT-RETURN-VALIDATION', name: 'صنف مؤسسة أخرى',
+      tenantId: 'TENANT-OTHER', is_active: true, type: 'SERVICE'
+    } as any);
+    const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
+
+    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
+      .rejects.toThrow('CROSS_TENANT_PRODUCT_FORBIDDEN');
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await db.invoices.count()).toBe(0);
+    expect(await (db as any).syncQueue.count()).toBe(0);
+    expect(await (db as any).outbox.count()).toBe(0);
+  });
+
+  it('fails closed for an untrusted or unregistered branch before any write', async () => {
+    const ctx = context('PURCHASE-RETURN-UNREGISTERED-BRANCH');
+    await prepareReturnValidationScope(ctx);
+    vi.spyOn(ActiveBranchRegistry, 'ensureActiveBranchRegistered')
+      .mockRejectedValueOnce(new Error('BRANCH_CONTEXT_UNAVAILABLE_OFFLINE'));
+    const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
+
+    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
+      .rejects.toThrow('BRANCH_CONTEXT_UNAVAILABLE_OFFLINE');
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await db.invoices.count()).toBe(0);
+    expect(await db.journalEntries.count()).toBe(0);
+    expect(await (db as any).syncQueue.count()).toBe(0);
+    expect(await (db as any).outbox.count()).toBe(0);
+  });
+
+  it('rejects a closed accounting period before creating a return or sync event', async () => {
+    const ctx = context('PURCHASE-RETURN-CLOSED-PERIOD');
+    await prepareReturnValidationScope(ctx);
+    vi.spyOn(PeriodLockEngine, 'verifyOpenPeriodForTransaction')
+      .mockRejectedValueOnce(new Error('ACCOUNTING_PERIOD_CLOSED'));
+    const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
+
+    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
+      .rejects.toThrow('ACCOUNTING_PERIOD_CLOSED');
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await db.invoices.count()).toBe(0);
+    expect(await db.journalEntries.count()).toBe(0);
+    expect(await (db as any).syncQueue.count()).toBe(0);
+    expect(await (db as any).outbox.count()).toBe(0);
+  });
+
+  it('creates a valid purchase return without originalPurchaseId and persists PURCHASE_RETURN/CREATE atomically', async () => {
+    const ctx = context('PURCHASE-RETURN-WRAPPER-NO-ORIGINAL');
+    await prepareReturnValidationScope(ctx);
+    const periodSnapshot = {
+      tenantId: ctx.tenantId, periodId: 'PERIOD-PURCHASE-RETURN-WRAPPER',
+      periodStartMs: Date.parse('2026-01-01T00:00:00.000Z'),
+      periodEndMs: Date.parse('2026-12-31T23:59:59.999Z'),
+      checkedDateStr: '2026-11-13T00:00:00.000Z', isLocked: false, verifiedAt: Date.now()
+    };
+    vi.spyOn(PeriodLockEngine, 'verifyOpenPeriodForTransaction').mockResolvedValue(periodSnapshot as any);
+    vi.spyOn(InvoiceRepository, 'savePurchase').mockImplementation(async (...args: any[]) => {
+      const savedDoc = {
+        id: String(args[3]), invoiceNumber: String(args[9]),
+        totalAmount: Number(args[2]), finalTotal: Number(args[2]),
+        document_status: args[6], invoiceStatus: args[6],
+        type: 'PURCHASE', invoiceType: 'PURCHASE_RETURN', isReturn: true,
+        partnerId: args[0], tenantId: args[14], branchId: args[15]
+      };
+      await db.invoices.put(savedDoc as any);
+      return savedDoc as any;
+    });
+
+    const engine = DistributedSyncEngine.getInstance();
+    const enqueue = vi.spyOn(engine, 'enqueueWithinTransaction');
+    const input = returnValidationInput();
+    expect(input).not.toHaveProperty('originalPurchaseId');
+
+    const result = await runReturnThroughWorkflow(input, ctx);
+    expect(result.refId).toBeTruthy();
+    expect(await db.invoices.get(result.refId)).toMatchObject({
+      tenantId: ctx.tenantId, branchId: ctx.branchId,
+      invoiceType: 'PURCHASE_RETURN', isReturn: true
+    });
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledWith(
+      'CREATE',
+      expect.objectContaining({ id: result.refId, returnId: result.refId, tenantId: ctx.tenantId, branchId: ctx.branchId }),
+      'PURCHASE_RETURN', ctx.idempotencyKey,
+      { tenantId: ctx.tenantId, branchId: ctx.branchId }
+    );
+    const queueRow = await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    const outboxRow = await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    expect(queueRow).toMatchObject({ entityType: 'PURCHASE_RETURN', operationType: 'CREATE', payload: expect.objectContaining({ id: result.refId }) });
+    expect(outboxRow).toMatchObject({ entityType: 'PURCHASE_RETURN', operation: 'CREATE', payload: expect.objectContaining({ id: result.refId }) });
+    expect(queueRow.mutationId).toBe(outboxRow.mutationId);
+    expect(queueRow.branchId).toBe(ctx.branchId);
+    expect(outboxRow.branchId).toBe(ctx.branchId);
+  });
+
+  it('rolls back the PurchaseReturnWorkflow document and queue when Outbox persistence fails', async () => {
+    const ctx = context('PURCHASE-RETURN-WRAPPER-OUTBOX-ROLLBACK');
+    await prepareReturnValidationScope(ctx);
+    const periodSnapshot = {
+      tenantId: ctx.tenantId, periodId: 'PERIOD-PURCHASE-RETURN-OUTBOX',
+      periodStartMs: Date.parse('2026-01-01T00:00:00.000Z'),
+      periodEndMs: Date.parse('2026-12-31T23:59:59.999Z'),
+      checkedDateStr: '2026-11-13T00:00:00.000Z', isLocked: false, verifiedAt: Date.now()
+    };
+    vi.spyOn(PeriodLockEngine, 'verifyOpenPeriodForTransaction').mockResolvedValue(periodSnapshot as any);
+    vi.spyOn(InvoiceRepository, 'savePurchase').mockImplementation(async (...args: any[]) => {
+      const savedDoc = {
+        id: String(args[3]), invoiceNumber: String(args[9]),
+        totalAmount: Number(args[2]), finalTotal: Number(args[2]),
+        document_status: args[6], invoiceStatus: args[6],
+        type: 'PURCHASE', invoiceType: 'PURCHASE_RETURN', isReturn: true,
+        partnerId: args[0], tenantId: args[14], branchId: args[15]
+      };
+      await db.invoices.put(savedDoc as any);
+      return savedDoc as any;
+    });
+    const outboxAdd = vi.spyOn(db.outbox, 'add').mockRejectedValueOnce(
+      new Error('SIMULATED_OUTBOX_WRITE_FAILURE')
+    );
+
+    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
+      .rejects.toThrow('SIMULATED_OUTBOX_WRITE_FAILURE');
+
+    expect(outboxAdd).toHaveBeenCalledTimes(1);
+    expect(await db.invoices.count()).toBe(0);
+    expect(await db.journalEntries.count()).toBe(0);
     expect(await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
     expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
   });

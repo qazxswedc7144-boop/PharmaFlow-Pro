@@ -36,14 +36,24 @@ export class PurchaseReturnWorkflow implements BusinessWorkflow<PurchaseReturnIn
   // This keeps stock, ledger, cash-flow, idempotency, syncQueue and outbox writes atomic.
   public tables = [...purchaseWorkflow.tables];
 
-  public async validateInput(input: PurchaseReturnInput): Promise<void> {
-    if (!input.items || input.items.length === 0) {
-      throw new Error('يجب تحديد الأصناف المرتجعة للمورد');
-    }
+  private toPurchaseWorkflowInput(input: PurchaseReturnInput) {
+    return {
+      ...input,
+      isReturn: true,
+      invoiceStatus: 'POSTED' as InvoiceStatus
+    };
   }
 
-  public async validateBusinessRules(input: PurchaseReturnInput): Promise<void> {
-    if (input.total <= 0) {
+  public async validateInput(input: PurchaseReturnInput, _ctx?: WorkflowContext): Promise<void> {
+    await purchaseWorkflow.validateInput(this.toPurchaseWorkflowInput(input));
+  }
+
+  public async validateBusinessRules(input: PurchaseReturnInput, ctx: WorkflowContext): Promise<void> {
+    await purchaseWorkflow.validateBusinessRules(this.toPurchaseWorkflowInput(input), ctx);
+
+    // A return must remain strictly positive even though a zero-value purchase
+    // invoice is valid in the shared purchase workflow.
+    if (!Number.isFinite(Number(input.total)) || Number(input.total) <= 0) {
       throw new Error('قيمة مرتجع المشتريات يجب أن تكون أكبر من الصفر');
     }
   }
