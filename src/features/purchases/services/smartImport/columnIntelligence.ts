@@ -218,7 +218,6 @@ export class ColumnIntelligence {
     const hasDiscountKeyword = /خصم|تخفيض|discount|disc|rebate/i.test(rawHeader);
     if (hasDiscountKeyword) {
       const explicitPercent = /[%٪]/.test(rawHeader) || /نسب|percent|percentage|pct/i.test(rawHeader);
-      const explicitAmount = /قيم|مبلغ|amount|value|fixed|discount_val/i.test(rawHeader);
       if (explicitPercent) return { targetField: 'discount', confidence: 96 };
       // Generic discount labels without a percent marker are monetary amounts.
       return { targetField: 'discountAmount', confidence: 96 };
