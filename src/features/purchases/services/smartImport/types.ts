@@ -175,6 +175,10 @@ export interface ExtractedImportRow {
   expectedTotal?: number;
   barcode?: string;
   productCode?: string;
+  itemCode?: string;
+  strength?: string;
+  dosageForm?: string;
+  agent?: string;
   batchNumber?: string;
   expiryDate?: string;
   discountPercent?: number;
