@@ -544,6 +544,13 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
     const currentItems = overridePayload?.items || items;
     const currentHeader = overridePayload?.header || header;
     const currentAdjData = overridePayload?.adjData || adjData;
+    if (editingInvoiceId && Number(currentAdjData.otherFees) > 0) {
+      addToast(
+        "لا يمكن تعديل فاتورة مشتريات تتضمن رسوماً إضافية (otherFees) لأن نموذج الفاتورة الحالي لا يحفظها بشكل مستقل.",
+        "error"
+      );
+      return;
+    }
     if (!currentHeader.supplier_id) { addToast("يرجى اختيار المورد", "error"); return; }
     if (currentItems.length === 0) { addToast("الفاتورة فارغة", "error"); return; }
     const subtotal = currentItems.reduce((sum: number, item: any) => sum + (item.qty * item.price), 0);
