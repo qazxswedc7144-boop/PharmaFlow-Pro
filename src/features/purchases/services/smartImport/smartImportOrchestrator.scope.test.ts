@@ -8,7 +8,7 @@ import { useAuthStore } from '@/store/authStore';
 import { SmartImportOrchestrator } from './smartImportOrchestrator';
 import { SourceDetector } from './sourceDetector';
 import { parseDrugLine, parseDrugLines } from './drugLineParser';
-import { extractRowsFromOCRText, parseOCRDate } from './ocrDocumentParser';
+import { extractRowsFromOCRText, extractRowsFromOCRWords, parseOCRDate, parseRow } from './ocrDocumentParser';
 import { DataValidator } from './dataValidator';
 import { ImageOptimizer } from './performance/imageOptimizer';
 
@@ -262,7 +262,7 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(parsed.strength).toBe('500 mg');
     expect(parsed.dosageForm?.toLowerCase()).toBe('tab');
     expect(parsed.agent).toBe('سبافارما');
-    expect(parsed.drugName).not.toMatch(/ESE|EY|LV|\\bII\\b/);
+    expect(parsed.drugName).not.toMatch(/ESE|EY|LV|\bII\b/);
   });
 
   it('keeps adjacent physical OCR lines as separate drug rows and boundaries', () => {
@@ -390,5 +390,42 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(product).toContain('aria-label={`تعديل اسم الدواء للسطر ${row.sourceRowId}`}');
     expect(product).toContain('importedProductName: name');
   });
+  it('retains Arabic-only drug rows and extracts quantity, unit price and total', () => {
+    const parsed = parseRow('جليمبرايد دنك 3 ملجم اقراص الغزالي 2 1500 3000');
+    expect(parsed).not.toBeNull();
+    expect(parsed?.productName).toBe('جليمبرايد دنك');
+    expect(parsed?.quantity).toBe(2);
+    expect(parsed?.unitPrice).toBe(1500);
+    expect(parsed?.total).toBe(3000);
+  });
+
+  it('extracts Arabic spatial OCR rows from word bounding boxes', () => {
+    const word = (text: string, x0: number, y0: number, x1: number, y1: number) => ({
+      text, bbox: { x0, y0, x1, y1 }, confidence: 98
+    });
+    const words = [
+      word('الصنف', 315, 10, 385, 30),
+      word('الكمية', 190, 10, 250, 30),
+      word('السعر', 100, 10, 155, 30),
+      word('الاجمالي', 15, 10, 80, 30),
+      word('جليمبرايد', 310, 45, 390, 65),
+      word('2', 215, 45, 230, 65),
+      word('1500', 105, 45, 145, 65),
+      word('3000', 25, 45, 65, 65)
+    ];
+    const rows = extractRowsFromOCRWords(words);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.productName).toBe('جليمبرايد');
+    expect(rows[0]?.quantity).toBe(2);
+    expect(rows[0]?.unitPrice).toBe(1500);
+    expect(rows[0]?.total).toBe(3000);
+  });
+
+  it('does not classify a leading drug strength as an item code', () => {
+    const parsed = parseDrugLine('500 ملجم اقراص');
+    expect(parsed.itemCode).toBeUndefined();
+    expect(parsed.strength).toBe('500 ملجم');
+  });
+
 });
 

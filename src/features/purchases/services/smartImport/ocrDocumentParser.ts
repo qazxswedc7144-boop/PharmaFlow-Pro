@@ -1060,7 +1060,7 @@ export function parseRow(line: string): OCRRow | null {
   }
   if (quantity <= 0) { status = 'WARNING'; validationIssues.push('الكمية مفقودة أو غير مقروءة؛ أدخلها يدوياً قبل التطبيق'); }
   if (unitPrice <= 0) { status = 'WARNING'; validationIssues.push('سعر الوحدة مفقود أو غير مقروء؛ راجعه قبل التطبيق'); }
-  if (!/[A-Za-z\\u0621-\\u064A]/.test(c.productName)) return null;
+  if (!/[A-Za-z\u0621-\u064A]/.test(c.productName)) return null;
   return {
     rowNumber: 0, productName: c.productName, productCode: c.productCode, itemCode: c.itemCode,
     strength: c.strength, dosageForm: c.dosageForm, agent: c.agent, quantity, unitPrice, total,
@@ -1140,7 +1140,7 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
         }
         pendingName = line;
       } else {
-        const shortContinuation = line.trim().split(/\\s+/).length <= 3 && line.trim().length <= 25;
+        const shortContinuation = line.trim().split(/\s+/).length <= 3 && line.trim().length <= 25;
         if (rows.length > 0 && shortContinuation) {
           const previous = rows[rows.length - 1];
           if (previous?.productName) previous.productName = (previous.productName + ' ' + line).trim();
@@ -1388,7 +1388,7 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
     }
     const completeProductName = (pendingProductName + ' ' + productName).trim();
     pendingProductName = '';
-    if (!completeProductName || !/[\\p{L}]/u.test(completeProductName)) continue;
+    if (!completeProductName || !/[\p{L}]/u.test(completeProductName)) continue;
     const parsedDrug = parseDrugLine(completeProductName);
     const parsedLineMetadata = parseDrugLine(fullText);
     const issues: string[] = [];

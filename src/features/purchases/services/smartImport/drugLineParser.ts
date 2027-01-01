@@ -41,7 +41,7 @@ export function parseDrugLine(sourceLine: string): ParsedDrugLine {
   const leading = text.match(/^\s*(?:#\s*)?([A-Za-z]{1,4}[-_/]?\d{1,8}|\d{1,3})[.)-]?\s+/);
   if (leading?.[1]) {
     const remainder = text.slice(leading[0].length);
-    const startsWithStrength = /^\d+(?:[.,]\d+)?\s*(?:ملجم|مجم|ملغ|mg|mcg|جم|جرام|g|gm|مل|ml|لتر|l|%)/i.test(remainder) || /^(?:ملجم|مجم|ملغ|ميكروجرام|mcg|mg|جم|جرام|غرام|gm|g|مل|ملل|ml|لتر|l|%)(?:\\s|$)/i.test(remainder);
+    const startsWithStrength = /^\d+(?:[.,]\d+)?\s*(?:ملجم|مجم|ملغ|mg|mcg|جم|جرام|g|gm|مل|ml|لتر|l|%)/i.test(remainder) || /^(?:ملجم|مجم|ملغ|ميكروجرام|mcg|mg|جم|جرام|غرام|gm|g|مل|ملل|ml|لتر|l|%)(?:\s|$)/i.test(remainder);
     if (!startsWithStrength && /[\p{L}]/u.test(remainder)) {
       itemCode = leading[1];
       text = remainder;
