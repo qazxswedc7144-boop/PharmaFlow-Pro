@@ -216,3 +216,136 @@ describe('Wave 2C client safety: FIFO removePurchaseLayer, pending syncStatus, a
     expect(await (db as any).inventory_layers.get('LAYER-TR-1')).toBeTruthy();
   });
 });
+
+
+import { PurchaseRepository } from '@/database/repositories/PurchaseRepository';
+import { useAuthStore } from '@/store/authStore';
+
+describe('PurchaseRepository branch & tenant isolation', () => {
+  const TENANT_A = 'TENANT-PUR-UPD';
+  const BRANCH_A = 'BRANCH-PUR-UPD';
+  const BRANCH_B = 'BRANCH-PUR-UPD-B';
+  const TENANT_B = 'TENANT-PUR-UPD-B';
+  const invoice = (id: string, overrides: Record<string, unknown> = {}) => ({
+    id, type: 'PURCHASE', partnerId: 'SUP-PUR-ISOLATION',
+    date: '2026-12-01T00:00:00.000Z', totalAmount: 100, finalTotal: 100,
+    paidAmount: 0, items: [], tenantId: TENANT_A, branchId: BRANCH_A, ...overrides
+  });
+  const setSession = (tenantId = TENANT_A, branchId: string | undefined = BRANCH_A) => {
+    getCurrentSession.mockReturnValue({
+      isAuthenticated: true, token: 'purchase-update-test-token', tenantId,
+      ...(branchId ? { branchId } : {}),
+      user: { id: 'USER-PUR-UPD', tenantId }
+    } as any);
+  };
+
+  beforeEach(async () => {
+    setSession();
+    await db.delete();
+    await db.open();
+    await db.invoices.clear();
+    await db.invoiceItems.clear();
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await db.invoices.clear();
+    await db.invoiceItems.clear();
+  });
+
+  it('keeps getAll and getById inside the active branch', async () => {
+    await db.invoices.bulkPut([invoice('PUR-BRANCH-A'), invoice('PUR-BRANCH-B', { branchId: BRANCH_B })] as any);
+    expect((await PurchaseRepository.getAll()).map(row => row.id)).toEqual(['PUR-BRANCH-A']);
+    await expect(PurchaseRepository.getById('PUR-BRANCH-B')).rejects.toThrow(/CROSS_BRANCH_PURCHASE_FORBIDDEN/);
+  });
+
+  it('fails closed for invoices owned by another tenant', async () => {
+    await db.invoices.put(invoice('PUR-TENANT-A') as any);
+    setSession(TENANT_B, BRANCH_A);
+    await db.invoices.put(invoice('PUR-TENANT-B', { tenantId: TENANT_B }) as any);
+    setSession(TENANT_A, BRANCH_A);
+    expect((await PurchaseRepository.getAll()).map(row => row.id)).toEqual(['PUR-TENANT-A']);
+    expect(await PurchaseRepository.getById('PUR-TENANT-B')).toBeUndefined();
+  });
+
+  it('rejects spoofed or conflicting tenant and branch fields on save', async () => {
+    await expect(PurchaseRepository.save(invoice('PUR-SPOOF-BRANCH', { branchId: BRANCH_B }) as any)).rejects.toThrow(/CROSS_BRANCH_PURCHASE_FORBIDDEN/);
+    await expect(PurchaseRepository.save(invoice('PUR-SPOOF-TENANT', { tenantId: TENANT_B }) as any)).rejects.toThrow(/CROSS_TENANT_PURCHASE_FORBIDDEN/);
+    await expect(PurchaseRepository.save(invoice('PUR-CONFLICT-BRANCH', { branch_id: BRANCH_B }) as any)).rejects.toThrow(/PURCHASE_SCOPE_BRANCH_ALIAS_CONFLICT/);
+    await expect(PurchaseRepository.save(invoice('PUR-CONFLICT-TENANT', { tenant_id: TENANT_B }) as any)).rejects.toThrow(/PURCHASE_SCOPE_TENANT_ALIAS_CONFLICT/);
+  });
+
+  it('refuses cross-branch delete and leaves the foreign invoice unchanged', async () => {
+    await db.invoices.put(invoice('PUR-DELETE-B', { branchId: BRANCH_B }) as any);
+    await expect(PurchaseRepository.delete('PUR-DELETE-B')).rejects.toThrow(/CROSS_BRANCH_PURCHASE_FORBIDDEN/);
+    const stored = await db.invoices.get('PUR-DELETE-B');
+    expect(stored).toBeTruthy();
+    expect(stored?.branchId).toBe(BRANCH_B);
+  });
+
+  it('isolates last purchase price and item history, including legacy scope aliases', async () => {
+    await db.invoices.bulkPut([
+      invoice('PUR-HISTORY-A-OLD', { date: '2026-11-01T00:00:00.000Z', items: [{ productId: 'PRODUCT-ISOLATION', price: 12 }] }),
+      invoice('PUR-HISTORY-A-LEGACY', {
+        date: '2026-12-10T00:00:00.000Z', tenantId: undefined, branchId: undefined,
+        tenant_id: TENANT_A, branch_id: BRANCH_A,
+        items: [{ product_id: 'PRODUCT-ISOLATION', price: 15 }]
+      }),
+      invoice('PUR-HISTORY-B', { date: '2026-12-20T00:00:00.000Z', branchId: BRANCH_B, items: [{ product_id: 'PRODUCT-ISOLATION', price: 999 }] })
+    ] as any);
+    await db.invoiceItems.put({ id: 'ITEM-HISTORY-A', parent_id: 'PUR-HISTORY-A-OLD', product_id: 'PRODUCT-ISOLATION', price: 10 } as any);
+    await db.invoiceItems.put({ id: 'ITEM-HISTORY-B', parent_id: 'PUR-HISTORY-B', product_id: 'PRODUCT-ISOLATION', price: 999 } as any);
+    expect(await PurchaseRepository.getLastPurchasePriceForItem('PRODUCT-ISOLATION')).toBe(15);
+    const history = await PurchaseRepository.getItemPurchaseHistory('PRODUCT-ISOLATION', 10, TENANT_A);
+    expect(history.map(row => row.id)).toEqual(['PUR-HISTORY-A-LEGACY', 'PUR-HISTORY-A-OLD']);
+  });
+
+  it('isolates unpaid invoices, direct payment updates, and FIFO settlement by branch', async () => {
+    await db.invoices.bulkPut([
+      invoice('PUR-UNPAID-A-OLD', { date: '2026-11-01T00:00:00.000Z' }),
+      invoice('PUR-UNPAID-A-NEW', { date: '2026-12-01T00:00:00.000Z' }),
+      invoice('PUR-UNPAID-B', { branchId: BRANCH_B })
+    ] as any);
+    expect((await PurchaseRepository.getUnpaidBySupplier('SUP-PUR-ISOLATION')).map(row => row.id))
+      .toEqual(['PUR-UNPAID-A-OLD', 'PUR-UNPAID-A-NEW']);
+    await expect(PurchaseRepository.updatePaidAmount('PUR-UNPAID-B', 10, TENANT_A)).rejects.toThrow(/CROSS_BRANCH_PURCHASE_FORBIDDEN/);
+    await PurchaseRepository.settleSupplierFIFO('SUP-PUR-ISOLATION', 120);
+    expect((await db.invoices.get('PUR-UNPAID-A-OLD'))?.paidAmount).toBe(100);
+    expect((await db.invoices.get('PUR-UNPAID-A-NEW'))?.paidAmount).toBe(20);
+    expect((await db.invoices.get('PUR-UNPAID-B'))?.paidAmount).toBe(0);
+  });
+
+  it('rolls back every FIFO payment when a later allocation fails', async () => {
+    await db.invoices.bulkPut([
+      invoice('PUR-ROLLBACK-A-OLD', { date: '2026-11-01T00:00:00.000Z' }),
+      invoice('PUR-ROLLBACK-A-NEW', { date: '2026-12-01T00:00:00.000Z' })
+    ] as any);
+    const original = PurchaseRepository.updatePaidAmount;
+    let calls = 0;
+    vi.spyOn(PurchaseRepository, 'updatePaidAmount').mockImplementation(async (...args: any[]) => {
+      calls += 1;
+      await (original as any)(...args);
+      if (calls === 2) throw new Error('SIMULATED_MID_FIFO_FAILURE');
+    });
+    await expect(PurchaseRepository.settleSupplierFIFO('SUP-PUR-ISOLATION', 150)).rejects.toThrow('SIMULATED_MID_FIFO_FAILURE');
+    expect((await db.invoices.get('PUR-ROLLBACK-A-OLD'))?.paidAmount).toBe(0);
+    expect((await db.invoices.get('PUR-ROLLBACK-A-NEW'))?.paidAmount).toBe(0);
+  });
+
+  it('rejects repository operations when tenant or branch session context is missing', async () => {
+    useAuthStore.setState({ ...useAuthStore.getState(), user: null, tenantId: null, branchId: null, isAuthenticated: false, activeBranchIds: [], branchContextLoaded: false } as any);
+    setSession('', undefined);
+    await expect(PurchaseRepository.getAll()).rejects.toThrow(/TRUSTED_TENANT_CONTEXT_REQUIRED/);
+    setSession(TENANT_A, '');
+    useAuthStore.setState({ ...useAuthStore.getState(), user: null, tenantId: TENANT_A, branchId: null, isAuthenticated: false, activeBranchIds: [], branchContextLoaded: false } as any);
+    await expect(PurchaseRepository.getNextInvoiceNumber()).rejects.toThrow(/TRUSTED_BRANCH_CONTEXT_REQUIRED/);
+  });
+
+  it('keeps internal invoice-number collision checks and local sequence tenant-wide', async () => {
+    await db.invoices.bulkPut([
+      invoice('PUR-NUMBER-A', { invoiceNumber: 'PUR-00001' }),
+      invoice('PUR-NUMBER-BRANCH-B', { branchId: BRANCH_B, invoice_number: 'PUR-00002' })
+    ] as any);
+    expect(await PurchaseRepository.isInvoiceNumberDuplicate('PUR-00002')).toBe(true);
+    expect(await PurchaseRepository.getNextInvoiceNumber()).toBe('PUR-00003');
+  });
+});

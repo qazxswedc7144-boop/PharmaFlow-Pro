@@ -178,6 +178,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-001',
         tenantId,
+        branchId,
         partnerId: 'SUP-ALLOC-01',
         totalAmount: 1000,
         paidAmount: 0,
@@ -207,6 +208,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-002',
         tenantId,
+        branchId,
         partnerId: 'SUP-ALLOC-02',
         totalAmount: 1000,
         paidAmount: 800,
@@ -241,6 +243,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-SETTLED-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-ALLOC-03',
         totalAmount: 500,
         paidAmount: 500,
@@ -275,6 +278,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-BAL-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-BALANCE-01',
         totalAmount: 1000,
         paidAmount: 200,
@@ -350,6 +354,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-FULL-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-FULL-01',
         totalAmount: 600,
         paidAmount: 0,
@@ -386,6 +391,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-EX-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-EX-01',
         totalAmount: 1000,
         paidAmount: 200,
@@ -421,6 +427,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-FAIL-MUTATE-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-FAIL-MUTATE-01',
         totalAmount: 1000,
         paidAmount: 200,
@@ -463,6 +470,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-RETRY-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-RETRY-01',
         totalAmount: 1000,
         paidAmount: 0,
@@ -534,6 +542,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-CONFLICT-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-CONFLICT-01',
         totalAmount: 1000,
         paidAmount: 0,
@@ -602,7 +611,8 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
         const supId = 'SUP-FAIL-ALLOC';
         const invId = 'INV-FAIL-ALLOC';
         await db.suppliers.put({ id: supId, Supplier_Name: 'Fail Alloc', balance: 1000, tenantId } as any);
-        await db.invoices.put({ id: invId, tenantId, partnerId: supId, totalAmount: 500, paidAmount: 0, type: 'PURCHASE' } as any);
+        await db.invoices.put({ id: invId, tenantId,
+        branchId, partnerId: supId, totalAmount: 500, paidAmount: 0, type: 'PURCHASE' } as any);
         await expect(
           UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({
             partnerId: supId,
@@ -622,7 +632,8 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
         const supId = 'SUP-FAIL-LINK';
         const invId = 'INV-FAIL-LINK';
         await db.suppliers.put({ id: supId, Supplier_Name: 'Fail Link', balance: 1000, tenantId } as any);
-        await db.invoices.put({ id: invId, tenantId, partnerId: supId, totalAmount: 500, paidAmount: 0, type: 'PURCHASE' } as any);
+        await db.invoices.put({ id: invId, tenantId,
+        branchId, partnerId: supId, totalAmount: 500, paidAmount: 0, type: 'PURCHASE' } as any);
         await expect(
           UnifiedBusinessWorkflowOrchestrator.processSupplierPayment({
             partnerId: supId,
@@ -703,6 +714,7 @@ describe('Supplier Payment: Financial Integrity & Atomicity Verification Suite',
       await db.invoices.put({
         id: 'INV-CANCEL-01',
         tenantId,
+        branchId,
         partnerId: 'SUP-CANCEL-01',
         totalAmount: 500,
         paidAmount: 0,
