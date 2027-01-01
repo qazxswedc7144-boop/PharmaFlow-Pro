@@ -218,7 +218,7 @@ export class ColumnIntelligence {
     const hasDiscountKeyword = /خصم|تخفيض|discount|disc|rebate/i.test(rawHeader);
     if (hasDiscountKeyword) {
       const explicitPercent = /[%٪]/.test(rawHeader) || /نسب|percent|percentage|pct/i.test(rawHeader);
-      const explicitAmount = /قيم|مبلغ|amount|value|fixed/i.test(rawHeader);
+      const explicitAmount = /قيم|مبلغ|amount|value|fixed|discount_val/i.test(rawHeader);
       if (explicitPercent) return { targetField: 'discount', confidence: 96 };
       if (explicitAmount || /^(ال)?خصم$|^discount$|^disc$|^rebate$/i.test(normalized)) {
         return { targetField: 'discountAmount', confidence: 96 };
