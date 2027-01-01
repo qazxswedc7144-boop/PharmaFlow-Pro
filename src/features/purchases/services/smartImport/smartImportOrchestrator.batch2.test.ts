@@ -71,8 +71,8 @@ describe('purchase smart import batch 2 integrity', () => {
       [row({ batchNumber: 'BATCH-42', bonusQty: 3 })],
       'PUR-TEST-4'
     );
-    expect((item as any).batchNumber).toBe('BATCH-42');
-    expect((item as any).bonusQty).toBe(3);
+    expect(item.batchNumber).toBe('BATCH-42');
+    expect(item.bonusQty).toBe(3);
     expect(item.qty).toBe(1);
     expect(item.quantity).toBe(1);
   });
