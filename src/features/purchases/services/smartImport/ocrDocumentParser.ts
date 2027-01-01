@@ -1329,7 +1329,7 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
     const expiryDate = expiryText ? parseSpatialDate(expiryText) : undefined, bonusQty = parseNumber(bonusText);
     if (!quantityText && !unitPriceText && !totalText && !batchNumber && !expiryText && !barcode && !bonusText) {
       if (productName) {
-        const parsedLine = parseDrugLine(productName);
+        const parsedLine = parseDrugLine(fullText || productName);
         if (parsedLine.lineBoundary) {
           if (pendingProductName) {
             const pending = parseDrugLine(pendingProductName);
@@ -1338,7 +1338,7 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
               quantity: 0, unitPrice: 0, status: 'WARNING',
               validationIssues: ['الكمية وسعر الوحدة غير مقروءين في هذا السطر؛ راجعه يدوياً'] });
           }
-          pendingProductName = productName;
+          pendingProductName = fullText || productName;
         } else if (previousRow) previousRow.productName = (String(previousRow.productName ?? '') + ' ' + productName).trim();
         else pendingProductName = (pendingProductName + ' ' + productName).trim();
       } else if (pendingProductName && fullText) pendingProductName = (pendingProductName + ' ' + fullText).trim();
@@ -1348,6 +1348,7 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
     pendingProductName = '';
     if (!completeProductName || !/[\\p{L}]/u.test(completeProductName)) continue;
     const parsedDrug = parseDrugLine(completeProductName);
+    const parsedLineMetadata = parseDrugLine(fullText);
     const issues: string[] = [];
     if (quantity === undefined || quantity <= 0) issues.push('تعذر تحديد الكمية من عمودها المكاني');
     if (unitPrice === undefined || unitPrice <= 0) issues.push('تعذر تحديد سعر الوحدة من عموده المكاني');
@@ -1356,7 +1357,10 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
     if (expiryText && !expiryDate) issues.push('تعذر تفسير تاريخ الصلاحية');
     if (batchNumber && /^\d{8,14}$/.test(batchNumber)) issues.push('قيمة التشغيلة تشبه باركوداً؛ تتطلب مراجعة');
     const row: OCRRow = { rowNumber: rows.length + 1, productName: parsedDrug.drugName || completeProductName,
-      itemCode: parsedDrug.itemCode, strength: parsedDrug.strength, dosageForm: parsedDrug.dosageForm, agent: parsedDrug.agent,
+      itemCode: parsedDrug.itemCode || parsedLineMetadata.itemCode,
+      strength: parsedDrug.strength || parsedLineMetadata.strength,
+      dosageForm: parsedDrug.dosageForm || parsedLineMetadata.dosageForm,
+      agent: parsedDrug.agent || parsedLineMetadata.agent,
       quantity: quantity ?? 0, unitPrice: unitPrice ?? 0, total, batchNumber, expiryDate, barcode, bonusQty,
       status: issues.length || quantity === undefined || quantity <= 0 || unitPrice === undefined || unitPrice <= 0 ? 'WARNING' : 'VALID',
       validationIssues: [...issues, ...(quantity === undefined || quantity <= 0 ? ['الكمية مفقودة أو غير مقروءة؛ أدخلها يدوياً قبل التطبيق'] : []),
