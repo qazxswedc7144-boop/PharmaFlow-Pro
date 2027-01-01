@@ -390,8 +390,8 @@ export class BatchSessionService {
               barcode: barcode || undefined,
               unitPrice: unitPrice,
               costPrice: unitPrice,
-              strength: extractedInfo.dosage ? `${extractedInfo.dosage.value}${extractedInfo.dosage.unit}` : undefined,
-              form: extractedInfo.form
+              strength: row.strength || (extractedInfo.dosage ? `${extractedInfo.dosage.value}${extractedInfo.dosage.unit}` : undefined),
+              form: row.dosageForm || extractedInfo.form
             }
           };
         }
@@ -429,7 +429,7 @@ export class BatchSessionService {
           form: extractedInfo.form
         },
         isNewProductCandidate: !candidate || candScore < 0.60,
-        validationIssues: [],
+        validationIssues: row.validationIssues || [],
         extractedInfo,
         resolutionStatus: 'PENDING_REVIEW',
         resolutionCategory: 'PRODUCT',
