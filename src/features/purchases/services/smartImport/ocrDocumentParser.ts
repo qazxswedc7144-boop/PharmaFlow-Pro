@@ -821,16 +821,16 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
  */
 export function resolveNumbers(numbers: number[]): ResolvedNumbers {
   if (numbers.length === 0) {
-    return { quantity: 1, unitPrice: 0, total: 0, isHeuristic: true };
+    return { quantity: 0, unitPrice: 0, total: 0, isHeuristic: true };
   }
 
   if (numbers.length === 1) {
     const val = numbers[0] ?? 0;
-    return { quantity: 1, unitPrice: val, total: val, isHeuristic: true };
+    return { quantity: 0, unitPrice: 0, total: 0, isHeuristic: true };
   }
 
   if (numbers.length === 2) {
-    const n1 = numbers[0] ?? 1;
+    const n1 = numbers[0] ?? 0;
     const n2 = numbers[1] ?? 0;
     if (Number.isInteger(n1) && n1 > 0 && n1 <= 1000) {
       return { quantity: n1, unitPrice: n2, total: n1 * n2, isHeuristic: false };
@@ -838,7 +838,7 @@ export function resolveNumbers(numbers: number[]): ResolvedNumbers {
     if (Number.isInteger(n2) && n2 > 0 && n2 <= 1000 && n1 > n2) {
       return { quantity: n2, unitPrice: n1, total: n1 * n2, isHeuristic: false };
     }
-    return { quantity: n1 > 0 ? n1 : 1, unitPrice: n2 >= 0 ? n2 : 0, total: n1 * n2, isHeuristic: false };
+    return { quantity: 0, unitPrice: 0, total: 0, isHeuristic: true };
   }
 
   // If 3 or more numbers: evaluate candidate mathematical assignments
@@ -979,7 +979,8 @@ export function resolveNumbers(numbers: number[]): ResolvedNumbers {
       pIdx = 0;
     }
 
-    const q = (numbers[qIdx] ?? 1) > 0 ? (numbers[qIdx] ?? 1) : 1;
+    const candidateQuantity = numbers[qIdx] ?? 0;
+    const q = Number.isInteger(candidateQuantity) && candidateQuantity > 0 ? candidateQuantity : 0;
     const p = (numbers[pIdx] ?? 0) >= 0 ? (numbers[pIdx] ?? 0) : 0;
     const lastIdx = numbers.length - 1;
     const t = numbers[lastIdx] ?? q * p;
@@ -1006,10 +1007,10 @@ export function resolveNumbers(numbers: number[]): ResolvedNumbers {
     };
   }
 
-  const rawQ = numbers[0] ?? 1;
+  const rawQ = numbers[0] ?? 0;
   const rawP = numbers[1] ?? 0;
   return {
-    quantity: rawQ > 0 ? rawQ : 1,
+    quantity: Number.isInteger(rawQ) && rawQ > 0 ? rawQ : 0,
     unitPrice: rawP >= 0 ? rawP : 0,
     total: numbers[2] ?? rawQ * rawP,
     isHeuristic: false
@@ -1126,6 +1127,10 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
     if (!headerFound && (row.status !== 'VALID' || !arithmeticMatches)) continue;
 
     rows.push({ ...row, rowNumber: rows.length + 1 });
+  }
+  if (pendingName) {
+    const pendingRow = parseRow(pendingName);
+    if (pendingRow) rows.push({ ...pendingRow, rowNumber: rows.length + 1 });
   }
   return rows;
 }
@@ -1357,6 +1362,13 @@ export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
       validationIssues: [...issues, ...(quantity === undefined || quantity <= 0 ? ['الكمية مفقودة أو غير مقروءة؛ أدخلها يدوياً قبل التطبيق'] : []),
         ...(unitPrice === undefined || unitPrice <= 0 ? ['سعر الوحدة مفقود أو غير مقروء؛ راجعه قبل التطبيق'] : [])] };
     rows.push(row); previousRow = row;
+  }
+  if (pendingProductName) {
+    const pending = parseDrugLine(pendingProductName);
+    rows.push({ rowNumber: rows.length + 1, productName: pending.drugName || pendingProductName,
+      itemCode: pending.itemCode, strength: pending.strength, dosageForm: pending.dosageForm, agent: pending.agent,
+      quantity: 0, unitPrice: 0, status: 'WARNING',
+      validationIssues: ['الكمية وسعر الوحدة غير مقروءين في هذا السطر؛ راجعه يدوياً'] });
   }
   return rows;
 }
