@@ -230,6 +230,7 @@ describe('purchase smart import batch 2 integrity', () => {
 });
 
 describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
+  afterEach(() => vi.restoreAllMocks());
   it('separates item code, clean drug name, strength, dosage form and agent', () => {
     const parsed = parseDrugLine('12 جليمبرايد دنك 3 ملجم اقراص الغزالي');
     expect(parsed.itemCode).toBe('12');
