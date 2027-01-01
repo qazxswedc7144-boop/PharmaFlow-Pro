@@ -1203,12 +1203,16 @@ function MainLayout() {
             ? 'bg-white p-0 overflow-y-auto overflow-x-hidden custom-scrollbar w-full' + ' overscroll-contain'
             : ['sales', 'purchases'].includes(currentView)
               ? 'h-full overflow-hidden p-0 w-full max-w-7xl mx-auto flex flex-col bg-white'
-              : 'overflow-y-auto overflow-x-hidden bg-[#F8FAFA] custom-scrollbar w-full px-0 py-1 sm:py-2' + ' overscroll-contain'
+              : currentView === 'inventory'
+                ? 'h-full overflow-hidden p-0 w-full flex flex-col bg-[#F8FAFA]'
+                : 'overflow-y-auto overflow-x-hidden bg-[#F8FAFA] custom-scrollbar w-full px-0 py-1 sm:py-2' + ' overscroll-contain'
         }`}>
           <div className={`w-full mx-auto ${
             ['sales', 'purchases'].includes(currentView)
               ? 'h-full flex-1 flex flex-col overflow-hidden box-border'
-              : 'w-full min-h-full box-border overflow-x-hidden'
+              : currentView === 'inventory'
+                ? 'h-full flex-1 min-h-0 flex flex-col overflow-hidden box-border'
+                : 'w-full min-h-full box-border overflow-x-hidden'
           }`}>
             <Suspense fallback={<div className="flex items-center justify-center h-full min-h-[400px]"><div className="w-10 h-10 border-4 border-[#10B981] border-t-transparent rounded-full animate-spin"></div></div>}>
               {(() => {
