@@ -446,7 +446,7 @@ export class MultiStagePipeline {
 
     return table.rows.map((row, idx) => {
       const c = row.cells || {};
-      const q = typeof c.quantity === 'number' ? c.quantity : Number(c.quantity || 1);
+      const q = typeof c.quantity === 'number' ? c.quantity : Number(c.quantity ?? 0);
       const p = typeof c.unitPrice === 'number' ? c.unitPrice : Number(c.unitPrice || 0);
       const t = typeof c.total === 'number' ? c.total : (c.total !== undefined && c.total !== null && String(c.total).trim() !== '' ? Number(c.total) : undefined);
       const isHealed = c.isHealed === true;
@@ -458,13 +458,17 @@ export class MultiStagePipeline {
         rowNumber: idx + 1,
         rawCells: (row.rawCells as any) || {},
         productName: String(c.productName || '').trim(),
-        quantity: q > 0 ? q : 1,
+        quantity: Number.isFinite(q) && q > 0 ? q : 0,
         unitPrice: p >= 0 ? p : 0,
         total: t,
         expiryDate: c.expiryDate ? String(c.expiryDate).trim() : undefined,
         batchNumber: c.batchNumber ? String(c.batchNumber).trim() : undefined,
         barcode: c.barcode ? String(c.barcode).trim() : undefined,
         productCode: c.productCode ? String(c.productCode).trim() : undefined,
+        itemCode: c.itemCode ? String(c.itemCode).trim() : undefined,
+        strength: c.strength ? String(c.strength).trim() : undefined,
+        dosageForm: c.dosageForm ? String(c.dosageForm).trim() : undefined,
+        agent: c.agent ? String(c.agent).trim() : undefined,
         bonusQty: typeof c.bonusQty === 'number' ? c.bonusQty : (c.bonusQty ? Number(c.bonusQty) : undefined),
         discountPercent: c.discountPercent !== undefined
           ? Number(c.discountPercent)
@@ -474,8 +478,8 @@ export class MultiStagePipeline {
         discountAmount: c.discountAmount !== undefined
           ? Number(c.discountAmount)
           : (discountHeaderField === 'discountAmount' && c.discount !== undefined ? Number(c.discount) : undefined),
-        status: 'VALID',
-        validationIssues: [],
+        status: Number.isFinite(q) && q > 0 ? 'VALID' : 'WARNING',
+        validationIssues: Number.isFinite(q) && q > 0 ? [] : ['الكمية مفقودة أو غير مقروءة؛ أدخلها يدوياً قبل التطبيق'],
         isHealed,
         healingExplanations
       };
