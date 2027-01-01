@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const ParsedInvoiceItemSchema = z.object({
   name: z.string().min(1, "اسم الصنف مطلوب"),
-  quantity: z.number().positive("الكمية يجب أن تكون أكبر من صفر"),
+  quantity: z.number().nonnegative("الكمية لا يمكن أن تكون سالبة"),
   price: z.number().nonnegative("السعر لا يمكن أن يكون سالباً"),
   total: z.number().nonnegative("إجمالي الصنف لا يمكن أن يكون سالباً").optional(),
   expiryDate: z.string().trim().optional(),
@@ -11,6 +11,10 @@ export const ParsedInvoiceItemSchema = z.object({
   discountPercent: z.number().nonnegative().optional(),
   bonusQty: z.number().nonnegative().optional(),
   batchNumber: z.string().trim().optional(),
+  itemCode: z.string().trim().optional(),
+  strength: z.string().trim().optional(),
+  dosageForm: z.string().trim().optional(),
+  agent: z.string().trim().optional(),
   unit: z.string().trim().optional(),
   notes: z.string().trim().optional()
 }).passthrough();
