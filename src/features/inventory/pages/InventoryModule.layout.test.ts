@@ -42,18 +42,21 @@ describe('computeInventoryListHeight', () => {
   it('keeps the inventory app shell fixed-height without changing the sales and purchases shell', () => {
     const appSource = readFileSync(new URL('../../../app/App.tsx', import.meta.url), 'utf8');
     const mainStart = appSource.indexOf('<main ref={mainContentRef}');
-    const mainEnd = appSource.indexOf('</main>', mainStart);
-    const mainSource = appSource.slice(mainStart, mainEnd);
-    const inventoryBranch = mainSource.slice(mainSource.indexOf("currentView === 'inventory'"), mainSource.indexOf(": 'overflow-y-auto", mainSource.indexOf("currentView === 'inventory'")));
-    const innerInventoryBranch = mainSource.slice(mainSource.indexOf("currentView === 'inventory'", mainSource.indexOf('</main>') === -1 ? 0 : 0));
+    const mainClassEnd = appSource.indexOf('}>', mainStart);
+    const mainClassSource = appSource.slice(mainStart, mainClassEnd);
+    const innerStart = appSource.indexOf('<div className={`w-full mx-auto ${', mainClassEnd);
+    const innerClassEnd = appSource.indexOf('}>', innerStart);
+    const innerClassSource = appSource.slice(innerStart, innerClassEnd);
 
-    expect(inventoryBranch).toContain('h-full overflow-hidden p-0 w-full flex flex-col bg-[#F8FAFA]');
-    expect(mainSource).toContain('h-full flex-1 min-h-0 flex flex-col overflow-hidden box-border');
-    expect(mainSource).toContain("['sales', 'purchases'].includes(currentView)");
-    expect(mainSource).toContain("'h-full overflow-hidden p-0 w-full max-w-7xl mx-auto flex flex-col bg-white'");
-    expect(innerInventoryBranch).toContain("case 'inventory': return <InventoryModule");
+    expect(mainClassSource).toContain("currentView === 'inventory'");
+    expect(mainClassSource).toContain('h-full overflow-hidden p-0 w-full flex flex-col bg-[#F8FAFA]');
+    expect(mainClassSource).toContain("'h-full overflow-hidden p-0 w-full max-w-7xl mx-auto flex flex-col bg-white'");
+    expect(innerClassSource).toContain("currentView === 'inventory'");
+    expect(innerClassSource).toContain('h-full flex-1 min-h-0 flex flex-col overflow-hidden box-border');
+    expect(innerClassSource).toContain("'h-full flex-1 flex flex-col overflow-hidden box-border'");
+    expect(innerClassSource).toContain("'w-full min-h-full box-border overflow-x-hidden'");
+    expect(appSource).toContain("case 'inventory': return <InventoryModule");
   });
-
   it('keeps ProductLedgerPage scrolling inside its own bounded viewport', () => {
     const source = readFileSync(new URL('./InventoryModule.tsx', import.meta.url), 'utf8');
     const ledgerStart = source.indexOf('if (selectedLedgerProduct)');
