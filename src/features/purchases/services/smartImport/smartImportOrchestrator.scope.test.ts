@@ -321,6 +321,12 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(source).toContain('advance immediately to the next candidate');
     expect(source).toContain('gemini-3.8-flash');
     expect(source).toContain('gemini-3.6-flash');
+    const prompt = readFileSync(new URL('../../../../features/ai/services/aiInvoiceParser.ts', import.meta.url), 'utf8');
+    expect(prompt).toContain('itemCode (رقم الصنف/السطر فقط)');
+    expect(prompt).toContain('strength');
+    expect(prompt).toContain('dosageForm');
+    expect(prompt).toContain('agent');
+    expect(prompt).toContain('quantity: 0');
   });
 
   it('keeps invoice metadata, product name, live progress and close protection editable in review UI', () => {
@@ -330,8 +336,10 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(processing).toContain('progressMessage ||');
     expect(processing).toContain('progressStage ?');
     expect(processing).toContain('disabled={isApplying}');
-    expect(processing).toContain('finalInvoiceNumber = customInvoiceNumber.trim()');
-    expect(processing).toContain('finalDate = customInvoiceDate');
+    expect(processing).toContain('customInvoiceNumber || canonicalResult.appliedInvoiceNumber || session.summary.detectedInvoiceNumber');
+    expect(processing).toContain('customInvoiceDate || canonicalResult.appliedDate || session.summary.detectedDate');
+    expect(processing).toContain('onUpdateInvoiceNumber={setCustomInvoiceNumber}');
+    expect(processing).toContain('onUpdateInvoiceDate={setCustomInvoiceDate}');
     expect(processing).toContain('<span>تعبئة مسودة</span>');
     expect(processing).not.toContain('تعبئة مسودة للمراجعة');
     expect(supplier).toContain('onUpdateInvoiceNumber?.(e.target.value)');
