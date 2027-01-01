@@ -307,10 +307,6 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
           rowNumber: idx + 1,
           rawCells: {},
           productName: item.name ?? '',
-          itemCode: item.itemCode,
-          strength: item.strength,
-          dosageForm: item.dosageForm,
-          agent: item.agent,
           matchedProductId: matchedId as any,
           matchedProductName: item.name ?? '',
           quantity: qty,
@@ -340,8 +336,8 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
           : session.supplierDecision?.action === SupplierResolutionAction.SKIP
           ? ''
           : (canonicalResult.appliedSupplierName ?? session.summary.detectedSupplier ?? session.supplierDecision?.matchedSupplierName ?? session.supplierDecision?.importedSupplierName);
-      const finalInvoiceNumber = customInvoiceNumber.trim();
-      const finalDate = customInvoiceDate;
+      const finalInvoiceNumber = customInvoiceNumber || canonicalResult.appliedInvoiceNumber || session.summary.detectedInvoiceNumber;
+      const finalDate = customInvoiceDate || canonicalResult.appliedDate || session.summary.detectedDate;
 
       if (saveImmediately && typeof onApplyAndSaveImmediately === 'function') {
         await onApplyAndSaveImmediately(approvedRows, finalSupplierName, finalInvoiceNumber, finalDate, canonicalResult);
