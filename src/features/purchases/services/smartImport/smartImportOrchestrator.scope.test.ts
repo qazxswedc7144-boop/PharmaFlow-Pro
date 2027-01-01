@@ -272,7 +272,7 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(rows[1]?.drugName).toBe('ميتفورمين');
     expect(rows.every(row => row.lineBoundary)).toBe(true);
     const ocrRows = extractRowsFromOCRText(
-      'الصنف الكمية سعر الوحدة الإجمالي\\nجليمبرايد 3 ملجم اقراص الغزالي\\nميتفورمين 500 ملجم اقراص سبافارما'
+      'الصنف الكمية سعر الوحدة الإجمالي\\nجليمبرايد 3 ملجم اقراص الغزالي 10 500 5000\\nميتفورمين 500 ملجم اقراص سبافارما 20 200 4000'
     );
     expect(ocrRows).toHaveLength(2);
     expect(ocrRows[0]?.productName).toBe('جليمبرايد');
