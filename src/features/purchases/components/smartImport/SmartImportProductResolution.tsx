@@ -140,8 +140,8 @@ export const SmartImportProductResolution: React.FC<SmartImportProductResolution
           barcode: row?.barcode,
           unitPrice: row?.unitPrice,
           costPrice: row?.unitPrice,
-          strength: row?.extractedInfo?.dosage ? `${row.extractedInfo.dosage.value}${row.extractedInfo.dosage.unit}` : undefined,
-          form: row?.extractedInfo?.form
+          strength: row?.strength || (row?.extractedInfo?.dosage ? `${row.extractedInfo.dosage.value}${row.extractedInfo.dosage.unit}` : undefined),
+          form: row?.dosageForm || row?.extractedInfo?.form
         },
         reason: 'تم تأكيد إنشاء صنف جديد في قاعدة البيانات'
       });
@@ -222,6 +222,11 @@ export const SmartImportProductResolution: React.FC<SmartImportProductResolution
                       <span className="text-[10px] font-mono font-black text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
                         #{row.sourceRowId}
                       </span>
+                      {row.itemCode && (
+                        <span className="px-1.5 py-0.5 bg-slate-100 text-slate-700 text-[10px] font-mono font-black rounded-md shrink-0">
+                          رقم الصنف: {row.itemCode}
+                        </span>
+                      )}
                       <input
                         type="text"
                         aria-label={`تعديل اسم الدواء للسطر ${row.sourceRowId}`}
@@ -246,15 +251,20 @@ export const SmartImportProductResolution: React.FC<SmartImportProductResolution
                       />
 
                       {/* Extracted Pharmaceutical Badges */}
-                      {row.extractedInfo?.dosage && (
+                      {(row.strength || row.extractedInfo?.dosage) && (
                         <span className="px-2 py-0.5 bg-purple-100 text-purple-800 text-[10px] font-black rounded-md flex items-center gap-1 shrink-0">
                           <Pill size={11} />
-                          {row.extractedInfo.dosage.value} {row.extractedInfo.dosage.unit}
+                          {row.strength || `${row.extractedInfo?.dosage?.value ?? ''} ${row.extractedInfo?.dosage?.unit ?? ''}`}
                         </span>
                       )}
-                      {row.extractedInfo?.form && (
+                      {(row.dosageForm || row.extractedInfo?.form) && (
                         <span className="px-2 py-0.5 bg-indigo-100 text-indigo-800 text-[10px] font-black rounded-md shrink-0">
-                          {row.extractedInfo.form}
+                          {row.dosageForm || row.extractedInfo?.form}
+                        </span>
+                      )}
+                      {row.agent && (
+                        <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-black rounded-md shrink-0">
+                          الوكيل: {row.agent}
                         </span>
                       )}
                       {row.extractedInfo?.packSize && (
