@@ -450,7 +450,7 @@ export class SmartImportOrchestrator {
         continue;
       }
 
-      const qty = qtyIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[qtyIdx], 1) : 1;
+      const qty = qtyIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[qtyIdx], 0) : 0;
       const price = priceIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[priceIdx], 0) : 0;
       const total = totalIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[totalIdx], undefined as any) : undefined;
       const batch = batchIdx !== -1 ? String(row[batchIdx] || '').trim() : undefined;
@@ -512,7 +512,7 @@ export class SmartImportOrchestrator {
     return rows
       .filter(row => !row.isSkipped && row.productName)
       .map((row, idx) => {
-        const q = row.quantity > 0 ? row.quantity : 1;
+        const q = Number.isFinite(row.quantity) && row.quantity > 0 ? row.quantity : 0;
         const p = row.unitPrice >= 0 ? row.unitPrice : 0;
         const sub = q * p;
         const percentDiscountAmount = sub * (Number(row.discountPercent || 0) / 100);
