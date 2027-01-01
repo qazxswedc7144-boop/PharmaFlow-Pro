@@ -7,6 +7,10 @@ import { TokenProvider } from '@/services/auth/tokenProvider';
 import { useAuthStore } from '@/store/authStore';
 import { SmartImportOrchestrator } from './smartImportOrchestrator';
 import { SourceDetector } from './sourceDetector';
+import { parseDrugLine, parseDrugLines } from './drugLineParser';
+import { parseOCRDate } from './ocrDocumentParser';
+import { DataValidator } from './dataValidator';
+import { ImageOptimizer } from './performance/imageOptimizer';
 
 const activateSession = (scope: { tenantId: string; branchId: string; userId: string }) => {
   const user = {
@@ -224,3 +228,117 @@ describe('purchase smart import batch 2 integrity', () => {
     expect(source).toContain('discountAmount: discount');
   });
 });
+
+describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
+  it('separates item code, clean drug name, strength, dosage form and agent', () => {
+    const parsed = parseDrugLine('12 جليمبرايد دنك 3 ملجم اقراص الغزالي');
+    expect(parsed.itemCode).toBe('12');
+    expect(parsed.drugName).toBe('جليمبرايد دنك');
+    expect(parsed.strength).toBe('3 ملجم');
+    expect(parsed.dosageForm).toBe('اقراص');
+    expect(parsed.agent).toBe('الغزالي');
+    expect(parsed.lineBoundary).toBe(true);
+  });
+
+  it('removes noisy OCR fragments without deleting the actual medicine name', () => {
+    const parsed = parseDrugLine('[ESE II * EY LV 12 جليمبرايد دنك 500 mg tab سبافارما');
+    expect(parsed.itemCode).toBe('12');
+    expect(parsed.drugName).toBe('جليمبرايد دنك');
+    expect(parsed.strength).toBe('500 mg');
+    expect(parsed.dosageForm?.toLowerCase()).toBe('tab');
+    expect(parsed.agent).toBe('سبافارما');
+    expect(parsed.drugName).not.toMatch(/ESE|EY|LV|\\bII\\b/);
+  });
+
+  it('keeps adjacent physical OCR lines as separate drug rows and boundaries', () => {
+    const rows = parseDrugLines('جليمبرايد 3 ملجم اقراص الغزالي\\nميتفورمين 500 ملجم اقراص سبافارما');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.drugName).toBe('جليمبرايد');
+    expect(rows[1]?.drugName).toBe('ميتفورمين');
+    expect(rows.every(row => row.lineBoundary)).toBe(true);
+  });
+
+  it('rejects OCR dates before 2020 while accepting dates from 2020 onward', () => {
+    expect(parseOCRDate('2001-07-01')).toBeUndefined();
+    expect(parseOCRDate('2019-12-31')).toBeUndefined();
+    expect(parseOCRDate('2020-01-01')).toBe('2020-01-01');
+  });
+
+  it('preserves missing quantity as zero and marks the row for human review', () => {
+    const validated = DataValidator.validateRow({
+      productName: 'جليمبرايد دنك',
+      unitPrice: 500
+    }, 1, new Map());
+    expect(validated.quantity).toBe(0);
+    expect(validated.status).toBe('WARNING');
+    expect(validated.validationIssues.join(' ')).toContain('الكمية مفقودة أو غير مقروءة');
+  });
+
+  it('uses compressed JPEG camera data before Gemini and retains the AbortController timeout contract', async () => {
+    const engine = await import('@/services/data/smartImportEngine');
+    const optimizeSpy = vi.spyOn(ImageOptimizer, 'optimizeForOcr').mockResolvedValue({
+      dataUrl: 'data:image/jpeg;base64,compressed-camera-image',
+      width: 1600,
+      height: 1200,
+      originalSize: 800_000,
+      optimizedSize: 140_000,
+      hash: 'test-hash',
+      isDownscaled: false,
+      compressionRatio: 0.175
+    });
+    const processSpy = vi.spyOn(engine, 'processInvoice').mockResolvedValue({
+      type: 'cash',
+      supplier: 'مورد',
+      invoice_number: '1',
+      notes: '',
+      items: [{ name: 'دواء', quantity: 0, price: 500 }],
+      status: 'Draft',
+      warning: 'review'
+    } as any);
+    const provider = new (await import('./providers/aiExtractionProvider')).AiExtractionProvider();
+    const result = await provider.extract('data:image/png;base64,original-camera-image', {
+      tenantId: 'tenant-test',
+      branchId: 'branch-test'
+    });
+    expect(optimizeSpy).toHaveBeenCalledWith(
+      'data:image/png;base64,original-camera-image',
+      { maxDimension: 1600, targetQuality: 0.82 }
+    );
+    expect(processSpy.mock.calls[0]?.[0]).toBe('data:image/jpeg;base64,compressed-camera-image');
+    expect(result.canonicalDoc.tables[0]?.rows[0]?.cells.quantity).toBe(0);
+    const providerSource = readFileSync(new URL('./providers/aiExtractionProvider.ts', import.meta.url), 'utf8');
+    expect(providerSource).toContain('new AbortController()');
+    expect(providerSource).toContain('combinedController.abort');
+    expect(providerSource).toContain('45000');
+    expect(providerSource).toContain('signal?.addEventListener');
+  });
+
+  it('skips overloaded or invalid Gemini models instead of retrying the same candidate', () => {
+    const source = readFileSync(new URL('../../../../../server/routes/ai.routes.ts', import.meta.url), 'utf8');
+    expect(source).toContain('const isInvalidModel =');
+    expect(source).toContain('fallbackOnQuota && (isUnavailable || isInvalidModel)');
+    expect(source).toContain('advance immediately to the next candidate');
+    expect(source).toContain('gemini-3.8-flash');
+    expect(source).toContain('gemini-3.6-flash');
+  });
+
+  it('keeps invoice metadata, product name, live progress and close protection editable in review UI', () => {
+    const processing = readFileSync(new URL('../../components/smartImport/SmartImportProcessingCenter.tsx', import.meta.url), 'utf8');
+    const supplier = readFileSync(new URL('../../components/smartImport/SmartImportSupplierResolution.tsx', import.meta.url), 'utf8');
+    const product = readFileSync(new URL('../../components/smartImport/SmartImportProductResolution.tsx', import.meta.url), 'utf8');
+    expect(processing).toContain('progressMessage ||');
+    expect(processing).toContain('progressStage ?');
+    expect(processing).toContain('disabled={isApplying}');
+    expect(processing).toContain('finalInvoiceNumber = customInvoiceNumber.trim()');
+    expect(processing).toContain('finalDate = customInvoiceDate');
+    expect(processing).toContain('<span>تعبئة مسودة</span>');
+    expect(processing).not.toContain('تعبئة مسودة للمراجعة');
+    expect(supplier).toContain('onUpdateInvoiceNumber?.(e.target.value)');
+    expect(supplier).toContain('onUpdateInvoiceDate?.(e.target.value)');
+    expect(supplier).toContain('value={detectedInvoiceNumber || \'\'}');
+    expect(supplier).toContain('value={detectedDate || \'\'}');
+    expect(product).toContain('aria-label={`تعديل اسم الدواء للسطر ${row.sourceRowId}`}');
+    expect(product).toContain('importedProductName: name');
+  });
+});
+
