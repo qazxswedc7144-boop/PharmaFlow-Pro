@@ -117,7 +117,10 @@ function parseOCRDate(raw: string): string | undefined {
     if (a > 12 && b <= 12) { day = a; month = b; }
     else if (b > 12 && a <= 12) { month = a; day = b; }
     else { day = parts.length === 3 ? a : 1; month = parts.length === 3 ? b : a; }
-  } else if (parts[parts.length - 1]?.length === 2) { year = 2000 + Number(parts[parts.length - 1]); month = Number(parts[0]); day = 1; }
+  } else if (parts[parts.length - 1]?.length === 2) {
+    if (value.includes('.')) return undefined;
+    year = 2000 + Number(parts[parts.length - 1]); month = Number(parts[0]); day = 1;
+  }
   else return undefined;
   const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   if (year < 2000 || year > 2050 || month < 1 || month > 12 || day < 1 || day > maxDay) return undefined;
@@ -229,7 +232,8 @@ export function extractSupplierDetails(
   text: string, 
   knownSuppliers?: (string | { name?: string; Supplier_Name?: string })[]
 ): SupplierExtractionDetails {
-  const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
+  const lines = text.split('\n').map(line => line.trim()).filter(Boolean)
+    .filter(line => !/^(?:السادة|الساده)(?=\s|[:：/\\-]|$)/i.test(line));
 
   if (lines.length === 0) {
     return {
@@ -288,7 +292,7 @@ export function extractSupplierDetails(
   };
 
   // --- STRATEGY 1: Explicit Supplier Labels ---
-  const explicitPattern = /^(?:المورد|اسم المورد|مورد|موردية|الموردية|جهة التوريد|الجهة الموردة|الشركة الموردة|السادة|الساده|مستودع|supplier|vendor|from|billed by|issuer|sold by)\s*[:：\-\/]/i;
+  const explicitPattern = /^(?:المورد|اسم المورد|مورد|موردية|الموردية|جهة التوريد|الجهة الموردة|الشركة الموردة|مستودع|supplier|vendor|from|billed by|issuer|sold by)\s*[:：\-\/]/i;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -530,7 +534,7 @@ export function looksLikeFooter(line: string): boolean {
   const norm = normalizeArabicText(line).toLowerCase();
 
   const footerKeywords = [
-    'اجمالي:', 'الاجمالي:', 'الإجمالي:', 'استلمت البضاعة', 'تنبيه هام', 'وقت الحفظ', 'وقت طباعة الفاتورة', 'امين المخازن', 'اسم المحصل', 'المبيعات', 'المستلم',
+    'اجمالي:', 'الاجمالي:', 'الإجمالي:', 'استلمت البضاعة', 'تنبيه هام', 'وقت الحفظ', 'وقت طباعة الفاتورة', 'امين المخازن', 'اسم المحصل',
     'اجمالي عام',
     'الاجمالي العام',
     'اجمالي الفاتوره',
@@ -592,8 +596,8 @@ function getPackRegex(): RegExp {
 function getPharmaNameProtectedRegex(): RegExp {
   return /\b(?:Omega|أوميجا|اوميجا)\s*\d+\b|\b(?:Vit(?:amin)?|فيتامين)\s*[A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\/\d+(?:\.\d+)?\b/gi;
 }
-const EXPIRY_PATTERN = /(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|20\d{2}[-/.]\d{1,2}|\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]\d{2})/;
-const BATCH_PATTERN = /\b(?:BN|LOT|BATCH|B\.N\.|تشغيلة|دفعة)[:\s#-]*([A-Za-z0-9/]{2,15})\b/i;
+const EXPIRY_PATTERN = /(?<![\d.])(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|20\d{2}[-/.]\d{1,2}|\d{1,2}[-/]20\d{2}|\d{1,2}[-/]\d{2})(?![\d.])/;
+const BATCH_PATTERN = /(?:^|[\s:;()\-])(?:BN|LOT|BATCH|B\.N\.|تشغيلة|دفعة)[:\s#-]*([A-Za-z0-9/]{2,15})(?![A-Za-z0-9])/i;
 
 export interface ExtractedTokens {
   productName: string;
@@ -768,7 +772,9 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
       continue;
     }
 
-    const num = parseNumber(token);
+    const hasLetters = /[A-Za-z\u0621-\u064A]/.test(token);
+    const isCurrencyToken = /(?:ج\.م|د\.أ|ر\.س|ريال|جنيه|دينار|درهم|EGP|SAR|USD|JOD|EUR|LE)$/i.test(token);
+    const num = hasLetters && !isCurrencyToken ? undefined : parseNumber(token);
     if (num !== undefined) {
       numbers.push(num);
     } else {
@@ -1066,6 +1072,7 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   const lines = normalizedText.split('\n').map(line => line.trim()).filter(line => line.length >= 2);
   const rows: OCRRow[] = [];
   const headerFound = lines.some(looksLikeHeader);
+  let tableStarted = false;
   let pendingName = '';
 
   const isExcludedNoise = (line: string): boolean => {
@@ -1076,9 +1083,9 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   };
 
   for (const line of lines) {
-    if (looksLikeHeader(line)) { pendingName = ''; continue; }
+    if (looksLikeHeader(line)) { tableStarted = true; pendingName = ''; continue; }
     if (isExcludedNoise(line)) {
-      if (looksLikeFooter(line)) break;
+      if (looksLikeFooter(line) && tableStarted && rows.length > 0) break;
       continue;
     }
 
@@ -1111,6 +1118,222 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   return rows;
 }
 
+
+// ---------------------------------------------------------------------------
+// 4.5. Geometry-aware OCR word parsing
+// ---------------------------------------------------------------------------
+export interface OCRWordLike { text: string; confidence?: number; bbox?: { x0: number; y0: number; x1: number; y1: number }; }
+export interface OCRColumnLayout {
+  centers: Partial<Record<'productName' | 'quantity' | 'unitPrice' | 'total' | 'batchNumber' | 'expiryDate' | 'barcode' | 'bonusQty', number>>;
+  width: number;
+}
+interface OCRWordLine { words: OCRWordLike[]; y: number; height: number; }
+const HEADER_FIELD_PATTERNS: Array<[keyof OCRColumnLayout['centers'], RegExp]> = [
+  ['productName', /(?:صنف|اسم|الدواء|الماده|البيان|الوصف|item|description|product|medicine|drug)/i],
+  ['quantity', /(?:كميه|الكميه|العدد|عدد|qty|quantity|count)/i],
+  ['unitPrice', /(?:سعر|السعر|الوحده|price|rate|unit\s*cost)/i],
+  ['total', /(?:اجمالي|الاجمالي|المبلغ|القيمه|total|amount|line\s*sum)/i],
+  ['batchNumber', /(?:تشغيله|التشغيله|دفعه|batch|lot)/i],
+  ['expiryDate', /(?:صلاحيه|الصلاحيه|انتهاء|expiry|exp)/i],
+  ['barcode', /(?:باركود|الباركود|barcode|ean|gtin)/i],
+  ['bonusQty', /(?:بونص|مجاني|bonus|free\s*qty)/i]
+];
+function wordCenter(word: OCRWordLike): number { return ((word.bbox?.x0 ?? 0) + (word.bbox?.x1 ?? 0)) / 2; }
+function wordHeight(word: OCRWordLike): number { return Math.max(1, (word.bbox?.y1 ?? 0) - (word.bbox?.y0 ?? 0)); }
+function groupOCRWordsIntoLines(words: OCRWordLike[]): OCRWordLine[] {
+  const valid = words.filter(word => typeof word.text === 'string' && word.text.trim() && word.bbox &&
+    [word.bbox.x0, word.bbox.y0, word.bbox.x1, word.bbox.y1].every(Number.isFinite) &&
+    word.bbox.x1 > word.bbox.x0 && word.bbox.y1 > word.bbox.y0)
+    .sort((a, b) => ((a.bbox!.y0 + a.bbox!.y1) / 2) - ((b.bbox!.y0 + b.bbox!.y1) / 2));
+  const heights = valid.map(wordHeight).sort((a, b) => a - b);
+  const tolerance = Math.max(4, (heights[Math.floor(heights.length / 2)] ?? 10) * 0.62);
+  const lines: OCRWordLine[] = [];
+  for (const word of valid) {
+    const y = (word.bbox!.y0 + word.bbox!.y1) / 2;
+    const existing = lines.find(line => Math.abs(line.y - y) <= Math.max(tolerance, Math.min(line.height, wordHeight(word)) * 0.45));
+    if (existing) {
+      existing.words.push(word);
+      existing.y = existing.words.reduce((sum, item) => sum + (item.bbox!.y0 + item.bbox!.y1) / 2, 0) / existing.words.length;
+      existing.height = Math.max(existing.height, wordHeight(word));
+    } else lines.push({ words: [word], y, height: wordHeight(word) });
+  }
+  return lines.sort((a, b) => a.y - b.y);
+}
+function lineText(words: OCRWordLike[]): string {
+  const rtl = words.some(word => /[\u0600-\u06FF]/.test(word.text));
+  return [...words].sort((a, b) => rtl ? wordCenter(b) - wordCenter(a) : wordCenter(a) - wordCenter(b))
+    .map(word => word.text.trim()).filter(Boolean).join(' ');
+}
+function detectOCRColumnLayout(header: OCRWordLine, pageWidth: number): OCRColumnLayout {
+  const buckets = new Map<string, number[]>();
+  for (const word of header.words) {
+    const normalized = normalizeArabicText(word.text).toLowerCase();
+    for (const [field, pattern] of HEADER_FIELD_PATTERNS) if (pattern.test(normalized)) {
+      const values = buckets.get(field) ?? []; values.push(wordCenter(word)); buckets.set(field, values);
+    }
+  }
+  const centers: OCRColumnLayout['centers'] = {};
+  for (const [field, values] of buckets) centers[field as keyof OCRColumnLayout['centers']] =
+    values.reduce((sum, value) => sum + value, 0) / values.length;
+  return { centers, width: Math.max(1, pageWidth) };
+}
+function isNonItemOCRLine(value: string): boolean {
+  const normalized = normalizeArabicText(value).toLowerCase();
+  return !value.trim() || looksLikeHeader(value) || looksLikeFooter(value) ||
+    /(?:تلفون|هاتف|فاكس|\b(?:tel|phone|fax|email)\b|العنوان|شارع|صندوق بريد|المركز الرئيسي|اسم المورد|المورد|supplier|vendor|invoice\s*(?:no|date)|رقم الفاتورة|تاريخ الفاتورة|ملاحظات|توقيع|صفحة|page\s*\d)/i.test(normalized) ||
+    /^(?:شركة|مؤسسة|مستودع|الجمهورية|المملكة)\b/i.test(normalized);
+}
+function normalizeOCRCell(words: OCRWordLike[]): string {
+  return lineText(words).replace(/[|;؛]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function nearestColumnField(x: number, layout: OCRColumnLayout): keyof OCRColumnLayout['centers'] | undefined {
+  const columns = Object.entries(layout.centers)
+    .filter((entry): entry is [keyof OCRColumnLayout['centers'], number] => typeof entry[1] === 'number')
+    .map(([field, center]) => ({ field, center }))
+    .sort((a, b) => a.center - b.center);
+  if (!columns.length) return undefined;
+
+  const productIndex = columns.findIndex(column => column.field === 'productName');
+  if (productIndex >= 0) {
+    const product = columns[productIndex]!;
+    const leftBoundary = productIndex === 0 ? 0 : (columns[productIndex - 1]!.center + product.center) / 2;
+    const rightBoundary = productIndex === columns.length - 1 ? layout.width :
+      (product.center + columns[productIndex + 1]!.center) / 2;
+    const leftGap = productIndex === 0 ? layout.width : product.center - columns[productIndex - 1]!.center;
+    const rightGap = productIndex === columns.length - 1 ? layout.width : columns[productIndex + 1]!.center - product.center;
+    const safetyMargin = Math.max(2, Math.min(layout.width * 0.01, Math.min(leftGap, rightGap) * 0.06));
+    if (x >= leftBoundary + safetyMargin && x <= rightBoundary - safetyMargin) return 'productName';
+  }
+
+  const numericColumns = columns.filter(column => column.field !== 'productName');
+  const candidates = numericColumns.map(column => ({ ...column, distance: Math.abs(x - column.center) }))
+    .sort((a, b) => a.distance - b.distance);
+  const best = candidates[0];
+  if (!best) return undefined;
+  const bestIndex = numericColumns.findIndex(column => column.field === best.field);
+  const adjacentGaps = [
+    bestIndex > 0 ? best.center - numericColumns[bestIndex - 1]!.center : Infinity,
+    bestIndex < numericColumns.length - 1 ? numericColumns[bestIndex + 1]!.center - best.center : Infinity
+  ].filter(Number.isFinite);
+  const nearestGap = adjacentGaps.length ? Math.min(...adjacentGaps) : layout.width * 0.16;
+  const maxDistance = Math.min(layout.width * 0.13, nearestGap * 0.42);
+  const second = candidates[1];
+  if (best.distance > maxDistance ||
+      (second && Math.abs(second.distance - best.distance) < Math.max(2, layout.width * 0.012))) return undefined;
+  return best.field;
+}
+function parseSpatialDate(value: string): string | undefined {
+  const normalized = normalizeArabicDigits(value).trim();
+  const monthYear = normalized.match(/^(0?[1-9]|1[0-2])[-/](20\d{2})$/);
+  if (monthYear?.[1] && monthYear[2]) return monthYear[2] + '-' + monthYear[1].padStart(2, '0') + '-01';
+  const match = normalized.match(EXPIRY_PATTERN);
+  return match?.[0] ? parseOCRDate(match[0]) : undefined;
+}
+
+/** Minimal shape accepted from Tesseract.js v7 or legacy flat-word responses. */
+export interface TesseractOCRDataLike {
+  blocks?: unknown;
+  words?: unknown;
+}
+
+function isValidOCRWord(value: unknown): value is OCRWordLike {
+  if (!value || typeof value !== 'object') return false;
+  const word = value as Record<string, unknown>;
+  const bbox = word.bbox;
+  if (typeof word.text !== 'string' || !word.text.trim() || !bbox || typeof bbox !== 'object') return false;
+  const box = bbox as Record<string, unknown>;
+  return [box.x0, box.y0, box.x1, box.y1].every(item => typeof item === 'number' && Number.isFinite(item)) &&
+    (box.x1 as number) > (box.x0 as number) && (box.y1 as number) > (box.y0 as number);
+}
+
+/** Extracts valid word boxes from Tesseract.js v7 hierarchy, then legacy data.words. */
+export function extractOCRWordsFromResult(data: TesseractOCRDataLike | null | undefined): OCRWordLike[] {
+  if (!data || typeof data !== 'object') return [];
+  const hierarchicalWords: OCRWordLike[] = [];
+  if (Array.isArray(data.blocks)) {
+    for (const block of data.blocks) {
+      if (!block || typeof block !== 'object') continue;
+      const paragraphs = (block as { paragraphs?: unknown }).paragraphs;
+      if (!Array.isArray(paragraphs)) continue;
+      for (const paragraph of paragraphs) {
+        if (!paragraph || typeof paragraph !== 'object') continue;
+        const lines = (paragraph as { lines?: unknown }).lines;
+        if (!Array.isArray(lines)) continue;
+        for (const line of lines) {
+          if (!line || typeof line !== 'object') continue;
+          const words = (line as { words?: unknown }).words;
+          if (!Array.isArray(words)) continue;
+          for (const word of words) if (isValidOCRWord(word)) {
+            const value = word as OCRWordLike;
+            hierarchicalWords.push({ text: value.text, bbox: value.bbox, ...(typeof value.confidence === 'number' ? { confidence: value.confidence } : {}) });
+          }
+        }
+      }
+    }
+  }
+  if (hierarchicalWords.length) return hierarchicalWords;
+  if (!Array.isArray(data.words)) return [];
+  return data.words.filter(isValidOCRWord).map(word => ({
+    text: word.text, bbox: word.bbox, ...(typeof word.confidence === 'number' ? { confidence: word.confidence } : {})
+  }));
+}
+
+/** Requires a recognizable header layout; otherwise callers must use the legacy text parser. */
+export function extractRowsFromOCRWords(words: OCRWordLike[]): OCRRow[] {
+  const lines = groupOCRWordsIntoLines(words); if (lines.length < 2) return [];
+  const headerIndex = lines.findIndex(line =>
+    HEADER_FIELD_PATTERNS.filter(([, pattern]) => pattern.test(normalizeArabicText(lineText(line.words)))).length >= 2);
+  if (headerIndex < 0) return [];
+  const allX = words.flatMap(word => word.bbox ? [word.bbox.x0, word.bbox.x1] : []);
+  const pageWidth = Math.max(...allX, 1);
+  const layout = detectOCRColumnLayout(lines[headerIndex]!, pageWidth);
+  if (layout.centers.productName === undefined ||
+      (layout.centers.quantity === undefined && layout.centers.unitPrice === undefined)) return [];
+  const rows: OCRRow[] = []; let previousRow: OCRRow | undefined; let pendingProductName = '';
+  for (const line of lines.slice(headerIndex + 1)) {
+    const fullText = lineText(line.words);
+    if (isNonItemOCRLine(fullText)) { if (looksLikeFooter(fullText)) break; continue; }
+    const cells: Partial<Record<keyof OCRColumnLayout['centers'], OCRWordLike[]>> = {};
+    let unmappedNumeric = false;
+    for (const word of line.words) {
+      const field = nearestColumnField(wordCenter(word), layout);
+      if (!field) {
+        if (/[\d٠-٩۰-۹]/.test(word.text) && !/(?:mg|ml|مجم|مل|جم|%)/i.test(word.text)) unmappedNumeric = true;
+        continue;
+      }
+      (cells[field] ??= []).push(word);
+    }
+    const productName = normalizeOCRCell(cells.productName ?? []);
+    const quantityText = normalizeOCRCell(cells.quantity ?? []), unitPriceText = normalizeOCRCell(cells.unitPrice ?? []);
+    const totalText = normalizeOCRCell(cells.total ?? []), batchNumber = normalizeOCRCell(cells.batchNumber ?? []) || undefined;
+    const expiryText = normalizeOCRCell(cells.expiryDate ?? []), barcode = normalizeOCRCell(cells.barcode ?? []) || undefined;
+    const bonusText = normalizeOCRCell(cells.bonusQty ?? []);
+    const quantity = parseNumber(quantityText), unitPrice = parseNumber(unitPriceText), total = parseNumber(totalText);
+    const expiryDate = expiryText ? parseSpatialDate(expiryText) : undefined, bonusQty = parseNumber(bonusText);
+    if (!quantityText && !unitPriceText && !totalText && !batchNumber && !expiryText && !barcode && !bonusText) {
+      if (productName) {
+        if (previousRow) previousRow.productName = (String(previousRow.productName ?? '') + ' ' + productName).trim();
+        else pendingProductName = (pendingProductName + ' ' + productName).trim();
+      } else if (pendingProductName && fullText) pendingProductName = (pendingProductName + ' ' + fullText).trim();
+      continue;
+    }
+    const completeProductName = (pendingProductName + ' ' + productName).trim();
+    pendingProductName = '';
+    if (!completeProductName || !/[\p{L}]/u.test(completeProductName)) continue;
+    const issues: string[] = [];
+    if (quantity === undefined || quantity <= 0) issues.push('تعذر تحديد الكمية من عمودها المكاني');
+    if (unitPrice === undefined || unitPrice <= 0) issues.push('تعذر تحديد سعر الوحدة من عموده المكاني');
+    if (layout.centers.total !== undefined && total === undefined) issues.push('تعذر تحديد إجمالي السطر من عموده المكاني');
+    if (unmappedNumeric) issues.push('توجد قيمة رقمية خارج الأعمدة المعروفة؛ لم يتم تخمين تصنيفها');
+    if (expiryText && !expiryDate) issues.push('تعذر تفسير تاريخ الصلاحية');
+    if (batchNumber && /^\d{8,14}$/.test(batchNumber)) issues.push('قيمة التشغيلة تشبه باركوداً؛ تتطلب مراجعة');
+    const row: OCRRow = { rowNumber: rows.length + 1, productName: completeProductName, quantity: quantity ?? 0, unitPrice: unitPrice ?? 0, total,
+      batchNumber, expiryDate, barcode, bonusQty, status: issues.length ? 'WARNING' : 'VALID', validationIssues: issues };
+    rows.push(row); previousRow = row;
+  }
+  return rows;
+}
+
 // ---------------------------------------------------------------------------
 // 5. OCRDocumentParser Class (Public API)
 // ---------------------------------------------------------------------------
@@ -1127,18 +1350,28 @@ export class OCRDocumentParser {
       console.log('🧠 Starting real local OCR engine (Tesseract)...');
 
       worker = await createWorker('ara+eng');
-      const result = await worker.recognize(file);
-      const rawText = normalizeOCRText(result.data.text || '');
+      const { prepareImageForOCR } = await import('./ocrImagePreprocessor');
+      const ocrInput = await prepareImageForOCR(file);
+      let result = await worker.recognize(ocrInput, {}, { blocks: true });
+      let rawText = normalizeOCRText(result.data.text || '');
+      let words = extractOCRWordsFromResult(result.data as unknown as TesseractOCRDataLike);
+      let spatialRows = words.length ? extractRowsFromOCRWords(words) : [];
+      let rows = spatialRows.length > 0 ? spatialRows : extractRowsFromOCRText(rawText);
 
-      if (!rawText) {
-        console.warn('⚠️ Tesseract returned empty text.');
-        return {
-          rows: [],
-          rawText: ''
-        };
+      // If enhancement yields no rows, retry exactly once with the untouched original input.
+      if (rows.length === 0 && ocrInput !== file) {
+        console.warn('⚠️ Enhanced OCR found no rows; retrying the original image once.');
+        result = await worker.recognize(file, {}, { blocks: true });
+        rawText = normalizeOCRText(result.data.text || '');
+        words = extractOCRWordsFromResult(result.data as unknown as TesseractOCRDataLike);
+        spatialRows = words.length ? extractRowsFromOCRWords(words) : [];
+        rows = spatialRows.length > 0 ? spatialRows : extractRowsFromOCRText(rawText);
       }
 
-      const rows = extractRowsFromOCRText(rawText);
+      if (!rawText) {
+        console.warn('⚠️ Tesseract returned empty text for enhanced and original inputs.');
+        return { rows: [], rawText: '' };
+      }
 
       console.log(
         `✅ Local OCR completed. Characters: ${rawText.length}, rows detected: ${rows.length}`

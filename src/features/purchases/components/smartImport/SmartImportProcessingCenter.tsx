@@ -580,7 +580,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 ) : (
                   <CheckCircle2 size={16} />
                 )}
-                <span>حفظ فوري</span>
+                <span>تعبئة مسودة للمراجعة</span>
               </button>
             )}
 
