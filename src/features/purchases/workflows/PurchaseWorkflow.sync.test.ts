@@ -686,7 +686,7 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
         purchaseReturnWorkflow.name
       );
     }
-    ctx.metadata = { ...(ctx.metadata || {}), verifiedAccountingPeriods };
+    (ctx as any).metadata = { ...((ctx as any).metadata || {}), verifiedAccountingPeriods };
     return TransactionBoundary.executeAtomic(
       purchaseReturnWorkflow.tables!,
       tx => purchaseReturnWorkflow.executeDomainSteps(input, ctx as any, tx)
@@ -709,6 +709,41 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     expect(transaction).not.toHaveBeenCalled();
     expect(await db.invoices.count()).toBe(0);
     expect(await db.journalEntries.count()).toBe(0);
+    expect(await (db as any).syncQueue.count()).toBe(0);
+    expect(await (db as any).outbox.count()).toBe(0);
+  });
+
+
+  it('rejects a missing supplier before opening the transaction', async () => {
+    const ctx = context('PURCHASE-RETURN-MISSING-SUPPLIER');
+    await prepareReturnValidationScope(ctx);
+    await db.suppliers.delete('SUPPLIER-RETURN-VALIDATION');
+    const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
+
+    await expect(runReturnThroughWorkflow(returnValidationInput(), ctx))
+      .rejects.toThrow('SUPPLIER_NOT_FOUND');
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await db.invoices.count()).toBe(0);
+    expect(await (db as any).syncQueue.count()).toBe(0);
+    expect(await (db as any).outbox.count()).toBe(0);
+  });
+
+  it.each([
+    ['negative price', -1, 100],
+    ['mismatched total', 100, 99]
+  ])('rejects a %s before opening the transaction', async (_label, unitPrice, total) => {
+    const ctx = context(`PURCHASE-RETURN-INVALID-FINANCIAL-${String(unitPrice)}-${String(total)}`);
+    await prepareReturnValidationScope(ctx);
+    const transaction = vi.spyOn(TransactionBoundary, 'executeAtomic');
+
+    await expect(runReturnThroughWorkflow(returnValidationInput({
+      items: [{ productId: 'PRODUCT-RETURN-VALIDATION', quantity: 1, unitPrice, price: unitPrice, isService: true }],
+      total
+    }), ctx)).rejects.toThrow('INVOICE_VALIDATION_FAILED');
+
+    expect(transaction).not.toHaveBeenCalled();
+    expect(await db.invoices.count()).toBe(0);
     expect(await (db as any).syncQueue.count()).toBe(0);
     expect(await (db as any).outbox.count()).toBe(0);
   });
