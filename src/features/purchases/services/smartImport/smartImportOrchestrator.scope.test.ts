@@ -310,7 +310,7 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     const providerSource = readFileSync(new URL('./providers/aiExtractionProvider.ts', import.meta.url), 'utf8');
     expect(providerSource).toContain('new AbortController()');
     expect(providerSource).toContain('combinedController.abort');
-    expect(providerSource).toContain('45000');
+    expect(providerSource).toContain('45_000');
     expect(providerSource).toContain('signal?.addEventListener');
   });
 
@@ -319,6 +319,10 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(source).toContain('const isInvalidModel =');
     expect(source).toContain('fallbackOnQuota && (isUnavailable || isInvalidModel)');
     expect(source).toContain('advance immediately to the next candidate');
+    expect(source).toContain('getAiClient(12_000)');
+    expect(source).toContain('timeout: timeoutMs');
+    expect(source).toContain('retryOptions: { attempts: 1 }');
+    expect(source).toContain('isTimedOut');
     expect(source).toContain('gemini-3.8-flash');
     expect(source).toContain('gemini-3.6-flash');
     const prompt = readFileSync(new URL('../../../../features/ai/services/aiInvoiceParser.ts', import.meta.url), 'utf8');
