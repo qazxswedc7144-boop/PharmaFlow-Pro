@@ -33,6 +33,13 @@ import { ImportLimitEnforcer } from './performance/importLimits';
 import { SmartImportWorkerBridge } from './performance/workerBridge';
 import { ImportTelemetry } from './performance/importTelemetry';
 
+/** Purchase-only optional metadata carried by Smart Import without changing stock quantity. */
+export type SmartImportInvoiceItem = InvoiceItem & {
+  batchNumber?: string;
+  /** Informational bonus only; never included in quantity, stock, or supplier payable. */
+  bonusQty?: number;
+};
+
 export interface SmartImportAnalysisOptions {
   tenantId?: string;
   branchId?: string;
@@ -501,7 +508,7 @@ export class SmartImportOrchestrator {
   static convertToInvoiceItems(
     rows: ExtractedImportRow[],
     invoiceNumber: string
-  ): InvoiceItem[] {
+  ): SmartImportInvoiceItem[] {
     return rows
       .filter(row => !row.isSkipped && row.productName)
       .map((row, idx) => {
