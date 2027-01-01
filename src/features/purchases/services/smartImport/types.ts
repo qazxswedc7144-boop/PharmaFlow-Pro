@@ -133,6 +133,7 @@ export type TargetField =
   | 'batchNumber' 
   | 'expiryDate' 
   | 'discount' 
+  | 'discountAmount' 
   | 'tax' 
   | 'barcode' 
   | 'productCode' 
@@ -177,6 +178,8 @@ export interface ExtractedImportRow {
   batchNumber?: string;
   expiryDate?: string;
   discountPercent?: number;
+  /** Fixed monetary line discount; never a percentage. */
+  discountAmount?: number;
   tax?: number;
   bonusQty?: number;
   unit?: string;
