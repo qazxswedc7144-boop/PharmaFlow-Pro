@@ -826,7 +826,6 @@ export function resolveNumbers(numbers: number[]): ResolvedNumbers {
   }
 
   if (numbers.length === 1) {
-    const val = numbers[0] ?? 0;
     return { quantity: 0, unitPrice: 0, total: 0, isHeuristic: true };
   }
 
