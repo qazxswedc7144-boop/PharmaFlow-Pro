@@ -117,7 +117,10 @@ function parseOCRDate(raw: string): string | undefined {
     if (a > 12 && b <= 12) { day = a; month = b; }
     else if (b > 12 && a <= 12) { month = a; day = b; }
     else { day = parts.length === 3 ? a : 1; month = parts.length === 3 ? b : a; }
-  } else if (parts[parts.length - 1]?.length === 2) { year = 2000 + Number(parts[parts.length - 1]); month = Number(parts[0]); day = 1; }
+  } else if (parts[parts.length - 1]?.length === 2) {
+    if (value.includes('.')) return undefined;
+    year = 2000 + Number(parts[parts.length - 1]); month = Number(parts[0]); day = 1;
+  }
   else return undefined;
   const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   if (year < 2000 || year > 2050 || month < 1 || month > 12 || day < 1 || day > maxDay) return undefined;
@@ -229,7 +232,8 @@ export function extractSupplierDetails(
   text: string, 
   knownSuppliers?: (string | { name?: string; Supplier_Name?: string })[]
 ): SupplierExtractionDetails {
-  const lines = text.split('\n').map(line => line.trim()).filter(Boolean);
+  const lines = text.split('\n').map(line => line.trim()).filter(Boolean)
+    .filter(line => !/^(?:السادة|الساده)(?=\s|[:：/\\-]|$)/i.test(line));
 
   if (lines.length === 0) {
     return {
@@ -288,7 +292,7 @@ export function extractSupplierDetails(
   };
 
   // --- STRATEGY 1: Explicit Supplier Labels ---
-  const explicitPattern = /^(?:المورد|اسم المورد|مورد|موردية|الموردية|جهة التوريد|الجهة الموردة|الشركة الموردة|السادة|الساده|مستودع|supplier|vendor|from|billed by|issuer|sold by)\s*[:：\-\/]/i;
+  const explicitPattern = /^(?:المورد|اسم المورد|مورد|موردية|الموردية|جهة التوريد|الجهة الموردة|الشركة الموردة|مستودع|supplier|vendor|from|billed by|issuer|sold by)\s*[:：\-\/]/i;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -530,7 +534,7 @@ export function looksLikeFooter(line: string): boolean {
   const norm = normalizeArabicText(line).toLowerCase();
 
   const footerKeywords = [
-    'اجمالي:', 'الاجمالي:', 'الإجمالي:', 'استلمت البضاعة', 'تنبيه هام', 'وقت الحفظ', 'وقت طباعة الفاتورة', 'امين المخازن', 'اسم المحصل', 'المبيعات', 'المستلم',
+    'اجمالي:', 'الاجمالي:', 'الإجمالي:', 'استلمت البضاعة', 'تنبيه هام', 'وقت الحفظ', 'وقت طباعة الفاتورة', 'امين المخازن', 'اسم المحصل',
     'اجمالي عام',
     'الاجمالي العام',
     'اجمالي الفاتوره',
@@ -592,8 +596,8 @@ function getPackRegex(): RegExp {
 function getPharmaNameProtectedRegex(): RegExp {
   return /\b(?:Omega|أوميجا|اوميجا)\s*\d+\b|\b(?:Vit(?:amin)?|فيتامين)\s*[A-Za-z0-9]+\b|\b\d+(?:\.\d+)?\s*%|\b\d+(?:\.\d+)?\/\d+(?:\.\d+)?\b/gi;
 }
-const EXPIRY_PATTERN = /(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|20\d{2}[-/.]\d{1,2}|\d{1,2}[-/.]20\d{2}|\d{1,2}[-/.]\d{2})/;
-const BATCH_PATTERN = /\b(?:BN|LOT|BATCH|B\.N\.|تشغيلة|دفعة)[:\s#-]*([A-Za-z0-9/]{2,15})\b/i;
+const EXPIRY_PATTERN = /(?<![\d.])(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}|20\d{2}[-/.]\d{1,2}|\d{1,2}[-/]20\d{2}|\d{1,2}[-/]\d{2})(?![\d.])/;
+const BATCH_PATTERN = /(?:^|[\s:;()\-])(?:BN|LOT|BATCH|B\.N\.|تشغيلة|دفعة)[:\s#-]*([A-Za-z0-9/]{2,15})(?![A-Za-z0-9])/i;
 
 export interface ExtractedTokens {
   productName: string;
@@ -768,7 +772,9 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
       continue;
     }
 
-    const num = parseNumber(token);
+    const hasLetters = /[A-Za-z\u0621-\u064A]/.test(token);
+    const isCurrencyToken = /(?:ج\.م|د\.أ|ر\.س|ريال|جنيه|دينار|درهم|EGP|SAR|USD|JOD|EUR|LE)$/i.test(token);
+    const num = hasLetters && !isCurrencyToken ? undefined : parseNumber(token);
     if (num !== undefined) {
       numbers.push(num);
     } else {
@@ -1066,6 +1072,7 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   const lines = normalizedText.split('\n').map(line => line.trim()).filter(line => line.length >= 2);
   const rows: OCRRow[] = [];
   const headerFound = lines.some(looksLikeHeader);
+  let tableStarted = false;
   let pendingName = '';
 
   const isExcludedNoise = (line: string): boolean => {
@@ -1076,9 +1083,9 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   };
 
   for (const line of lines) {
-    if (looksLikeHeader(line)) { pendingName = ''; continue; }
+    if (looksLikeHeader(line)) { tableStarted = true; pendingName = ''; continue; }
     if (isExcludedNoise(line)) {
-      if (looksLikeFooter(line)) break;
+      if (looksLikeFooter(line) && tableStarted && rows.length > 0) break;
       continue;
     }
 
@@ -1217,7 +1224,7 @@ function nearestColumnField(x: number, layout: OCRColumnLayout): keyof OCRColumn
 }
 function parseSpatialDate(value: string): string | undefined {
   const normalized = normalizeArabicDigits(value).trim();
-  const monthYear = normalized.match(/^(0?[1-9]|1[0-2])[/.](20\d{2})$/);
+  const monthYear = normalized.match(/^(0?[1-9]|1[0-2])[-/](20\d{2})$/);
   if (monthYear?.[1] && monthYear[2]) return monthYear[2] + '-' + monthYear[1].padStart(2, '0') + '-01';
   const match = normalized.match(EXPIRY_PATTERN);
   return match?.[0] ? parseOCRDate(match[0]) : undefined;

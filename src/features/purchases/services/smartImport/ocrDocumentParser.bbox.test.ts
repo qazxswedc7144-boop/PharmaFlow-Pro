@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { extractOCRWordsFromResult, extractRowsFromOCRWords, parseNumber } from './ocrDocumentParser';
+import { extractOCRWordsFromResult, extractRowsFromOCRWords, extractRowComponents, extractRowsFromOCRText, extractSupplier, parseNumber } from './ocrDocumentParser';
 import { prepareImageForOCR } from './ocrImagePreprocessor';
 type Field = { text: string; x: number; y: number };
 function makeWords(fields: Field[]) {
@@ -33,6 +33,17 @@ describe('OCR bounding-box column parser', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ quantity: 2, unitPrice: 5, total: 10, batchNumber: 'LOT77', expiryDate: '2027-12-01', barcode: '6221234567890' });
   });
+  it('maps MM-YYYY expiry and Arabic batch marker through spatial columns', () => {
+    const rows = extractRowsFromOCRWords(makeWords([
+      { text: 'Item', x: 10, y: 10 }, { text: 'Qty', x: 150, y: 10 }, { text: 'Price', x: 230, y: 10 },
+      { text: 'Total', x: 310, y: 10 }, { text: 'Batch', x: 390, y: 10 }, { text: 'Expiry', x: 490, y: 10 },
+      { text: 'Panadol', x: 10, y: 50 }, { text: '2', x: 150, y: 50 }, { text: '5', x: 230, y: 50 },
+      { text: '10', x: 310, y: 50 }, { text: 'A12', x: 390, y: 50 }, { text: '06-2027', x: 490, y: 50 }
+    ]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ batchNumber: 'A12', expiryDate: '2027-06-01' });
+  });
+
   it('excludes supplier and footer lines', () => {
     const rows = extractRowsFromOCRWords(makeWords([
       { text: 'Supplier', x: 10, y: 0 }, { text: 'Health Depot', x: 100, y: 0 },
@@ -77,12 +88,36 @@ describe('OCR bounding-box column parser', () => {
       { text: 'الإجمالي', x: 15, y: 10 }, { text: 'السعر', x: 115, y: 10 },
       { text: 'الكمية', x: 165, y: 10 }, { text: 'رقم التشغيلة', x: 260, y: 10 },
       { text: 'اسم الصنف', x: 555, y: 10 },
-      { text: 'أموكسيسيلين', x: 415, y: 50 }, { text: 'كلافولانيك', x: 500, y: 50 }, { text: '625mg', x: 575, y: 50 },
+      { text: 'أموكسيسيلين', x: 575, y: 50 }, { text: 'كلافولانيك', x: 480, y: 50 }, { text: '625mg', x: 400, y: 50 },
       { text: '625', x: 15, y: 50 }, { text: '12.5', x: 115, y: 50 },
       { text: '2', x: 165, y: 50 }, { text: 'LOT-778', x: 260, y: 50 }
     ]));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ productName: 'أموكسيسيلين كلافولانيك 625mg', quantity: 2, unitPrice: 12.5, total: 625, batchNumber: 'LOT-778' });
+  });
+
+  it('does not interpret decimal prices as expiry dates', () => {
+    const parsed = extractRowComponents('Panadol 2 5.25 12.00 112.25');
+    expect(parsed?.expiryDate).toBeUndefined();
+    expect(parsed?.numbers).toEqual([2, 5.25, 12, 112.25]);
+  });
+
+  it('extracts supplier before the buyer line labelled السادة', () => {
+    expect(extractSupplier('مستودع الشفاء\nالسادة/ صيدلية الأمل')).toBe('مستودع الشفاء');
+  });
+
+  it('does not stop at فاتورة المبيعات before the table and first item row', () => {
+    const rows = extractRowsFromOCRText('فاتورة المبيعات\nالصنف الكمية سعر الاجمالي\nباراسيتامول 2 5 10\nاجمالي الفاتورة 10');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.productName).toContain('باراسيتامول');
+  });
+
+  it('extracts Arabic batch marker and MM/YYYY or MM-YYYY expiry without treating codes as numbers', () => {
+    expect(extractRowComponents('Panadol تشغيلة A12 06/2027 2 5 10')).toMatchObject({ batchNumber: 'A12', expiryDate: '2027-06-01' });
+    expect(extractRowComponents('Panadol تشغيلة A12 06-2027 2 5 10')).toMatchObject({ batchNumber: 'A12', expiryDate: '2027-06-01' });
+    const codes = extractRowComponents('Panadol B12345 A12 2 5 10');
+    expect(codes?.batchNumber).toBeUndefined();
+    expect(codes?.numbers).toEqual([2, 5, 10]);
   });
 
   it('normalizes Arabic-Indic digits', () => { expect(parseNumber('٣')).toBe(3); expect(parseNumber('١٥٫٥')).toBe(15.5); });
