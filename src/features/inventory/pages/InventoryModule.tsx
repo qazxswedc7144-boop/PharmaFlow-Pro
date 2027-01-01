@@ -516,11 +516,15 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
   }, [!selectedLedgerProduct && !isLoading && filteredProducts.length > 0, flowTotalsError]);
 
   if (selectedLedgerProduct) {
-    return <ProductLedgerPage product={selectedLedgerProduct} onBack={() => setSelectedLedgerProduct(null)} can={can} addToast={(message, type) => addToast(message, type as any)} onDataChanged={() => { void refreshGlobal(); }} />;
+    return (
+      <div className="h-full min-h-0 w-full overflow-y-auto custom-scrollbar overscroll-contain">
+        <ProductLedgerPage product={selectedLedgerProduct} onBack={() => setSelectedLedgerProduct(null)} can={can} addToast={(message, type) => addToast(message, type as any)} onDataChanged={() => { void refreshGlobal(); }} />
+      </div>
+    );
   }
 
   return (
-    <div className="flex flex-col min-h-full h-full bg-[#F8FAFA] font-cairo w-full relative" dir="rtl">
+    <div className="flex flex-col h-full min-h-0 overflow-hidden bg-[#F8FAFA] font-cairo w-full relative" dir="rtl">
       <header className="p-3 sm:p-8 pb-3 sm:pb-5 shrink-0 bg-white border-b border-slate-100 z-20">
         <div className="flex items-center w-full mb-3 sm:mb-5 relative">
           <ModuleBackButton onClick={() => onNavigate?.('dashboard')} />
