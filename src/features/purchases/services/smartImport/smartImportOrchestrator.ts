@@ -549,7 +549,7 @@ export class SmartImportOrchestrator {
           discount_val: discountAmount,
           batchNumber: row.batchNumber || undefined,
           /** Informational bonus only: does not affect quantity, stock, or supplier payable. */
-          bonusQty: Number.isFinite(Number(row.bonusQty)) ? Number(row.bonusQty) : undefined,
+          bonusQty: Number.isFinite(Number(row.bonusQty)) ? Math.max(0, Number(row.bonusQty)) : undefined,
           row_order: idx + 1,
           expiryDate: normalizeToISODate(row.expiryDate),
           notes: notesParts.join(' | ')
