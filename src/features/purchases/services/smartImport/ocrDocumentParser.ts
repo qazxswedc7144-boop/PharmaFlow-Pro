@@ -1352,20 +1352,26 @@ export class OCRDocumentParser {
       worker = await createWorker('ara+eng');
       const { prepareImageForOCR } = await import('./ocrImagePreprocessor');
       const ocrInput = await prepareImageForOCR(file);
-      const result = await worker.recognize(ocrInput, {}, { blocks: true });
-      const rawText = normalizeOCRText(result.data.text || '');
+      let result = await worker.recognize(ocrInput, {}, { blocks: true });
+      let rawText = normalizeOCRText(result.data.text || '');
+      let words = extractOCRWordsFromResult(result.data as unknown as TesseractOCRDataLike);
+      let spatialRows = words.length ? extractRowsFromOCRWords(words) : [];
+      let rows = spatialRows.length > 0 ? spatialRows : extractRowsFromOCRText(rawText);
 
-      if (!rawText) {
-        console.warn('⚠️ Tesseract returned empty text.');
-        return {
-          rows: [],
-          rawText: ''
-        };
+      // If enhancement yields no rows, retry exactly once with the untouched original input.
+      if (rows.length === 0 && ocrInput !== file) {
+        console.warn('⚠️ Enhanced OCR found no rows; retrying the original image once.');
+        result = await worker.recognize(file, {}, { blocks: true });
+        rawText = normalizeOCRText(result.data.text || '');
+        words = extractOCRWordsFromResult(result.data as unknown as TesseractOCRDataLike);
+        spatialRows = words.length ? extractRowsFromOCRWords(words) : [];
+        rows = spatialRows.length > 0 ? spatialRows : extractRowsFromOCRText(rawText);
       }
 
-      const words = extractOCRWordsFromResult(result.data as unknown as TesseractOCRDataLike);
-      const spatialRows = words.length ? extractRowsFromOCRWords(words) : [];
-      const rows = spatialRows.length > 0 ? spatialRows : extractRowsFromOCRText(rawText);
+      if (!rawText) {
+        console.warn('⚠️ Tesseract returned empty text for enhanced and original inputs.');
+        return { rows: [], rawText: '' };
+      }
 
       console.log(
         `✅ Local OCR completed. Characters: ${rawText.length}, rows detected: ${rows.length}`
