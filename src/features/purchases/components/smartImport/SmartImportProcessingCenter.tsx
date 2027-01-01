@@ -495,8 +495,8 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 supplierDecision={session.supplierDecision}
                 availableSuppliers={availableSuppliers}
                 onChange={handleUpdateSupplier}
-                detectedInvoiceNumber={customInvoiceNumber || session.summary.detectedInvoiceNumber}
-                detectedDate={customInvoiceDate || session.summary.detectedDate}
+                detectedInvoiceNumber={customInvoiceNumber}
+                detectedDate={customInvoiceDate}
                 onUpdateInvoiceNumber={setCustomInvoiceNumber}
                 onUpdateInvoiceDate={setCustomInvoiceDate}
               />
@@ -587,7 +587,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 ) : (
                   <CheckCircle2 size={16} />
                 )}
-                <span>تعبئة مسودة للمراجعة</span>
+                <span>تعبئة مسودة</span>
               </button>
             )}
 
