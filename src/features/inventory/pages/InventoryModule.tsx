@@ -467,10 +467,10 @@ const ProductItem = React.memo(({ product, onClick, totals, totalsUnavailable, s
       const viewportBottom = mainElement?.getBoundingClientRect().bottom
         ?? window.visualViewport?.height
         ?? window.innerHeight;
-      const containerHeight = Math.max(
-        0,
-        (containerRef.current?.getBoundingClientRect().height ?? 0) - 36
-      );
+      const containerRect = containerRef.current?.getBoundingClientRect();
+      const containerHeight = containerRect
+        ? Math.max(0, Math.floor(containerRect.bottom - listTop))
+        : 0;
       const nextHeight = computeInventoryListHeight({
         listTop,
         viewportBottom,
