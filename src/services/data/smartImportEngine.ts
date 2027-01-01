@@ -184,7 +184,7 @@ async function extractDataFromExcelOrCSV(file: File): Promise<{ text: string; st
 
     if (!itemName || itemName.length < 2) continue;
 
-    const qty = colIndices.quantity !== -1 ? Number(row[colIndices.quantity]) || 1 : 1;
+    const qty = colIndices.quantity !== -1 ? Number(row[colIndices.quantity]) || 0 : 0;
     const price = colIndices.price !== -1 ? Number(row[colIndices.price]) || 0 : 0;
     const rawExpiry = colIndices.expiryDate !== -1 ? row[colIndices.expiryDate] : '';
     const expiry = rawExpiry ? String(rawExpiry).trim() : '';
@@ -196,7 +196,7 @@ async function extractDataFromExcelOrCSV(file: File): Promise<{ text: string; st
     extractedItems.push({
       name: itemName,
       barcode: barcode || undefined,
-      quantity: qty > 0 ? qty : 1,
+      quantity: qty > 0 ? qty : 0,
       price: price >= 0 ? price : 0,
       expiryDate: expiry || undefined,
       discountPercent: discount,
