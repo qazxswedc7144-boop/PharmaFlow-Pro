@@ -11,6 +11,10 @@ export interface ParsedInvoiceItem {
   discountPercent?: number;
   bonusQty?: number;
   batchNumber?: string;
+  itemCode?: string;
+  strength?: string;
+  dosageForm?: string;
+  agent?: string;
   unit?: string;
   notes?: string;
 }
@@ -114,11 +118,14 @@ export async function parseInvoice(text: string, options: { signal?: AbortSignal
     const prompt = `أنت محرك استخراج بيانات فواتير صيدلانية. استخرج البيانات الموجودة فعلياً في المستند فقط، ولا تخمّن أو تختلق أي قيمة أو تاريخ.
 اقرأ الترويسة كاملة والجدول كاملاً، ولا تتوقف بعد أول صفوف ظاهرة.
 حقول الترويسة: supplier، invoice_number، date بصيغة YYYY-MM-DD إن كان مقروءاً، currency كما تظهر. احذف الحقول غير الموجودة ولا تستنتج تاريخاً.
-حقول كل صف: name (اسم الدواء/المستلزم الطبي فقط، ويُحوّل هذا الحقل لاحقاً إلى productName)، quantity، price (سعر الوحدة unitPrice)، bonusQty، unit، expiryDate، total (إجمالي السطر)، barcode، discountPercent، batchNumber (رقم التشغيلة).
+حقول كل صف: itemCode (رقم الصنف/السطر فقط)، name (drugName النظيف فقط)، strength (التركيز/الحجم مثل 3 ملجم أو 500 ملجم أو 100 مل أو 5% أو 1 جم أو 250 mg)، dosageForm (الشكل الصيدلاني مثل أقراص/كبسول/شراب/فوار/أمبول/فيال/كريم/مرهم/قطرة/لبوس/بكت أو tab/cap)، agent (الوكيل/الموزع مثل الغزالي/سبافارما/الجبل/المنصوب/الفتح الاوربي/المصرية/شفاكو)، quantity، price (سعر الوحدة)، bonusQty، unit، expiryDate، total، barcode، discountPercent، batchNumber (رقم التشغيلة).
 قواعد فصل الحقول الدوائية والرقمية إلزامية:
 - ميّز بدقة بين سعر الوحدة (unitPrice ويُكتب في JSON داخل الحقل price)، والكمية (quantity)، وإجمالي السطر (total)، ورقم التشغيلة (batchNumber). لا تنقل قيمة من عمود إلى آخر ولا تخلط الأرقام أو الرموز أو الأكواد بين هذه الحقول.
 - اقرأ عناوين الأعمدة ومحاذاة كل قيمة مع عمودها قبل استخراجها. لا تعتبر رقم التشغيلة سعراً أو كمية أو إجمالياً، ولا تعتبر الباركود أو رقم الصنف أو رقم الفاتورة قيمة مالية.
-- productName هو اسم الدواء أو المستلزم الطبي وحده. في بنية JSON الحالية استخدم المفتاح name حصراً لهذا الاسم؛ لا تضف داخله اسم المورد أو اسم الشركة أو عنوانها أو الترويسة أو أرقام الهواتف أو العناوين أو الملاحظات أو عبارات التذييل أو الإجماليات أو الضرائب أو الخصومات العامة أو أي نص غير دوائي.
+- افصل المكونات الخمسة ولا تخلطها: itemCode ليس quantity أو strength أو price؛ name يحتوي drugName وحده بعد حذف ضجيج OCR اللاتيني العشوائي مثل [ESE وII و* وEY LV؛ strength وdosageForm وagent حقول مستقلة ولا تدمجها داخل name.
+- agent حقل موزع/وكيل مستقل ويحدد نهاية السطر الدوائي؛ لا تلحقه باسم الدواء ولا تدمج سطرين متجاورين حتى لو التفّ النص بصرياً.
+- افصل أيضاً price وquantity وbonusQty وbatchNumber وtotal وbarcode. لا تستنتج الكمية من السعر أو رقم التشغيلة؛ إذا لم تكن الكمية مقروءة فأعد quantity: 0 كي يظهر الصف للمراجعة ولا تضع 1 افتراضياً.
+- name هو اسم الدواء أو المستلزم الطبي وحده؛ لا تضف داخله اسم المورد أو الشركة أو الوكيل أو العنوان أو الترويسة أو الهواتف أو الملاحظات أو الإجماليات أو الضرائب أو الخصومات العامة أو أي نص غير دوائي.
 - لا تُدرج الترويسة أو اسم المورد أو العناوين أو أرقام الهواتف أو الملاحظات أو عبارات التذييل أو المجاميع أو أي نص غير دوائي كصف صنف. تجاهل الصفوف التي لا تمثل دواءً أو مستلزماً طبياً فعلياً.
 - لا تحذف أي صنف دوائي حقيقي، ولا تدمج صنفين في اسم واحد، ولا تضع معلومات الأعمدة الأخرى داخل name. إذا تعذر تحديد اسم دوائي حقيقي لصف ما، فلا تنشئ له صنفاً بالتخمين.
 استخرج كل الأصناف الدوائية الحقيقية دون اختصار. لا تحوّل إجمالي الفاتورة إلى إجمالي صنف، ولا تستنتج سعراً أو كمية أو رقم تشغيلة غير مقروء. أعد JSON صالحاً فقط. type يجب أن يكون cash أو credit أو return.
@@ -129,7 +136,7 @@ export async function parseInvoice(text: string, options: { signal?: AbortSignal
   "notes": "",
   "items": [{
     "name": "",
-    "quantity": 1,
+    "quantity": 0,
     "price": 0,
     "bonusQty": 0,
     "unit": "",
@@ -181,6 +188,10 @@ ${text}
         expiryDate: item.expiryDate ?? undefined,
         barcode: item.barcode ?? undefined,
         batchNumber: item.batchNumber ?? undefined,
+        itemCode: item.itemCode ?? undefined,
+        strength: item.strength ?? undefined,
+        dosageForm: item.dosageForm ?? undefined,
+        agent: item.agent ?? undefined,
         unit: item.unit ?? undefined,
         notes: item.notes ?? undefined
       };
@@ -208,6 +219,10 @@ ${text}
       discountPercent: item.discountPercent,
       bonusQty: item.bonusQty,
       batchNumber: item.batchNumber || undefined,
+      itemCode: item.itemCode || undefined,
+      strength: item.strength || undefined,
+      dosageForm: item.dosageForm || undefined,
+      agent: item.agent || undefined,
       unit: item.unit || undefined,
       notes: item.notes || undefined
     }));
