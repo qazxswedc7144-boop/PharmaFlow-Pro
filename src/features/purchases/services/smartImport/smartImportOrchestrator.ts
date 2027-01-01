@@ -35,6 +35,10 @@ import { ImportTelemetry } from './performance/importTelemetry';
 
 /** Purchase-only optional metadata carried by Smart Import without changing stock quantity. */
 export type SmartImportInvoiceItem = InvoiceItem & {
+  itemCode?: string;
+  strength?: string;
+  dosageForm?: string;
+  agent?: string;
   batchNumber?: string;
   /** Informational bonus only; never included in quantity, stock, or supplier payable. */
   bonusQty?: number;
