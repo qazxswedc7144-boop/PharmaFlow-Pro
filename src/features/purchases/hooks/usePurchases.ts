@@ -544,11 +544,25 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
     const currentItems = overridePayload?.items || items;
     const currentHeader = overridePayload?.header || header;
     const currentAdjData = overridePayload?.adjData || adjData;
+    if (editingInvoiceId && Number(currentAdjData.otherFees) > 0) {
+      addToast(
+        "لا يمكن تعديل فاتورة مشتريات تتضمن رسوماً إضافية (otherFees) لأن نموذج الفاتورة الحالي لا يحفظها بشكل مستقل.",
+        "error"
+      );
+      return;
+    }
     if (!currentHeader.supplier_id) { addToast("يرجى اختيار المورد", "error"); return; }
     if (currentItems.length === 0) { addToast("الفاتورة فارغة", "error"); return; }
-    const subtotal = currentItems.reduce((sum: number, item: any) => sum + (item.qty * item.price), 0);
-    const discount = subtotal * (currentAdjData.discountPercent / 100);
-    const currentTotal = subtotal - discount + currentAdjData.otherFees + currentAdjData.tax;
+    const subtotal = currentItems.reduce((sum: number, item: any) => sum + (Number(item.qty) * Number(item.price)), 0);
+    // Line discounts are fixed monetary amounts (discount_val); the invoice-level
+    // percentage is applied once to the remaining subtotal, matching server posting.
+    const lineDiscountAmount = currentItems.reduce(
+      (sum: number, item: any) => sum + Math.max(0, Number(item.discount_val ?? item.discount ?? 0)),
+      0
+    );
+    const netLineSubtotal = Math.max(0, subtotal - lineDiscountAmount);
+    const discount = Math.round(netLineSubtotal * (Number(currentAdjData.discountPercent || 0) / 100) * 10000) / 10000;
+    const currentTotal = netLineSubtotal - discount + Number(currentAdjData.otherFees || 0) + Number(currentAdjData.tax || 0);
     isSavingRef.current = true;
     showNotification('⌛ جاري حفظ الفاتورة وتحديث المستودع...', 'info');
     addToast("جاري الحفظ والمزامنة... ⏳", "info");
@@ -594,6 +608,7 @@ export function usePurchases(onNavigate?: (view: string, params?: Record<string,
           date: currentHeader.date,
           transactionUuid: requestUuid,
           discountPercent: currentAdjData.discountPercent,
+          discountAmount: discount,
           otherFees: currentAdjData.otherFees,
           tax: currentAdjData.tax,
           pendingProducts: pendingProductsRef.current

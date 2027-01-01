@@ -17,6 +17,7 @@ import {
   ImportDiagnostic
 } from '../types';
 import { SourceDetector } from '../sourceDetector';
+import { ColumnIntelligence } from '../columnIntelligence';
 import { ProviderRegistry } from './providerRegistry';
 import { ExtractionCacheService } from '../cache/extractionCacheService';
 import { SelfHealingEngine } from '../selfHealing/selfHealingEngine';
@@ -437,6 +438,12 @@ export class MultiStagePipeline {
     const table = doc.tables.find(t => t.isPrimaryInvoiceTable) || doc.tables[0];
     if (!table) return [];
 
+    const discountHeaderFields = table.headers
+      .map(header => ColumnIntelligence.matchColumnHeader(header).targetField)
+      .filter(field => field === 'discount' || field === 'discountAmount');
+    // A legacy canonical "discount" value is only safe to classify when one discount column exists.
+    const discountHeaderField = discountHeaderFields.length === 1 ? discountHeaderFields[0] : undefined;
+
     return table.rows.map((row, idx) => {
       const c = row.cells || {};
       const q = typeof c.quantity === 'number' ? c.quantity : Number(c.quantity || 1);
@@ -459,7 +466,14 @@ export class MultiStagePipeline {
         barcode: c.barcode ? String(c.barcode).trim() : undefined,
         productCode: c.productCode ? String(c.productCode).trim() : undefined,
         bonusQty: typeof c.bonusQty === 'number' ? c.bonusQty : (c.bonusQty ? Number(c.bonusQty) : undefined),
-        discountPercent: typeof c.discount === 'number' ? c.discount : (c.discount ? Number(c.discount) : 0),
+        discountPercent: c.discountPercent !== undefined
+          ? Number(c.discountPercent)
+          : (discountHeaderField === 'discount' || !discountHeaderField
+              ? (typeof c.discount === 'number' ? c.discount : (c.discount ? Number(c.discount) : 0))
+              : 0),
+        discountAmount: c.discountAmount !== undefined
+          ? Number(c.discountAmount)
+          : (discountHeaderField === 'discountAmount' && c.discount !== undefined ? Number(c.discount) : undefined),
         status: 'VALID',
         validationIssues: [],
         isHealed,

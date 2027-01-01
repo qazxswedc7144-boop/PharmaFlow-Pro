@@ -89,11 +89,10 @@ const FIELD_RULES: FieldKeywordRule[] = [
   {
     targetField: 'discount',
     exactMatches: [
-      'الخصم', 'نسبة الخصم', 'خصم', 'تخفيض', 'نسبة التخفيض', 'قيمة الخصم', 'الخصم الممنوح',
-      'discount', 'disc', 'discount %', 'discount percent', 'disc %', 'discount_val', 'rebate'
+      'نسبة الخصم', 'نسبة التخفيض', 'discount %', 'discount percent', 'disc %', 'percent discount'
     ],
     partialKeywords: [
-      'خصم', 'تخفيض', 'disc', 'rebate'
+      'نسبه خصم', 'نسبة', 'percent discount'
     ],
     negativeKeywords: [],
     weight: 90
@@ -212,6 +211,16 @@ export class ColumnIntelligence {
     const normalized = this.normalizeHeader(rawHeader);
     if (!normalized) {
       return { targetField: 'ignore', confidence: 0 };
+    }
+
+    // A generic discount heading is a fixed amount unless its title explicitly marks a percentage.
+    // Explicit Arabic/English percentage and amount labels always take precedence.
+    const hasDiscountKeyword = /خصم|تخفيض|discount|disc|rebate/i.test(rawHeader);
+    if (hasDiscountKeyword) {
+      const explicitPercent = /[%٪]/.test(rawHeader) || /نسب|percent|percentage|pct/i.test(rawHeader);
+      if (explicitPercent) return { targetField: 'discount', confidence: 96 };
+      // Generic discount labels without a percent marker are monetary amounts.
+      return { targetField: 'discountAmount', confidence: 96 };
     }
 
     // Explicit check for known irrelevant supplier columns
