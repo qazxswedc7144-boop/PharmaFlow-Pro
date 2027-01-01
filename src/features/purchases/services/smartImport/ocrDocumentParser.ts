@@ -1069,6 +1069,29 @@ export function parseRow(line: string): OCRRow | null {
   };
 }
 
+function createReviewRowFromDrugLine(line: string, rowNumber: number): OCRRow | null {
+  const components = extractRowComponents(line);
+  const parsed = parseDrugLine(components?.productName || line);
+  if (!parsed.lineBoundary || parsed.drugName.length < 2 || looksLikeFooter(parsed.drugName)) return null;
+  return {
+    rowNumber,
+    productName: parsed.drugName,
+    productCode: components?.productCode,
+    itemCode: parsed.itemCode || components?.itemCode,
+    strength: parsed.strength || components?.strength,
+    dosageForm: parsed.dosageForm || components?.dosageForm,
+    agent: parsed.agent || components?.agent,
+    expiryDate: components?.expiryDate,
+    batchNumber: components?.batchNumber,
+    barcode: components?.barcode,
+    unit: components?.unit,
+    quantity: 0,
+    unitPrice: 0,
+    status: 'WARNING',
+    validationIssues: ['الكمية أو بيانات السعر غير مكتملة؛ راجع هذا السطر يدوياً قبل التطبيق']
+  };
+}
+
 /**
  * Extracts item rows from the raw OCR text while ignoring headers and summary footers.
  * Supports multi-page documents by ignoring repeated table headers and page break markers.
@@ -1106,6 +1129,10 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
         if (pendingName) {
           const pendingRow = parseRow(pendingName);
           if (pendingRow) rows.push({ ...pendingRow, rowNumber: rows.length + 1 });
+          else {
+            const reviewRow = createReviewRowFromDrugLine(pendingName, rows.length + 1);
+            if (reviewRow) rows.push(reviewRow);
+          }
         }
         pendingName = line;
       } else {
@@ -1133,6 +1160,10 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
   if (pendingName) {
     const pendingRow = parseRow(pendingName);
     if (pendingRow) rows.push({ ...pendingRow, rowNumber: rows.length + 1 });
+    else {
+      const reviewRow = createReviewRowFromDrugLine(pendingName, rows.length + 1);
+      if (reviewRow) rows.push(reviewRow);
+    }
   }
   return rows;
 }
