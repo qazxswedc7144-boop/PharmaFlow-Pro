@@ -406,6 +406,7 @@ export class SmartImportOrchestrator {
     const batchIdx = colMap.get('batchNumber') ?? -1;
     const expIdx = colMap.get('expiryDate') ?? -1;
     const discIdx = colMap.get('discount') ?? -1;
+    const discountAmountIdx = colMap.get('discountAmount') ?? -1;
     const taxIdx = colMap.get('tax') ?? -1;
     const barcodeIdx = colMap.get('barcode') ?? -1;
     const codeIdx = colMap.get('productCode') ?? -1;
@@ -448,6 +449,7 @@ export class SmartImportOrchestrator {
       const batch = batchIdx !== -1 ? String(row[batchIdx] || '').trim() : undefined;
       const expiry = expIdx !== -1 ? String(row[expIdx] || '').trim() : undefined;
       const discount = discIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[discIdx], 0) : 0;
+      const discountAmount = discountAmountIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[discountAmountIdx], 0) : undefined;
       const tax = taxIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[taxIdx], 0) : undefined;
       const barcode = barcodeIdx !== -1 ? String(row[barcodeIdx] || '').trim() : undefined;
       const productCode = codeIdx !== -1 ? String(row[codeIdx] || '').trim() : undefined;
@@ -465,6 +467,7 @@ export class SmartImportOrchestrator {
         batchNumber: batch || undefined,
         expiryDate: expiry || undefined,
         discountPercent: discount,
+        discountAmount,
         tax,
         barcode: barcode || undefined,
         productCode: productCode || undefined,
@@ -504,11 +507,15 @@ export class SmartImportOrchestrator {
       .map((row, idx) => {
         const q = row.quantity > 0 ? row.quantity : 1;
         const p = row.unitPrice >= 0 ? row.unitPrice : 0;
-        const disc = row.discountPercent || 0;
         const sub = q * p;
-        const finalSum = row.total !== undefined && row.total > 0 
-          ? row.total 
-          : (disc > 0 ? sub * (1 - disc / 100) : sub);
+        const percentDiscountAmount = sub * (Number(row.discountPercent || 0) / 100);
+        const discountAmount = Number.isFinite(Number(row.discountAmount))
+          ? Math.max(0, Number(row.discountAmount))
+          : Math.max(0, percentDiscountAmount);
+        // A supplied line total is already authoritative/net; never subtract the discount twice.
+        const finalSum = row.total !== undefined && row.total > 0
+          ? row.total
+          : Math.max(0, sub - discountAmount);
 
         const notesParts = [
           row.barcode ? `باركود: ${row.barcode}` : '',
@@ -532,7 +539,10 @@ export class SmartImportOrchestrator {
           price: p,
           subtotal: finalSum,
           sum: finalSum,
-          discount_val: disc,
+          discount_val: discountAmount,
+          batchNumber: row.batchNumber || undefined,
+          /** Informational bonus only: does not affect quantity, stock, or supplier payable. */
+          bonusQty: Number.isFinite(Number(row.bonusQty)) ? Number(row.bonusQty) : undefined,
           row_order: idx + 1,
           expiryDate: normalizeToISODate(row.expiryDate),
           notes: notesParts.join(' | ')
