@@ -164,7 +164,6 @@ export const SmartImportSupplierResolution: React.FC<SmartImportSupplierResoluti
     setShowNewSupplierForm(false);
   };
 
-  const isInvoiceNumDetected = Boolean(detectedInvoiceNumber && detectedInvoiceNumber.trim() && !detectedInvoiceNumber.startsWith('ERR-') && !detectedInvoiceNumber.startsWith('INV-IMP-'));
 
   return (
     <div 
@@ -177,52 +176,28 @@ export const SmartImportSupplierResolution: React.FC<SmartImportSupplierResoluti
         <div className="flex items-center gap-2 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200/70">
           <Hash size={14} className="text-slate-500 shrink-0" />
           <span className="text-[11px] font-bold text-slate-500 shrink-0">رقم الفاتورة:</span>
-          {isInvoiceNumDetected ? (
-            <span className="text-xs font-mono font-black text-slate-900 truncate">
-              {detectedInvoiceNumber}
-            </span>
-          ) : (
-            <div className="flex items-center gap-1.5 flex-1 min-w-0">
-              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-black shrink-0 flex items-center gap-1">
-                <AlertCircle size={10} />
-                غير مكتشف
-              </span>
-              {onUpdateInvoiceNumber && (
-                <input
-                  type="text"
-                  placeholder="رقم الفاتورة"
-                  className="bg-white border border-amber-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-[105px]"
-                  onChange={(e) => onUpdateInvoiceNumber(e.target.value)}
-                />
-              )}
-            </div>
-          )}
+          <input
+            type="text"
+            aria-label="رقم الفاتورة"
+            placeholder="رقم الفاتورة"
+            value={detectedInvoiceNumber || ''}
+            onChange={(e) => onUpdateInvoiceNumber?.(e.target.value)}
+            className="bg-white border border-slate-300 rounded px-1.5 py-1 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#1E4D4D] flex-1 min-w-0"
+          />
         </div>
 
         {/* Invoice Date */}
         <div className="flex flex-wrap items-center gap-2 bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-200/70">
           <Calendar size={14} className="text-slate-500 shrink-0" />
           <span className="text-[11px] font-bold text-slate-500 shrink-0">تاريخ الفاتورة:</span>
-          {detectedDate ? (
-            <span className="text-xs font-mono font-black text-slate-900 truncate">
-              {detectedDate}
-            </span>
-          ) : (
-            <div className="flex items-center gap-1.5 flex-1 min-w-0">
-              <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold shrink-0">
-                تلقائي (اليوم)
-              </span>
-              {onUpdateInvoiceDate && (
-                <input
-                  type="date"
-                  dir="ltr"
-                  defaultValue={new Date().toISOString().slice(0, 10)}
-                  className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-slate-800 focus:outline-none flex-1 min-w-0 max-w-full text-left"
-                  onChange={(e) => onUpdateInvoiceDate(e.target.value)}
-                />
-              )}
-            </div>
-          )}
+          <input
+            type="date"
+            dir="ltr"
+            aria-label="تاريخ الفاتورة"
+            value={detectedDate || ''}
+            onChange={(e) => onUpdateInvoiceDate?.(e.target.value)}
+            className="bg-white border border-slate-300 rounded px-1.5 py-1 text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#1E4D4D] flex-1 min-w-0 max-w-full text-left"
+          />
         </div>
       </div>
 

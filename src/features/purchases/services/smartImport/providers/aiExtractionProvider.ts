@@ -88,8 +88,9 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
           (typeof file === 'string' && file.startsWith('data:image/')) ||
           (file instanceof File && file.type.startsWith('image/'))
         ) {
-          const opt = await ImageOptimizer.optimizeForOcr(file, { maxDimension: 2048, targetQuality: 0.90 });
-          if (opt.isDownscaled) {
+          const opt = await ImageOptimizer.optimizeForOcr(file, { maxDimension: 1600, targetQuality: 0.82 });
+          // Always use the browser-produced JPEG when available, even if dimensions were already below the limit.
+          if (opt.dataUrl.startsWith('data:image/jpeg;base64,') && opt.dataUrl.length > 32) {
             processedFile = opt.dataUrl;
           }
         }
@@ -134,14 +135,14 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
       const extractedItems = result.items || [];
       if (extractedItems.length === 0 || extractedItems.some((item) =>
         typeof item.name !== 'string' || !item.name.trim() ||
-        !Number.isFinite(item.quantity) || item.quantity <= 0 ||
+        !Number.isFinite(item.quantity) || item.quantity < 0 ||
         !Number.isFinite(item.price) || item.price < 0
       )) {
         throw new Error('نتيجة Gemini تحتوي أصنافاً فارغة أو قيماً غير صالحة؛ تم رفضها.');
       }
 
       const rawRows: CanonicalImportRawRow[] = extractedItems.map((item, idx) => {
-        const q = Number(item.quantity || 1);
+        const q = Number(item.quantity ?? 0);
         const p = Number(item.price || 0);
         const disc = Number(item.discountPercent || 0);
         const calculatedTotal = disc > 0 ? (q * p) * (1 - disc / 100) : (q * p);
@@ -150,7 +151,11 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
           sourceRowIndex: idx + 1,
           cells: {
             productName: item.name || '',
-            quantity: q > 0 ? q : 1,
+            itemCode: item.itemCode,
+            strength: item.strength,
+            dosageForm: item.dosageForm,
+            agent: item.agent,
+            quantity: q,
             unitPrice: p,
             total: typeof item.total === 'number' && Number.isFinite(item.total) && item.total >= 0 ? item.total : calculatedTotal,
             expiryDate: item.expiryDate,
@@ -180,7 +185,7 @@ export class AiExtractionProvider implements IDocumentExtractionProvider {
         id: `ai-tbl-${Date.now()}`,
         sourceIndex: 0,
         name: 'AI_Extracted_Items',
-        headers: ['اسم الصنف', 'الكمية', 'سعر الوحدة', 'الإجمالي', 'الصلاحية', 'التشغيلة', 'الباركود'],
+        headers: ['اسم الدواء', 'رقم الصنف', 'التركيز', 'الشكل الصيدلاني', 'الوكيل', 'الكمية', 'سعر الوحدة', 'الإجمالي', 'الصلاحية', 'التشغيلة', 'الباركود'],
         rows: rawRows,
         confidence: 0.90,
         isPrimaryInvoiceTable: true

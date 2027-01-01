@@ -35,6 +35,10 @@ import { ImportTelemetry } from './performance/importTelemetry';
 
 /** Purchase-only optional metadata carried by Smart Import without changing stock quantity. */
 export type SmartImportInvoiceItem = InvoiceItem & {
+  itemCode?: string;
+  strength?: string;
+  dosageForm?: string;
+  agent?: string;
   batchNumber?: string;
   /** Informational bonus only; never included in quantity, stock, or supplier payable. */
   bonusQty?: number;
@@ -450,7 +454,7 @@ export class SmartImportOrchestrator {
         continue;
       }
 
-      const qty = qtyIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[qtyIdx], 1) : 1;
+      const qty = qtyIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[qtyIdx], 0) : 0;
       const price = priceIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[priceIdx], 0) : 0;
       const total = totalIdx !== -1 ? SpreadsheetParser.parseCleanNumber(row[totalIdx], undefined as any) : undefined;
       const batch = batchIdx !== -1 ? String(row[batchIdx] || '').trim() : undefined;
@@ -512,7 +516,7 @@ export class SmartImportOrchestrator {
     return rows
       .filter(row => !row.isSkipped && row.productName)
       .map((row, idx) => {
-        const q = row.quantity > 0 ? row.quantity : 1;
+        const q = Number.isFinite(row.quantity) && row.quantity > 0 ? row.quantity : 0;
         const p = row.unitPrice >= 0 ? row.unitPrice : 0;
         const sub = q * p;
         const percentDiscountAmount = sub * (Number(row.discountPercent || 0) / 100);
@@ -547,6 +551,10 @@ export class SmartImportOrchestrator {
           subtotal: finalSum,
           sum: finalSum,
           discount_val: discountAmount,
+          itemCode: row.itemCode || undefined,
+          strength: row.strength || undefined,
+          dosageForm: row.dosageForm || undefined,
+          agent: row.agent || undefined,
           batchNumber: row.batchNumber || undefined,
           /** Informational bonus only: does not affect quantity, stock, or supplier payable. */
           bonusQty: Number.isFinite(Number(row.bonusQty)) ? Math.max(0, Number(row.bonusQty)) : undefined,

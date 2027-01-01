@@ -223,7 +223,10 @@ export class BatchResolutionService {
         }
 
         const normExp = normalizeToISODate(prod.expiryDate || '');
-        const lineQty = prod.quantity > 0 ? prod.quantity : 1;
+        if (!Number.isFinite(prod.quantity) || prod.quantity <= 0) {
+          throw new Error(`SMART_IMPORT_QUANTITY_REVIEW_REQUIRED: أدخل كمية صحيحة للصنف ${prod.importedProductName} في السطر ${prod.sourceRowId} قبل التطبيق.`);
+        }
+        const lineQty = prod.quantity;
         const linePrice = prod.unitPrice >= 0 ? prod.unitPrice : 0;
         const lineTotal = Math.round(lineQty * linePrice * 100) / 100;
 
@@ -253,6 +256,10 @@ export class BatchResolutionService {
         if (prod.supplierProductCode) {
           (invoiceItem as any).productCode = prod.supplierProductCode;
         }
+        if (prod.itemCode) (invoiceItem as any).itemCode = prod.itemCode;
+        if (prod.strength) (invoiceItem as any).strength = prod.strength;
+        if (prod.dosageForm) (invoiceItem as any).dosageForm = prod.dosageForm;
+        if (prod.agent) (invoiceItem as any).agent = prod.agent;
         if (prod.bonusQty) {
           (invoiceItem as any).bonusQty = prod.bonusQty;
         }

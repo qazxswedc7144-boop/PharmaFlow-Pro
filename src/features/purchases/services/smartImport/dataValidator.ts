@@ -58,9 +58,10 @@ export class DataValidator {
 
     // 2. Check Quantity
     const qty = row.quantity !== undefined ? Number(row.quantity) : 0;
-    if (isNaN(qty) || qty <= 0) {
-      status = 'INVALID_QUANTITY';
-      issues.push('الكمية يجب أن تكون أكبر من الصفر');
+    const normalizedQty = Number.isFinite(qty) && qty > 0 ? qty : 0;
+    if (normalizedQty <= 0) {
+      if (status === 'VALID') status = 'WARNING';
+      issues.push('الكمية مفقودة أو غير مقروءة؛ أدخلها يدوياً قبل التطبيق');
     }
 
     // 3. Check Unit Price
@@ -72,14 +73,14 @@ export class DataValidator {
 
     // 4. Check Calculation Math (Qty × Price vs Total)
     const discount = Number(row.discountPercent || 0);
-    const calculatedSubtotal = qty * price;
+    const calculatedSubtotal = normalizedQty * price;
     const expectedTotal = discount > 0 
       ? calculatedSubtotal * (1 - discount / 100) 
       : calculatedSubtotal;
 
     const supplierTotal = row.total !== undefined ? Number(row.total) : undefined;
 
-    if (supplierTotal !== undefined && supplierTotal > 0 && qty > 0 && price > 0) {
+    if (supplierTotal !== undefined && supplierTotal > 0 && normalizedQty > 0 && price > 0) {
       const diff = Math.abs(supplierTotal - expectedTotal);
       // Tolerance of 0.5 currency unit or 1%
       const tolerance = Math.max(0.5, expectedTotal * 0.01);
@@ -121,7 +122,7 @@ export class DataValidator {
     const wasSupplierTotalMissing = supplierTotal === undefined || isNaN(supplierTotal);
     const finalTotal = !wasSupplierTotalMissing ? supplierTotal : expectedTotal;
     const addedExplanations: string[] = [];
-    if (wasSupplierTotalMissing && qty > 0 && price > 0) {
+    if (wasSupplierTotalMissing && normalizedQty > 0 && price > 0) {
       addedExplanations.push(`تم استنتاج الإجمالي رياضياً (${finalTotal})`);
     }
 
@@ -129,7 +130,7 @@ export class DataValidator {
       rowNumber,
       rawCells: row.rawCells || {},
       productName: name,
-      quantity: qty > 0 ? qty : 1,
+      quantity: normalizedQty,
       unitPrice: price >= 0 ? price : 0,
       total: finalTotal,
       expectedTotal,

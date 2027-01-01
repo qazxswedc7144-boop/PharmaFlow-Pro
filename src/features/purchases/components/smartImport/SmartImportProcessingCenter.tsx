@@ -86,7 +86,8 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
   analysisResult,
   isLoading,
   progressPercent = 50,
-  progressMessage: _progressMessage = 'جاري تحليل ومعالجة المستند...',
+  progressStage = '',
+  progressMessage = 'جاري تحليل ومعالجة المستند...',
   onApply,
   onApplyAndSaveImmediately,
   availableProducts = [],
@@ -230,7 +231,6 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
     setSession(updatedSession);
     setValidationErrorMsg(null);
   };
-  void _progressMessage;
 
   const handleUpdateProduct = (sourceRowId: number, update: Partial<ProductDecision>) => {
     if (!session) return;
@@ -358,6 +358,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
   };
 
   const handleCancel = async () => {
+    if (isApplying) return;
     try {
       if (session) await BatchProcessingOrchestrator.cancelSession(session.sessionId);
     } catch (err) {
@@ -426,7 +427,9 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
             type="button"
             aria-label="إغلاق مركز مراجعة الاستيراد"
             onClick={handleCancel}
-            className="w-9 h-9 shrink-0 rounded-lg bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition-colors"
+            disabled={isApplying}
+            aria-disabled={isApplying}
+            className="w-9 h-9 shrink-0 rounded-lg bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X size={18} />
           </button>
@@ -444,10 +447,10 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
 
             <div className="text-center space-y-1.5 max-w-sm px-2">
               <h3 className="text-xs sm:text-sm font-black text-[#1E4D4D] leading-relaxed">
-                جاري تشغيل محرك OCR المحلي للتعرف على محتويات المستند...
+                {progressMessage || 'جاري تحليل ومعالجة المستند...'}
               </h3>
               <p className="text-[11px] sm:text-xs font-bold text-slate-500 leading-normal">
-                جاري فحص سلامة المستند، مطابقة الأصناف والمورد....
+                {progressStage ? `المرحلة الحالية: ${progressStage}` : 'جاري فحص سلامة المستند ومطابقة الأصناف والمورد...'}
               </p>
             </div>
 
@@ -488,8 +491,8 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 supplierDecision={session.supplierDecision}
                 availableSuppliers={availableSuppliers}
                 onChange={handleUpdateSupplier}
-                detectedInvoiceNumber={customInvoiceNumber || session.summary.detectedInvoiceNumber}
-                detectedDate={customInvoiceDate || session.summary.detectedDate}
+                detectedInvoiceNumber={customInvoiceNumber}
+                detectedDate={customInvoiceDate}
                 onUpdateInvoiceNumber={setCustomInvoiceNumber}
                 onUpdateInvoiceDate={setCustomInvoiceDate}
               />
@@ -580,7 +583,7 @@ export const SmartImportProcessingCenter: React.FC<SmartImportProcessingCenterPr
                 ) : (
                   <CheckCircle2 size={16} />
                 )}
-                <span>تعبئة مسودة للمراجعة</span>
+                <span>تعبئة مسودة</span>
               </button>
             )}
 

@@ -263,7 +263,7 @@ export class BatchSessionService {
       const rawName = (row.productName || '').trim();
       const barcode = (row.barcode || '').trim();
       const code = (row.productCode || '').trim();
-      const qty = typeof row.quantity === 'number' && !isNaN(row.quantity) ? row.quantity : 1;
+      const qty = typeof row.quantity === 'number' && Number.isFinite(row.quantity) ? row.quantity : 0;
       const unitPrice = typeof row.unitPrice === 'number' && !isNaN(row.unitPrice) ? row.unitPrice : 0;
       const exp = row.expiryDate ? normalizeToISODate(row.expiryDate) : undefined;
 
@@ -363,6 +363,10 @@ export class BatchSessionService {
               : (candidate.confidenceExplanation || `تطابق ${matchTier || 'ALIAS'} بنسبة ${Math.round(score * 100)}%`),
             barcode: barcode || matchedProd?.barcode,
             supplierProductCode: code,
+            itemCode: row.itemCode,
+            strength: row.strength,
+            dosageForm: row.dosageForm,
+            agent: row.agent,
             quantity: qty,
             unitPrice: unitPrice || matchedProd?.CostPrice || matchedProd?.UnitPrice || 0,
             total: qty * (unitPrice || matchedProd?.CostPrice || matchedProd?.UnitPrice || 0),
@@ -386,8 +390,8 @@ export class BatchSessionService {
               barcode: barcode || undefined,
               unitPrice: unitPrice,
               costPrice: unitPrice,
-              strength: extractedInfo.dosage ? `${extractedInfo.dosage.value}${extractedInfo.dosage.unit}` : undefined,
-              form: extractedInfo.form
+              strength: row.strength || (extractedInfo.dosage ? `${extractedInfo.dosage.value}${extractedInfo.dosage.unit}` : undefined),
+              form: row.dosageForm || extractedInfo.form
             }
           };
         }
@@ -403,6 +407,10 @@ export class BatchSessionService {
         reason: candidate ? `تطابق تقريبي ضعيف (${Math.round(candScore * 100)}%) - يتطلب مراجعة المستخدم` : 'صنف جديد غير مسجل',
         barcode,
         supplierProductCode: code,
+        itemCode: row.itemCode,
+        strength: row.strength,
+        dosageForm: row.dosageForm,
+        agent: row.agent,
         quantity: qty,
         unitPrice,
         total: qty * unitPrice,
@@ -417,11 +425,11 @@ export class BatchSessionService {
           barcode: barcode || undefined,
           unitPrice: unitPrice,
           costPrice: unitPrice,
-          strength: extractedInfo.dosage ? `${extractedInfo.dosage.value}${extractedInfo.dosage.unit}` : undefined,
-          form: extractedInfo.form
+          strength: row.strength || (extractedInfo.dosage ? `${extractedInfo.dosage.value}${extractedInfo.dosage.unit}` : undefined),
+          form: row.dosageForm || extractedInfo.form
         },
         isNewProductCandidate: !candidate || candScore < 0.60,
-        validationIssues: [],
+        validationIssues: row.validationIssues || [],
         extractedInfo,
         resolutionStatus: 'PENDING_REVIEW',
         resolutionCategory: 'PRODUCT',
