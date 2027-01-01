@@ -107,6 +107,10 @@ export interface ProductDecision {
   reason?: string;
   barcode?: string;
   supplierProductCode?: string;
+  itemCode?: string;
+  strength?: string;
+  dosageForm?: string;
+  agent?: string;
   quantity: number;
   unitPrice: number;
   total?: number;
