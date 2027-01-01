@@ -1072,15 +1072,19 @@ export function parseRow(line: string): OCRRow | null {
 function createReviewRowFromDrugLine(line: string, rowNumber: number): OCRRow | null {
   const components = extractRowComponents(line);
   const parsed = parseDrugLine(components?.productName || line);
-  if (!parsed.lineBoundary || parsed.drugName.length < 2 || looksLikeFooter(parsed.drugName)) return null;
+  const hasDrugBoundary = Boolean(
+    parsed.lineBoundary || components?.itemCode || components?.strength || components?.dosageForm || components?.agent
+  );
+  const drugName = components?.productName || parsed.drugName;
+  if (!hasDrugBoundary || drugName.length < 2 || looksLikeFooter(drugName)) return null;
   return {
     rowNumber,
-    productName: parsed.drugName,
+    productName: drugName,
     productCode: components?.productCode,
     itemCode: parsed.itemCode || components?.itemCode,
-    strength: parsed.strength || components?.strength,
-    dosageForm: parsed.dosageForm || components?.dosageForm,
-    agent: parsed.agent || components?.agent,
+    strength: components?.strength || parsed.strength,
+    dosageForm: components?.dosageForm || parsed.dosageForm,
+    agent: components?.agent || parsed.agent,
     expiryDate: components?.expiryDate,
     batchNumber: components?.batchNumber,
     barcode: components?.barcode,
