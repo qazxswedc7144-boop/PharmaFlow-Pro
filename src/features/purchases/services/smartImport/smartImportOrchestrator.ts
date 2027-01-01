@@ -547,6 +547,10 @@ export class SmartImportOrchestrator {
           subtotal: finalSum,
           sum: finalSum,
           discount_val: discountAmount,
+          itemCode: row.itemCode || undefined,
+          strength: row.strength || undefined,
+          dosageForm: row.dosageForm || undefined,
+          agent: row.agent || undefined,
           batchNumber: row.batchNumber || undefined,
           /** Informational bonus only: does not affect quantity, stock, or supplier payable. */
           bonusQty: Number.isFinite(Number(row.bonusQty)) ? Math.max(0, Number(row.bonusQty)) : undefined,
