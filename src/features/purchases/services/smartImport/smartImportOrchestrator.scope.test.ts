@@ -8,7 +8,7 @@ import { useAuthStore } from '@/store/authStore';
 import { SmartImportOrchestrator } from './smartImportOrchestrator';
 import { SourceDetector } from './sourceDetector';
 import { parseDrugLine, parseDrugLines } from './drugLineParser';
-import { parseOCRDate } from './ocrDocumentParser';
+import { extractRowsFromOCRText, parseOCRDate } from './ocrDocumentParser';
 import { DataValidator } from './dataValidator';
 import { ImageOptimizer } from './performance/imageOptimizer';
 
@@ -241,6 +241,20 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(parsed.lineBoundary).toBe(true);
   });
 
+  it('recognizes common Yemeni Arabic and Latin strengths without mixing them into the name', () => {
+    const examples = [
+      ['دواء 500 ملجم اقراص', '500 ملجم'],
+      ['دواء 100 مل شراب', '100 مل'],
+      ['دواء 5% كريم', '5%'],
+      ['دواء 1 جم فوار', '1 جم'],
+      ['دواء 250 mg cap', '250 mg']
+    ];
+    for (const [line, expected] of examples) {
+      expect(parseDrugLine(line).strength).toBe(expected);
+      expect(parseDrugLine(line).drugName).toBe('دواء');
+    }
+  });
+
   it('removes noisy OCR fragments without deleting the actual medicine name', () => {
     const parsed = parseDrugLine('[ESE II * EY LV 12 جليمبرايد دنك 500 mg tab سبافارما');
     expect(parsed.itemCode).toBe('12');
@@ -257,6 +271,12 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(rows[0]?.drugName).toBe('جليمبرايد');
     expect(rows[1]?.drugName).toBe('ميتفورمين');
     expect(rows.every(row => row.lineBoundary)).toBe(true);
+    const ocrRows = extractRowsFromOCRText(
+      'الصنف الكمية سعر الوحدة الإجمالي\\nجليمبرايد 3 ملجم اقراص الغزالي\\nميتفورمين 500 ملجم اقراص سبافارما'
+    );
+    expect(ocrRows).toHaveLength(2);
+    expect(ocrRows[0]?.productName).toBe('جليمبرايد');
+    expect(ocrRows[1]?.productName).toBe('ميتفورمين');
   });
 
   it('rejects OCR dates before 2020 while accepting dates from 2020 onward', () => {
@@ -273,6 +293,15 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(validated.quantity).toBe(0);
     expect(validated.status).toBe('WARNING');
     expect(validated.validationIssues.join(' ')).toContain('الكمية مفقودة أو غير مقروءة');
+    const canonicalRows = MultiStagePipeline.extractRowsFromCanonicalDoc({
+      tables: [{ headers: [], isPrimaryInvoiceTable: true, rows: [{ cells: { productName: 'دواء', unitPrice: 500 }, rawCells: [] }] }]
+    } as any);
+    expect(canonicalRows[0]?.quantity).toBe(0);
+    expect(canonicalRows[0]?.status).toBe('WARNING');
+    const draftItems = SmartImportOrchestrator.convertToInvoiceItems([row({ quantity: 0 })], 'PUR-MISSING-QTY');
+    expect(draftItems[0]?.qty).toBe(0);
+    const applyGuard = readFileSync(new URL('./batchProcessing/batchResolutionService.ts', import.meta.url), 'utf8');
+    expect(applyGuard).toContain('SMART_IMPORT_QUANTITY_REVIEW_REQUIRED');
   });
 
   it('uses compressed JPEG camera data before Gemini and retains the AbortController timeout contract', async () => {
