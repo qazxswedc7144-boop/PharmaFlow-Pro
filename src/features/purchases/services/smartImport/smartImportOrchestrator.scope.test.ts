@@ -272,13 +272,13 @@ describe('Yemeni pharmaceutical drug-line parsing regressions', () => {
     expect(rows[1]?.drugName).toBe('ميتفورمين');
     expect(rows.every(row => row.lineBoundary)).toBe(true);
     const ocrRows = extractRowsFromOCRText([
-      'الصنف الكمية سعر الوحدة الإجمالي',
-      'جليمبرايد 3 ملجم اقراص الغزالي 10 500 5000',
-      'ميتفورمين 500 ملجم اقراص سبافارما 20 200 4000'
+      'جليمبرايد 3 ملجم اقراص الغزالي',
+      'ميتفورمين 500 ملجم اقراص سبافارما'
     ].join(String.fromCharCode(10)));
     expect(ocrRows).toHaveLength(2);
     expect(ocrRows[0]?.productName).toBe('جليمبرايد');
     expect(ocrRows[1]?.productName).toBe('ميتفورمين');
+    expect(ocrRows.every(row => row.status === 'WARNING')).toBe(true);
   });
 
   it('rejects OCR dates before 2020 while accepting dates from 2020 onward', () => {
