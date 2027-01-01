@@ -805,10 +805,11 @@ export function extractRowComponents(line: string): ExtractedTokens | null {
   // Clean trailing punctuation
   productName = productName.replace(/^[-*•:#\s]+|[-*•:#\s]+$/g, '').trim();
 
-  const drugLine = parseDrugLine(line);
+  const drugLine = parseDrugLine(productName);
+  const rowIdentity = parseDrugLine(line);
   return {
     productName: drugLine.drugName || productName,
-    numbers, productCode, itemCode: drugLine.itemCode, strength: drugLine.strength,
+    numbers, productCode, itemCode: rowIdentity.itemCode, strength: drugLine.strength,
     dosageForm: drugLine.dosageForm, agent: drugLine.agent,
     expiryDate, batchNumber, barcode, unit
   };
