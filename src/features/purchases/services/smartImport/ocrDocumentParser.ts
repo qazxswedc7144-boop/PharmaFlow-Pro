@@ -1147,7 +1147,12 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
     const candidate = pendingName ? pendingName + ' ' + line : line;
     pendingName = '';
     const row = parseRow(candidate);
-    if (!row || !row.productName || looksLikeHeader(row.productName) || looksLikeFooter(row.productName)) continue;
+    if (!row) {
+      const reviewRow = createReviewRowFromDrugLine(candidate, rows.length + 1);
+      if (reviewRow) rows.push(reviewRow);
+      continue;
+    }
+    if (!row.productName || looksLikeHeader(row.productName) || looksLikeFooter(row.productName)) continue;
 
     const arithmeticMatches = Math.abs((row.quantity ?? 0) * (row.unitPrice ?? 0) - (row.total ?? 0)) <=
       Math.max(0.02, (row.total ?? 0) * 0.005);
