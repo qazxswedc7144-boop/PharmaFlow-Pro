@@ -1124,7 +1124,9 @@ export function extractRowsFromOCRText(rawText: string): OCRRow[] {
 
     const arithmeticMatches = Math.abs((row.quantity ?? 0) * (row.unitPrice ?? 0) - (row.total ?? 0)) <=
       Math.max(0.02, (row.total ?? 0) * 0.005);
-    if (!headerFound && (row.status !== 'VALID' || !arithmeticMatches)) continue;
+    const hasDrugLineBoundary = parseDrugLine(candidate).lineBoundary;
+    if (!headerFound && row.status !== 'VALID' && !hasDrugLineBoundary) continue;
+    if (!headerFound && row.status === 'VALID' && !arithmeticMatches) continue;
 
     rows.push({ ...row, rowNumber: rows.length + 1 });
   }
