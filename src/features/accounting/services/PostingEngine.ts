@@ -6,6 +6,7 @@ import { InventoryService } from '@features/inventory/services/InventoryService'
 import { InvoiceRepository } from '@/database/repositories/invoice.repository';
 import { integrityVerifier } from '@/services/integrity/integrityVerifier';
 import { PeriodLockEngine } from '@/services/transactions/PeriodLockEngine';
+import { UnifiedBusinessWorkflowOrchestrator } from '@/services/orchestration/UnifiedBusinessWorkflowOrchestrator';
 import { AppLogger, AccountingError } from '@/core/errors';
 
 export class PostingEngine {
@@ -166,49 +167,7 @@ export class PostingEngine {
   }
 
   static async unpostPurchase(purchaseId: string): Promise<void> {
-    const purchase = await InvoiceRepository.getPurchaseById(purchaseId);
-    if (!purchase || purchase.invoiceStatus !== 'POSTED') return;
-    if (!purchase.partnerId) throw new Error("SUPPLIER_ID_REQUIRED_FOR_PURCHASE_UNPOSTING");
-    if (typeof purchase.totalAmount !== 'number' || !Number.isFinite(purchase.totalAmount)) {
-      throw new Error("PURCHASE_TOTAL_INVALID_FOR_BALANCE_REVERSAL");
-    }
-
-    // 4. Accounting Period Lock Check
-    await PeriodLockEngine.validateOperation(purchase.date || new Date().toISOString(), 'إلغاء ترحيل');
-
-    const userId = 'SYSTEM';
-    const warehouseId = 'WH-MAIN';
-
-    // 1. Reverse Inventory
-    for (const item of purchase.items || []) {
-      await InventoryService.recordMovement({
-        type: 'ADJUSTMENT',
-        productId: item.product_id || (item as any).productId || 'N/A',
-        warehouseId,
-        quantity: -item.qty,
-        sourceDocId: purchaseId,
-        sourceDocType: 'PURCHASE',
-        userId,
-        notes: `REVERSAL of Purchase #${purchaseId}`
-      });
-    }
-
-    // 2. Reverse Accounting
-    const entries = await db.getJournalEntries();
-    const originalEntry = entries.find(e => e.sourceId === purchaseId && e.sourceType === 'PURCHASE');
-    const reversalEntry = originalEntry
-      ? await integrityVerifier.signEntry(
-          AccountingEngine.createReversalEntry(originalEntry, purchaseId, 'PURCHASE')
-        )
-      : undefined;
-    await this.persistEntryAndBalances(reversalEntry, {
-      type: 'supplier',
-      id: purchase.partnerId,
-      delta: -(purchase.totalAmount || 0)
-    });
-
-    // 4. Update Status
-    await db.purchases.update(purchaseId, { invoiceStatus: 'DRAFT_EDIT' });
+    await UnifiedBusinessWorkflowOrchestrator.unpostInvoice(purchaseId, 'PURCHASE');
   }
 
   static async postVoucher(voucherId: string): Promise<void> {

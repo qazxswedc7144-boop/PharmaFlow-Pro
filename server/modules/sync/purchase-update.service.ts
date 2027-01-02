@@ -919,4 +919,203 @@ export class PurchaseUpdateService {
       effects
     };
   }
+
+  static async unpost(params: PurchaseUpdateExecutionParams): Promise<PerMutationResult> {
+    const { mutation, tenantId, branchId, userId, userRole, version, tx } = params;
+    const mutationId = mutation.id;
+    const payload = (mutation.payload || {}) as Record<string, any>;
+    const purchase = payload.purchase && typeof payload.purchase === "object" ? payload.purchase : payload;
+    const invoiceId = String(purchase.id || mutation.entityId || "").trim();
+    if (!branchId?.trim()) fail("PURCHASE_BRANCH_REQUIRED");
+    if (!invoiceId || (mutation.entityId && mutation.entityId !== invoiceId)) fail("PURCHASE_ENTITY_ID_MISMATCH");
+    if (purchase.type && String(purchase.type).toUpperCase() !== "PURCHASE") fail("INVALID_PURCHASE_TYPE");
+    if (purchase.tenantId && purchase.tenantId !== tenantId) fail("TENANT_MISMATCH");
+    if (purchase.branchId && purchase.branchId !== branchId) fail("BRANCH_MISMATCH");
+    if (!await AuthorizationService.can({ userId, role: userRole, tenantId }, "purchases.invoice.update", { tenantId, branchId })) {
+      fail("PERMISSION_DENIED", "Missing required permission: purchases.invoice.update");
+    }
+
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "invoices"
+      WHERE id = ${invoiceId} AND "tenantId" = ${tenantId} AND "branchId" = ${branchId} FOR UPDATE`);
+    const existing = await tx.invoice.findFirst({
+      where: { id: invoiceId, tenantId, branchId, type: "PURCHASE" },
+      include: { items: true }
+    });
+    if (!existing) fail("PURCHASE_NOT_FOUND_OR_FORBIDDEN");
+    if (existing.status === "DRAFT" && existing.documentStatus === "ACTIVE") {
+      return {
+        id: mutationId, mutationId, status: "SUCCESS", success: true,
+        serverVersion: version + 1, processedAt: new Date().toISOString(),
+        details: { invoiceId, status: "DRAFT", documentStatus: "ACTIVE", clientStatus: "DRAFT_EDIT", alreadyUnposted: true },
+        effects: [{
+          entity: "INVOICE", entityId: invoiceId, operation: "UPDATE",
+          payload: { id: invoiceId, type: "PURCHASE", status: "DRAFT", documentStatus: "ACTIVE", clientStatus: "DRAFT_EDIT", tenantId, branchId }
+        }]
+      };
+    }
+    if (existing.status !== "CONFIRMED" || existing.documentStatus !== "POSTED") fail("PURCHASE_NOT_POSTED");
+    const expected = purchase.expectedUpdatedAt ? new Date(purchase.expectedUpdatedAt) : null;
+    if (!expected || !Number.isFinite(expected.getTime()) || expected.getTime() !== existing.updatedAt.getTime()) {
+      fail("PURCHASE_VERSION_CONFLICT", "Purchase changed on the server. Refresh before unposting.");
+    }
+    await this.assertOpenPeriod(tx, tenantId, existing.date);
+
+    const allocations = await tx.invoicePaymentAllocation.findMany({
+      where: { tenantId, invoiceId, status: "ACTIVE" }, select: { id: true, amount: true }
+    });
+    if (allocations.length) fail("PURCHASE_HAS_ACTIVE_PAYMENT_ALLOCATIONS");
+
+    const originalJournal = await tx.journalEntry.findFirst({
+      where: { sourceId: invoiceId, sourceType: "INVOICE", tenantId, branchId, status: "POSTED" },
+      include: { lines: true }, orderBy: { createdAt: "desc" }
+    });
+    if (!originalJournal || originalJournal.lines.length < 2) fail("PURCHASE_JOURNAL_ENTRY_MISSING");
+    const priorReversal = await tx.journalEntry.findFirst({
+      where: { tenantId, reversalOfId: originalJournal.id }, select: { id: true }
+    });
+    if (priorReversal) fail("PURCHASE_JOURNAL_STATE_INCONSISTENT");
+
+    const accountIds = [...new Set(originalJournal.lines.map((line: any) => line.accountId))].sort();
+    if (accountIds.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM "accounts"
+      WHERE "tenantId" = ${tenantId} AND id IN (${Prisma.join(accountIds)}) ORDER BY id FOR UPDATE`);
+
+    const isCash = existing.paymentStatus === "PAID" || existing.paymentStatus === "CASH";
+    const isCashSupplier = !existing.partnerId || CASH_SUPPLIER_LABELS.has(existing.partnerId);
+    if (!isCash && !isCashSupplier && existing.partnerId) {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "suppliers"
+        WHERE "tenantId" = ${tenantId} AND id = ${existing.partnerId} ORDER BY id FOR UPDATE`);
+    }
+
+    const preLockLayers = await tx.inventoryLayer.findMany({
+      where: { tenantId, branchId, sourceReferenceId: invoiceId, sourceReferenceType: "INVOICE" },
+      select: { productId: true }
+    });
+    if (!preLockLayers.length) fail("PURCHASE_FIFO_PROVENANCE_MISSING");
+    const productIds = [...new Set(preLockLayers.map((layer: any) => layer.productId))].sort();
+    if (productIds.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM "products"
+      WHERE "tenantId" = ${tenantId} AND id IN (${Prisma.join(productIds)}) ORDER BY id FOR UPDATE`);
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM "inventory_layers"
+      WHERE "tenantId" = ${tenantId} AND "branchId" = ${branchId}
+        AND "sourceReferenceId" = ${invoiceId} AND "sourceReferenceType" = 'INVOICE'
+      ORDER BY id FOR UPDATE`);
+    const layers = await tx.inventoryLayer.findMany({
+      where: { tenantId, branchId, sourceReferenceId: invoiceId, sourceReferenceType: "INVOICE" },
+      include: { batch: { select: { batchNumber: true } } },
+      orderBy: [{ productId: "asc" }, { id: "asc" }]
+    });
+    await this.assertNoLinkedDependencies(tx, {
+      id: invoiceId, invoiceNumber: existing.invoiceNumber, tenantId, branchId,
+      createdAt: existing.createdAt ?? existing.date
+    }, layers);
+
+    let reversedInventoryUnits = 0;
+    for (const layer of layers) {
+      const quantity = layer.quantityRemaining;
+      const batch = await tx.inventoryBatch.findFirst({ where: { id: layer.batchId, tenantId, productId: layer.productId } });
+      const product = await tx.product.findFirst({ where: { id: layer.productId, tenantId }, select: { stockQuantity: true } });
+      const branchInventory = await tx.branchInventory.findUnique({
+        where: { branchId_productId: { branchId, productId: layer.productId } }
+      });
+      if (!Number.isSafeInteger(quantity) || quantity <= 0 || !batch || batch.stockQuantity < quantity ||
+          !product || product.stockQuantity < quantity || !branchInventory || branchInventory.stockQuantity < quantity) {
+        fail("PURCHASE_UNPOST_STOCK_MISMATCH", "رصيد المخزون لا يسمح بعكس استلام فاتورة الشراء بأمان.");
+      }
+      await tx.inventoryLayer.update({ where: { id: layer.id }, data: { quantityRemaining: 0, sourceReferenceType: "PURCHASE_UNPOST_REVERSED" } });
+      await tx.inventoryBatch.update({
+        where: { id: batch.id, tenantId }, data: { stockQuantity: { decrement: quantity }, version: { increment: 1 } }
+      });
+      await tx.product.update({
+        where: { id: layer.productId, tenantId }, data: { stockQuantity: { decrement: quantity }, version: { increment: 1 } }
+      });
+      await tx.branchInventory.update({
+        where: { branchId_productId: { branchId, productId: layer.productId } },
+        data: { stockQuantity: { decrement: quantity } }
+      });
+      await tx.inventoryMovement.create({
+        data: {
+          tenantId, branchId, productId: layer.productId, batchId: batch.id, qty: -quantity,
+          type: "STOCK_OUT", referenceId: invoiceId, referenceType: "PURCHASE_UNPOST_REVERSAL",
+          reason: `عكس استلام فاتورة مشتريات ${existing.invoiceNumber}`,
+          previousStock: batch.stockQuantity, currentStock: batch.stockQuantity - quantity
+        }
+      });
+      await this.refreshBatchCost(tx, batch.id, tenantId);
+      reversedInventoryUnits += quantity;
+    }
+
+    let supplierBalanceReversed = 0;
+    if (!isCash && !isCashSupplier && existing.partnerId) {
+      const total = new Prisma.Decimal(existing.totalAmount.toString());
+      const paid = existing.paidAmount == null ? ZERO : new Prisma.Decimal(existing.paidAmount.toString());
+      const outstanding = total.minus(paid);
+      if (outstanding.lessThan(ZERO)) fail("PURCHASE_SUPPLIER_BALANCE_INVALID");
+      if (outstanding.greaterThan(ZERO)) {
+        await tx.supplier.update({
+          where: { id: existing.partnerId, tenantId }, data: { balance: { decrement: outstanding } }
+        });
+        supplierBalanceReversed = outstanding.toNumber();
+      }
+    }
+
+    const originalDebit = new Prisma.Decimal(originalJournal.debitTotal.toString());
+    const originalCredit = new Prisma.Decimal(originalJournal.creditTotal.toString());
+    if (!originalDebit.equals(originalCredit) || originalDebit.lte(ZERO)) fail("PURCHASE_ORIGINAL_JOURNAL_UNBALANCED");
+    const reversalLines = originalJournal.lines.map((line: any) => ({
+      tenantId, accountId: line.accountId,
+      debit: new Prisma.Decimal(line.credit.toString()),
+      credit: new Prisma.Decimal(line.debit.toString()),
+      description: `عكس ترحيل: ${line.description || existing.invoiceNumber}`
+    }));
+    const debit = reversalLines.reduce((sum: Prisma.Decimal, line: any) => sum.plus(line.debit), ZERO);
+    const credit = reversalLines.reduce((sum: Prisma.Decimal, line: any) => sum.plus(line.credit), ZERO);
+    if (!debit.equals(credit) || !debit.equals(originalDebit)) fail("PURCHASE_UNPOST_REVERSAL_UNBALANCED");
+
+    const reversalJournal = await tx.journalEntry.create({
+      data: {
+        date: existing.date, sourceId: invoiceId, sourceType: "INVOICE_REVERSAL",
+        referenceId: existing.invoiceNumber, status: "POSTED",
+        description: `عكس ترحيل فاتورة مشتريات ${existing.invoiceNumber}`,
+        debitTotal: debit, creditTotal: credit, reversalOfId: originalJournal.id, tenantId, branchId
+      }
+    });
+    await tx.journalLine.createMany({
+      data: reversalLines.map((line: any) => ({
+        tenantId, entryId: reversalJournal.id, accountId: line.accountId,
+        debit: line.debit, credit: line.credit, description: line.description
+      }))
+    });
+    for (const line of reversalLines) {
+      await tx.account.update({
+        where: { id: line.accountId, tenantId },
+        data: { balance: { increment: line.debit.minus(line.credit) }, version: { increment: 1 } }
+      });
+    }
+    await tx.journalEntry.update({ where: { id: originalJournal.id, tenantId }, data: { status: "REVERSED" } });
+    const updatedInvoice = await tx.invoice.update({
+      where: { id: invoiceId, tenantId },
+      data: { status: "DRAFT", documentStatus: "ACTIVE", isSynced: true }
+    });
+    await tx.auditLog.create({
+      data: {
+        userId, action: "UPDATE", entity: "Invoice", entityId: invoiceId,
+        before: JSON.stringify({ status: existing.status, documentStatus: existing.documentStatus, journalId: originalJournal.id, totalAmount: existing.totalAmount.toString() }),
+        after: JSON.stringify({ status: "DRAFT", documentStatus: "ACTIVE", clientStatus: "DRAFT_EDIT", reversalJournalId: reversalJournal.id, reversedInventoryUnits, supplierBalanceReversed }),
+        ipAddress: "SYNC", tenantId, branchId
+      }
+    });
+    return {
+      id: mutationId, mutationId, status: "SUCCESS", success: true,
+      serverVersion: version + 1, processedAt: new Date().toISOString(),
+      details: {
+        invoiceId, status: "DRAFT", documentStatus: "ACTIVE", clientStatus: "DRAFT_EDIT",
+        alreadyUnposted: false, reversalJournalId: reversalJournal.id, reversedInventoryUnits, supplierBalanceReversed
+      },
+      effects: [{
+        entity: "INVOICE", entityId: invoiceId, operation: "UPDATE",
+        payload: { ...(updatedInvoice as any), status: "DRAFT", documentStatus: "ACTIVE", clientStatus: "DRAFT_EDIT", tenantId, branchId } as any
+      }]
+    };
+  }
+
+
 }

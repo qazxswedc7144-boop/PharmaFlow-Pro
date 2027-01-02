@@ -443,4 +443,53 @@ describe("PurchaseUpdateService (Wave 2C server fail-closed contract)", () => {
     expect(productsIdx).toBeGreaterThan(suppliersIdx);
     expect(layersIdx).toBeGreaterThan(productsIdx);
   });
+  it("unposts a posted purchase and returns the explicit DRAFT/ACTIVE contract", async () => {
+    const { tx } = makeBaseTx();
+    const mutation = {
+      ...makeMutation(), operation: "UNPOST" as any,
+      payload: { id: "PUR-100", type: "PURCHASE", expectedUpdatedAt: "2026-12-28T12:00:00.000Z" }
+    };
+    const result = await PurchaseUpdateService.unpost({
+      mutation, tenantId: "TENANT-1", branchId: "BRANCH-1", userId: "USER-1",
+      userRole: "ADMIN", deviceId: "DEV-1", version: 1, tx
+    });
+    expect(result).toMatchObject({ status: "SUCCESS", success: true, details: {
+      status: "DRAFT", documentStatus: "ACTIVE", clientStatus: "DRAFT_EDIT", alreadyUnposted: false
+    }});
+    expect(tx.inventoryLayer.update).toHaveBeenCalledWith(expect.objectContaining({ data: { quantityRemaining: 0, sourceReferenceType: "PURCHASE_UNPOST_REVERSED" } }));
+    expect(tx.inventoryMovement.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ referenceType: "PURCHASE_UNPOST_REVERSAL", qty: -10 }) }));
+    expect(tx.journalEntry.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ reversalOfId: "JE-ORIG-1", sourceType: "INVOICE_REVERSAL" }) }));
+    expect(tx.journalEntry.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "REVERSED" } }));
+    expect(tx.invoice.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "DRAFT", documentStatus: "ACTIVE", isSynced: true } }));
+  });
+
+  it("treats a repeated UNPOST against DRAFT/ACTIVE as a no-op without a second reversal", async () => {
+    const { tx } = makeBaseTx({ existingInvoice: { status: "DRAFT", documentStatus: "ACTIVE" } });
+    const mutation = { ...makeMutation(), operation: "UNPOST" as any, payload: { id: "PUR-100", type: "PURCHASE" } };
+    const result = await PurchaseUpdateService.unpost({
+      mutation, tenantId: "TENANT-1", branchId: "BRANCH-1", userId: "USER-1",
+      userRole: "ADMIN", deviceId: "DEV-1", version: 1, tx
+    });
+    expect(result).toMatchObject({ status: "SUCCESS", success: true, details: {
+      status: "DRAFT", documentStatus: "ACTIVE", clientStatus: "DRAFT_EDIT", alreadyUnposted: true
+    }});
+    expect(tx.inventoryLayer.update).not.toHaveBeenCalled();
+    expect(tx.inventoryMovement.create).not.toHaveBeenCalled();
+    expect(tx.journalEntry.create).not.toHaveBeenCalled();
+    expect(tx.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects stale UNPOST versions before changing stock or accounting", async () => {
+    const { tx } = makeBaseTx();
+    const mutation = { ...makeMutation(), operation: "UNPOST" as any, payload: {
+      id: "PUR-100", type: "PURCHASE", expectedUpdatedAt: "2026-12-19T00:00:00.000Z"
+    }};
+    await expect(PurchaseUpdateService.unpost({
+      mutation, tenantId: "TENANT-1", branchId: "BRANCH-1", userId: "USER-1",
+      userRole: "ADMIN", deviceId: "DEV-1", version: 1, tx
+    })).rejects.toMatchObject({ code: "PURCHASE_VERSION_CONFLICT" });
+    expect(tx.inventoryLayer.update).not.toHaveBeenCalled();
+    expect(tx.journalEntry.create).not.toHaveBeenCalled();
+  });
+
 });
