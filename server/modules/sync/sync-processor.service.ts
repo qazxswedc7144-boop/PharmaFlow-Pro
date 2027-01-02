@@ -62,6 +62,7 @@ export class SyncProcessorService {
       "PURCHASE_RETURN:CREATE": "purchases.return.create",
       "PURCHASE:CREATE": "purchases.invoice.create",
       "PURCHASE:UPDATE": "purchases.invoice.update",
+      "PURCHASE:UNPOST": "purchases.invoice.update",
       "PRODUCT:CREATE": "inventory.product.create",
       "PRODUCT:UPDATE": "inventory.product.update",
       "PRODUCT:DELETE": "inventory.product.delete",
@@ -335,7 +336,7 @@ export class SyncProcessorService {
       try {
         const fullResult = await prisma.$transaction(async (tx) => {
           const isReturnMutation = entity.toUpperCase() === "SALES_RETURN" || entity.toUpperCase() === "PURCHASE_RETURN";
-          const requiresLockedIdempotency = isReturnMutation || (entity.toUpperCase() === "PURCHASE" && operation.toUpperCase() === "UPDATE");
+          const requiresLockedIdempotency = isReturnMutation || (entity.toUpperCase() === "PURCHASE" && ["UPDATE", "UNPOST"].includes(operation.toUpperCase()));
           if (requiresLockedIdempotency) {
             const lockKey = `${tenantId}:${envelope.deviceId}:${idempotencyKey}`;
             await tx.$queryRaw`SELECT length(pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text) AS lock_acquired`;
@@ -542,6 +543,22 @@ export class SyncProcessorService {
     }
 
     if (upperEntity === "PURCHASE") {
+      if (operation === "UNPOST") {
+        try {
+          const { PurchaseUpdateService } = await import("./purchase-update.service.js");
+          return await PurchaseUpdateService.unpost({
+            mutation, tenantId, branchId, userId: params.userId, userRole,
+            deviceId: params.deviceId, version, tx
+          });
+        } catch (err: any) {
+          const errorCode = this.extractDomainErrorCode(err) || err?.message || "PURCHASE_UNPOST_FAILED";
+          throw new SyncMutationRollbackError({
+            id: mutationId, mutationId,
+            status: errorCode === "PERMISSION_DENIED" ? "UNAUTHORIZED" : "REJECTED",
+            success: false, errorCode, message: err?.message || "Purchase unpost failed."
+          });
+        }
+      }
       if (operation === "UPDATE") {
         try {
           const { PurchaseUpdateService } = await import("./purchase-update.service.js");

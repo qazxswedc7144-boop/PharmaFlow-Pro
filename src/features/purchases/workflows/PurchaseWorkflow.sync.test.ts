@@ -469,6 +469,31 @@ describe('PurchaseWorkflow V-30B transactional sync', () => {
     expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(0);
   });
 
+  it('enqueues PURCHASE:UNPOST with the approved state contract and reuses its idempotency key', async () => {
+    const engine = DistributedSyncEngine.getInstance();
+    const ctx = context('PURCHASE:UNPOST:PUR-UNPOST-001:2026-12-20T10:00:00.000Z');
+    const payload = {
+      id: 'PUR-UNPOST-001', type: 'PURCHASE', tenantId: ctx.tenantId, branchId: ctx.branchId,
+      expectedUpdatedAt: '2026-12-20T10:00:00.000Z',
+      status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT'
+    };
+    let firstId = '';
+    let replayId = '';
+    await TransactionBoundary.executeAtomic(purchaseWorkflow.tables!, async () => {
+      const first = await engine.enqueueWithinTransaction('UNPOST', payload, 'PURCHASE', ctx.idempotencyKey, { tenantId: ctx.tenantId, branchId: ctx.branchId });
+      const replay = await engine.enqueueWithinTransaction('UNPOST', payload, 'PURCHASE', ctx.idempotencyKey, { tenantId: ctx.tenantId, branchId: ctx.branchId });
+      firstId = first.mutationId;
+      replayId = replay.mutationId;
+    });
+    expect(replayId).toBe(firstId);
+    const queueRow = await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    const outboxRow = await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).first();
+    expect(queueRow).toMatchObject({ mutationId: firstId, entityType: 'PURCHASE', operationType: 'UNPOST', payload: expect.objectContaining({ status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' }) });
+    expect(outboxRow).toMatchObject({ mutationId: firstId, entityType: 'PURCHASE', operation: 'UNPOST', payload: expect.objectContaining({ status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' }) });
+    expect(await (db as any).syncQueue.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(1);
+    expect(await (db as any).outbox.where('idempotencyKey').equals(ctx.idempotencyKey).count()).toBe(1);
+  });
+
   it('does not enqueue DRAFT purchases', async () => {
     const engine = DistributedSyncEngine.getInstance();
     const enqueue = vi.spyOn(engine, 'enqueueWithinTransaction');

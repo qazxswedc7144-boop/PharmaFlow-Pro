@@ -919,6 +919,11 @@ export class UnifiedBusinessWorkflowOrchestrator {
     return invoice?.isDeleted === true || values.includes('CANCELLED') || values.includes('VOID');
   }
 
+  private static isPurchaseAlreadyUnposted(invoice: any): boolean {
+    return String(invoice?.status || '').toUpperCase() === 'DRAFT' &&
+      String(invoice?.documentStatus || invoice?.document_status || '').toUpperCase() === 'ACTIVE';
+  }
+
   private static invoiceLifecycleValues(...records: any[]): string[] {
     return records.flatMap((invoice) => [
       invoice?.status, invoice?.documentStatus, invoice?.document_status,
@@ -934,7 +939,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     reversalTimestamp: string,
     periodVerification: VerifiedPeriodSnapshot,
     tx: any
-  ): Promise<{ success: boolean; partnerReversalAmount: number }> {
+  ): Promise<{ success: boolean; partnerReversalAmount: number; alreadyUnposted?: boolean; isReturn?: boolean; status?: string; documentStatus?: string; clientStatus?: string }> {
     if (!tx || typeof tx.table !== 'function') {
       throw new Error('INVOICE_UNPOST_TRANSACTION_REQUIRED');
     }
@@ -948,6 +953,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     if (!legacyInvoice && !canonicalInvoice) throw new Error('Invoice not found.');
 
     const invoice = { ...(canonicalInvoice || {}), ...(legacyInvoice || {}) };
+    if (type === 'PURCHASE' && this.isPurchaseAlreadyUnposted(invoice)) return { success: true, partnerReversalAmount: 0, alreadyUnposted: true, isReturn: false, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' };
     const isReturn = [legacyInvoice, canonicalInvoice].filter(Boolean).some(isReturnInvoice);
     for (const record of [legacyInvoice, canonicalInvoice].filter(Boolean)) {
       const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
@@ -1135,14 +1141,17 @@ export class UnifiedBusinessWorkflowOrchestrator {
       }, tx);
     }
 
-    const draftFields = {
-      status: 'DRAFT_EDIT',
-      documentStatus: 'DRAFT_EDIT',
-      InvoiceStatus: 'DRAFT_EDIT',
-      invoiceStatus: 'DRAFT_EDIT',
-      isDeleted: false,
-      lastModified: reversalTimestamp
-    };
+    const draftFields = type === 'PURCHASE' && !isReturn
+      ? {
+          status: 'DRAFT', documentStatus: 'ACTIVE', document_status: 'ACTIVE',
+          clientStatus: 'DRAFT_EDIT', InvoiceStatus: 'DRAFT_EDIT', invoiceStatus: 'DRAFT_EDIT',
+          isDeleted: false, lastModified: reversalTimestamp
+        }
+      : {
+          status: 'DRAFT_EDIT', documentStatus: 'DRAFT_EDIT',
+          InvoiceStatus: 'DRAFT_EDIT', invoiceStatus: 'DRAFT_EDIT',
+          isDeleted: false, lastModified: reversalTimestamp
+        };
     if (legacyInvoice) await legacyTable.update(invoiceId, draftFields);
     if (canonicalInvoice) await invoicesTable.update(invoiceId, draftFields);
 
@@ -1157,10 +1166,10 @@ export class UnifiedBusinessWorkflowOrchestrator {
       }
     }, tx);
 
-    return { success: true, partnerReversalAmount };
+    return type === 'PURCHASE' && !isReturn ? { success: true, partnerReversalAmount, isReturn: false, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' } : { success: true, partnerReversalAmount, isReturn };
   }
 
-  public static async unpostInvoice(invoiceId: string, type: 'SALE' | 'PURCHASE'): Promise<{ success: boolean }> {
+  public static async unpostInvoice(invoiceId: string, type: 'SALE' | 'PURCHASE'): Promise<{ success: boolean; status?: string; documentStatus?: string; clientStatus?: string }> {
     const user = authService.getCurrentUser?.() || useAuthStore.getState().user;
     const authState = useAuthStore.getState();
     const permission = type === 'SALE' ? 'sales.invoice.update' : 'purchases.invoice.update';
@@ -1176,6 +1185,25 @@ export class UnifiedBusinessWorkflowOrchestrator {
       ? await InvoiceRepository.getSaleById(invoiceId)
       : await InvoiceRepository.getPurchaseById(invoiceId);
     if (!invoice) throw new Error('Invoice not found.');
+    if (type === 'PURCHASE') {
+      const [legacyPurchase, canonicalPurchase] = await Promise.all([
+        db.purchases.get(invoiceId),
+        db.invoices.get(invoiceId)
+      ]);
+      const purchaseRecords = [legacyPurchase, canonicalPurchase].filter(Boolean);
+      const purchaseSnapshot = { ...(canonicalPurchase || {}), ...(legacyPurchase || {}) };
+      const isReturnPurchase = purchaseRecords.some(isReturnInvoice);
+      if (!isReturnPurchase && this.isPurchaseAlreadyUnposted(purchaseSnapshot)) {
+        for (const record of purchaseRecords) {
+          const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
+          const recordBranchId = (record as any).branchId || (record as any).branch_id;
+          if (recordTenantId !== trustedContext.tenantId) throw new Error('CROSS_TENANT_INVOICE_UNPOST_FORBIDDEN');
+          if (recordBranchId !== trustedContext.branchId) throw new Error('CROSS_BRANCH_INVOICE_UNPOST_FORBIDDEN');
+          if (!isCompatibleInvoiceType(record, 'PURCHASE')) throw new Error('INVOICE_TYPE_MISMATCH');
+        }
+        return { success: true, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' };
+      }
+    }
     if (this.isInvoiceCancelled(invoice)) return { success: true };
 
     const invoiceDate = (invoice as any).date || (invoice as any).Date || new Date().toISOString();
@@ -1190,9 +1218,33 @@ export class UnifiedBusinessWorkflowOrchestrator {
 
     const result = await TransactionService.runSafe(invoiceId, async (tx) => {
       try {
-        return await this.unpostInvoiceWithinTransaction(
+        const unpostResult = await this.unpostInvoiceWithinTransaction(
           invoiceId, type, user, trustedContext, reversalTimestamp, periodVerification, tx
         );
+        if (type === 'PURCHASE' && !unpostResult.isReturn && !unpostResult.alreadyUnposted) {
+          const rawUpdatedAt = (invoice as any).updatedAt || (invoice as any).lastModified || (invoice as any).last_modified;
+          const expectedUpdatedAt = rawUpdatedAt instanceof Date ? rawUpdatedAt.toISOString() : String(rawUpdatedAt || '');
+          if (!expectedUpdatedAt || !Number.isFinite(new Date(expectedUpdatedAt).getTime())) throw new Error('PURCHASE_UNPOST_VERSION_REQUIRED');
+          const idempotencyKey = `PURCHASE:UNPOST:${invoiceId}:${expectedUpdatedAt}`;
+          const payload = {
+            id: invoiceId, type: 'PURCHASE', tenantId: trustedContext.tenantId,
+            branchId: trustedContext.branchId, expectedUpdatedAt,
+            status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT'
+          };
+          const queued = await DistributedSyncEngine.getInstance().enqueueWithinTransaction(
+            'UNPOST', payload, 'PURCHASE', idempotencyKey,
+            { tenantId: trustedContext.tenantId, branchId: trustedContext.branchId }
+          );
+          const queueRow = await tx.table('syncQueue').where('idempotencyKey').equals(idempotencyKey).first();
+          const outboxRow = await tx.table('outbox').where('idempotencyKey').equals(idempotencyKey).first();
+          if (!queueRow || !outboxRow || queueRow.mutationId !== queued.mutationId ||
+              outboxRow.mutationId !== queued.mutationId ||
+              queueRow.tenantId !== trustedContext.tenantId || outboxRow.tenantId !== trustedContext.tenantId ||
+              queueRow.branchId !== trustedContext.branchId || outboxRow.branchId !== trustedContext.branchId) {
+            throw new Error('PURCHASE_UNPOST_SYNC_DURABILITY_FAILED');
+          }
+        }
+        return unpostResult;
       } catch (err: any) {
         FaultService.log({
           type: 'UNPOST_FATAL',
