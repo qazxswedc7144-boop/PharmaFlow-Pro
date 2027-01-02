@@ -939,7 +939,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     reversalTimestamp: string,
     periodVerification: VerifiedPeriodSnapshot,
     tx: any
-  ): Promise<{ success: boolean; partnerReversalAmount: number; alreadyUnposted?: boolean; status?: string; documentStatus?: string; clientStatus?: string }> {
+  ): Promise<{ success: boolean; partnerReversalAmount: number; alreadyUnposted?: boolean; isReturn?: boolean; status?: string; documentStatus?: string; clientStatus?: string }> {
     if (!tx || typeof tx.table !== 'function') {
       throw new Error('INVOICE_UNPOST_TRANSACTION_REQUIRED');
     }
@@ -953,7 +953,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
     if (!legacyInvoice && !canonicalInvoice) throw new Error('Invoice not found.');
 
     const invoice = { ...(canonicalInvoice || {}), ...(legacyInvoice || {}) };
-    if (type === 'PURCHASE' && this.isPurchaseAlreadyUnposted(invoice)) return { success: true, partnerReversalAmount: 0, alreadyUnposted: true, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' };
+    if (type === 'PURCHASE' && this.isPurchaseAlreadyUnposted(invoice)) return { success: true, partnerReversalAmount: 0, alreadyUnposted: true, isReturn: false, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' };
     const isReturn = [legacyInvoice, canonicalInvoice].filter(Boolean).some(isReturnInvoice);
     for (const record of [legacyInvoice, canonicalInvoice].filter(Boolean)) {
       const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
@@ -1141,7 +1141,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
       }, tx);
     }
 
-    const draftFields = type === 'PURCHASE'
+    const draftFields = type === 'PURCHASE' && !isReturn
       ? {
           status: 'DRAFT', documentStatus: 'ACTIVE', document_status: 'ACTIVE',
           clientStatus: 'DRAFT_EDIT', InvoiceStatus: 'DRAFT_EDIT', invoiceStatus: 'DRAFT_EDIT',
@@ -1166,7 +1166,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
       }
     }, tx);
 
-    return type === 'PURCHASE' ? { success: true, partnerReversalAmount, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' } : { success: true, partnerReversalAmount };
+    return type === 'PURCHASE' && !isReturn ? { success: true, partnerReversalAmount, isReturn: false, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' } : { success: true, partnerReversalAmount, isReturn };
   }
 
   public static async unpostInvoice(invoiceId: string, type: 'SALE' | 'PURCHASE'): Promise<{ success: boolean; status?: string; documentStatus?: string; clientStatus?: string }> {
@@ -1185,7 +1185,25 @@ export class UnifiedBusinessWorkflowOrchestrator {
       ? await InvoiceRepository.getSaleById(invoiceId)
       : await InvoiceRepository.getPurchaseById(invoiceId);
     if (!invoice) throw new Error('Invoice not found.');
-    if (type === 'PURCHASE' && this.isPurchaseAlreadyUnposted(invoice)) return { success: true, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' };
+    if (type === 'PURCHASE') {
+      const [legacyPurchase, canonicalPurchase] = await Promise.all([
+        db.purchases.get(invoiceId),
+        db.invoices.get(invoiceId)
+      ]);
+      const purchaseRecords = [legacyPurchase, canonicalPurchase].filter(Boolean);
+      const purchaseSnapshot = { ...(canonicalPurchase || {}), ...(legacyPurchase || {}) };
+      const isReturnPurchase = purchaseRecords.some(isReturnInvoice);
+      if (!isReturnPurchase && this.isPurchaseAlreadyUnposted(purchaseSnapshot)) {
+        for (const record of purchaseRecords) {
+          const recordTenantId = (record as any).tenantId || (record as any).tenant_id;
+          const recordBranchId = (record as any).branchId || (record as any).branch_id;
+          if (recordTenantId !== trustedContext.tenantId) throw new Error('CROSS_TENANT_INVOICE_UNPOST_FORBIDDEN');
+          if (recordBranchId !== trustedContext.branchId) throw new Error('CROSS_BRANCH_INVOICE_UNPOST_FORBIDDEN');
+          if (!isCompatibleInvoiceType(record, 'PURCHASE')) throw new Error('INVOICE_TYPE_MISMATCH');
+        }
+        return { success: true, status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' };
+      }
+    }
     if (this.isInvoiceCancelled(invoice)) return { success: true };
 
     const invoiceDate = (invoice as any).date || (invoice as any).Date || new Date().toISOString();
@@ -1203,7 +1221,7 @@ export class UnifiedBusinessWorkflowOrchestrator {
         const unpostResult = await this.unpostInvoiceWithinTransaction(
           invoiceId, type, user, trustedContext, reversalTimestamp, periodVerification, tx
         );
-        if (type === 'PURCHASE' && !unpostResult.alreadyUnposted) {
+        if (type === 'PURCHASE' && !unpostResult.isReturn && !unpostResult.alreadyUnposted) {
           const rawUpdatedAt = (invoice as any).updatedAt || (invoice as any).lastModified || (invoice as any).last_modified;
           const expectedUpdatedAt = rawUpdatedAt instanceof Date ? rawUpdatedAt.toISOString() : String(rawUpdatedAt || '');
           if (!expectedUpdatedAt || !Number.isFinite(new Date(expectedUpdatedAt).getTime())) throw new Error('PURCHASE_UNPOST_VERSION_REQUIRED');

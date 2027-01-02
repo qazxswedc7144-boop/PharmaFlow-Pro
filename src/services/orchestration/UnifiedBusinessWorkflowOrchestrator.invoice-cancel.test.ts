@@ -120,7 +120,7 @@ async function seed(type: 'SALE' | 'PURCHASE', id: string, cash = false, isRetur
     id, type: documentType, isReturn, tenantId, branchId, partnerId,
     customerId: type === 'SALE' ? partnerId : undefined,
     supplierId: type === 'PURCHASE' ? partnerId : undefined,
-    invoiceNumber: `DOC-${id}`, date: '2026-12-01T00:00:00.000Z',
+    invoiceNumber: `DOC-${id}`, date: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
     totalAmount: 100, finalTotal: 100, paidAmount: 0,
     isCash: cash, paymentStatus: cash ? 'Cash' : 'Credit',
     status: 'POSTED', documentStatus: 'POSTED',
@@ -191,7 +191,7 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
         const table = db.table(name);
         const rows = await table.toArray();
         const ids = rows
-          .filter((row: any) => String(row?.idempotencyKey || '').startsWith('INVOICE_CANCEL:pr02b-tenant:PR02B-'))
+          .filter((row: any) => String(row?.idempotencyKey || '').startsWith('INVOICE_CANCEL:pr02b-tenant:PR02B-') || String(row?.idempotencyKey || '').startsWith('PURCHASE:UNPOST:PR02B-'))
           .map((row: any) => row.id);
         if (ids.length) await table.bulkDelete(ids);
       } catch {
@@ -402,6 +402,12 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
       expect.anything()
     );
     expect(mocks.hasPermission).toHaveBeenCalledWith('purchases.invoice.update');
+    const unpostKey = `PURCHASE:UNPOST:${id}:2026-12-01T00:00:00.000Z`;
+    const queued = await db.syncQueue.where('idempotencyKey').equals(unpostKey).first();
+    const outbox = await db.outbox.where('idempotencyKey').equals(unpostKey).first();
+    expect(queued).toMatchObject({ entityType: 'PURCHASE', operationType: 'UNPOST', tenantId, branchId });
+    expect(queued?.payload).toMatchObject({ status: 'DRAFT', documentStatus: 'ACTIVE', clientStatus: 'DRAFT_EDIT' });
+    expect(outbox).toMatchObject({ entityType: 'PURCHASE', operation: 'UNPOST', tenantId, branchId });
   });
 
   it('unposts a credit sales return and a credit purchase return using type-specific update permissions', async () => {
@@ -423,6 +429,12 @@ describe('PR-03 invoice cancellation and unposting reversals', () => {
     const supplierId = await seed('PURCHASE', purchaseId, false, true);
     await UnifiedBusinessWorkflowOrchestrator.unpostInvoice(purchaseId, 'PURCHASE');
     expect((await db.suppliers.get(supplierId))?.balance).toBe(100);
+    expect((await db.purchases.get(purchaseId))?.InvoiceStatus).toBe('DRAFT_EDIT');
+    expect((await db.invoices.get(purchaseId))?.documentStatus).toBe('DRAFT_EDIT');
+    expect((await db.syncQueue.toArray()).some(row => row.idempotencyKey.startsWith(`PURCHASE:UNPOST:${purchaseId}:`))).toBe(false);
+    expect((await db.purchases.get(purchaseId))?.InvoiceStatus).toBe('DRAFT_EDIT');
+    expect((await db.invoices.get(purchaseId))?.documentStatus).toBe('DRAFT_EDIT');
+    expect((await db.syncQueue.toArray()).some(row => row.idempotencyKey.startsWith(`PURCHASE:UNPOST:${purchaseId}:`))).toBe(false);
     expect(mocks.record).toHaveBeenCalledWith(
       expect.objectContaining({ Reference_ID: purchaseId, Direction: 'Credit' }),
       expect.anything()

@@ -979,7 +979,7 @@ export class PurchaseUpdateService {
     if (accountIds.length) await tx.$queryRaw(Prisma.sql`SELECT id FROM "accounts"
       WHERE "tenantId" = ${tenantId} AND id IN (${Prisma.join(accountIds)}) ORDER BY id FOR UPDATE`);
 
-    const isCash = existing.paymentStatus === "PAID" || existing.paymentStatus === "CASH";
+    const isCash = existing.paymentStatus === "PAID" || (existing.paymentStatus as any) === "CASH";
     const isCashSupplier = !existing.partnerId || CASH_SUPPLIER_LABELS.has(existing.partnerId);
     if (!isCash && !isCashSupplier && existing.partnerId) {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "suppliers"
